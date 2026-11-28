@@ -1,0 +1,334 @@
+//! Single instance (#344). The first launch holds the data-directory lock; a
+//! later one that finds it taken hands its arguments to the first over a
+//! local socket and exits. The first then shows its window, or on Windows
+//! hands a notification click to core. macOS uses a Unix socket in the
+//! private `run/` folder; Windows a named pipe for this identifier and session.
+
+use gpui_kit::App;
+use rhythm_core::lifecycle::LaunchMode;
+use std::{path::Path, time::Duration};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+/// Far above any real argument list; a longer message is dropped.
+const MAX_MESSAGE: u64 = 64 * 1024;
+/// How long a later launch keeps trying: the first takes the lock just before
+/// it starts listening.
+const CONNECT_FOR: Duration = Duration::from_secs(3);
+/// How long either side waits for the other once connected.
+const EXCHANGE_FOR: Duration = Duration::from_secs(2);
+/// The first launch's answer once it has the arguments.
+const ACK: u8 = 1;
+
+/// Hands `args` (without the executable) to the running app. An error means
+/// it could not be reached, and the caller explains the taken lock instead.
+pub(crate) async fn forward(data_root: &Path, args: &[String]) -> Result<(), String> {
+    let mut stream = tokio::time::timeout(CONNECT_FOR, endpoint::connect(data_root))
+        .await
+        .map_err(|_| "실행 중인 Rhythm에 연결하지 못했습니다.".to_string())??;
+    tokio::time::timeout(EXCHANGE_FOR, async {
+        stream.write_all(&encode(args)).await?;
+        stream.shutdown().await?;
+        stream.read_u8().await
+    })
+    .await
+    .map_err(|_| "실행 중인 Rhythm이 응답하지 않았습니다.".to_string())?
+    .map_err(|error| error.to_string())
+    .and_then(|ack| match ack {
+        ACK => Ok(()),
+        _ => Err("실행 중인 Rhythm이 요청을 받지 않았습니다.".into()),
+    })
+}
+
+/// Listens on the runtime for later launches and handles each on the UI
+/// thread. Without a listener the app still runs; a later launch then shows
+/// the lock message.
+pub(crate) fn listen(data_root: &Path, runtime: &tokio::runtime::Runtime, cx: &mut App) {
+    let listener = match runtime.block_on(endpoint::Listener::bind(data_root)) {
+        Ok(listener) => listener,
+        Err(error) => {
+            eprintln!("Lifecycle: 두 번째 실행을 받을 수 없습니다: {error}");
+            return;
+        }
+    };
+    let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel();
+    runtime.spawn(async move {
+        let mut listener = listener;
+        loop {
+            let mut stream = match listener.accept().await {
+                Ok(stream) => stream,
+                Err(error) => {
+                    eprintln!("Lifecycle: 두 번째 실행 연결을 받지 못했습니다: {error}");
+                    // A persistent failure must not spin.
+                    tokio::time::sleep(Duration::from_secs(1)).await;
+                    continue;
+                }
+            };
+            let sender = sender.clone();
+            tokio::spawn(async move {
+                match receive(&mut stream).await {
+                    Ok(args) => {
+                        let _ = sender.send(args);
+                    }
+                    Err(error) => {
+                        eprintln!("Lifecycle: 두 번째 실행 요청을 받지 못했습니다: {error}")
+                    }
+                }
+            });
+        }
+    });
+    cx.spawn(async move |cx| {
+        while let Some(args) = receiver.recv().await {
+            cx.update(|cx| handle(&args, cx));
+        }
+    })
+    .detach();
+}
+
+/// Reads one later launch's arguments and acknowledges them.
+async fn receive<S>(stream: &mut S) -> Result<Vec<String>, String>
+where
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
+{
+    tokio::time::timeout(EXCHANGE_FOR, async {
+        let mut message = Vec::new();
+        (&mut *stream)
+            .take(MAX_MESSAGE + 1)
+            .read_to_end(&mut message)
+            .await
+            .map_err(|error| error.to_string())?;
+        if message.len() as u64 > MAX_MESSAGE {
+            return Err("요청이 너무 깁니다.".to_string());
+        }
+        stream
+            .write_u8(ACK)
+            .await
+            .map_err(|error| error.to_string())?;
+        Ok(decode(&message))
+    })
+    .await
+    .map_err(|_| "요청이 제때 오지 않았습니다.".to_string())?
+}
+
+/// A later launch: a notification click goes to core (Windows); anything else
+/// shows the window, without taking focus for a login launch.
+fn handle(args: &[String], cx: &mut App) {
+    if crate::activation::dispatch(args, cx) {
+        return;
+    }
+    if LaunchMode::from_args(args).autostart {
+        crate::window::reveal_main(cx);
+    } else {
+        crate::window::show_main(cx);
+    }
+}
+
+/// Arguments cannot contain NUL on either platform, so it separates them.
+fn encode(args: &[String]) -> Vec<u8> {
+    args.join("\0").into_bytes()
+}
+
+fn decode(message: &[u8]) -> Vec<String> {
+    if message.is_empty() {
+        return Vec::new();
+    }
+    String::from_utf8_lossy(message)
+        .split('\0')
+        .map(str::to_owned)
+        .collect()
+}
+
+#[cfg(unix)]
+mod endpoint {
+    use std::{io, path::Path, path::PathBuf};
+    use tokio::net::{UnixListener, UnixStream};
+
+    fn socket(data_root: &Path) -> PathBuf {
+        data_root.join("run").join("instance.sock")
+    }
+
+    pub(super) struct Listener(UnixListener);
+
+    impl Listener {
+        /// Only this user can enter `run/`, so only this user can connect.
+        pub(super) async fn bind(data_root: &Path) -> io::Result<Self> {
+            use std::os::unix::fs::PermissionsExt;
+            let run = data_root.join("run");
+            std::fs::create_dir_all(&run)?;
+            std::fs::set_permissions(&run, std::fs::Permissions::from_mode(0o700))?;
+            let path = socket(data_root);
+            // A socket left by a crash. This launch holds the data lock, so no
+            // other running Rhythm can own it.
+            match std::fs::remove_file(&path) {
+                Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
+                _ => {}
+            }
+            UnixListener::bind(path).map(Self)
+        }
+
+        pub(super) async fn accept(&mut self) -> io::Result<UnixStream> {
+            self.0.accept().await.map(|(stream, _)| stream)
+        }
+    }
+
+    /// Retries until the first launch listens; the caller bounds the time.
+    pub(super) async fn connect(data_root: &Path) -> Result<UnixStream, String> {
+        let path = socket(data_root);
+        loop {
+            match UnixStream::connect(&path).await {
+                Ok(stream) => return Ok(stream),
+                Err(error)
+                    if matches!(
+                        error.kind(),
+                        io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused
+                    ) =>
+                {
+                    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+                }
+                Err(error) => return Err(error.to_string()),
+            }
+        }
+    }
+}
+
+#[cfg(windows)]
+mod endpoint {
+    use std::{io, os::windows::io::AsRawHandle, path::Path};
+    use tokio::net::windows::named_pipe::{
+        ClientOptions, NamedPipeClient, NamedPipeServer, ServerOptions,
+    };
+    use windows::Win32::{
+        Foundation::{ERROR_PIPE_BUSY, HANDLE},
+        System::{
+            Pipes::GetNamedPipeServerProcessId, RemoteDesktop::ProcessIdToSessionId,
+            Threading::GetCurrentProcessId,
+        },
+    };
+
+    fn session_of(process: u32) -> io::Result<u32> {
+        let mut session = 0;
+        unsafe { ProcessIdToSessionId(process, &mut session) }?;
+        Ok(session)
+    }
+
+    /// Pipe names are machine-wide, so the name carries the session: each
+    /// signed-in user's Rhythm has its own.
+    fn name() -> io::Result<String> {
+        Ok(format!(
+            r"\\.\pipe\{}.instance.{}",
+            crate::IDENTIFIER,
+            session_of(unsafe { GetCurrentProcessId() })?
+        ))
+    }
+
+    pub(super) struct Listener {
+        name: String,
+        next: NamedPipeServer,
+    }
+
+    impl Listener {
+        /// `first_pipe_instance` fails if another process already made the
+        /// pipe, so nothing else can sit in front of this one.
+        pub(super) async fn bind(_: &Path) -> io::Result<Self> {
+            let name = name()?;
+            let next = ServerOptions::new()
+                .first_pipe_instance(true)
+                .reject_remote_clients(true)
+                .create(&name)?;
+            Ok(Self { name, next })
+        }
+
+        pub(super) async fn accept(&mut self) -> io::Result<NamedPipeServer> {
+            self.next.connect().await?;
+            // The next instance exists before this one is handed out.
+            let next = ServerOptions::new()
+                .reject_remote_clients(true)
+                .create(&self.name)?;
+            Ok(std::mem::replace(&mut self.next, next))
+        }
+    }
+
+    /// Retries until the first launch listens; the caller bounds the time.
+    /// The pipe's server must run in this session, or the arguments (which
+    /// may hold a one-use notification token) are not sent.
+    pub(super) async fn connect(_: &Path) -> Result<NamedPipeClient, String> {
+        let name = name().map_err(|error| error.to_string())?;
+        let client = loop {
+            match ClientOptions::new().open(&name) {
+                Ok(client) => break client,
+                Err(error)
+                    if error.kind() == io::ErrorKind::NotFound
+                        || error.raw_os_error() == Some(ERROR_PIPE_BUSY.0 as i32) =>
+                {
+                    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+                }
+                Err(error) => return Err(error.to_string()),
+            }
+        };
+        let mut server = 0;
+        unsafe { GetNamedPipeServerProcessId(HANDLE(client.as_raw_handle()), &mut server) }
+            .map_err(|error| error.to_string())?;
+        let ours = session_of(unsafe { GetCurrentProcessId() }).map_err(|e| e.to_string())?;
+        if session_of(server).map_err(|e| e.to_string())? != ours {
+            return Err("다른 세션의 Rhythm에는 실행 요청을 보내지 않습니다.".into());
+        }
+        Ok(client)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn arguments_survive_the_message() {
+        for args in [
+            vec![],
+            vec!["--autostart".to_string()],
+            vec![
+                "rhythm-win://notification/abc".into(),
+                "한글 경로".into(),
+                "".into(),
+            ],
+        ] {
+            assert_eq!(decode(&encode(&args)), args);
+        }
+    }
+
+    /// A real socket in a scratch data folder, with a stale socket file left
+    /// where the listener binds.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_later_launch_hands_its_arguments_to_the_first() {
+        let root = std::env::temp_dir().join(format!("rhythm-instance-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("run")).unwrap();
+        std::fs::write(root.join("run/instance.sock"), b"stale").unwrap();
+        let mut listener = endpoint::Listener::bind(&root).await.unwrap();
+        let first = tokio::spawn(async move {
+            let mut stream = listener.accept().await.unwrap();
+            receive(&mut stream).await
+        });
+        let args = vec!["--autostart".to_string(), "두 번째".to_string()];
+        forward(&root, &args).await.unwrap();
+        assert_eq!(first.await.unwrap().unwrap(), args);
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(root.join("run"))
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o700);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test]
+    async fn an_oversized_message_is_refused_without_an_answer() {
+        let (mut first, mut later) = tokio::io::duplex(1024);
+        let writer = tokio::spawn(async move {
+            let _ = later.write_all(&vec![b'a'; MAX_MESSAGE as usize + 1]).await;
+            let _ = later.shutdown().await;
+            later.read_u8().await
+        });
+        assert!(receive(&mut first).await.is_err());
+        drop(first);
+        assert!(writer.await.unwrap().is_err());
+    }
+}

@@ -1,14 +1,17 @@
 //! The GPUI desktop app (v3, #339), built on `rhythm-core` beside the shipped
 //! Tauri app until the cutover (#356). This shell (#343) opens the core app,
 //! shows the main window with navigation from the extension registry and
-//! stops the core app at quit; the tray, app menu and close-to-background
-//! are #344.
+//! stops the core app at quit; the tray, app menu, close-to-background,
+//! single instance and the login item are #344.
 // A release build is a GUI app on Windows, with no console window.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod activation;
+mod autostart;
 mod backend;
 mod clock;
 mod fonts;
+mod instance;
 mod lifecycle;
 mod menu;
 mod motion;
@@ -21,7 +24,7 @@ mod window;
 
 use backend::Backend;
 use gpui_kit::*;
-use rhythm_core::app::{App as Rhythm, Config};
+use rhythm_core::app::{App as Rhythm, Config, OpenError};
 use std::sync::Arc;
 
 /// `Rhythm/0.0.0` until the cutover gives this crate the release version;
@@ -33,7 +36,24 @@ const USER_AGENT: &str = concat!("Rhythm/", env!("CARGO_PKG_VERSION"));
 /// `RHYTHM_VALIDATION_DATA_DIR` (`rhythm_core::paths`).
 const IDENTIFIER: &str = "io.github.hiyabye.rhythm.gpui.validation";
 
+/// Names only the Windows Start Menu shortcut the notification identity
+/// looks for; not `Rhythm`, so this build never reads the installed app's.
+#[cfg(windows)]
+const PRODUCT_NAME: &str = "Rhythm GPUI";
+
 fn main() {
+    #[cfg(windows)]
+    {
+        // Before any notification URI is read: its prefixes come from here.
+        rhythm_core::windows_identity::init(IDENTIFIER, Some(PRODUCT_NAME));
+        if let Err(error) = rhythm_core::notification::windows::initialize_process_identity() {
+            eprintln!("Windows 알림 프로세스 식별자를 설정하지 못했습니다: {error}");
+        }
+    }
+    let args: Vec<String> = std::env::args_os()
+        .skip(1)
+        .map(|argument| argument.to_string_lossy().into_owned())
+        .collect();
     let runtime = match tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .thread_name("rhythm-core")
@@ -53,6 +73,16 @@ fn main() {
         runtime: runtime.handle().clone(),
         shell: Arc::new(shell),
     });
+    // Another Rhythm owns the data folder: hand it this launch and leave. If
+    // it cannot be reached, the lock message explains the refused launch.
+    if matches!(opened, Err(OpenError::Locked(_))) {
+        let handed = rhythm_core::paths::data_root(IDENTIFIER)
+            .map(|root| runtime.block_on(instance::forward(&root, &args)));
+        match handed {
+            Ok(Ok(())) => std::process::exit(0),
+            Ok(Err(error)) | Err(error) => eprintln!("{error}"),
+        }
+    }
     // Read before the first window, so a saved light or dark theme never
     // flashes the other one.
     let saved_theme = opened
@@ -91,7 +121,9 @@ fn main() {
             async {}
         })
         .detach();
+        instance::listen(app.data_root(), &runtime, cx);
         lifecycle::start(&app, cx);
+        activation::dispatch(&args, cx);
         #[cfg(unix)]
         lifecycle::quit_on_signal(&runtime, cx);
         app.start(None);
