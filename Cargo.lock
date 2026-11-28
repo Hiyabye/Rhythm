@@ -7059,9 +7059,11 @@ version = "0.0.0"
 dependencies = [
  "chrono",
  "gpui-kit",
+ "image",
  "rhythm-core",
  "serde_json",
  "tokio",
+ "tray-icon",
 ]
 
 [[package]]

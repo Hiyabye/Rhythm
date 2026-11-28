@@ -24,8 +24,23 @@ struct MainWindowRef {
 
 impl Global for MainWindowRef {}
 
+/// The page the main window showed when it closed to the background. GPUI
+/// keeps no hidden windows, so the next one opens on it instead.
+struct LastPage(Page);
+
+impl Global for LastPage {}
+
 /// Focuses the main window, opening it if it was closed.
 pub(crate) fn show_main(cx: &mut App) {
+    open_main(true, cx);
+}
+
+/// Opens the main window without taking focus, for a visible login launch.
+pub(crate) fn reveal_main(cx: &mut App) {
+    open_main(false, cx);
+}
+
+fn open_main(focus: bool, cx: &mut App) {
     // A Dock click after a refused open finds no core app to show.
     if !cx.has_global::<Backend>() {
         return;
@@ -35,6 +50,9 @@ pub(crate) fn show_main(cx: &mut App) {
         .filter(|main| main.view.upgrade().is_some())
         .map(|main| main.window);
     if let Some(window) = open {
+        if !focus {
+            return;
+        }
         if window
             .update(cx, |_, window, _| window.activate_window())
             .is_ok()
@@ -51,10 +69,15 @@ pub(crate) fn show_main(cx: &mut App) {
             title: Some("Rhythm".into()),
             ..Default::default()
         }),
+        focus,
         ..Default::default()
     };
+    let page = cx
+        .has_global::<LastPage>()
+        .then(|| cx.remove_global::<LastPage>().0);
     match gpui_kit::open_window(options, cx, |window, cx| {
-        cx.new(|cx| MainWindow::new(window, cx))
+        window.on_window_should_close(cx, should_close);
+        cx.new(|cx| MainWindow::new(page.unwrap_or(Page::Today), window, cx))
     }) {
         Ok((window, view)) => cx.set_global(MainWindowRef {
             window,
@@ -62,7 +85,47 @@ pub(crate) fn show_main(cx: &mut App) {
         }),
         Err(error) => eprintln!("메인 창을 열지 못했습니다: {error:#}"),
     }
-    cx.activate(true);
+    if focus {
+        cx.activate(true);
+    }
+}
+
+/// The main window's close button (and Alt+F4 on Windows). With 창을 닫아도
+/// 계속 실행 on and a tray to come back from, only the window closes;
+/// otherwise closing it quits, as in the Tauri app.
+fn should_close(_: &mut Window, cx: &mut App) -> bool {
+    let background = crate::lifecycle::tray_available(cx)
+        && cx
+            .try_global::<Backend>()
+            .is_some_and(|backend| backend.app.settings().lifecycle().close_to_background);
+    if background {
+        let page = cx
+            .try_global::<MainWindowRef>()
+            .and_then(|main| main.view.upgrade())
+            .map(|view| view.read(cx).page);
+        if let Some(page) = page {
+            cx.set_global(LastPage(page));
+        }
+    } else {
+        // Not from inside the platform's close callback.
+        cx.defer(|cx| cx.quit());
+    }
+    true
+}
+
+/// 윈도우 닫기 in the app menu. GPUI can only remove a window, which skips
+/// its close callback, so this makes the same decision.
+pub(crate) fn close(window: &mut Window, cx: &mut App) {
+    // After a refused open the only window is the startup one, which quits.
+    if !cx.has_global::<Backend>() {
+        crate::startup::refused();
+    }
+    let main = cx
+        .try_global::<MainWindowRef>()
+        .is_some_and(|main| main.window == window.window_handle());
+    if !main || should_close(window, cx) {
+        window.remove_window();
+    }
 }
 
 /// Applies a core event to the app and the open main window.
@@ -99,14 +162,16 @@ pub(crate) struct MainWindow {
     /// Notices in 휴지통, which keep its page reachable.
     trashed: u64,
     error: Option<SharedString>,
-    /// An extension change is running.
+    /// The stored 창을 닫아도 계속 실행 switch.
+    close_to_background: bool,
+    /// A settings change is running.
     busy: bool,
     _appearance: Subscription,
     _activation: Subscription,
 }
 
 impl MainWindow {
-    fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+    fn new(page: Page, window: &mut Window, cx: &mut Context<Self>) -> Self {
         // Neither follows the OS on its own.
         let appearance = cx.observe_window_appearance(window, |_, _, cx| theme::refresh(cx));
         let activation = cx.observe_window_activation(window, |_, window, cx| {
@@ -115,10 +180,11 @@ impl MainWindow {
             }
         });
         let mut this = Self {
-            page: Page::Today,
+            page,
             snapshot: None,
             trashed: 0,
             error: None,
+            close_to_background: false,
             busy: false,
             _appearance: appearance,
             _activation: activation,
@@ -138,26 +204,34 @@ impl MainWindow {
         })
     }
 
-    /// Reads the settings snapshot and the 휴지통 count, after turning
-    /// `change` (an extension ID and its new state) on or off.
-    fn load(&mut self, change: Option<(&'static str, bool)>, cx: &mut Context<Self>) {
+    /// Reads the settings snapshot, the 휴지통 count and the background
+    /// switch, after making `change`.
+    fn load(&mut self, change: Option<Change>, cx: &mut Context<Self>) {
         self.busy = change.is_some();
         let task = cx.global::<Backend>().run(move |app| async move {
             let snapshot = match change {
-                Some((id, enabled)) => app.settings().set_extension(id, enabled).await?,
+                Some(Change::Extension(id, enabled)) => {
+                    app.settings().set_extension(id, enabled).await?
+                }
+                Some(Change::CloseToBackground(enabled)) => {
+                    app.settings().set_close_to_background(enabled).await?;
+                    app.settings().snapshot().await?
+                }
                 None => app.settings().snapshot().await?,
             };
             let trashed = app.archive().summary().await?.trashed;
-            Ok((snapshot, trashed))
+            let close_to_background = app.settings().proactive().await?.close_to_background;
+            Ok((snapshot, trashed, close_to_background))
         });
         cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |this, cx| {
                 this.busy = false;
                 match result {
-                    Ok((snapshot, trashed)) => {
+                    Ok((snapshot, trashed, close_to_background)) => {
                         this.snapshot = Some(snapshot);
                         this.trashed = trashed;
+                        this.close_to_background = close_to_background;
                         this.error = None;
                         if !nav::shown(this.page, &this.enabled(), trashed) {
                             this.page = Page::Today;
@@ -253,6 +327,7 @@ impl MainWindow {
             .collect();
         let body = match current {
             Pane::Extensions => self.extensions(cx).into_any_element(),
+            Pane::Notifications => self.background(cx).into_any_element(),
             _ => placeholder(cx).into_any_element(),
         };
         div()
@@ -272,46 +347,96 @@ impl MainWindow {
 
     /// The on/off list, enough to drive the sidebar until the real pane (#351).
     fn extensions(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let palette = theme::palette(cx);
         let rows: Vec<_> = self
             .snapshot
             .iter()
             .flat_map(|snapshot| &snapshot.extensions)
             .map(|extension| {
                 let id = extension.id;
-                div()
-                    .h_flex()
-                    .justify_between()
-                    .gap_4()
-                    .py_2()
-                    .border_b_1()
-                    .border_color(palette.line)
-                    .child(
-                        div()
-                            .v_flex()
-                            .gap_0p5()
-                            .child(text::TITLE.apply(div()).child(extension.display_name))
-                            .child(
-                                text::META
-                                    .apply(div())
-                                    .text_color(palette.secondary)
-                                    .child(extension.description),
-                            ),
-                    )
-                    .child(
-                        Switch::new(id)
-                            .checked(extension.enabled)
-                            .disabled(self.busy || !extension.available)
-                            .accessibility_label(extension.display_name)
-                            .on_click(cx.listener(move |this, checked: &bool, _, cx| {
-                                this.load(Some((id, *checked)), cx);
-                                cx.notify();
-                            })),
-                    )
+                switch_row(
+                    extension.display_name,
+                    extension.description,
+                    Switch::new(id)
+                        .checked(extension.enabled)
+                        .disabled(self.busy || !extension.available)
+                        .accessibility_label(extension.display_name)
+                        .on_click(cx.listener(move |this, checked: &bool, _, cx| {
+                            this.load(Some(Change::Extension(id, *checked)), cx);
+                            cx.notify();
+                        })),
+                    cx,
+                )
             })
             .collect();
         div().v_flex().max_w(spacing::SETTINGS_PANE).children(rows)
     }
+
+    /// The background switch of 알림·백그라운드, where the Tauri app keeps
+    /// it, until the real pane (#351).
+    fn background(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let tray = crate::lifecycle::tray_available(cx);
+        let tray_name = if cfg!(windows) {
+            "알림 영역 아이콘"
+        } else {
+            "메뉴 막대 아이콘"
+        };
+        let detail = if tray {
+            format!("창만 숨깁니다. {tray_name}에서 다시 열 수 있습니다.")
+        } else {
+            format!("{tray_name}을 사용할 수 없어 켤 수 없습니다.")
+        };
+        let row = switch_row(
+            "창을 닫아도 계속 실행",
+            detail,
+            Switch::new("close-to-background")
+                .checked(self.close_to_background)
+                .disabled(self.busy || !tray)
+                .accessibility_label("창을 닫아도 백그라운드에서 실행")
+                .on_click(cx.listener(|this, checked: &bool, _, cx| {
+                    this.load(Some(Change::CloseToBackground(*checked)), cx);
+                    cx.notify();
+                })),
+            cx,
+        );
+        div().v_flex().max_w(spacing::SETTINGS_PANE).child(row)
+    }
+}
+
+/// A settings change [`MainWindow::load`] makes before reading again.
+#[derive(Clone, Copy)]
+enum Change {
+    Extension(&'static str, bool),
+    CloseToBackground(bool),
+}
+
+/// A titled settings row with its explanation and switch.
+fn switch_row(
+    title: impl Into<SharedString>,
+    detail: impl Into<SharedString>,
+    switch: Switch,
+    cx: &App,
+) -> impl IntoElement {
+    let palette = theme::palette(cx);
+    div()
+        .h_flex()
+        .justify_between()
+        .gap_4()
+        .py_2()
+        .border_b_1()
+        .border_color(palette.line)
+        .child(
+            div()
+                .v_flex()
+                .gap_0p5()
+                .child(text::TITLE.apply(div()).child(title.into()))
+                .child(
+                    text::META
+                        .apply(div())
+                        .text_color(palette.secondary)
+                        .child(detail.into()),
+                ),
+        )
+        .child(switch)
 }
 
 fn placeholder(cx: &App) -> impl IntoElement {

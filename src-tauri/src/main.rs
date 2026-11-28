@@ -227,7 +227,7 @@ fn main() {
                 .app_name(core::lifecycle::autostart_name(
                     &context.config().identifier,
                 ))
-                .arg(core::lifecycle::AUTOSTART_ARG)
+                .arg(rhythm_core::lifecycle::AUTOSTART_ARG)
                 .build(),
         );
     }
