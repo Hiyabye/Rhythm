@@ -98,6 +98,7 @@ fn main() {
     application.on_reopen(window::show_main);
     application.run(move |cx: &mut App| {
         gpui_kit::init(cx);
+        dialog::init(cx);
         fonts::register(cx);
         theme::set(saved_theme.unwrap_or_else(|| "system".into()), cx);
         // Closing the last window quits only when the app decides to
