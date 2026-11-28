@@ -9,7 +9,10 @@
 mod activation;
 mod autostart;
 mod backend;
+mod backup;
+mod calendar;
 mod clock;
+mod dialog;
 mod fonts;
 mod instance;
 mod lifecycle;

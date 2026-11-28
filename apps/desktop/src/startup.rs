@@ -1,5 +1,5 @@
-//! The window shown instead of the app when core could not open. Native
-//! dialogs come with #345; until then a small window carries the message.
+//! The window shown instead of the app when core could not open: a small
+//! window carries the message, since no main window exists to hold a modal.
 
 use gpui_kit::{
     component::{button::Button, ActiveTheme as _, StyledExt as _},

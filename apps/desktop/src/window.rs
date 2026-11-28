@@ -1,8 +1,11 @@
 //! The main window: a sidebar built from the extension registry and one page
-//! at a time. Pages not yet ported to GPUI are placeholders (#347–#351).
+//! at a time. Pages not yet ported to GPUI are placeholders (#347–#351);
+//! 캘린더 has only its export and 데이터 및 정보 only backup and restore (#345).
 
 use crate::{
     backend::Backend,
+    backup::BackupPane,
+    calendar::CalendarExport,
     motion,
     nav::{self, Page, Pane},
     theme::{self, radius, spacing, text},
@@ -169,6 +172,8 @@ pub(crate) struct MainWindow {
     autostart: Option<bool>,
     /// A settings change is running.
     busy: bool,
+    backup: Entity<BackupPane>,
+    calendar: Entity<CalendarExport>,
     _appearance: Subscription,
     _activation: Subscription,
 }
@@ -190,6 +195,8 @@ impl MainWindow {
             lifecycle: ProactiveSettings::default(),
             autostart: None,
             busy: false,
+            backup: cx.new(BackupPane::new),
+            calendar: cx.new(|_| CalendarExport::default()),
             _appearance: appearance,
             _activation: activation,
         };
@@ -342,6 +349,7 @@ impl MainWindow {
         let body = match current {
             Pane::Extensions => self.extensions(cx).into_any_element(),
             Pane::Notifications => self.background(cx).into_any_element(),
+            Pane::Data => self.backup.clone().into_any_element(),
             _ => placeholder(cx).into_any_element(),
         };
         div()
@@ -504,6 +512,7 @@ impl Render for MainWindow {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let body = match self.page {
             Page::Settings(pane) => self.settings(pane, cx).into_any_element(),
+            Page::Calendar => self.calendar.clone().into_any_element(),
             _ => placeholder(cx).into_any_element(),
         };
         let palette = theme::palette(cx);
