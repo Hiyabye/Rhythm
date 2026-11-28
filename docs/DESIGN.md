@@ -324,7 +324,7 @@ At 640 px and narrower, row controls wrap below their title when they do not fit
 
 ## Typography and layout
 
-Pretendard Variable is imported locally through the `pretendard` npm package in `src/main.ts`; startup does not use a font CDN. The font stack falls back to native system fonts and sans-serif. Its SIL Open Font License is retained at `assets/licenses/Pretendard-OFL.txt` and bundled as an application resource.
+Pretendard Variable is imported locally through the `pretendard` npm package in `src/main.ts`; startup does not use a font CDN. The font stack falls back to native system fonts and sans-serif. Its SIL Open Font License is retained at `assets/licenses/Pretendard-OFL.txt` and bundled as an application resource. The GPUI app (#343) cannot pick weights from the variable font, so it embeds the four static faces (400, 500, 600, 700) and rounds the in-between weights up: 550 → 600, 650 and 750 → 700. It does not apply letter spacing or tabular numerals yet.
 
 Type sits at macOS system sizes on a 13 px base (line height 1.5). Hierarchy comes from size and weight, not colour or decoration:
 

@@ -6,9 +6,13 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod backend;
+mod clock;
+mod fonts;
+mod motion;
 mod nav;
 mod shell;
 mod startup;
+mod theme;
 mod window;
 
 use backend::Backend;
@@ -47,12 +51,20 @@ fn main() {
         runtime: runtime.handle().clone(),
         shell: Arc::new(shell),
     });
+    // Read before the first window, so a saved light or dark theme never
+    // flashes the other one.
+    let saved_theme = opened
+        .as_ref()
+        .ok()
+        .and_then(|app| runtime.block_on(app.settings().snapshot()).ok())
+        .map(|snapshot| snapshot.settings.theme);
 
     let application = gpui_kit::application();
     application.on_reopen(window::show_main);
     application.run(move |cx: &mut App| {
         gpui_kit::init(cx);
-        component::Theme::sync_system_appearance(None, cx);
+        fonts::register(cx);
+        theme::set(saved_theme.unwrap_or_else(|| "system".into()), cx);
         install_quit(cx);
         let app = match opened {
             Ok(app) => Arc::new(app),

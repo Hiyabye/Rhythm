@@ -3,11 +3,13 @@
 
 use crate::{
     backend::Backend,
+    motion,
     nav::{self, Page, Pane},
+    theme::{self, radius, spacing, text},
 };
 use gpui_kit::{
     base::Disableable as _,
-    component::{switch::Switch, ActiveTheme as _, StyledExt as _},
+    component::{switch::Switch, StyledExt as _},
     prelude::FluentBuilder as _,
     *,
 };
@@ -63,8 +65,11 @@ pub(crate) fn show_main(cx: &mut App) {
     cx.activate(true);
 }
 
-/// Applies a core event to the open main window.
+/// Applies a core event to the app and the open main window.
 pub(crate) fn apply_event(event: Event, cx: &mut App) {
+    if let Event::ThemeChanged(setting) = &event {
+        theme::set(setting.clone(), cx);
+    }
     let Some(view) = cx
         .try_global::<MainWindowRef>()
         .and_then(|main| main.view.upgrade())
@@ -97,14 +102,17 @@ pub(crate) struct MainWindow {
     /// An extension change is running.
     busy: bool,
     _appearance: Subscription,
+    _activation: Subscription,
 }
 
 impl MainWindow {
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let appearance = cx.observe_window_appearance(window, |_, window, cx| {
-            // gpui-component themes do not follow the OS on their own.
-            component::Theme::sync_system_appearance(Some(window), cx);
-            cx.notify();
+        // Neither follows the OS on its own.
+        let appearance = cx.observe_window_appearance(window, |_, _, cx| theme::refresh(cx));
+        let activation = cx.observe_window_activation(window, |_, window, cx| {
+            if window.is_window_active() {
+                motion::follow_os(cx);
+            }
         });
         let mut this = Self {
             page: Page::Today,
@@ -113,6 +121,7 @@ impl MainWindow {
             error: None,
             busy: false,
             _appearance: appearance,
+            _activation: activation,
         };
         this.load(None, cx);
         this
@@ -170,17 +179,18 @@ impl MainWindow {
         active: bool,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
+        let palette = theme::palette(cx);
+        // `source-item` in DESIGN.md.
         div()
             .id(id)
-            .px_3()
-            .py_1p5()
-            .rounded_md()
+            .h(px(30.))
+            .px(px(10.))
+            .flex()
+            .items_center()
+            .rounded(radius::ROW)
             .cursor_pointer()
-            .when(active, |item| {
-                item.bg(cx.theme().accent)
-                    .text_color(cx.theme().accent_foreground)
-            })
-            .hover(|item| item.bg(cx.theme().accent))
+            .when(active, |item| item.bg(palette.soft))
+            .when(!active, |item| item.hover(|item| item.bg(palette.hover)))
             .child(label)
             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                 this.page = target;
@@ -204,16 +214,17 @@ impl MainWindow {
             })
             .collect();
         let settings = matches!(self.page, Page::Settings(_));
+        let palette = theme::palette(cx);
         div()
             .v_flex()
-            .w(px(220.))
+            .w(spacing::SIDEBAR)
             .h_full()
             .flex_shrink_0()
             .p_2()
-            .gap_1()
+            .gap_0p5()
             .border_r_1()
-            .border_color(cx.theme().border)
-            .bg(cx.theme().sidebar)
+            .border_color(palette.line)
+            .bg(palette.sidebar)
             .children(items)
             .child(div().flex_1())
             .child(self.nav_item(
@@ -248,12 +259,20 @@ impl MainWindow {
             .h_flex()
             .items_start()
             .gap_6()
-            .child(div().v_flex().w(px(180.)).gap_1().children(panes))
+            .child(
+                div()
+                    .v_flex()
+                    .w(spacing::SETTINGS_NAV)
+                    .flex_shrink_0()
+                    .gap_0p5()
+                    .children(panes),
+            )
             .child(div().v_flex().flex_1().child(body))
     }
 
     /// The on/off list, enough to drive the sidebar until the real pane (#351).
     fn extensions(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let palette = theme::palette(cx);
         let rows: Vec<_> = self
             .snapshot
             .iter()
@@ -266,16 +285,16 @@ impl MainWindow {
                     .gap_4()
                     .py_2()
                     .border_b_1()
-                    .border_color(cx.theme().border)
+                    .border_color(palette.line)
                     .child(
                         div()
                             .v_flex()
                             .gap_0p5()
-                            .child(extension.display_name)
+                            .child(text::TITLE.apply(div()).child(extension.display_name))
                             .child(
-                                div()
-                                    .text_sm()
-                                    .text_color(cx.theme().muted_foreground)
+                                text::META
+                                    .apply(div())
+                                    .text_color(palette.secondary)
                                     .child(extension.description),
                             ),
                     )
@@ -291,13 +310,13 @@ impl MainWindow {
                     )
             })
             .collect();
-        div().v_flex().children(rows)
+        div().v_flex().max_w(spacing::SETTINGS_PANE).children(rows)
     }
 }
 
 fn placeholder(cx: &App) -> impl IntoElement {
     div()
-        .text_color(cx.theme().muted_foreground)
+        .text_color(theme::palette(cx).muted)
         .child("GPUI 앱에서는 아직 준비 중인 화면입니다.")
 }
 
@@ -307,11 +326,13 @@ impl Render for MainWindow {
             Page::Settings(pane) => self.settings(pane, cx).into_any_element(),
             _ => placeholder(cx).into_any_element(),
         };
-        div()
+        let palette = theme::palette(cx);
+        text::BODY
+            .apply(div())
             .h_flex()
             .size_full()
-            .bg(cx.theme().background)
-            .text_color(cx.theme().foreground)
+            .bg(palette.bg)
+            .text_color(palette.text)
             .child(self.sidebar(cx))
             .child(
                 div()
@@ -320,18 +341,19 @@ impl Render for MainWindow {
                     .flex_1()
                     .h_full()
                     .overflow_y_scroll()
-                    .p_6()
+                    .px(spacing::CONTENT_X)
+                    .py_6()
                     .gap_4()
-                    .child(
-                        div()
-                            .text_xl()
-                            .font_weight(FontWeight::BOLD)
-                            .child(nav::heading(self.page)),
-                    )
+                    .child(text::DISPLAY.apply(div()).child(nav::heading(self.page)))
                     .when_some(self.error.clone(), |page, error| {
-                        page.child(div().text_color(cx.theme().danger).child(error))
+                        page.child(div().text_color(palette.danger).child(error))
                     })
-                    .child(body),
+                    // Page swaps animate entry only, so two pages never coexist.
+                    .child(div().child(body).with_animation(
+                        SharedString::from(format!("page-{:?}", self.page)),
+                        motion::ease_out(motion::ENTRY_FADE),
+                        |page, delta| page.opacity(delta),
+                    )),
             )
     }
 }
