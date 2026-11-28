@@ -13,7 +13,7 @@ use gpui_kit::{
     prelude::FluentBuilder as _,
     *,
 };
-use rhythm_core::{app::Snapshot, shell::Event};
+use rhythm_core::{app::Snapshot, shell::Event, storage::proactive::ProactiveSettings};
 
 /// The open main window, if any. GPUI keeps no per-window hide, so a closed
 /// window is gone and [`show_main`] opens a new one.
@@ -162,8 +162,11 @@ pub(crate) struct MainWindow {
     /// Notices in 휴지통, which keep its page reachable.
     trashed: u64,
     error: Option<SharedString>,
-    /// The stored 창을 닫아도 계속 실행 switch.
-    close_to_background: bool,
+    /// The stored background switches.
+    lifecycle: ProactiveSettings,
+    /// Whether the OS starts this build at login; `None` when it cannot be
+    /// read, which is never replaced by the stored preference.
+    autostart: Option<bool>,
     /// A settings change is running.
     busy: bool,
     _appearance: Subscription,
@@ -184,7 +187,8 @@ impl MainWindow {
             snapshot: None,
             trashed: 0,
             error: None,
-            close_to_background: false,
+            lifecycle: ProactiveSettings::default(),
+            autostart: None,
             busy: false,
             _appearance: appearance,
             _activation: activation,
@@ -217,21 +221,31 @@ impl MainWindow {
                     app.settings().set_close_to_background(enabled).await?;
                     app.settings().snapshot().await?
                 }
+                Some(Change::StartHidden(enabled)) => {
+                    app.settings().set_start_hidden(enabled).await?;
+                    app.settings().snapshot().await?
+                }
+                Some(Change::LaunchAtLogin(enabled)) => {
+                    crate::autostart::change(&app, enabled).await?;
+                    app.settings().snapshot().await?
+                }
                 None => app.settings().snapshot().await?,
             };
             let trashed = app.archive().summary().await?.trashed;
-            let close_to_background = app.settings().proactive().await?.close_to_background;
-            Ok((snapshot, trashed, close_to_background))
+            let lifecycle = app.settings().proactive().await?;
+            let autostart = crate::autostart::status().ok();
+            Ok((snapshot, trashed, lifecycle, autostart))
         });
         cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |this, cx| {
                 this.busy = false;
                 match result {
-                    Ok((snapshot, trashed, close_to_background)) => {
+                    Ok((snapshot, trashed, lifecycle, autostart)) => {
                         this.snapshot = Some(snapshot);
                         this.trashed = trashed;
-                        this.close_to_background = close_to_background;
+                        this.lifecycle = lifecycle;
+                        this.autostart = autostart;
                         this.error = None;
                         if !nav::shown(this.page, &this.enabled(), trashed) {
                             this.page = Page::Today;
@@ -371,8 +385,8 @@ impl MainWindow {
         div().v_flex().max_w(spacing::SETTINGS_PANE).children(rows)
     }
 
-    /// The background switch of 알림·백그라운드, where the Tauri app keeps
-    /// it, until the real pane (#351).
+    /// The background switches of 알림·백그라운드, where the Tauri app keeps
+    /// them, until the real pane (#351).
     fn background(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let tray = crate::lifecycle::tray_available(cx);
         let tray_name = if cfg!(windows) {
@@ -380,25 +394,64 @@ impl MainWindow {
         } else {
             "메뉴 막대 아이콘"
         };
-        let detail = if tray {
+        let close_detail = if tray {
             format!("창만 숨깁니다. {tray_name}에서 다시 열 수 있습니다.")
         } else {
             format!("{tray_name}을 사용할 수 없어 켤 수 없습니다.")
         };
-        let row = switch_row(
-            "창을 닫아도 계속 실행",
-            detail,
-            Switch::new("close-to-background")
-                .checked(self.close_to_background)
-                .disabled(self.busy || !tray)
-                .accessibility_label("창을 닫아도 백그라운드에서 실행")
-                .on_click(cx.listener(|this, checked: &bool, _, cx| {
-                    this.load(Some(Change::CloseToBackground(*checked)), cx);
-                    cx.notify();
-                })),
-            cx,
-        );
-        div().v_flex().max_w(spacing::SETTINGS_PANE).child(row)
+        let login_detail = match self.autostart {
+            None => "운영체제의 등록 상태를 확인할 수 없습니다.",
+            Some(actual) if actual != self.lifecycle.launch_at_login => {
+                "저장된 설정과 운영체제의 등록 상태가 다릅니다."
+            }
+            Some(_) => "로그인하면 Rhythm을 엽니다.",
+        };
+        let rows = [
+            switch_row(
+                "창을 닫아도 계속 실행",
+                close_detail,
+                Switch::new("close-to-background")
+                    .checked(self.lifecycle.close_to_background)
+                    .disabled(self.busy || !tray)
+                    .accessibility_label("창을 닫아도 백그라운드에서 실행")
+                    .on_click(cx.listener(|this, checked: &bool, _, cx| {
+                        this.load(Some(Change::CloseToBackground(*checked)), cx);
+                        cx.notify();
+                    })),
+                cx,
+            )
+            .into_any_element(),
+            // The OS state, not the stored preference, is what the switch shows.
+            switch_row(
+                "로그인 시 자동 시작",
+                login_detail,
+                Switch::new("launch-at-login")
+                    .checked(self.autostart == Some(true))
+                    .disabled(self.busy || self.autostart.is_none())
+                    .accessibility_label("로그인 시 자동 시작")
+                    .on_click(cx.listener(|this, checked: &bool, _, cx| {
+                        this.load(Some(Change::LaunchAtLogin(*checked)), cx);
+                        cx.notify();
+                    })),
+                cx,
+            )
+            .into_any_element(),
+            switch_row(
+                "로그인 후 창 숨기기",
+                "로그인으로 실행될 때만 창을 숨깁니다.",
+                Switch::new("start-hidden")
+                    .checked(self.lifecycle.start_hidden)
+                    .disabled(self.busy || self.autostart != Some(true))
+                    .accessibility_label("로그인 후 창 숨기기")
+                    .on_click(cx.listener(|this, checked: &bool, _, cx| {
+                        this.load(Some(Change::StartHidden(*checked)), cx);
+                        cx.notify();
+                    })),
+                cx,
+            )
+            .into_any_element(),
+        ];
+        div().v_flex().max_w(spacing::SETTINGS_PANE).children(rows)
     }
 }
 
@@ -407,6 +460,8 @@ impl MainWindow {
 enum Change {
     Extension(&'static str, bool),
     CloseToBackground(bool),
+    StartHidden(bool),
+    LaunchAtLogin(bool),
 }
 
 /// A titled settings row with its explanation and switch.
