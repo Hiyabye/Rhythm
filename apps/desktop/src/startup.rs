@@ -35,7 +35,7 @@ impl Render for StartupError {
 
 /// Ends a launch that did not open, with status 1 like the Tauri app. No
 /// core app exists yet, so there is nothing to shut down.
-fn refused() -> ! {
+pub(crate) fn refused() -> ! {
     std::process::exit(1)
 }
 

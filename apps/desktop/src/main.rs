@@ -1,18 +1,22 @@
 //! The GPUI desktop app (v3, #339), built on `rhythm-core` beside the shipped
 //! Tauri app until the cutover (#356). This shell (#343) opens the core app,
 //! shows the main window with navigation from the extension registry and
-//! stops the core app at quit.
+//! stops the core app at quit; the tray, app menu and close-to-background
+//! are #344.
 // A release build is a GUI app on Windows, with no console window.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod backend;
 mod clock;
 mod fonts;
+mod lifecycle;
+mod menu;
 mod motion;
 mod nav;
 mod shell;
 mod startup;
 mod theme;
+mod tray;
 mod window;
 
 use backend::Backend;
@@ -28,8 +32,6 @@ const USER_AGENT: &str = concat!("Rhythm/", env!("CARGO_PKG_VERSION"));
 /// real profile. Being `.validation`, it also honors
 /// `RHYTHM_VALIDATION_DATA_DIR` (`rhythm_core::paths`).
 const IDENTIFIER: &str = "io.github.hiyabye.rhythm.gpui.validation";
-
-actions!(rhythm, [Quit]);
 
 fn main() {
     let runtime = match tokio::runtime::Builder::new_multi_thread()
@@ -65,7 +67,10 @@ fn main() {
         gpui_kit::init(cx);
         fonts::register(cx);
         theme::set(saved_theme.unwrap_or_else(|| "system".into()), cx);
-        install_quit(cx);
+        // Closing the last window quits only when the app decides to
+        // (`window::should_close`), on every platform.
+        cx.set_quit_mode(QuitMode::Explicit);
+        menu::install(cx);
         let app = match opened {
             Ok(app) => Arc::new(app),
             Err(error) => return startup::show(error, cx),
@@ -86,19 +91,9 @@ fn main() {
             async {}
         })
         .detach();
-        window::show_main(cx);
+        lifecycle::start(&app, cx);
+        #[cfg(unix)]
+        lifecycle::quit_on_signal(&runtime, cx);
         app.start(None);
     });
-}
-
-/// 종료 in the app menu and its shortcut. The full app menu is #344.
-fn install_quit(cx: &mut App) {
-    cx.on_action(|_: &Quit, cx| cx.quit());
-    #[cfg(target_os = "macos")]
-    cx.bind_keys([KeyBinding::new("cmd-q", Quit, None)]);
-    cx.set_menus(vec![Menu {
-        name: "Rhythm".into(),
-        items: vec![MenuItem::action("Rhythm 종료", Quit)],
-        disabled: false,
-    }]);
 }

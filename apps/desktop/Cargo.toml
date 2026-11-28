@@ -11,8 +11,12 @@ description = "The GPUI desktop app for Rhythm (v3, not shipped yet)"
 chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
 # Exact pin, upgraded only on purpose (#343). `x11` (Linux) is off.
 gpui-kit = { version = "=0.11.0", default-features = false, features = ["component", "assets"] }
+# Decodes the tray icon; GPUI already builds it.
+image = { version = "0.25", default-features = false, features = ["png"] }
 rhythm-core = { path = "../../crates/core" }
-tokio = { version = "1", features = ["rt-multi-thread", "sync"] }
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "signal", "macros"] }
+# The crate (and version) the Tauri app's tray uses, so no new crates (#344).
+tray-icon = { version = "0.25", default-features = false }
 
 [dev-dependencies]
 serde_json = "1"
