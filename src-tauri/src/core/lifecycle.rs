@@ -10,7 +10,7 @@
 //! through the explicit commands in `main.rs`, and every change is read back
 //! from the operating system before it is reported as successful.
 
-pub use rhythm_core::lifecycle::{autostart_name, LaunchMode, AUTOSTART_ARG};
+pub use rhythm_core::lifecycle::{autostart_name, LaunchMode};
 use serde::Serialize;
 use tauri::{menu::MenuBuilder, tray::TrayIconBuilder, AppHandle, CloseRequestApi, Manager};
 
