@@ -7057,8 +7057,10 @@ dependencies = [
 name = "rhythm-desktop"
 version = "0.0.0"
 dependencies = [
+ "chrono",
  "gpui-kit",
  "rhythm-core",
+ "serde_json",
  "tokio",
 ]
 

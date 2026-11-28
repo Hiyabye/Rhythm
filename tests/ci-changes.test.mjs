@@ -33,6 +33,8 @@ test('each area selects only its own jobs', () => {
   assert.deepEqual(classify(['apps/desktop/src/main.rs']), { ...none, rust: true });
   assert.deepEqual(classify(['apps/desktop/Cargo.toml']), { ...none, rust: true });
   assert.deepEqual(classify(['apps/desktop/README.md']), none);
+  // apps/desktop's theme test reads the design sidecar.
+  assert.deepEqual(classify(['.impeccable/design.json']), { ...none, rust: true });
   assert.deepEqual(classify(['crates/sources/src/fixtures/main-detail.json']), { ...none, rust: true });
   assert.deepEqual(classify(['crates/sources/Cargo.toml']), { ...none, rust: true, packaging: true });
   assert.deepEqual(classify(['Cargo.lock']), { ...none, rust: true, packaging: true });
