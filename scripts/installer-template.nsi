@@ -686,6 +686,12 @@ Section Install
 
   !insertmacro CheckIfAppIsRunning "$INSTDIR\${MAINBINARYNAME}.exe" "${PRODUCTNAME}"
 
+  ; Rhythm: ggml loads every CPU-variant DLL beside llama-server.exe at runtime,
+  ; and a passive update skips the old uninstaller, so files an earlier
+  ; llama.cpp pin shipped would stay and be loaded. Replace the folder on every
+  ; install, after the running-app check so a cancelled install keeps the old one.
+  RMDir /r "$INSTDIR\llama\cpu"
+
   ; Copy main executable
   File "${MAINBINARYSRCPATH}"
 

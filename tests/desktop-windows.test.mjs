@@ -120,6 +120,15 @@ test('the installer template builds without the Rhythm hooks file', () => {
   });
 });
 
+test('every install replaces llama\\cpu after the running-app check', () => {
+  const template = readFileSync(new URL('../scripts/installer-template.nsi', import.meta.url), 'utf8');
+  const install = template.slice(template.indexOf('Section Install'), template.indexOf('SectionEnd', template.indexOf('Section Install')));
+  const check = install.indexOf('!insertmacro CheckIfAppIsRunning');
+  const remove = install.indexOf('RMDir /r "$INSTDIR\\llama\\cpu"');
+  const copy = install.indexOf('File /a');
+  assert.ok(check >= 0 && remove > check && copy > remove, 'llama\\cpu must be removed after the check and before the copy');
+});
+
 test('a signing key adds the installer updater signature and embeds the key', () => {
   const env = { TAURI_SIGNING_PRIVATE_KEY: 'disposable-private', RHYTHM_UPDATER_PUBKEY: 'disposable-public' };
   const { calls, copies, environments } = build({ env });
