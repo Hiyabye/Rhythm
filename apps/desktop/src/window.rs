@@ -7,7 +7,7 @@ use crate::{
     backup::BackupPane,
     calendar::CalendarExport,
     motion,
-    nav::{self, Page, Pane},
+    nav::{self, Page, Pane, Route},
     theme::{self, radius, spacing, text},
 };
 use gpui_kit::{
@@ -32,6 +32,19 @@ impl Global for MainWindowRef {}
 struct LastPage(Page);
 
 impl Global for LastPage {}
+
+/// A notification click that arrived with no main window open. Core asks
+/// for the window too, but the click event can come first, so the window
+/// that opens next takes it.
+struct PendingRoute(Route);
+
+impl Global for PendingRoute {}
+
+/// Core's one-shot copies of the clicks are read once per launch, by the
+/// first main window.
+struct ActivationsRead;
+
+impl Global for ActivationsRead {}
 
 /// Focuses the main window, opening it if it was closed.
 pub(crate) fn show_main(cx: &mut App) {
@@ -136,10 +149,17 @@ pub(crate) fn apply_event(event: Event, cx: &mut App) {
     if let Event::ThemeChanged(setting) = &event {
         theme::set(setting.clone(), cx);
     }
-    let Some(view) = cx
+    let view = cx
         .try_global::<MainWindowRef>()
-        .and_then(|main| main.view.upgrade())
-    else {
+        .and_then(|main| main.view.upgrade());
+    if let Some(route) = Route::of(&event) {
+        match view {
+            Some(view) => view.update(cx, |this, cx| this.follow(route, cx)),
+            None => cx.set_global(PendingRoute(route)),
+        }
+        return;
+    }
+    let Some(view) = view else {
         return;
     };
     view.update(cx, |this, cx| {
@@ -149,8 +169,7 @@ pub(crate) fn apply_event(event: Event, cx: &mut App) {
         match event {
             Event::ThemeChanged(theme) => snapshot.settings.theme = theme,
             Event::ClockFormatChanged(format) => snapshot.settings.clock_format = format,
-            // Core shows the main window itself; routing a click to its
-            // notice, day or room comes with #345.
+            // Routed above, or not a day or room at all.
             Event::NoticeClicked(_) | Event::ReminderClicked(_) | Event::StudiumClicked(_) => {
                 return
             }
@@ -172,6 +191,11 @@ pub(crate) struct MainWindow {
     autostart: Option<bool>,
     /// A settings change is running.
     busy: bool,
+    /// A click that arrived before the snapshot, routed once it loads.
+    pending: Option<Route>,
+    /// The notice, day or room of the click that opened this page, for the
+    /// page to open (#346–#349); cleared when the user changes page.
+    route: Option<Route>,
     backup: Entity<BackupPane>,
     calendar: Entity<CalendarExport>,
     _appearance: Subscription,
@@ -195,13 +219,77 @@ impl MainWindow {
             lifecycle: ProactiveSettings::default(),
             autostart: None,
             busy: false,
+            pending: cx
+                .has_global::<PendingRoute>()
+                .then(|| cx.remove_global::<PendingRoute>().0),
+            route: None,
             backup: cx.new(BackupPane::new),
             calendar: cx.new(|_| CalendarExport::default()),
             _appearance: appearance,
             _activation: activation,
         };
         this.load(None, cx);
+        if !cx.has_global::<ActivationsRead>() {
+            cx.set_global(ActivationsRead);
+            this.read_activations(cx);
+        }
         this
+    }
+
+    /// Opens the page of a clicked notification, as long as its extension
+    /// is on; before the snapshot has loaded it waits for it.
+    fn follow(&mut self, route: Route, cx: &mut Context<Self>) {
+        if self.snapshot.is_none() {
+            self.pending = Some(route);
+            return;
+        }
+        if let Some(page) = route.arrive(&self.enabled(), self.trashed) {
+            self.page = page;
+            self.route = Some(route);
+            cx.notify();
+        }
+    }
+
+    /// Core's copies of a click that came before this app subscribed to its
+    /// events, as the Tauri app reads them when its window mounts. A copy of
+    /// a click already routed only opens the same page again.
+    fn read_activations(&mut self, cx: &mut Context<Self>) {
+        let task = cx.global::<Backend>().run(|app| async move {
+            // Each is refused while its extension is off, which means no click.
+            let notice = app
+                .proactive()
+                .snapshot()
+                .await
+                .ok()
+                .and_then(|snapshot| snapshot.pending_activation)
+                .map(Event::NoticeClicked);
+            let day = app
+                .calendar()
+                .reminder_activation()
+                .await
+                .ok()
+                .flatten()
+                .map(Event::ReminderClicked);
+            let room = app
+                .studium()
+                .notification_activation()
+                .await
+                .ok()
+                .flatten()
+                .map(Event::StudiumClicked);
+            Ok([notice, day, room])
+        });
+        cx.spawn(async move |this, cx| {
+            let Ok(clicks) = task.await else {
+                return;
+            };
+            let _ = this.update(cx, |this, cx| {
+                for route in clicks.iter().flatten().filter_map(Route::of) {
+                    this.follow(route, cx);
+                }
+            });
+        })
+        .detach();
     }
 
     fn enabled(&self) -> Vec<&'static str> {
@@ -257,6 +345,9 @@ impl MainWindow {
                         if !nav::shown(this.page, &this.enabled(), trashed) {
                             this.page = Page::Today;
                         }
+                        if let Some(route) = this.pending.take() {
+                            this.follow(route, cx);
+                        }
                     }
                     Err(error) => this.error = Some(error.into()),
                 }
@@ -289,6 +380,7 @@ impl MainWindow {
             .child(label)
             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                 this.page = target;
+                this.route = None;
                 cx.notify();
             }))
     }
