@@ -6,7 +6,7 @@
 use crate::backend::Backend;
 use gpui_kit::{
     component::{dialog::DialogButtonProps, WindowExt as _},
-    App, PathPromptOptions, Window,
+    App, KeyBinding, NoAction, PathPromptOptions, Window,
 };
 use std::{
     cell::{Cell, RefCell},
@@ -15,6 +15,15 @@ use std::{
     rc::Rc,
 };
 use tokio::sync::oneshot;
+
+/// Takes Return away from the dialog itself. gpui-base binds it to the
+/// dialog's confirm action, which then ran even with keyboard focus on 취소
+/// (a restore staged and Rhythm quit). Without it Return activates only the
+/// focused button, and does nothing before one has focus. Call after
+/// `gpui_kit::init`, so this binding outranks gpui-base's.
+pub(crate) fn init(cx: &mut App) {
+    cx.bind_keys([KeyBinding::new("enter", NoAction {}, Some("Dialog"))]);
+}
 
 /// Asks before a consequential action, as `confirmAction` does in the Tauri
 /// app. Only `ok_label` answers yes; 취소, Escape and a window closed under
