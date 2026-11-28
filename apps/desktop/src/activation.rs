@@ -1,7 +1,7 @@
 //! Windows notification clicks that arrive as launch arguments (#344): the
 //! toast's `rhythm-win:` URI starts Rhythm, or a later launch forwards it to
-//! the running one. Core checks the one-use token and shows the main window;
-//! routing the click to its notice, day or room is #345.
+//! the running one. Core checks the one-use token, shows the main window and
+//! emits the click, which `window::apply_event` routes (#345).
 
 use gpui_kit::App;
 

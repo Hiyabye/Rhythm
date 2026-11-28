@@ -3,6 +3,8 @@
 //! maps its ID to pages and settings panes. Entries without an extension are
 //! the core shell and always shown.
 
+use rhythm_core::{proactive::NotificationActivation, shell::Event, studium::rooms::ROOMS};
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Page {
     Today,
@@ -102,6 +104,69 @@ pub(crate) fn shown(page: Page, enabled: &[&str], trashed: u64) -> bool {
     }
 }
 
+/// Where a clicked notification leads (#345), with the Tauri app's rules
+/// (`App.svelte`): the page opens now, and the notice, day or room waits for
+/// the page that shows it (#346–#349).
+#[derive(Clone, Debug)]
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the pages (#346–#349) read the targets")
+)]
+pub(crate) enum Route {
+    /// One notice, opened in 받은 소식.
+    Notice(NotificationActivation),
+    /// A digest of several notices: the notification history.
+    History,
+    /// A todo reminder: the todo's day.
+    Day(String),
+    /// A seat alert: the room, which core already saved as the one shown.
+    Room(String),
+}
+
+impl Route {
+    /// The route of a click event; `None` for other events and for a day or
+    /// room that is not one, which the Tauri app ignores too.
+    pub(crate) fn of(event: &Event) -> Option<Self> {
+        match event {
+            Event::NoticeClicked(activation) if activation.event_ids.len() > 1 => {
+                Some(Self::History)
+            }
+            Event::NoticeClicked(activation) => Some(Self::Notice(activation.clone())),
+            Event::ReminderClicked(day) if is_day(day) => Some(Self::Day(day.clone())),
+            Event::StudiumClicked(room) if ROOMS.iter().any(|known| known.id == room) => {
+                Some(Self::Room(room.clone()))
+            }
+            _ => None,
+        }
+    }
+
+    pub(crate) fn page(&self) -> Page {
+        match self {
+            Self::Notice(_) => Page::Inbox,
+            Self::History => Page::Settings(Pane::Notifications),
+            Self::Day(_) => Page::Calendar,
+            Self::Room(_) => Page::Studium,
+        }
+    }
+
+    /// The page to open, if its extension is still on (core shows the
+    /// window either way).
+    pub(crate) fn arrive(&self, enabled: &[&str], trashed: u64) -> Option<Page> {
+        let page = self.page();
+        shown(page, enabled, trashed).then_some(page)
+    }
+}
+
+/// `YYYY-MM-DD`, as the Tauri app checks a reminder's day.
+fn is_day(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    bytes.len() == 10
+        && bytes.iter().enumerate().all(|(index, byte)| match index {
+            4 | 7 => *byte == b'-',
+            _ => byte.is_ascii_digit(),
+        })
+}
+
 pub(crate) fn heading(page: Page) -> &'static str {
     match page {
         Page::Settings(_) => "설정",
@@ -190,5 +255,62 @@ mod tests {
     fn headings_follow_the_page() {
         assert_eq!(heading(Page::Opportunities), "기회");
         assert_eq!(heading(Page::Settings(Pane::Ai)), "설정");
+    }
+
+    fn activation(event_ids: Vec<i64>) -> NotificationActivation {
+        NotificationActivation {
+            event_id: event_ids[0],
+            document_id: 7,
+            revision_id: 9,
+            attempt_count: 1,
+            event_attempts: event_ids.iter().map(|id| (*id, 1)).collect(),
+            event_ids,
+        }
+    }
+
+    #[test]
+    fn clicks_route_like_the_tauri_app() {
+        let notice = Route::of(&Event::NoticeClicked(activation(vec![3]))).unwrap();
+        assert!(matches!(&notice, Route::Notice(a) if a.document_id == 7));
+        assert_eq!(notice.page(), Page::Inbox);
+        let digest = Route::of(&Event::NoticeClicked(activation(vec![3, 4]))).unwrap();
+        assert!(matches!(digest, Route::History));
+        assert_eq!(digest.page(), Page::Settings(Pane::Notifications));
+        let day = Route::of(&Event::ReminderClicked("2026-12-03".into())).unwrap();
+        assert!(matches!(&day, Route::Day(d) if d == "2026-12-03"));
+        assert_eq!(day.page(), Page::Calendar);
+        let room = Route::of(&Event::StudiumClicked("19".into())).unwrap();
+        assert!(matches!(&room, Route::Room(r) if r == "19"));
+        assert_eq!(room.page(), Page::Studium);
+    }
+
+    #[test]
+    fn malformed_targets_and_other_events_do_not_route() {
+        for day in ["2026-1-03", "2026/12/03", "2026-12-031", "abcd-ef-gh", ""] {
+            assert!(
+                Route::of(&Event::ReminderClicked(day.into())).is_none(),
+                "{day}"
+            );
+        }
+        assert!(Route::of(&Event::StudiumClicked("1".into())).is_none());
+        assert!(Route::of(&Event::ThemeChanged("dark".into())).is_none());
+    }
+
+    #[test]
+    fn a_click_opens_its_page_only_while_the_extension_is_on() {
+        let day = Route::Day("2026-12-03".into());
+        assert_eq!(day.arrive(&["calendar"], 0), Some(Page::Calendar));
+        assert_eq!(day.arrive(&[], 0), None);
+        let room = Route::Room("19".into());
+        assert_eq!(room.arrive(&["studium"], 0), Some(Page::Studium));
+        assert_eq!(room.arrive(&["calendar"], 0), None);
+        assert_eq!(
+            Route::History.arrive(&["proactive"], 0),
+            Some(Page::Settings(Pane::Notifications))
+        );
+        assert_eq!(Route::History.arrive(&[], 0), None);
+        let notice = Route::Notice(activation(vec![3]));
+        assert_eq!(notice.arrive(&["sogang_notices"], 0), Some(Page::Inbox));
+        assert_eq!(notice.arrive(&["cybercampus"], 0), None);
     }
 }
