@@ -26,7 +26,7 @@ use crate::{
 };
 use gpui_kit::{
     base::Disableable as _,
-    component::{switch::Switch, StyledExt as _},
+    component::{button::Button, switch::Switch, Sizable as _, StyledExt as _},
     prelude::FluentBuilder as _,
     *,
 };
@@ -35,7 +35,7 @@ use widgets::{
     footnote, group_title, pane_title, segmented, switch_row, Group, Hint, Row, Segment,
 };
 
-pub(crate) use data::TrashSelect;
+pub(crate) use data::{beat, TrashSelect};
 
 /// `save` in `App.svelte`.
 pub(crate) const SAVED: &str = "설정을 저장했습니다.";
@@ -90,6 +90,8 @@ const ENERGY_PROFILES: [Segment<&str>; 3] = [
         icon: None,
     },
 ];
+
+const SETUP_HINT: &str = "처음 실행할 때의 설정 단계를 다시 엽니다. 지금 설정은 그대로 남습니다.";
 
 const ENERGY_HINT: &str = "사이버캠퍼스를 확인하는 간격입니다. 절전은 60분, 균형은 30분, 성능은 15분마다 확인합니다. 학교 공지는 항상 30분마다 받습니다.";
 
@@ -214,7 +216,7 @@ impl MainWindow {
             .collect();
         let body = match current {
             Pane::Extensions => self.extensions(false, cx).into_any_element(),
-            Pane::General => self.general(cx).into_any_element(),
+            Pane::General => self.general(true, cx).into_any_element(),
             Pane::Notifications => self.notifications().into_any_element(),
             Pane::Personalization => div()
                 .children(self.personalization_pane().cloned())
@@ -321,9 +323,9 @@ impl MainWindow {
             )
     }
 
-    /// 일반: theme, clock format and power mode. The 초기 설정 row comes
-    /// with the setup flow.
-    fn general(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    /// 일반: theme, clock format, power mode and, with `rerun` (not in the
+    /// setup flow's first step), 초기 설정.
+    pub(crate) fn general(&self, rerun: bool, cx: &mut Context<Self>) -> impl IntoElement {
         let settings = self.snapshot.as_ref().map(|snapshot| &snapshot.settings);
         let disabled = settings.is_none() || self.settings_locked(cx);
         let current = |value: Option<&String>, segments: &[Segment<&'static str>]| {
@@ -379,6 +381,22 @@ impl MainWindow {
                         cx,
                     )),
             )
+            .when(rerun, |group| {
+                group.row(
+                    Row::new("초기 설정")
+                        .hint(Hint::new("초기 설정", SETUP_HINT))
+                        .control(
+                            Button::new("setup-rerun")
+                                .outline()
+                                .small()
+                                .label("다시 실행")
+                                .disabled(settings.is_none() || self.busy)
+                                .on_click(
+                                    cx.listener(|this, _: &ClickEvent, _, cx| this.open_setup(cx)),
+                                ),
+                        ),
+                )
+            })
     }
 
     /// 알림·백그라운드: its two parts, each loading on its own.

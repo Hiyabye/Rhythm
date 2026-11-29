@@ -1,7 +1,9 @@
 //! The main window: a sidebar built from the extension registry and one page
 //! at a time. 오늘, the list pages and 캘린더 are ported (#347–#348); 설정 is
-//! in `settings/` (#351). A clicked notice opens the reader (#346) in place
-//! of its page, which keeps its filters and scroll position.
+//! in `settings/` and the first-run setup flow, which replaces the whole
+//! window while it shows, in `setup.rs` (#351). A clicked notice opens the
+//! reader (#346) in place of its page, which keeps its filters and scroll
+//! position.
 
 use crate::{
     archive::{self, count, group_scope, organization_label, ArchiveList, ListEvent},
@@ -11,7 +13,7 @@ use crate::{
     clock::ClockFormat,
     icon::{icon, Name},
     motion,
-    nav::{self, Page, Pane, Route, RoutedClicks},
+    nav::{self, Arrival, Deferred, Page, Pane, Route, RoutedClicks},
     reader::{NoticeReader, ReaderEvent},
     settings::{
         self,
@@ -22,6 +24,7 @@ use crate::{
         proactive::{PaneEvent, Part, ProactivePane},
         TrashSelect,
     },
+    setup::{self, Setup},
     sidebar::{self, Scoped},
     theme::{self, radius, spacing, text, Palette},
     today::{Today, TodayEvent},
@@ -238,7 +241,7 @@ pub(crate) struct MainWindow {
     pub(crate) error: Option<SharedString>,
     /// The save notice of the last settings change, and a key that changes
     /// with each notice so it animates again.
-    notice: Option<SharedString>,
+    pub(crate) notice: Option<SharedString>,
     notice_key: u64,
     /// 알림·백그라운드's two parts while the pane is open; each opening
     /// reads them again, as the Svelte components load when they mount.
@@ -262,8 +265,11 @@ pub(crate) struct MainWindow {
     /// renders, and whether its 설치 방법 steps are open.
     pub(crate) auto_trash: Option<TrashSelect>,
     pub(crate) update_steps_open: bool,
-    /// A click that arrived before the snapshot, routed once it loads.
-    pending: Option<Route>,
+    /// Clicks that arrived before the snapshot, routed once it loads, and
+    /// those kept while the setup flow shows, routed when it ends.
+    pending: Deferred,
+    /// The first-run setup flow, shown in place of the shell while set.
+    pub(crate) setup: Option<Setup>,
     /// The notice, day or room of the click that opened this page, for the
     /// page to open (#346–#349); cleared when the user changes page.
     route: Option<Route>,
@@ -325,9 +331,14 @@ impl MainWindow {
             busy: false,
             auto_trash: None,
             update_steps_open: false,
-            pending: cx
-                .has_global::<PendingRoute>()
-                .then(|| cx.remove_global::<PendingRoute>().0),
+            pending: {
+                let mut pending = Deferred::default();
+                if cx.has_global::<PendingRoute>() {
+                    pending.keep(cx.remove_global::<PendingRoute>().0);
+                }
+                pending
+            },
+            setup: None,
             route: None,
             backup: cx.new(BackupPane::new),
             calendar,
@@ -350,26 +361,27 @@ impl MainWindow {
     }
 
     /// Opens the page of a clicked notification, as long as its extension
-    /// is on; before the snapshot has loaded it waits for it.
-    fn follow(&mut self, route: Route, cx: &mut Context<Self>) {
-        if self.snapshot.is_none() {
-            self.pending = Some(route);
-            return;
+    /// is on; before the snapshot has loaded, and while the setup flow
+    /// shows, it waits (`nav::arrival`).
+    pub(crate) fn follow(&mut self, route: Route, cx: &mut Context<Self>) {
+        match nav::arrival(&route, self.snapshot.is_some(), self.setup.is_some()) {
+            Arrival::Keep => {
+                self.pending.keep(route);
+                return;
+            }
+            Arrival::Drop => return,
+            Arrival::Now => {}
         }
-        if let Route::Notice(activation) = &route {
-            // A page change clears the save notice (`openProactiveDocument`).
-            self.notice = None;
+        if let Route::Notice(_) = &route {
             // The notice opens even when 받은 소식 cannot (a Cybercampus
             // notice with the feed's extension off): the page under the
             // reader falls back to 오늘, as in the Tauri app.
-            self.page = if self.reachable(Page::Inbox) {
+            let page = if self.reachable(Page::Inbox) {
                 Page::Inbox
             } else {
                 Page::Today
             };
-            self.open_reader(activation.document_id, Some(activation.revision_id), cx);
-            self.route = Some(route);
-            cx.notify();
+            self.open_notice(route, page, cx);
             return;
         }
         if let Some(page) = route.arrive(&self.enabled(), self.trashed()) {
@@ -391,6 +403,31 @@ impl MainWindow {
             }
             self.route = Some(route);
             cx.notify();
+        }
+    }
+
+    /// Opens a clicked notice in the reader over `page`.
+    fn open_notice(&mut self, route: Route, page: Page, cx: &mut Context<Self>) {
+        let Route::Notice(activation) = &route else {
+            return;
+        };
+        // A page change clears the save notice (`openProactiveDocument`).
+        self.notice = None;
+        self.page = page;
+        self.open_reader(activation.document_id, Some(activation.revision_id), cx);
+        self.route = Some(route);
+        cx.notify();
+    }
+
+    /// The clicks kept while the setup flow showed, once it has ended on
+    /// 오늘 (`finishSetup`): a notice opens over 오늘, where the Tauri app's
+    /// list opens it, and a seat or reminder click then opens its page.
+    pub(crate) fn replay_after_setup(&mut self, cx: &mut Context<Self>) {
+        for route in self.pending.take() {
+            match route {
+                Route::Notice(_) => self.open_notice(route, Page::Today, cx),
+                route => self.follow(route, cx),
+            }
         }
     }
 
@@ -500,6 +537,7 @@ impl MainWindow {
                 TodayEvent::Settings(pane) => {
                     this.navigate(Page::Settings(*pane), String::new(), String::new(), cx);
                 }
+                TodayEvent::Setup => this.open_setup(cx),
             });
             // The wide agenda is a sibling of the page scroll, so repaint
             // the window when its data changes.
@@ -752,7 +790,7 @@ impl MainWindow {
     }
 
     /// Hands the reader the extension switches and clock setting.
-    fn sync_reader(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn sync_reader(&mut self, cx: &mut Context<Self>) {
         let enabled = self.enabled();
         let clock = self.clock();
         if let Some((reader, _)) = &self.reader {
@@ -861,6 +899,9 @@ impl MainWindow {
                             this.notice = Some(notice.into());
                             this.notice_key += 1;
                         }
+                        if setup::opens(snapshot.onboarding_completed, this.snapshot.is_none()) {
+                            this.setup = Some(Setup::new(cx));
+                        }
                         this.snapshot = Some(snapshot);
                         this.summary = Some(summary);
                         this.error = None;
@@ -868,7 +909,7 @@ impl MainWindow {
                         this.sync_reader(cx);
                         // The extensions decide the sidebar's sections.
                         this.refresh_context(cx);
-                        if let Some(route) = this.pending.take() {
+                        for route in this.pending.take() {
                             this.follow(route, cx);
                         }
                     }
@@ -1438,14 +1479,20 @@ impl MainWindow {
         self.personalization.as_ref().map(|(pane, _)| pane)
     }
 
-    fn personalization_event(
+    /// Whether a pane's save notice shows: its settings page is open, or
+    /// the setup flow, which holds the only panes alive while it shows.
+    fn shows_notice_of(&self, page: Page) -> bool {
+        self.setup.is_some() || (self.page == page && self.reader.is_none())
+    }
+
+    pub(crate) fn personalization_event(
         &mut self,
         event: &personalization::PaneEvent,
         cx: &mut Context<Self>,
     ) {
         match event {
             personalization::PaneEvent::Notice(notice) => {
-                if self.page == Page::Settings(Pane::Personalization) && self.reader.is_none() {
+                if self.shows_notice_of(Page::Settings(Pane::Personalization)) {
                     self.notice = notice.clone();
                     if notice.is_some() {
                         self.notice_key += 1;
@@ -1548,10 +1595,10 @@ impl MainWindow {
         self.boards.as_ref()
     }
 
-    fn boards_event(&mut self, pane: Pane, event: &BoardsEvent, cx: &mut Context<Self>) {
+    pub(crate) fn boards_event(&mut self, pane: Pane, event: &BoardsEvent, cx: &mut Context<Self>) {
         match event {
             BoardsEvent::Notice(notice) => {
-                if self.page == Page::Settings(pane) && self.reader.is_none() {
+                if self.shows_notice_of(Page::Settings(pane)) {
                     self.notice = notice.clone();
                     if notice.is_some() {
                         self.notice_key += 1;
@@ -1575,12 +1622,12 @@ impl MainWindow {
         cx.notify();
     }
 
-    fn proactive_event(&mut self, event: &PaneEvent, cx: &mut Context<Self>) {
+    pub(crate) fn proactive_event(&mut self, event: &PaneEvent, cx: &mut Context<Self>) {
         match event {
             // Only while the pane shows: a snapshot's click may have just
             // opened the reader in its place.
             PaneEvent::Notice(notice) => {
-                if self.page == Page::Settings(Pane::Notifications) && self.reader.is_none() {
+                if self.shows_notice_of(Page::Settings(Pane::Notifications)) {
                     self.notice = notice.clone();
                     if notice.is_some() {
                         self.notice_key += 1;
@@ -1610,6 +1657,9 @@ pub(crate) fn placeholder(cx: &App) -> impl IntoElement {
 
 impl Render for MainWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.setup.is_some() {
+            return self.render_setup(window, cx);
+        }
         self.sync_list(window, cx);
         self.sync_today(cx);
         self.sync_proactive(cx);
@@ -1683,6 +1733,41 @@ impl Render for MainWindow {
             .when_some(self.notice.clone(), |root, notice| {
                 root.child(settings::save_notice(notice, self.notice_key, cx))
             })
+            .into_any_element()
+    }
+}
+
+impl MainWindow {
+    /// The setup flow in place of the whole shell (`showSetup`): the
+    /// shell's pages and panes are dropped, as the Svelte shell unmounts.
+    fn render_setup(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        self.reader = None;
+        self.list = None;
+        self.today = None;
+        self.proactive = None;
+        self.ai = None;
+        self.boards = None;
+        if !self
+            .personalization
+            .as_ref()
+            .is_some_and(|(pane, _)| pane.read(cx).resetting())
+        {
+            self.personalization = None;
+        }
+        let clock = self.clock();
+        self.calendar.update(cx, |calendar, cx| {
+            calendar.set_visible(false, false, clock, cx)
+        });
+        self.sync_setup(window, cx);
+        let body = self.setup_view(window, cx);
+        div()
+            .relative()
+            .size_full()
+            .child(body)
+            .when_some(self.notice.clone(), |root, notice| {
+                root.child(settings::save_notice(notice, self.notice_key, cx))
+            })
+            .into_any_element()
     }
 }
 

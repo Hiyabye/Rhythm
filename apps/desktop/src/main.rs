@@ -24,6 +24,7 @@ mod nav;
 mod progress;
 mod reader;
 mod settings;
+mod setup;
 mod shell;
 mod sidebar;
 mod startup;
