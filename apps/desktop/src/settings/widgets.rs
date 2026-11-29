@@ -35,17 +35,18 @@ pub(crate) fn pane_title(title: &'static str) -> impl IntoElement {
 }
 
 /// A group's title (`.settings-group-title`), with its explanation.
-pub(crate) fn group_title(title: &'static str, hint: Option<Hint>) -> Div {
+pub(crate) fn group_title(title: impl Into<SharedString>, hint: Option<Hint>) -> Div {
     group_heading(title, hint, None)
 }
 
 /// A group's title whose heading can take focus, as `tabindex="-1"` does,
 /// for a page that opens on it.
 pub(crate) fn group_heading(
-    title: &'static str,
+    title: impl Into<SharedString>,
     hint: Option<Hint>,
     focus: Option<&FocusHandle>,
 ) -> Div {
+    let title = title.into();
     div()
         .h_flex()
         .items_center()
@@ -252,17 +253,18 @@ pub(crate) fn switch_row(
 /// may restyle it, as 고급 does for `.advanced>summary`.
 pub(crate) fn disclosure(
     id: &'static str,
-    label: &'static str,
+    label: impl Into<SharedString>,
     open: bool,
     on_toggle: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     cx: &App,
 ) -> Stateful<Div> {
     let palette = theme::palette(cx);
+    let label = label.into();
     div()
         .id(id)
         .tab_index(0)
         .role(Role::Button)
-        .aria_label(label)
+        .aria_label(label.clone())
         .aria_expanded(open)
         .h_flex()
         .items_center()
@@ -284,6 +286,22 @@ pub(crate) fn disclosure(
         )
         .child(label)
         .on_click(on_toggle)
+}
+
+/// `.archive-error` (`role="alert"`).
+pub(crate) fn error_line(
+    id: &'static str,
+    error: impl Into<SharedString>,
+    palette: &Palette,
+) -> Stateful<Div> {
+    div()
+        .id(id)
+        .role(Role::Alert)
+        .py(px(10.))
+        .text_size(px(12.))
+        .line_height(relative(1.8))
+        .text_color(palette.danger)
+        .child(error.into())
 }
 
 /// The footnote under a pane or a step list (`.footnote`).
@@ -335,47 +353,57 @@ impl RenderOnce for Hint {
         let palette = *theme::palette(cx);
         let name = SharedString::from(format!("{} 설명", self.label));
         let (text, code) = (self.text, self.code);
-        Popover::new(SharedString::from(format!("hint-{}", self.label)))
-            .anchor(Anchor::TopCenter)
-            .w(px(if self.wide { 360. } else { 300. }))
-            .px(px(14.))
-            .py(px(12.))
-            .bg(palette.surface)
-            .border_color(palette.line_strong)
-            .rounded(radius::CARD)
-            .text_size(px(12.))
-            .line_height(relative(1.65))
-            .text_color(palette.text_2)
-            .trigger(
-                Button::new(SharedString::from(format!("hint-button-{}", self.label)))
-                    .ghost()
-                    .xsmall()
-                    .compact()
-                    .rounded(px(11.))
-                    .text_color(palette.muted)
-                    .icon(icon(Name::Info).size(px(15.)))
-                    .accessibility_label(name),
-            )
-            .content(move |_, _, _| {
-                div()
-                    .v_flex()
-                    .child(text.clone())
-                    .when_some(code.clone(), |content, code| {
-                        content.child(
-                            div()
-                                .mt(px(6.))
-                                .px(px(8.))
-                                .py(px(6.))
-                                .rounded(radius::ROW)
-                                .bg(palette.pane)
-                                .font_family(fonts::MONO)
-                                .text_size(px(11.))
-                                .text_color(palette.secondary)
-                                .child(code),
-                        )
-                    })
-            })
+        popover(
+            SharedString::from(format!("hint-{}", self.label)),
+            self.wide,
+            &palette,
+        )
+        .trigger(
+            Button::new(SharedString::from(format!("hint-button-{}", self.label)))
+                .ghost()
+                .xsmall()
+                .compact()
+                .rounded(px(11.))
+                .text_color(palette.muted)
+                .icon(icon(Name::Info).size(px(15.)))
+                .accessibility_label(name),
+        )
+        .content(move |_, _, _| {
+            div()
+                .v_flex()
+                .child(text.clone())
+                .when_some(code.clone(), |content, code| {
+                    content.child(
+                        div()
+                            .mt(px(6.))
+                            .px(px(8.))
+                            .py(px(6.))
+                            .rounded(radius::ROW)
+                            .bg(palette.pane)
+                            .font_family(fonts::MONO)
+                            .text_size(px(11.))
+                            .text_color(palette.secondary)
+                            .child(code),
+                    )
+                })
+        })
     }
+}
+
+/// A light-dismiss popover under its button (`Popover.svelte`): 300 px, or
+/// 360 px when `wide`, as `Hint` and the board status popovers use it.
+pub(crate) fn popover(id: impl Into<ElementId>, wide: bool, palette: &Palette) -> Popover {
+    Popover::new(id)
+        .anchor(Anchor::TopCenter)
+        .w(px(if wide { 360. } else { 300. }))
+        .px(px(14.))
+        .py(px(12.))
+        .bg(palette.surface)
+        .border_color(palette.line_strong)
+        .rounded(radius::CARD)
+        .text_size(px(12.))
+        .line_height(relative(1.65))
+        .text_color(palette.text_2)
 }
 
 /// One choice of a segmented control.

@@ -113,6 +113,23 @@ pub(crate) const DARK: Palette = Palette {
     family_other: hex(0x98989f),
 };
 
+/// The navy an open first-level board category mixes with
+/// (`.chip.group.open[data-depth="1"]`): a literal in `app.css` and
+/// `DESIGN.md`, not a palette token, so the same in both themes.
+pub(crate) const CATEGORY_NAVY: Rgba = hex(0x001433);
+
+/// `color-mix(in srgb, a weight, b)` for opaque colors: each sRGB channel
+/// is `a` at `weight` (0–1) and `b` at the rest.
+pub(crate) fn mix(a: Rgba, b: Rgba, weight: f32) -> Rgba {
+    let channel = |a: f32, b: f32| a * weight + b * (1. - weight);
+    Rgba {
+        r: channel(a.r, b.r),
+        g: channel(a.g, b.g),
+        b: channel(a.b, b.b),
+        a: channel(a.a, b.a),
+    }
+}
+
 /// Text styles (`typography`). Letter spacing (display, pane title) and
 /// tabular numerals (meta) are not applied yet.
 pub(crate) mod text {
@@ -311,6 +328,22 @@ mod tests {
     fn channels(color: Rgba) -> ([u8; 3], f32) {
         let byte = |channel: f32| (channel * 255.).round() as u8;
         ([byte(color.r), byte(color.g), byte(color.b)], color.a)
+    }
+
+    #[test]
+    fn mix_weighs_each_channel_as_color_mix_does() {
+        // #0a62d0 at 55% over #001433: 10·.55 + 0·.45 = 5.5 → 6, and so on.
+        let (rgb, alpha) = channels(mix(LIGHT.accent_fill, CATEGORY_NAVY, 0.55));
+        assert_eq!(rgb, [6, 63, 137]);
+        assert_eq!(alpha, 1.);
+        assert_eq!(
+            channels(mix(LIGHT.accent, LIGHT.surface, 1.)).0,
+            [10, 98, 208]
+        );
+        assert_eq!(
+            channels(mix(LIGHT.accent, LIGHT.surface, 0.)).0,
+            [255, 255, 255]
+        );
     }
 
     #[test]

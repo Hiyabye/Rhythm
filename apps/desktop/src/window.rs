@@ -16,6 +16,8 @@ use crate::{
     settings::{
         self,
         ai::{self, AiPane},
+        boards::{BoardsEvent, SourcesPane},
+        feed::{FeedEvent, FeedPane},
         personalization::{self, PersonalizationPane},
         proactive::{PaneEvent, Part, ProactivePane},
         TrashSelect,
@@ -248,6 +250,9 @@ pub(crate) struct MainWindow {
     personalization: Option<(Entity<PersonalizationPane>, Subscription)>,
     /// AI while its pane is open; dropping it ends its snapshot poll.
     ai: Option<(Entity<AiPane>, Subscription)>,
+    /// 게시판 or 사이버캠퍼스 while its pane is open; dropping them ends
+    /// their polls.
+    boards: Option<BoardPanes>,
     /// A personalization reset ended while a settings save ran: the
     /// settings are read again once the save ends.
     reread_after_save: bool,
@@ -315,6 +320,7 @@ impl MainWindow {
             reveal_history: false,
             personalization: None,
             ai: None,
+            boards: None,
             reread_after_save: false,
             busy: false,
             auto_trash: None,
@@ -1324,6 +1330,15 @@ pub(crate) enum Change {
     Extension(&'static str, bool),
 }
 
+/// 게시판 (공지 피드 and the boards of `sogang_notices`) or 사이버캠퍼스
+/// (the boards of `cybercampus`), made when the pane opens.
+pub(crate) struct BoardPanes {
+    pane: Pane,
+    pub(crate) feed: Option<Entity<FeedPane>>,
+    pub(crate) sources: Entity<SourcesPane>,
+    _subscriptions: Vec<Subscription>,
+}
+
 /// 알림·백그라운드's background and notifications parts.
 pub(crate) struct ProactivePanes {
     pub(crate) background: Entity<ProactivePane>,
@@ -1474,6 +1489,81 @@ impl MainWindow {
         self.ai.as_ref().map(|(pane, _)| pane)
     }
 
+    /// Makes 게시판 or 사이버캠퍼스 when its pane opens (so each opening
+    /// reads the boards again, as the Svelte components load when they
+    /// mount), drops it when it closes, and hands it the extension switch
+    /// and clock setting.
+    fn sync_boards(&mut self, cx: &mut Context<Self>) {
+        let pane = match self.page {
+            Page::Settings(pane @ (Pane::Boards | Pane::Cybercampus))
+                if self.reader.is_none() && self.snapshot.is_some() =>
+            {
+                pane
+            }
+            _ => {
+                self.boards = None;
+                return;
+            }
+        };
+        if self
+            .boards
+            .as_ref()
+            .is_some_and(|boards| boards.pane != pane)
+        {
+            self.boards = None;
+        }
+        let extension = match pane {
+            Pane::Boards => extensions::NOTICES,
+            _ => extensions::CYBERCAMPUS,
+        };
+        let enabled = self.enabled().contains(&extension);
+        let clock = self.clock();
+        let boards = self.boards.get_or_insert_with(|| {
+            let sources = cx.new(|cx| SourcesPane::new(extension, enabled, clock, cx));
+            let mut subscriptions = vec![cx.subscribe(&sources, move |this, _, event, cx| {
+                this.boards_event(pane, event, cx)
+            })];
+            let feed = (pane == Pane::Boards).then(|| {
+                let feed = cx.new(|cx| FeedPane::new(enabled, clock, cx));
+                subscriptions.push(cx.subscribe(&feed, |this, _, event, cx| match event {
+                    FeedEvent::Synced => this.refresh_context(cx),
+                }));
+                feed
+            });
+            BoardPanes {
+                pane,
+                feed,
+                sources,
+                _subscriptions: subscriptions,
+            }
+        });
+        let (feed, sources) = (boards.feed.clone(), boards.sources.clone());
+        sources.update(cx, |sources, cx| sources.set_context(enabled, clock, cx));
+        if let Some(feed) = feed {
+            feed.update(cx, |feed, cx| feed.set_context(enabled, clock, cx));
+        }
+    }
+
+    pub(crate) fn board_panes(&self) -> Option<&BoardPanes> {
+        self.boards.as_ref()
+    }
+
+    fn boards_event(&mut self, pane: Pane, event: &BoardsEvent, cx: &mut Context<Self>) {
+        match event {
+            BoardsEvent::Notice(notice) => {
+                if self.page == Page::Settings(pane) && self.reader.is_none() {
+                    self.notice = notice.clone();
+                    if notice.is_some() {
+                        self.notice_key += 1;
+                    }
+                }
+            }
+            // The sidebar lists the subscribed boards and their groups.
+            BoardsEvent::Changed => self.refresh_context(cx),
+        }
+        cx.notify();
+    }
+
     fn ai_event(&mut self, event: &ai::PaneEvent, cx: &mut Context<Self>) {
         let ai::PaneEvent::Notice(notice) = event;
         if self.page == Page::Settings(Pane::Ai) && self.reader.is_none() {
@@ -1525,6 +1615,7 @@ impl Render for MainWindow {
         self.sync_proactive(cx);
         self.sync_personalization(window, cx);
         self.sync_ai(cx);
+        self.sync_boards(cx);
         let calendar_visible = self.page == Page::Calendar && self.snapshot.is_some();
         let notices = self.enabled().contains(&extensions::NOTICES);
         let clock = self.clock();

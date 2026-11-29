@@ -1,0 +1,555 @@
+//! 공지 피드 (#351), ported from `FeedSettings.svelte`: the signed notice
+//! feed's age, how its last sync ended, the boards the server keeps failing
+//! on and 지금 받기, at the top of the 게시판 pane.
+//!
+//! A [`FeedPane`] reads `App::feed().status()` when it is made and then
+//! every second while a sync runs, else every ten seconds, as long as it
+//! lives and the `sogang_notices` extension is on (core refuses the status
+//! while it is off). Only 지금 받기 syncs, on its click.
+
+use super::widgets::{error_line, Hint};
+use crate::{
+    backend::Backend,
+    clock::{self, ClockFormat},
+    fonts,
+    icon::{icon, Name},
+    reader::archive_error,
+    theme::{self, Palette},
+};
+use gpui_kit::{
+    base::Disableable as _,
+    component::{
+        button::{Button, ButtonVariants as _},
+        spinner::Spinner,
+        Sizable as _, StyledExt as _,
+    },
+    prelude::FluentBuilder as _,
+    *,
+};
+use rhythm_core::storage::feed::{state::FeedBoard, FeedStatus};
+use std::{sync::Arc, time::Duration};
+
+const HINT: &str = "서버가 30분마다 학교 게시판을 모아 서명한 공지 목록입니다. Rhythm은 서명을 확인한 뒤에만 반영합니다. 본문과 첨부 파일은 공지를 열 때 학교 사이트에서 받습니다.";
+const OFFLINE: &str = "인터넷에 연결되지 않았습니다. 연결되면 다시 받습니다.";
+const FAILING_TITLE: &str = "서버가 계속 가져오지 못하는 게시판";
+
+const TICK: Duration = Duration::from_secs(1);
+
+/// The poll's pace: every tick while a sync runs, otherwise every tenth.
+#[derive(Default)]
+struct Cadence {
+    wait: u32,
+}
+
+impl Cadence {
+    /// One one-second tick; whether to read the status now.
+    fn due(&mut self, running: bool) -> bool {
+        if !running {
+            self.wait += 1;
+            if self.wait < 10 {
+                return false;
+            }
+        }
+        self.wait = 0;
+        true
+    }
+}
+
+/// The state beside 지금 받기 (`.feed-state`): a spinner while a sync runs.
+#[derive(Debug, PartialEq, Eq)]
+struct StateLine {
+    spinner: bool,
+    text: String,
+}
+
+fn state_line(feed: Option<&FeedStatus>, clock: ClockFormat) -> Option<StateLine> {
+    let feed = feed?;
+    let (spinner, text) = if feed.running {
+        (true, "받는 중".to_owned())
+    } else if let Some(generated) = &feed.generated_at {
+        (
+            false,
+            format!("{} 기준", clock::archive_date(Some(generated), Some(clock))),
+        )
+    } else {
+        (false, "아직 받지 않음".to_owned())
+    };
+    Some(StateLine { spinner, text })
+}
+
+/// What shows under the bar once no sync runs.
+#[derive(Debug, PartialEq)]
+struct Notes<'a> {
+    /// The last sync's error, for `update_required` and `failed`.
+    error: Option<&'a str>,
+    offline: bool,
+    stale: bool,
+    checked: Option<&'a str>,
+    failing: &'a [FeedBoard],
+}
+
+fn notes(feed: &FeedStatus) -> Option<Notes<'_>> {
+    if feed.running {
+        return None;
+    }
+    let result = feed.result.as_deref();
+    Some(Notes {
+        error: matches!(result, Some("update_required" | "failed"))
+            .then(|| feed.error.as_deref())
+            .flatten(),
+        offline: result == Some("offline"),
+        stale: feed.stale && !matches!(result, Some("offline" | "update_required")),
+        checked: feed.checked_at.as_deref(),
+        failing: &feed.failing_boards,
+    })
+}
+
+fn stale_line(feed: &FeedStatus, clock: ClockFormat) -> String {
+    format!(
+        "서버의 공지 피드가 {} 이후 갱신되지 않았습니다.",
+        clock::archive_date(feed.generated_at.as_deref(), Some(clock))
+    )
+}
+
+fn failing_line(board: &FeedBoard, clock: ClockFormat) -> String {
+    format!(
+        "연속 {}회 실패 · 마지막 성공 {}",
+        board.consecutive_failures,
+        clock::archive_date(board.last_success_at.as_deref(), Some(clock))
+    )
+}
+
+pub(crate) enum FeedEvent {
+    /// A 지금 받기 sync ended with a new status, so the sidebar and its
+    /// counts can follow it.
+    Synced,
+}
+
+impl EventEmitter<FeedEvent> for FeedPane {}
+
+pub(crate) struct FeedPane {
+    enabled: bool,
+    clock: ClockFormat,
+    feed: Option<FeedStatus>,
+    /// 지금 받기 is running.
+    busy: bool,
+    /// A status read is running; a tick skips while one is.
+    reading: bool,
+    /// A failed 지금 받기, kept until the next one starts.
+    error: Option<SharedString>,
+    /// A failed status read; the next read that works clears it.
+    status_error: Option<SharedString>,
+    cadence: Cadence,
+    _poll: Task<()>,
+}
+
+impl FeedPane {
+    pub(crate) fn new(enabled: bool, clock: ClockFormat, cx: &mut Context<Self>) -> Self {
+        // Ends when the pane is dropped, which drops the task.
+        let poll = cx.spawn(async move |this, cx| loop {
+            cx.background_executor().timer(TICK).await;
+            if this.update(cx, |this, cx| this.tick(cx)).is_err() {
+                return;
+            }
+        });
+        let mut this = Self {
+            enabled,
+            clock,
+            feed: None,
+            busy: false,
+            reading: false,
+            error: None,
+            status_error: None,
+            cadence: Cadence::default(),
+            _poll: poll,
+        };
+        if enabled {
+            this.load(cx);
+        }
+        this
+    }
+
+    pub(crate) fn set_context(
+        &mut self,
+        enabled: bool,
+        clock: ClockFormat,
+        cx: &mut Context<Self>,
+    ) {
+        if (self.enabled, self.clock) != (enabled, clock) {
+            self.enabled = enabled;
+            self.clock = clock;
+            cx.notify();
+        }
+    }
+
+    fn running(&self) -> bool {
+        self.feed.as_ref().is_some_and(|feed| feed.running)
+    }
+
+    fn tick(&mut self, cx: &mut Context<Self>) {
+        if self.busy || !self.enabled || self.reading {
+            return;
+        }
+        if self.cadence.due(self.running()) {
+            self.load(cx);
+        }
+    }
+
+    fn load(&mut self, cx: &mut Context<Self>) {
+        self.reading = true;
+        let task = cx
+            .global::<Backend>()
+            .run(|app| async move { app.feed().status().await });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            let _ = this.update(cx, |this, cx| {
+                this.reading = false;
+                match result {
+                    Ok(feed) => {
+                        this.feed = Some(feed);
+                        this.status_error = None;
+                    }
+                    Err(error) => this.status_error = Some(archive_error(&error).into()),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// 지금 받기: syncs now, or waits for the sync already running.
+    fn sync(&mut self, cx: &mut Context<Self>) {
+        if !self.enabled || self.busy || self.running() {
+            return;
+        }
+        self.busy = true;
+        self.error = None;
+        if let Some(feed) = &mut self.feed {
+            feed.running = true;
+        }
+        cx.notify();
+        let task = cx
+            .global::<Backend>()
+            .run(|app| async move { app.feed().sync().await });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            let _ = this.update(cx, |this, cx| {
+                this.busy = false;
+                match result {
+                    Ok(feed) => {
+                        this.feed = Some(feed);
+                        cx.emit(FeedEvent::Synced);
+                    }
+                    Err(error) => {
+                        this.error = Some(archive_error(&error).into());
+                        this.load(cx);
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn notes(&self, feed: &FeedStatus, palette: &Palette, cx: &App) -> Option<Div> {
+        let notes = notes(feed)?;
+        let clock = self.clock;
+        Some(
+            div()
+                .v_flex()
+                .when_some(notes.error, |body, error| {
+                    body.child(error_line("feed-result-error", error.to_owned(), palette))
+                })
+                .when(notes.offline, |body| body.child(footnote_line(OFFLINE, cx)))
+                .when(notes.stale, |body| {
+                    // `.archive-error` without `role="alert"`.
+                    body.child(
+                        div()
+                            .py(px(10.))
+                            .text_size(px(12.))
+                            .line_height(relative(1.8))
+                            .text_color(palette.danger)
+                            .child(stale_line(feed, clock)),
+                    )
+                })
+                .when_some(notes.checked, |body, checked| {
+                    body.child(footnote_line(
+                        format!(
+                            "마지막 확인: {}",
+                            clock::archive_date(Some(checked), Some(clock))
+                        ),
+                        cx,
+                    ))
+                })
+                .when(!notes.failing.is_empty(), |body| {
+                    body.child(
+                        // `.popover-subtitle`
+                        div()
+                            .mt(px(10.))
+                            .text_size(px(12.))
+                            .font_weight(fonts::weight(650))
+                            .text_color(palette.text)
+                            .child(FAILING_TITLE),
+                    )
+                    .child(
+                        // `.feed-failing`
+                        div()
+                            .id("feed-failing")
+                            .role(Role::List)
+                            .aria_label("서버가 가져오지 못하는 게시판")
+                            .v_flex()
+                            .gap(px(6.))
+                            .mt(px(6.))
+                            .text_size(px(13.))
+                            .children(notes.failing.iter().enumerate().map(|(index, board)| {
+                                div()
+                                    .id(("feed-failing-board", index))
+                                    .role(Role::ListItem)
+                                    .h_flex()
+                                    .flex_wrap()
+                                    .items_center()
+                                    .gap(px(6.))
+                                    .child(
+                                        icon(Name::Warning)
+                                            .size(px(14.))
+                                            .flex_shrink_0()
+                                            .text_color(palette.danger),
+                                    )
+                                    .child(board.name.clone())
+                                    .child(
+                                        // `.muted`
+                                        div()
+                                            .text_size(px(12.5))
+                                            .text_color(palette.secondary)
+                                            .child(failing_line(board, clock)),
+                                    )
+                            })),
+                    )
+                }),
+        )
+    }
+}
+
+/// `.footnote`, without the top margin of a pane's closing note.
+fn footnote_line(text: impl Into<SharedString>, cx: &App) -> Div {
+    super::widgets::footnote(text, cx).mt(px(4.))
+}
+
+impl Render for FeedPane {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let palette = *theme::palette(cx);
+        let running = self.running();
+        let state = state_line(self.feed.as_ref(), self.clock);
+        let error = self.error.clone().or_else(|| self.status_error.clone());
+        let notes = self
+            .feed
+            .as_ref()
+            .and_then(|feed| self.notes(feed, &palette, cx));
+        div()
+            .id("feed-settings")
+            .role(Role::Group)
+            .aria_label("공지 피드")
+            .v_flex()
+            .mb(px(20.))
+            .child(
+                // `.feed-bar`
+                div()
+                    .h_flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(px(8.))
+                    .mt(px(22.))
+                    .child(
+                        div()
+                            .id("feed-settings-title")
+                            .role(Role::Heading)
+                            .text_size(px(13.))
+                            .font_weight(fonts::weight(650))
+                            .child("공지 피드"),
+                    )
+                    .child(
+                        Button::new("feed-sync")
+                            .primary()
+                            .small()
+                            .label("지금 받기")
+                            .disabled(!self.enabled || self.busy || running)
+                            // The only way this pane starts a sync.
+                            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.sync(cx))),
+                    )
+                    .child(Hint::new("공지 피드", HINT))
+                    .child(
+                        // `.feed-state`
+                        div()
+                            .id("feed-state")
+                            .role(Role::Status)
+                            .flex_1()
+                            .min_w_0()
+                            .h_flex()
+                            .items_center()
+                            .gap(px(6.))
+                            .ml(px(6.))
+                            .text_size(px(12.))
+                            .text_color(palette.secondary)
+                            .font_features(FontFeatures(Arc::new(vec![("tnum".into(), 1)])))
+                            .when_some(state, |line, state| {
+                                line.when(state.spinner, |line| line.child(Spinner::new().xsmall()))
+                                    .child(state.text)
+                            }),
+                    ),
+            )
+            .when_some(error, |pane, error| {
+                pane.child(error_line("feed-error", error, &palette))
+            })
+            .children(notes)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        clock, failing_line, notes, stale_line, state_line, Cadence, ClockFormat, FeedBoard,
+        FeedStatus, StateLine,
+    };
+
+    fn feed() -> FeedStatus {
+        FeedStatus {
+            running: false,
+            generated_at: None,
+            checked_at: None,
+            stale: false,
+            result: None,
+            error: None,
+            failing_boards: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn the_poll_runs_every_tick_during_a_sync_and_every_tenth_otherwise() {
+        let mut cadence = Cadence::default();
+        let idle: Vec<bool> = (0..20).map(|_| cadence.due(false)).collect();
+        assert_eq!(
+            idle.iter()
+                .enumerate()
+                .filter(|(_, due)| **due)
+                .map(|(i, _)| i)
+                .collect::<Vec<_>>(),
+            [9, 19]
+        );
+        assert!(cadence.due(true));
+        assert!(cadence.due(true));
+        // A sync that ends starts the count again.
+        assert!((0..9).all(|_| !cadence.due(false)));
+        assert!(cadence.due(false));
+    }
+
+    #[test]
+    fn the_state_line_follows_the_feed() {
+        let clock = ClockFormat::TwentyFour;
+        assert_eq!(state_line(None, clock), None);
+        assert_eq!(
+            state_line(Some(&feed()), clock),
+            Some(StateLine {
+                spinner: false,
+                text: "아직 받지 않음".into()
+            })
+        );
+        let generated = FeedStatus {
+            generated_at: Some("2026-11-20".into()),
+            ..feed()
+        };
+        assert_eq!(
+            state_line(Some(&generated), clock),
+            Some(StateLine {
+                spinner: false,
+                text: format!(
+                    "{} 기준",
+                    clock::archive_date(Some("2026-11-20"), Some(clock))
+                )
+            })
+        );
+        let running = FeedStatus {
+            running: true,
+            ..generated
+        };
+        assert_eq!(
+            state_line(Some(&running), clock),
+            Some(StateLine {
+                spinner: true,
+                text: "받는 중".into()
+            })
+        );
+    }
+
+    #[test]
+    fn notes_wait_for_the_sync_to_end() {
+        let running = FeedStatus {
+            running: true,
+            result: Some("failed".into()),
+            error: Some("서명이 올바르지 않습니다.".into()),
+            ..feed()
+        };
+        assert_eq!(notes(&running), None);
+    }
+
+    #[test]
+    fn each_result_shows_its_own_notes() {
+        let with = |result: &str, stale: bool| FeedStatus {
+            result: Some(result.into()),
+            error: Some("오류".into()),
+            stale,
+            ..feed()
+        };
+        // (result, stale) → (error, offline, stale)
+        for (result, stale, expected) in [
+            ("ok", false, (None, false, false)),
+            ("ok", true, (None, false, true)),
+            ("failed", false, (Some("오류"), false, false)),
+            ("failed", true, (Some("오류"), false, true)),
+            ("update_required", true, (Some("오류"), false, false)),
+            ("offline", true, (None, true, false)),
+        ] {
+            let status = with(result, stale);
+            let notes = notes(&status).unwrap();
+            assert_eq!(
+                (notes.error, notes.offline, notes.stale),
+                expected,
+                "{result} {stale}"
+            );
+        }
+        // Before the first attempt a stale feed still warns.
+        let first = FeedStatus {
+            stale: true,
+            ..feed()
+        };
+        assert!(notes(&first).unwrap().stale);
+    }
+
+    #[test]
+    fn notes_carry_the_check_and_the_failing_boards() {
+        let status = FeedStatus {
+            checked_at: Some("2026-11-20 03:00:00".into()),
+            failing_boards: vec![FeedBoard {
+                source_id: "a".into(),
+                name: "학사공지".into(),
+                last_success_at: None,
+                consecutive_failures: 4,
+            }],
+            ..feed()
+        };
+        let notes = notes(&status).unwrap();
+        assert_eq!(notes.checked, Some("2026-11-20 03:00:00"));
+        assert_eq!(notes.failing.len(), 1);
+        assert_eq!(
+            failing_line(&notes.failing[0], ClockFormat::Twelve),
+            "연속 4회 실패 · 마지막 성공 기록 없음"
+        );
+    }
+
+    #[test]
+    fn the_stale_line_names_the_feed_date() {
+        assert_eq!(
+            stale_line(&feed(), ClockFormat::Twelve),
+            "서버의 공지 피드가 기록 없음 이후 갱신되지 않았습니다."
+        );
+    }
+}
