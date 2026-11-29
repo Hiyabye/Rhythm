@@ -172,6 +172,9 @@ pub(crate) struct MiniView {
     keep_action_focus: bool,
     _select: Subscription,
     _activation: Subscription,
+    /// Clears focus left on an element that stopped rendering
+    /// (`a11y::keep_focus_drawn`).
+    _focus_lost: Subscription,
     _appearance: Subscription,
     _clock: Task<()>,
     _poll: Task<()>,
@@ -249,6 +252,7 @@ impl MiniView {
             keep_action_focus: false,
             _select: select,
             _activation: activation,
+            _focus_lost: a11y::keep_focus_drawn(window, cx, |_: &Self| None),
             _appearance: appearance,
             _clock: clock,
             _poll: poll,

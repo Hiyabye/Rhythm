@@ -242,6 +242,37 @@ impl Element for Live {
     }
 }
 
+/// Keeps keyboard focus on something drawn. GPUI leaves focus on an element
+/// that stops rendering (a page left with focus on a control whose owner
+/// lives on, such as the calendar grid), and while that element's handle is
+/// alive `window.focused()` still returns it: Tab, dispatched from the
+/// focused element, then reaches no binding, and gpui-base's Tab for an
+/// unfocused window does not run either. On the frame focus is lost this
+/// moves it to `fallback` when that is drawn, else clears it, which gives
+/// Tab back to the unfocused path (the first tab stop). A dropped handle
+/// already reads as unfocused, and an intentional blur is left alone.
+pub(crate) fn keep_focus_drawn<T: 'static>(
+    window: &mut Window,
+    cx: &mut Context<T>,
+    fallback: impl Fn(&T) -> Option<FocusHandle> + 'static,
+) -> Subscription {
+    cx.on_focus_lost(window, move |this, window, cx| {
+        let Some(focused) = window.focused(cx) else {
+            return;
+        };
+        if focused.is_rendered(window) {
+            return;
+        }
+        match fallback(this).filter(|fallback| fallback.is_rendered(window)) {
+            Some(fallback) => window.focus(&fallback, cx),
+            None => window.blur(cx),
+        }
+        // GPUI schedules no frame for focus moved by a focus-lost listener,
+        // so draw one to report the new focus (focus ring, VoiceOver).
+        window.on_next_frame(|window, _| window.refresh());
+    })
+}
+
 /// Whether keyboard focus is inside `handle`'s element, for controls shown
 /// only on hover or focus (Svelte's `:focus-within` reveal, which WebKit
 /// gives only to keyboard focus). Focus that arrives by mouse does not count;
@@ -289,7 +320,10 @@ struct RevealUnit {
 const REVEAL_MARGIN: f32 = 12.;
 
 /// Marks `child` as a part of a scrolling container that keyboard focus
-/// scrolls into view. `id` must be unique among its siblings.
+/// scrolls into view. `id` keys the unit's own state and must be unique
+/// among its siblings; it is not pushed onto the element id stack, so the
+/// child keeps its own global id (its focus handles, keyed state and
+/// accessibility node do not depend on the unit's position).
 pub(crate) fn reveal(id: impl Into<ElementId>, child: impl IntoElement) -> Reveal {
     Reveal {
         id: id.into(),
@@ -326,7 +360,7 @@ impl Element for Reveal {
     type PrepaintState = ();
 
     fn id(&self) -> Option<ElementId> {
-        Some(self.id.clone())
+        None
     }
 
     fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
@@ -346,16 +380,19 @@ impl Element for Reveal {
 
     fn prepaint(
         &mut self,
-        id: Option<&GlobalElementId>,
+        _: Option<&GlobalElementId>,
         _: Option<&InspectorElementId>,
         bounds: Bounds<Pixels>,
         child: &mut Self::RequestLayoutState,
         window: &mut Window,
         cx: &mut App,
     ) {
-        let handle = window.with_element_state(id.expect("an id"), |handle, _| {
-            let handle: FocusHandle = handle.unwrap_or_else(|| cx.focus_handle());
-            (handle.clone(), handle)
+        // The id is pushed only around this lookup, not around the child.
+        let handle = window.with_global_id(self.id.clone(), |id, window| {
+            window.with_element_state(id, |handle, _| {
+                let handle: FocusHandle = handle.unwrap_or_else(|| cx.focus_handle());
+                (handle.clone(), handle)
+            })
         });
         window.set_focus_handle(&handle, cx);
         if let Some(scope) = cx.default_global::<RevealScopes>().0.last_mut() {
@@ -401,9 +438,12 @@ pub(crate) struct RevealScope {
 
 /// What a scope last saw focused (the element and its smallest unit), so it
 /// scrolls only when keyboard focus moves, not while the user scrolls away.
+/// Weak: a strong handle here kept a closed reader's handle alive, so
+/// `window.focused()` still returned it and Tab, which GPUI dispatches from
+/// the focused element, found no element and did nothing.
 #[derive(Default)]
 struct ScopeState {
-    seen: Option<(FocusHandle, Option<FocusHandle>)>,
+    seen: Option<(WeakFocusHandle, Option<WeakFocusHandle>)>,
 }
 
 impl Element for RevealScope {
@@ -445,25 +485,33 @@ impl Element for RevealScope {
             .0
             .pop()
             .unwrap_or_default();
-        let Some(focused) = window.focused(cx) else {
-            return;
-        };
+        let focused = window.focused(cx);
         // Containment is read from the last drawn frame; a unit drawn for
         // the first time is found on the next frame, which then reveals.
-        let unit = units
-            .iter()
-            .filter(|unit| unit.handle.contains(&focused, window))
-            .min_by(|a, b| {
-                let size = |unit: &RevealUnit| (unit.bounds.size.height, unit.bounds.size.width);
-                size(a)
-                    .partial_cmp(&size(b))
-                    .unwrap_or(std::cmp::Ordering::Equal)
-            });
-        let seen = (focused, unit.map(|unit| unit.handle.clone()));
+        let unit = focused.as_ref().and_then(|focused| {
+            units
+                .iter()
+                .filter(|unit| unit.handle.contains(focused, window))
+                .min_by(|a, b| {
+                    let size =
+                        |unit: &RevealUnit| (unit.bounds.size.height, unit.bounds.size.width);
+                    size(a)
+                        .partial_cmp(&size(b))
+                        .unwrap_or(std::cmp::Ordering::Equal)
+                })
+        });
+        let seen = focused.as_ref().map(|focused| {
+            (
+                focused.downgrade(),
+                unit.map(|unit| unit.handle.downgrade()),
+            )
+        });
+        // Read every frame, so the state also survives frames with nothing
+        // focused.
         let moved = window.with_element_state(id.expect("an id"), |state, _| {
             let mut state: ScopeState = state.unwrap_or_default();
-            let moved = state.seen.as_ref() != Some(&seen);
-            state.seen = Some(seen);
+            let moved = state.seen != seen;
+            state.seen = seen;
             (moved, state)
         });
         // Only keyboard moves (Tab, arrow keys, the skip link) scroll; a

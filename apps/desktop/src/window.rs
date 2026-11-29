@@ -339,6 +339,9 @@ pub(crate) struct MainWindow {
     main_focus: FocusHandle,
     _appearance: Subscription,
     _activation: Subscription,
+    /// Moves focus to the page column when the focused element stops
+    /// rendering (`a11y::keep_focus_drawn`).
+    _focus_lost: Subscription,
     _poll: Task<()>,
 }
 
@@ -412,6 +415,9 @@ impl MainWindow {
             main_focus: cx.focus_handle(),
             _appearance: appearance,
             _activation: activation,
+            _focus_lost: a11y::keep_focus_drawn(window, cx, |this: &Self| {
+                Some(this.main_focus.clone())
+            }),
             _poll: cx.spawn(async move |this, cx| Self::poll(this, cx).await),
         };
         this.load(None, cx);
