@@ -15,8 +15,42 @@
 //! Presses (`Press`): a custom clickable div with a role answers the
 //! accessibility Click action itself.
 
-use gpui_kit::{accesskit, *};
-use std::{rc::Rc, sync::Arc};
+use gpui_kit::{accesskit, component::WindowExt as _, *};
+use std::{
+    cell::RefCell,
+    collections::{HashMap, HashSet},
+    hash::Hash,
+    rc::Rc,
+    sync::Arc,
+};
+
+actions!(a11y, [LeaveField, LeaveFieldBack]);
+
+/// The key context of [`multi_line`]'s wrapper.
+const MULTI_LINE: &str = "MultiLineField";
+
+/// Lets Tab and Shift-Tab leave a multi-line text field, as a WebView
+/// textarea does. gpui-base binds them to indenting in every `Input`, which
+/// a single-line field passes on but a multi-line one consumes (inserting
+/// spaces), trapping keyboard focus. Return still inserts a line break.
+/// Call after `gpui_kit::init`, so these bindings outrank gpui-base's.
+pub(crate) fn init(cx: &mut App) {
+    let context = format!("{MULTI_LINE} > Input");
+    cx.bind_keys([
+        KeyBinding::new("tab", LeaveField, Some(&context)),
+        KeyBinding::new("shift-tab", LeaveFieldBack, Some(&context)),
+    ]);
+}
+
+/// Wraps a multi-line text field (a `Textarea`) so Tab and Shift-Tab move
+/// focus out of it ([`init`]). Every multi-line field goes in one.
+pub(crate) fn multi_line(field: impl IntoElement) -> Div {
+    div()
+        .key_context(MULTI_LINE)
+        .on_action(|_: &LeaveField, window, cx| window.focus_next(cx))
+        .on_action(|_: &LeaveFieldBack, window, cx| window.focus_prev(cx))
+        .child(field)
+}
 
 /// A heading at `level`, named by its text.
 pub(crate) fn heading(
@@ -242,19 +276,261 @@ impl Element for Live {
     }
 }
 
+// Focus flow (#352): where focus goes after the user's actions, as the
+// Svelte app moves it. A view that opens something records the element that
+// had focus (`Opener`) and sends focus back to it on close; the elements
+// focus returns to keep view-owned handles (`Handles`), so they outlive the
+// frames in which they are not drawn (a list under the reader, a button
+// hidden while a form is open). A removal moves focus to the next row, else
+// the previous, else the list's heading (`after_removal`), and whatever
+// still vanishes under focus falls back to the page's heading or column
+// (`keep_focus_drawn`). Every such move goes through `focus`, which also
+// scrolls the target into view.
+
+/// Moves keyboard focus to `handle` and scrolls it into view as a keyboard
+/// move does, for focus the app moves after an action (which may have been a
+/// click).
+pub(crate) fn focus(handle: &FocusHandle, window: &mut Window, cx: &mut App) {
+    // Also keeps a caller that runs every frame from drawing forever.
+    if handle.is_focused(window) {
+        return;
+    }
+    window.focus(handle, cx);
+    reveal_focus(handle, window, cx);
+}
+
+/// Scrolls `handle` into view once it has focus and is drawn inside a
+/// [`reveal`] unit, for a control that focuses itself (a text field).
+pub(crate) fn reveal_focus(handle: &FocusHandle, window: &mut Window, cx: &mut App) {
+    let key = window.window_handle().window_id();
+    cx.default_global::<RevealRequests>()
+        .0
+        .insert(key, handle.downgrade());
+    // A scope finds the unit holding focus in the last drawn frame, and the
+    // target may first be drawn in the next one: draw two more.
+    window.on_next_frame(|window, _| {
+        window.refresh();
+        window.on_next_frame(|window, _| window.refresh());
+    });
+}
+
+/// Per window, the element [`reveal_focus`] last asked to scroll into
+/// view, until a scope does or focus moves elsewhere.
+#[derive(Default)]
+struct RevealRequests(HashMap<WindowId, WeakFocusHandle>);
+
+impl Global for RevealRequests {}
+
+/// Whether `focused` is the element this window asked to reveal. A request
+/// whose element no longer has focus is dropped, so it never scrolls later
+/// (a request for an element in no unit, such as the page column, would
+/// otherwise stay).
+fn reveal_requested(focused: Option<&FocusHandle>, window: &Window, cx: &mut App) -> bool {
+    let key = window.window_handle().window_id();
+    let requests = &mut cx.default_global::<RevealRequests>().0;
+    let Some(requested) = requests.get(&key).and_then(WeakFocusHandle::upgrade) else {
+        requests.remove(&key);
+        return false;
+    };
+    if focused.is_some_and(|focused| *focused == requested) {
+        return true;
+    }
+    requests.remove(&key);
+    false
+}
+
+/// Focus handles a view owns for elements it draws again and again (rows,
+/// entries, buttons), one per key. An element's own handle lives only while
+/// it is drawn, so focus could not return to a row hidden under the reader;
+/// these live until [`Handles::prune`] finds them neither drawn nor focused.
+/// A handle is a tab stop (for a custom div; a gpui-component `Button`
+/// keeps its own tab-stop state on the handle it tracks).
+pub(crate) struct Handles<K> {
+    inner: RefCell<HandleMap<K>>,
+}
+
+struct HandleMap<K> {
+    handles: HashMap<K, FocusHandle>,
+    /// Keys asked for since the last prune.
+    drawn: HashSet<K>,
+}
+
+impl<K> Default for Handles<K> {
+    fn default() -> Self {
+        Self {
+            inner: RefCell::new(HandleMap {
+                handles: HashMap::new(),
+                drawn: HashSet::new(),
+            }),
+        }
+    }
+}
+
+impl<K: Eq + Hash + Clone> Handles<K> {
+    /// The handle of `key`'s element, made the first time; call it while
+    /// drawing that element.
+    pub(crate) fn get(&self, key: K, cx: &App) -> FocusHandle {
+        let mut inner = self.inner.borrow_mut();
+        inner.drawn.insert(key.clone());
+        inner
+            .handles
+            .entry(key)
+            .or_insert_with(|| cx.focus_handle().tab_stop(true))
+            .clone()
+    }
+
+    /// `key`'s handle if its element has been drawn and not pruned.
+    pub(crate) fn find(&self, key: &K) -> Option<FocusHandle> {
+        self.inner.borrow().handles.get(key).cloned()
+    }
+
+    /// The key of the element `handle` belongs to.
+    pub(crate) fn key_of(&self, handle: &FocusHandle) -> Option<K> {
+        self.inner
+            .borrow()
+            .handles
+            .iter()
+            .find(|(_, own)| *own == handle)
+            .map(|(key, _)| key.clone())
+    }
+
+    /// Drops the handles of elements not drawn since the last prune, except
+    /// the focused one: focus that vanishes with its row stays readable, so
+    /// `keep_focus_drawn` moves it on. Call it once per render of the view,
+    /// before drawing.
+    pub(crate) fn prune(&self, window: &Window) {
+        self.prune_keeping(window, |_| false);
+    }
+
+    /// [`Handles::prune`], also keeping the handles of `keep`'s keys (a
+    /// button hidden while the form it opened shows).
+    pub(crate) fn prune_keeping(&self, window: &Window, keep: impl Fn(&K) -> bool) {
+        let mut inner = self.inner.borrow_mut();
+        let HandleMap { handles, drawn } = &mut *inner;
+        handles.retain(|key, handle| drawn.contains(key) || keep(key) || handle.is_focused(window));
+        drawn.clear();
+    }
+}
+
+/// The element that had focus when the user did something that takes focus
+/// away (opened the reader or a form, removed a row). Weak, so it keeps no
+/// closed page's handle alive.
+#[derive(Clone, Default)]
+pub(crate) struct Opener(Option<WeakFocusHandle>);
+
+impl Opener {
+    pub(crate) fn record(window: &Window, cx: &App) -> Self {
+        Self(window.focused(cx).map(|focused| focused.downgrade()))
+    }
+
+    /// The element, while it still exists.
+    pub(crate) fn handle(&self) -> Option<FocusHandle> {
+        self.0.as_ref().and_then(WeakFocusHandle::upgrade)
+    }
+
+    /// Whether focus has stayed put since: still on the element, or nowhere
+    /// because the element went away. A focus move that waits for a write or
+    /// a read gives way when the user has moved on.
+    pub(crate) fn unmoved(&self, window: &Window, cx: &App) -> bool {
+        match window.focused(cx) {
+            None => true,
+            Some(focused) => self.handle().is_some_and(|handle| handle == focused),
+        }
+    }
+}
+
+/// Where focus goes after the user removed rows from a list.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum AfterRemoval<K> {
+    /// The row is still listed (the write failed, or it stays): leave focus.
+    Stay,
+    Row(K),
+    /// No row left nearby: the list's heading.
+    Heading,
+}
+
+/// After the user removed `removed` from a list drawn as `order` (the
+/// rows of one action), and the list now holds `listed`: the first row after
+/// the first removed one that is still listed, else the last one before it,
+/// else the heading, as the Svelte list moves focus.
+pub(crate) fn after_removal<K: PartialEq + Clone>(
+    order: &[K],
+    removed: &[K],
+    listed: &[K],
+) -> AfterRemoval<K> {
+    let Some(anchor) = order.iter().position(|key| removed.contains(key)) else {
+        return AfterRemoval::Stay;
+    };
+    if listed.contains(&order[anchor]) {
+        return AfterRemoval::Stay;
+    }
+    let near = order[anchor + 1..]
+        .iter()
+        .chain(order[..anchor].iter().rev())
+        .find(|key| listed.contains(key));
+    match near {
+        Some(key) => AfterRemoval::Row(key.clone()),
+        None => AfterRemoval::Heading,
+    }
+}
+
+/// Rows the user removed (moved to 휴지통, restored, deleted, dismissed),
+/// waiting for the read that shows the list without them.
+pub(crate) struct Removal<K> {
+    from: Opener,
+    order: Vec<K>,
+    removed: Vec<K>,
+    /// The generation of that read, once the write has succeeded.
+    read: Option<u64>,
+}
+
+impl<K: PartialEq + Clone> Removal<K> {
+    /// Records the focus and the drawn rows as the user acts.
+    pub(crate) fn new(order: Vec<K>, removed: Vec<K>, window: &Window, cx: &App) -> Self {
+        Self {
+            from: Opener::record(window, cx),
+            order,
+            removed,
+            read: None,
+        }
+    }
+
+    /// The read (by its generation) whose answer first shows the result;
+    /// any later read does too.
+    pub(crate) fn read_by(&mut self, generation: u64) {
+        self.read = Some(generation);
+    }
+
+    /// Once read `generation` has answered with `listed`: takes the removal
+    /// it shows and says where focus goes. A newer read that replaced the
+    /// first (a poll's refresh, an emptied page read again) settles it too,
+    /// as generations only grow.
+    pub(crate) fn settle(
+        slot: &mut Option<Self>,
+        generation: u64,
+        listed: &[K],
+    ) -> Option<(Opener, AfterRemoval<K>)> {
+        let removal =
+            slot.take_if(|removal| removal.read.is_some_and(|read| generation >= read))?;
+        let after = after_removal(&removal.order, &removal.removed, listed);
+        Some((removal.from, after))
+    }
+}
+
 /// Keeps keyboard focus on something drawn. GPUI leaves focus on an element
 /// that stops rendering (a page left with focus on a control whose owner
-/// lives on, such as the calendar grid), and while that element's handle is
-/// alive `window.focused()` still returns it: Tab, dispatched from the
-/// focused element, then reaches no binding, and gpui-base's Tab for an
-/// unfocused window does not run either. On the frame focus is lost this
-/// moves it to `fallback` when that is drawn, else clears it, which gives
-/// Tab back to the unfocused path (the first tab stop). A dropped handle
-/// already reads as unfocused, and an intentional blur is left alone.
+/// lives on, such as the calendar grid, or a row a refresh removed), and
+/// while that element's handle is alive `window.focused()` still returns
+/// it: Tab, dispatched from the focused element, then reaches no binding,
+/// and gpui-base's Tab for an unfocused window does not run either. On the
+/// frame focus is lost this moves it to the first drawn of `fallback` (the
+/// page's heading, then its column), else clears it, which gives Tab back
+/// to the unfocused path (the first tab stop). A dropped handle already
+/// reads as unfocused, and an intentional blur is left alone.
 pub(crate) fn keep_focus_drawn<T: 'static>(
     window: &mut Window,
     cx: &mut Context<T>,
-    fallback: impl Fn(&T) -> Option<FocusHandle> + 'static,
+    fallback: impl Fn(&T, &App) -> Vec<FocusHandle> + 'static,
 ) -> Subscription {
     cx.on_focus_lost(window, move |this, window, cx| {
         let Some(focused) = window.focused(cx) else {
@@ -263,8 +539,11 @@ pub(crate) fn keep_focus_drawn<T: 'static>(
         if focused.is_rendered(window) {
             return;
         }
-        match fallback(this).filter(|fallback| fallback.is_rendered(window)) {
-            Some(fallback) => window.focus(&fallback, cx),
+        let target = fallback(this, cx)
+            .into_iter()
+            .find(|fallback| fallback.is_rendered(window));
+        match target {
+            Some(target) => focus(&target, window, cx),
             None => window.blur(cx),
         }
         // GPUI schedules no frame for focus moved by a focus-lost listener,
@@ -668,25 +947,44 @@ impl Element for RevealScope {
         });
         // Read every frame, so the state also survives frames with nothing
         // focused.
-        let moved = window.with_element_state(id.expect("an id"), |state, _| {
+        let (moved, refocused) = window.with_element_state(id.expect("an id"), |state, _| {
             let mut state: ScopeState = state.unwrap_or_default();
             let moved = state.seen != seen;
+            let refocused = state.seen.as_ref().map(|(focused, _)| focused)
+                != seen.as_ref().map(|(focused, _)| focused);
             state.seen = seen;
-            (moved, state)
+            ((moved, refocused), state)
         });
         // A bug to fix (a repeated unit id), reported once per focus move
         // rather than every frame, and without stopping the app.
         if moved && collided.get() {
             eprintln!("Reveal: units share a focus handle; focus is not scrolled into view.");
         }
-        // Only keyboard moves (Tab, arrow keys, the skip link) scroll; a
-        // click already lands on something in view.
-        if !moved || !window.last_input_was_keyboard() {
+        // Focus the app moved (`reveal_focus`) scrolls; so does any other
+        // focus move except a click, which lands on something in view:
+        // keyboard moves (Tab, arrow keys, the skip link) and VoiceOver's
+        // (its cursor moves keyboard focus through the Focus action, and a
+        // press then needs the element in view, see `offscreen_press`).
+        // Without a key press only a new focused element counts, so a list
+        // that redraws around a clicked row does not jump to it.
+        let requested = reveal_requested(focused.as_ref(), window, cx);
+        let keyboard = window.last_input_was_keyboard();
+        let clicked =
+            |unit: &RevealUnit| !keyboard && unit.bounds.contains(&window.mouse_position());
+        let reveal = requested
+            || (keyboard && moved)
+            || (!keyboard && refocused && !unit.is_some_and(clicked));
+        if !reveal {
             return;
         }
+        // A request waits for the scope (and frame) that holds its unit.
         let Some(unit) = unit else {
             return;
         };
+        if requested {
+            let key = window.window_handle().window_id();
+            cx.default_global::<RevealRequests>().0.remove(&key);
+        }
         let viewport = self.scroll.bounds();
         let delta = reveal_delta(
             (viewport.top(), viewport.bottom()),
@@ -717,7 +1015,109 @@ impl Element for RevealScope {
         cx: &mut App,
     ) {
         child.paint(window, cx);
+        offscreen_press(&self.scroll, window);
     }
+}
+
+/// Makes a VoiceOver press reach a control scrolled out of the window.
+/// GPUI answers a press on an element without its own accessibility Click
+/// handler (every gpui-component control; our `Press` divs have one) with a
+/// synthetic click at the element's last bounds, which for an element
+/// scrolled out of sight lies outside the window and hits nothing. A real
+/// click never lands outside the window, so a press there is that synthetic
+/// click: if it falls in this scope's content, the content scrolls the
+/// element to the middle of the view and the click is sent again where the
+/// element now is, on the next frame.
+fn offscreen_press(scroll: &ScrollHandle, window: &mut Window) {
+    let scroll = scroll.clone();
+    window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
+        // Under a modal the page cannot be pressed; scrolling it would only
+        // move it under the dialog.
+        if phase != DispatchPhase::Capture
+            || event.button != MouseButton::Left
+            || window.has_active_dialog(cx)
+        {
+            return;
+        }
+        let size = window.viewport_size();
+        let viewport = scroll.bounds();
+        let Some(shift) = press_shift(
+            (f32::from(size.width), f32::from(size.height)),
+            (
+                f32::from(viewport.left()),
+                f32::from(viewport.top()),
+                f32::from(viewport.right()),
+                f32::from(viewport.bottom()),
+            ),
+            (
+                f32::from(scroll.offset().y),
+                f32::from(scroll.max_offset().y),
+            ),
+            (f32::from(event.position.x), f32::from(event.position.y)),
+        ) else {
+            return;
+        };
+        cx.stop_propagation();
+        let mut offset = scroll.offset();
+        offset.y += px(shift);
+        scroll.set_offset(offset);
+        window.refresh();
+        let position = point(event.position.x, event.position.y + px(shift));
+        let modifiers = event.modifiers;
+        // Its hitbox moves only when the next frame is drawn.
+        window.on_next_frame(move |window, _| {
+            window.refresh();
+            window.on_next_frame(move |window, cx| {
+                for input in [
+                    PlatformInput::MouseDown(MouseDownEvent {
+                        button: MouseButton::Left,
+                        position,
+                        modifiers,
+                        click_count: 1,
+                        first_mouse: false,
+                    }),
+                    PlatformInput::MouseUp(MouseUpEvent {
+                        button: MouseButton::Left,
+                        position,
+                        modifiers,
+                        click_count: 1,
+                    }),
+                ] {
+                    window.dispatch_event(input, cx);
+                }
+            });
+        });
+    });
+}
+
+/// For a press at `point` (x, y) in a window of `window` (width, height):
+/// when the point is outside the window but within the content of a
+/// scrolling view (`viewport` left, top, right, bottom, scrolled by
+/// `scroll` (offset, max offset), offsets negative downwards), how far to
+/// move the content (positive: down) to bring the point to the view's
+/// middle, as far as the content scrolls. `None` for a point in the window
+/// or outside this view's content.
+fn press_shift(
+    window: (f32, f32),
+    viewport: (f32, f32, f32, f32),
+    scroll: (f32, f32),
+    point: (f32, f32),
+) -> Option<f32> {
+    let (width, height) = window;
+    let (left, top, right, bottom) = viewport;
+    let (offset, max) = scroll;
+    let (x, y) = point;
+    let inside_window = (0.0..width).contains(&x) && (0.0..height).contains(&y);
+    // The content runs from where its top is scrolled to, one view plus the
+    // scrollable distance long.
+    let content_top = top + offset;
+    let content_bottom = content_top + (bottom - top) + max;
+    if inside_window || !(left..right).contains(&x) || !(content_top..content_bottom).contains(&y) {
+        return None;
+    }
+    let wanted = (top + bottom) / 2.0 - y;
+    let shift = (offset + wanted).clamp(-max, 0.0) - offset;
+    (shift != 0.0).then_some(shift)
 }
 
 /// How far to move content (positive: down) so that `unit` (top, bottom)
@@ -749,8 +1149,9 @@ fn reveal_delta(viewport: (Pixels, Pixels), unit: (Pixels, Pixels), margin: Pixe
 #[cfg(test)]
 mod tests {
     use super::{
-        alert, current_description, focus_ring, heading, label, live_status, reveal_delta,
-        sections, status, LiveRegion as _,
+        after_removal, alert, current_description, focus_ring, heading, label, live_status,
+        press_shift, reveal_delta, sections, status, AfterRemoval, LiveRegion as _, Opener,
+        Removal,
     };
     use gpui_kit::{
         accesskit, div, px, rgb, Element, Hsla, InteractiveElement as _, ParentElement as _, Role,
@@ -882,6 +1283,118 @@ mod tests {
         // Wholly below: its top comes in; wholly above: its bottom.
         assert_eq!(delta(600., 1200.), 112. - 600.);
         assert_eq!(delta(-800., 90.), 488. - 90.);
+    }
+
+    /// A 1000×800 window whose page column spans x 200–1000 and y 0–800,
+    /// scrolled down 300 of 2000.
+    fn shift(x: f32, y: f32) -> Option<f32> {
+        press_shift(
+            (1000., 800.),
+            (200., 0., 1000., 800.),
+            (-300., 2000.),
+            (x, y),
+        )
+    }
+
+    #[test]
+    fn a_press_below_the_window_scrolls_its_point_to_the_middle() {
+        // A button 500 px below the window's bottom: content moves up so it
+        // sits at y 400.
+        assert_eq!(shift(600., 1300.), Some(400. - 1300.));
+        // Above the window (scrolled past): content moves down.
+        assert_eq!(shift(600., -100.), Some(300.));
+    }
+
+    #[test]
+    fn a_press_scrolls_only_as_far_as_the_content_goes() {
+        // Near the content's end (offset can reach -2000): only 1700 more.
+        assert_eq!(shift(600., 2450.), Some(-1700.));
+    }
+
+    #[test]
+    fn a_press_in_the_window_or_another_column_is_left_alone() {
+        // In the window: a real click, or a press on something in view.
+        assert_eq!(shift(600., 500.), None);
+        // Below the window but in the sidebar's column, not this view's.
+        assert_eq!(shift(100., 1300.), None);
+        // Past the end of the content.
+        assert_eq!(shift(600., 2600.), None);
+    }
+
+    #[test]
+    fn a_removed_row_hands_focus_to_the_next_row() {
+        // 3 went to 휴지통; 4 moved up into its place.
+        assert_eq!(
+            after_removal(&[1, 2, 3, 4], &[3], &[1, 2, 4]),
+            AfterRemoval::Row(4)
+        );
+        // The next row after a run of removed rows, skipping the removed.
+        assert_eq!(
+            after_removal(&[1, 2, 3, 4, 5], &[2, 3, 4], &[1, 5]),
+            AfterRemoval::Row(5)
+        );
+        // A row the next page brought in counts only if it was drawn: the
+        // order is what the user saw.
+        assert_eq!(after_removal(&[1, 2], &[1], &[2, 31]), AfterRemoval::Row(2));
+    }
+
+    #[test]
+    fn the_last_removed_row_hands_focus_back_then_to_the_heading() {
+        assert_eq!(
+            after_removal(&[1, 2, 3], &[3], &[1, 2]),
+            AfterRemoval::Row(2)
+        );
+        // Scattered removals look from the first one.
+        assert_eq!(
+            after_removal(&[1, 2, 3, 4], &[2, 4], &[1, 3]),
+            AfterRemoval::Row(3)
+        );
+        assert_eq!(after_removal(&[1, 2], &[1, 2], &[]), AfterRemoval::Heading);
+        // An emptied last page reads the page before it, none of whose rows
+        // was drawn.
+        assert_eq!(
+            after_removal(&[61], &[61], &(31..61).collect::<Vec<_>>()),
+            AfterRemoval::Heading
+        );
+    }
+
+    #[test]
+    fn a_row_still_listed_keeps_focus() {
+        // 관심 없어요 left the pick in place, or the write changed nothing.
+        assert_eq!(
+            after_removal(&[1, 2, 3], &[2], &[1, 2, 3]),
+            AfterRemoval::Stay
+        );
+        assert_eq!(after_removal(&[1, 2], &[9], &[1, 2]), AfterRemoval::Stay);
+    }
+
+    #[test]
+    fn a_removal_settles_only_on_the_read_that_shows_it() {
+        let removal = || Removal {
+            from: Opener::default(),
+            order: vec![1, 2, 3],
+            removed: vec![2],
+            read: None,
+        };
+        // Before its write succeeded, no read shows it.
+        let mut slot = Some(removal());
+        assert!(Removal::settle(&mut slot, 4, &[1, 3]).is_none());
+        assert!(slot.is_some());
+
+        let mut slot = Some(removal());
+        slot.as_mut().unwrap().read_by(5);
+        // A read started before the write ended does not show it.
+        assert!(Removal::settle(&mut slot, 4, &[1, 2, 3]).is_none());
+        let (_, after) = Removal::settle(&mut slot, 5, &[1, 3]).expect("settled");
+        assert_eq!(after, AfterRemoval::Row(3));
+        assert!(slot.is_none());
+
+        // A newer read that replaced it (a poll's refresh, an emptied page
+        // read again) settles it as well.
+        let mut slot = Some(removal());
+        slot.as_mut().unwrap().read_by(5);
+        let (_, after) = Removal::settle(&mut slot, 7, &[1]).expect("settled");
+        assert_eq!(after, AfterRemoval::Row(1));
     }
 
     #[test]

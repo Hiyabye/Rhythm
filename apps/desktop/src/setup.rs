@@ -724,7 +724,7 @@ impl MainWindow {
             return div().into_any_element();
         };
         if std::mem::take(&mut setup.focus_heading) {
-            window.focus(&setup.heading, cx);
+            a11y::focus(&setup.heading, window, cx);
         }
         let (heading, scroll, key, shift) = (
             setup.heading.clone(),

@@ -9,6 +9,7 @@ mod view;
 pub(crate) mod worker;
 
 use crate::{
+    a11y,
     backend::Backend,
     clock::ClockFormat,
     reader::archive_error,
@@ -674,10 +675,8 @@ impl StudiumPage {
             Field::Search => self.drafts.search.clear(),
         }
         if matches!(field, Field::Favorites | Field::Search) {
-            self.inputs[field as usize]
-                .read(cx)
-                .focus_handle(cx)
-                .focus(window, cx);
+            let input = self.inputs[field as usize].read(cx).focus_handle(cx);
+            a11y::focus(&input, window, cx);
         }
         cx.notify();
     }

@@ -335,8 +335,17 @@ pub(crate) struct MainWindow {
     /// The sidebar's entry list, scrolled to the entry keyboard focus reaches.
     sidebar_scroll: ScrollHandle,
     /// The page column (`<main tabindex="-1">`): focusable, never a tab
-    /// stop; the skip link moves keyboard focus here.
+    /// stop; the skip link and every page change move keyboard focus here.
     main_focus: FocusHandle,
+    /// The open settings pane's title (`#settings-pane-title`, focusable,
+    /// never a tab stop), where opening a pane from elsewhere moves focus.
+    pub(crate) pane_title_focus: FocusHandle,
+    /// Where focus goes on the next render, once the page it lands on has
+    /// been made.
+    focus_to: Option<PageFocus>,
+    /// The element that opened the reader and the notice it shows: focus
+    /// returns there when the reader closes.
+    reader_return: Option<(a11y::Opener, i64)>,
     _appearance: Subscription,
     _activation: Subscription,
     /// Moves focus to the page column when the focused element stops
@@ -362,10 +371,16 @@ impl MainWindow {
         });
         let scroll = ScrollHandle::new();
         let calendar = cx.new(|cx| Calendar::new(scroll.clone(), cx));
-        let calendar_subscription = cx.subscribe(&calendar, |this, _, event, cx| match event {
-            CalendarEvent::Open(id) => this.open_row(*id, cx),
-            CalendarEvent::Tasks => this.navigate(Page::Tasks, String::new(), String::new(), cx),
-        });
+        let calendar_subscription = cx.subscribe_in(
+            &calendar,
+            window,
+            |this, _, event, window, cx| match event {
+                CalendarEvent::Open(id) => this.open_row(*id, a11y::Opener::record(window, cx), cx),
+                CalendarEvent::Tasks => {
+                    this.navigate(Page::Tasks, String::new(), String::new(), cx)
+                }
+            },
+        );
         let mut this = Self {
             page,
             snapshot: None,
@@ -413,10 +428,13 @@ impl MainWindow {
             scroll,
             sidebar_scroll: ScrollHandle::new(),
             main_focus: cx.focus_handle(),
+            pane_title_focus: cx.focus_handle(),
+            focus_to: None,
+            reader_return: None,
             _appearance: appearance,
             _activation: activation,
-            _focus_lost: a11y::keep_focus_drawn(window, cx, |this: &Self| {
-                Some(this.main_focus.clone())
+            _focus_lost: a11y::keep_focus_drawn(window, cx, |this: &Self, cx| {
+                this.fallback_focus(cx)
             }),
             _poll: cx.spawn(async move |this, cx| Self::poll(this, cx).await),
         };
@@ -472,12 +490,17 @@ impl MainWindow {
             } else {
                 if matches!(route, Route::History) {
                     // Read the panes again, with the digest's notices in
-                    // the history, and bring 알림 기록 into view.
+                    // the history, and bring 알림 기록 into view (which
+                    // then takes focus).
                     self.proactive = None;
                     self.reveal_history = true;
                 }
+                if self.page != page || self.reader.is_some() {
+                    self.focus_to = Some(PageFocus::Main);
+                }
                 self.page = page;
                 self.reader = None;
+                self.reader_return = None;
             }
             self.route = Some(route);
             cx.notify();
@@ -492,7 +515,13 @@ impl MainWindow {
         // A page change clears the save notice (`openProactiveDocument`).
         self.notice = None;
         self.page = page;
-        self.open_reader(activation.document_id, Some(activation.revision_id), cx);
+        // Nothing on the page opened it: focus returns to its row, if listed.
+        self.open_reader(
+            activation.document_id,
+            Some(activation.revision_id),
+            a11y::Opener::default(),
+            cx,
+        );
         self.route = Some(route);
         cx.notify();
     }
@@ -508,8 +537,15 @@ impl MainWindow {
         }
     }
 
-    /// Opens a notice (a revision of it, or the latest) in the reader.
-    fn open_reader(&mut self, id: i64, revision: Option<i64>, cx: &mut Context<Self>) {
+    /// Opens a notice (a revision of it, or the latest) in the reader;
+    /// focus returns to `opener` when it closes, else to the notice's row.
+    fn open_reader(
+        &mut self,
+        id: i64,
+        revision: Option<i64>,
+        opener: a11y::Opener,
+        cx: &mut Context<Self>,
+    ) {
         let enabled = self.enabled();
         let clock = self.clock();
         let reader = cx.new(|cx| NoticeReader::new(id, revision, enabled, clock, cx));
@@ -517,6 +553,10 @@ impl MainWindow {
             ReaderEvent::Close => {
                 this.reader = None;
                 this.route = None;
+                this.focus_to = Some(match this.reader_return.take() {
+                    Some((opener, notice)) => PageFocus::Return { opener, notice },
+                    None => PageFocus::Main,
+                });
                 // Back where the row was; a reader opened by a notification
                 // starts its page at the top.
                 this.scroll
@@ -534,12 +574,15 @@ impl MainWindow {
             }
             ReaderEvent::Open(id) => {
                 this.route = None;
-                this.open_reader(*id, None, cx);
+                // Its button goes with this reader: focus returns to the
+                // new notice's row (`openDocument(id, 'notice-' + id)`).
+                this.open_reader(*id, None, a11y::Opener::default(), cx);
                 cx.notify();
             }
             ReaderEvent::Calendar(prefill) => this.open_calendar_prefill(prefill, cx),
         });
         self.reader = Some((reader, subscription));
+        self.reader_return = Some((opener, id));
         // A notice starts at its top, as in the WebView.
         self.scroll.set_offset(point(px(0.), px(0.)));
     }
@@ -568,47 +611,49 @@ impl MainWindow {
         let list = cx.new(|cx| ArchiveList::new(page, scope, category, enabled, clock, window, cx));
         let feed = self.feed.clone();
         list.update(cx, |list, cx| list.set_feed(feed, cx));
-        let subscription = cx.subscribe(&list, |this, _, event, cx| match event {
-            ListEvent::Open(id) => {
-                this.open_row(*id, cx);
-            }
-            ListEvent::Changed => this.refresh_context(cx),
-            ListEvent::Paged => this.scroll.set_offset(point(px(0.), px(0.))),
-            ListEvent::Settings(pane) => {
-                this.navigate(Page::Settings(*pane), String::new(), String::new(), cx)
-            }
-            ListEvent::Scope(scope, category) => {
-                this.scope = scope.clone();
-                this.scope_category = category.clone();
-                cx.notify();
-            }
-        });
+        let subscription =
+            cx.subscribe_in(&list, window, |this, _, event, window, cx| match event {
+                ListEvent::Open(id) => {
+                    this.open_row(*id, a11y::Opener::record(window, cx), cx);
+                }
+                ListEvent::Changed => this.refresh_context(cx),
+                ListEvent::Paged => this.scroll.set_offset(point(px(0.), px(0.))),
+                ListEvent::Settings(pane) => this.open_settings(*pane, cx),
+                ListEvent::Scope(scope, category) => {
+                    this.scope = scope.clone();
+                    this.scope_category = category.clone();
+                    cx.notify();
+                }
+            });
         self.list = Some((list, subscription));
     }
 
-    fn sync_today(&mut self, cx: &mut Context<Self>) {
+    fn sync_today(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.page != Page::Today || self.snapshot.is_none() {
             self.today = None;
             return;
         }
         let (today, _) = self.today.get_or_insert_with(|| {
-            let today = cx.new(|_| Today::default());
-            let subscription = cx.subscribe(&today, |this, _, event, cx| match event {
-                TodayEvent::Open(id) => this.open_row(*id, cx),
-                TodayEvent::Tasks => this.navigate(Page::Tasks, String::new(), String::new(), cx),
-                TodayEvent::CalendarDay(day) => {
-                    if this.reachable(Page::Calendar) {
-                        this.navigate(Page::Calendar, String::new(), String::new(), cx);
-                        this.calendar
-                            .update(cx, |calendar, cx| calendar.show_day(day, cx));
-                        this.scroll.set_offset(Point::default());
+            let today = cx.new(|cx| Today::new(cx));
+            let subscription =
+                cx.subscribe_in(&today, window, |this, _, event, window, cx| match event {
+                    TodayEvent::Open(id) => {
+                        this.open_row(*id, a11y::Opener::record(window, cx), cx)
                     }
-                }
-                TodayEvent::Settings(pane) => {
-                    this.navigate(Page::Settings(*pane), String::new(), String::new(), cx);
-                }
-                TodayEvent::Setup => this.open_setup(cx),
-            });
+                    TodayEvent::Tasks => {
+                        this.navigate(Page::Tasks, String::new(), String::new(), cx)
+                    }
+                    TodayEvent::CalendarDay(day) => {
+                        if this.reachable(Page::Calendar) {
+                            this.navigate(Page::Calendar, String::new(), String::new(), cx);
+                            this.calendar
+                                .update(cx, |calendar, cx| calendar.show_day(day, cx));
+                            this.scroll.set_offset(Point::default());
+                        }
+                    }
+                    TodayEvent::Settings(pane) => this.open_settings(*pane, cx),
+                    TodayEvent::Setup => this.open_setup(cx),
+                });
             // The wide agenda is a sibling of the page scroll, so repaint
             // the window when its data changes.
             let repaint = cx.observe(&today, |_, _, cx| cx.notify());
@@ -635,10 +680,10 @@ impl MainWindow {
         });
     }
 
-    fn open_row(&mut self, id: i64, cx: &mut Context<Self>) {
+    fn open_row(&mut self, id: i64, opener: a11y::Opener, cx: &mut Context<Self>) {
         self.page_offset = Some(self.scroll.offset());
         self.route = None;
-        self.open_reader(id, None, cx);
+        self.open_reader(id, None, opener, cx);
         cx.notify();
     }
 
@@ -661,14 +706,7 @@ impl MainWindow {
         let (page, _) = self.tasks_page.get_or_insert_with(|| {
             let page = cx.new(|cx| TasksPage::new(calendar, clock, cx));
             let subscription = cx.subscribe(&page, |this, _, event, cx| match event {
-                TasksEvent::Settings => {
-                    this.navigate(
-                        Page::Settings(Pane::Cybercampus),
-                        String::new(),
-                        String::new(),
-                        cx,
-                    );
-                }
+                TasksEvent::Settings => this.open_settings(Pane::Cybercampus, cx),
                 TasksEvent::Calendar(prefill) => this.open_calendar_prefill(prefill, cx),
             });
             (page, subscription)
@@ -692,8 +730,7 @@ impl MainWindow {
                     } else {
                         Pane::Extensions
                     };
-                    this.navigate(Page::Settings(pane), String::new(), String::new(), cx);
-                    this.scroll.set_offset(Point::default());
+                    this.open_settings(pane, cx);
                 }
                 StudiumEvent::Activation(activation) => {
                     if cx.default_global::<RoutedClicks>().first(activation) {
@@ -718,15 +755,7 @@ impl MainWindow {
         let (page, _) = self.meals.get_or_insert_with(|| {
             let page = cx.new(|cx| MealsPage::new(notices, clock, cx));
             let subscription = cx.subscribe(&page, |this, _, event, cx| match event {
-                MealsEvent::Settings => {
-                    this.navigate(
-                        Page::Settings(Pane::Extensions),
-                        String::new(),
-                        String::new(),
-                        cx,
-                    );
-                    this.scroll.set_offset(Point::default());
-                }
+                MealsEvent::Settings => this.open_settings(Pane::Extensions, cx),
             });
             (page, subscription)
         });
@@ -760,8 +789,71 @@ impl MainWindow {
         self.list = None;
         self.page_offset = None;
         self.reveal_history = false;
+        self.reader_return = None;
+        // `showTop`: the new page starts at its top, with focus on the page
+        // column. The page left takes its controls, text fields included,
+        // with it, so this takes focus from nothing the user still uses.
+        self.scroll.set_offset(Point::default());
+        self.focus_to = Some(PageFocus::Main);
         self.refresh_context(cx);
         cx.notify();
+    }
+
+    /// `openSettings`: a settings pane opened from elsewhere, with focus on
+    /// its title.
+    fn open_settings(&mut self, pane: Pane, cx: &mut Context<Self>) {
+        self.navigate(Page::Settings(pane), String::new(), String::new(), cx);
+        self.focus_to = Some(PageFocus::PaneTitle);
+    }
+
+    /// Moves focus where the last page change, pane opening or reader close
+    /// sends it, once the page it lands on has been made (`showTop`,
+    /// `openSettings`, `focusList`).
+    fn apply_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(request) = self.focus_to.take() else {
+            return;
+        };
+        let target = match request {
+            PageFocus::Main => self.main_focus.clone(),
+            PageFocus::PaneTitle => self.pane_title_focus.clone(),
+            // A reader opened meanwhile takes focus itself.
+            PageFocus::Return { .. } if self.reader.is_some() => return,
+            PageFocus::Return { opener, notice } => opener
+                .handle()
+                .or_else(|| self.notice_focus(notice, cx))
+                .or_else(|| self.fallback_focus(cx).into_iter().next())
+                .unwrap_or_else(|| self.main_focus.clone()),
+        };
+        a11y::focus(&target, window, cx);
+    }
+
+    /// The row or pick of notice `id` on the page under the reader.
+    fn notice_focus(&self, id: i64, cx: &App) -> Option<FocusHandle> {
+        if let Some((list, _)) = &self.list {
+            return list.read(cx).row_focus(id, cx);
+        }
+        match &self.today {
+            Some((today, _)) if self.page == Page::Today => today.read(cx).pick_focus(id, cx),
+            _ => None,
+        }
+    }
+
+    /// Where focus goes when the element it was on is gone: the list's
+    /// heading (`focusList`), 오늘's or the calendar day's, else the page
+    /// column.
+    fn fallback_focus(&self, cx: &App) -> Vec<FocusHandle> {
+        let mut targets = Vec::new();
+        if self.reader.is_none() {
+            if let Some((list, _)) = &self.list {
+                targets.push(list.read(cx).heading_focus());
+            } else if let (Page::Today, Some((today, _))) = (self.page, &self.today) {
+                targets.push(today.read(cx).heading_focus());
+            } else if self.page == Page::Calendar {
+                targets.push(self.calendar.read(cx).day_heading());
+            }
+        }
+        targets.push(self.main_focus.clone());
+        targets
     }
 
     fn trashed(&self) -> u64 {
@@ -783,6 +875,8 @@ impl MainWindow {
             self.scope.clear();
             self.scope_category.clear();
             self.reader = None;
+            self.reader_return = None;
+            self.focus_to = Some(PageFocus::Main);
         }
     }
 
@@ -1469,7 +1563,7 @@ impl MainWindow {
                         .focus_visible(|item| a11y::focus_ring(item, palette.accent))
                         .child("구독한 게시판 없음 · 설정")
                         .on_press(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                            this.navigate(Page::Settings(pane), String::new(), String::new(), cx)
+                            this.open_settings(pane, cx)
                         }))
                         .into_any_element(),
                 );
@@ -1565,6 +1659,17 @@ fn page_icon(page: Page) -> Name {
         Page::Trash => Name::Trash,
         Page::Settings(_) => Name::Settings,
     }
+}
+
+/// Where [`MainWindow::apply_focus`] moves focus.
+enum PageFocus {
+    /// The page column, after a page change (`showTop`).
+    Main,
+    /// The open settings pane's title (`openSettings`).
+    PaneTitle,
+    /// After the reader closed: the element that opened it, else notice
+    /// `notice`'s row, else the page's heading.
+    Return { opener: a11y::Opener, notice: i64 },
 }
 
 /// When the window rereads its settings after a personalization reset.
@@ -1882,7 +1987,7 @@ impl Render for MainWindow {
             return self.render_setup(window, cx);
         }
         self.sync_list(window, cx);
-        self.sync_today(cx);
+        self.sync_today(window, cx);
         self.sync_tasks_page(cx);
         self.sync_studium(window, cx);
         self.sync_meals(cx);
@@ -1890,6 +1995,7 @@ impl Render for MainWindow {
         self.sync_personalization(window, cx);
         self.sync_ai(cx);
         self.sync_boards(cx);
+        self.apply_focus(window, cx);
         let calendar_visible = self.page == Page::Calendar && self.snapshot.is_some();
         let notices = self.enabled().contains(&extensions::NOTICES);
         let clock = self.clock();
@@ -2021,6 +2127,9 @@ impl MainWindow {
     /// The setup flow in place of the whole shell (`showSetup`): the
     /// shell's pages and panes are dropped, as the Svelte shell unmounts.
     fn render_setup(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        // The setup flow moves focus to its own step headings.
+        self.focus_to = None;
+        self.reader_return = None;
         self.reader = None;
         self.list = None;
         self.today = None;

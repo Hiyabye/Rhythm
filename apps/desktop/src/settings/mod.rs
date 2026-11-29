@@ -256,7 +256,7 @@ impl MainWindow {
                     .flex_1()
                     .min_w_0()
                     .max_w(spacing::SETTINGS_PANE)
-                    .child(pane_title(pane_label(current)))
+                    .child(pane_title(pane_label(current), &self.pane_title_focus))
                     .when(loading, |pane| {
                         // `.loading`
                         pane.child(

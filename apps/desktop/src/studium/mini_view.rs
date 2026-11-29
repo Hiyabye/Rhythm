@@ -252,7 +252,7 @@ impl MiniView {
             keep_action_focus: false,
             _select: select,
             _activation: activation,
-            _focus_lost: a11y::keep_focus_drawn(window, cx, |_: &Self| None),
+            _focus_lost: a11y::keep_focus_drawn(window, cx, |_: &Self, _| Vec::new()),
             _appearance: appearance,
             _clock: clock,
             _poll: poll,
@@ -481,7 +481,7 @@ impl MiniView {
             .as_ref()
             .is_none_or(|focus| focus == &self.start_focus || focus == &self.cancel_focus)
         {
-            target.focus(window, cx);
+            a11y::focus(target, window, cx);
         }
         if !value.running {
             self.keep_action_focus = false;

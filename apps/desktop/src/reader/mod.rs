@@ -167,6 +167,17 @@ pub(crate) struct NoticeReader {
     focus: FocusHandle,
     /// Takes focus on its first frame, so Escape reaches it.
     focused: bool,
+    /// The notice's title (`h2 tabindex="-1"` in the WebView), which takes
+    /// focus once a version has loaded, and keeps it while a refresh
+    /// rereads the open one.
+    title_focus: FocusHandle,
+    focus_title: bool,
+    /// 휴지통으로 이동 and the 복원 that replaces it: each hands focus to
+    /// the other, so a keyboard user stays on the control (`from` is the
+    /// focus when it was pressed; the move gives way if that changed).
+    trash_focus: FocusHandle,
+    restore_focus: FocusHandle,
+    trash_moved: Option<(a11y::Opener, bool)>,
 }
 
 impl NoticeReader {
@@ -206,6 +217,11 @@ impl NoticeReader {
             generation: 0,
             focus,
             focused: false,
+            title_focus: cx.focus_handle(),
+            focus_title: true,
+            trash_focus: cx.focus_handle(),
+            restore_focus: cx.focus_handle(),
+            trash_moved: None,
         };
         this.load(revision, true, false, cx);
         this.load_dates(cx);
@@ -276,6 +292,7 @@ impl NoticeReader {
         let generation = self.generation;
         if !refresh {
             self.loading = true;
+            self.focus_title = true;
             self.detail = None;
             self.document = Rc::default();
             self.classification = None;
@@ -732,8 +749,9 @@ impl NoticeReader {
 
     /// 휴지통 keeps the content, so moving there asks nothing; deleting for
     /// good does.
-    fn set_trashed(&mut self, trash: bool, cx: &mut Context<Self>) {
+    fn set_trashed(&mut self, trash: bool, window: &Window, cx: &mut Context<Self>) {
         let id = self.id;
+        let from = a11y::Opener::record(window, cx);
         self.write(
             |backend| {
                 backend.run(move |app| async move {
@@ -748,6 +766,7 @@ impl NoticeReader {
                 if let Some(detail) = &mut this.detail {
                     detail.item.trashed = trash;
                 }
+                this.trash_moved = Some((from, trash));
                 this.feedback = Some(
                     if trash {
                         "휴지통으로 옮겼습니다. 휴지통에서 언제든 복원할 수 있습니다."
@@ -1038,6 +1057,7 @@ impl NoticeReader {
             )
             .child(
                 a11y::heading("reader-title", 1, detail.item.title.clone())
+                    .track_focus(&self.title_focus)
                     .my(px(12.))
                     .text_size(px(25.))
                     .font_weight(crate::fonts::weight(600))
@@ -1057,12 +1077,13 @@ impl NoticeReader {
                     .mb(px(14.))
                     .child(
                         Button::new("reader-restore")
+                            .track_focus(&self.restore_focus)
                             .small()
                             .outline()
                             .label("복원")
                             .disabled(busy)
-                            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                                this.set_trashed(false, cx)
+                            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                                this.set_trashed(false, window, cx)
                             })),
                     )
                     .child(
@@ -1146,12 +1167,13 @@ impl NoticeReader {
                     .when(!trashed, |this| {
                         this.child(
                             Button::new("reader-trash")
+                                .track_focus(&self.trash_focus)
                                 .link()
                                 .role(Role::Button)
                                 .label("휴지통으로 이동")
                                 .disabled(busy)
-                                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                                    this.set_trashed(true, cx)
+                                .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                                    this.set_trashed(true, window, cx)
                                 })),
                         )
                     }),
@@ -1799,6 +1821,20 @@ impl Render for NoticeReader {
         if !self.focused {
             self.focused = true;
             window.focus(&self.focus, cx);
+        }
+        // Drawn in this frame along with the version just loaded.
+        if self.detail.is_some() && std::mem::take(&mut self.focus_title) {
+            a11y::focus(&self.title_focus, window, cx);
+        }
+        if let Some((from, trashed)) = self.trash_moved.take() {
+            if from.unmoved(window, cx) {
+                let target = if trashed {
+                    &self.restore_focus
+                } else {
+                    &self.trash_focus
+                };
+                a11y::focus(target, window, cx);
+            }
         }
         self.sync_revision_select(window, cx);
         let palette = theme::palette(cx);

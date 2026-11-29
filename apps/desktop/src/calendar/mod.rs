@@ -7,7 +7,13 @@ mod view;
 
 pub(crate) use format::{notice_date_todo, TodoPrefill};
 
-use crate::{backend::Backend, clock::ClockFormat, dialog, reader::archive_error};
+use crate::{
+    a11y::{self, Opener},
+    backend::Backend,
+    clock::ClockFormat,
+    dialog,
+    reader::archive_error,
+};
 use chrono::{Datelike as _, Local, NaiveDate, Utc};
 use format::{
     calendar_event_on, exported, month_weeks, notice_date_on, open_deadline, reminder_options,
@@ -20,8 +26,8 @@ use gpui_kit::{
         input::{InputEvent, InputState, TextareaState},
         select::SelectEvent,
     },
-    AppContext as _, Context, Entity, EventEmitter, FocusHandle, ScrollAnchor, ScrollHandle,
-    SharedString, Subscription, Window,
+    App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable as _, ScrollAnchor,
+    ScrollHandle, SharedString, Subscription, Window,
 };
 use rhythm_core::{
     app::App as Rhythm,
@@ -51,6 +57,9 @@ enum Layer {
 
 struct Form {
     id: Option<i64>,
+    /// The key (in `Calendar::controls`) of the button that opened the
+    /// form, which focus returns to when it closes.
+    opener: Option<SharedString>,
     draft: TodoInput,
     caution: Option<&'static str>,
     title: Entity<InputState>,
@@ -87,10 +96,26 @@ pub(crate) struct Calendar {
     load_error: Option<SharedString>,
     error: Option<SharedString>,
     feedback: Option<SharedString>,
-    pending: Option<TodoPrefill>,
+    /// A prefill to open the form with, and the key of the button that
+    /// asked for it (none from outside the calendar).
+    pending: Option<(TodoPrefill, Option<SharedString>)>,
     form: Option<Form>,
     day_anchor: ScrollAnchor,
     reveal_day: bool,
+    /// The day panel's heading, where focus falls back to on this page.
+    day_heading: FocusHandle,
+    /// The day panel's buttons that open a form or the reader (할 일 추가,
+    /// 할 일로 추가, 수정, 원문, the entries), kept while the form or the
+    /// reader hides them so focus can return.
+    controls: a11y::Handles<SharedString>,
+    /// After a form closed or a todo was deleted: the focus then (the move
+    /// gives way if the user has moved on) and the control focus returns
+    /// to, else the day's heading.
+    focus_after: Option<(Opener, Option<SharedString>)>,
+    /// The 삭제 that asked, while its delete runs.
+    delete_from: Option<Opener>,
+    /// The focus when 저장 or 추가 was pressed, while the save runs.
+    save_from: Option<Opener>,
 }
 
 impl Calendar {
@@ -124,7 +149,53 @@ impl Calendar {
             form: None,
             day_anchor: ScrollAnchor::for_handle(scroll),
             reveal_day: false,
+            day_heading: cx.focus_handle(),
+            controls: a11y::Handles::default(),
+            focus_after: None,
+            delete_from: None,
+            save_from: None,
         }
+    }
+
+    pub(crate) fn day_heading(&self) -> FocusHandle {
+        self.day_heading.clone()
+    }
+
+    /// The handle of the day panel's control `key`, drawn now.
+    fn control(&self, key: impl Into<SharedString>, cx: &App) -> FocusHandle {
+        self.controls.get(key.into(), cx)
+    }
+
+    /// The control the focused element is, for a form to return to.
+    fn focused_control(&self, window: &Window, cx: &App) -> Option<SharedString> {
+        window
+            .focused(cx)
+            .and_then(|focused| self.controls.key_of(&focused))
+    }
+
+    /// Returns focus after a form closed or a todo was deleted, then drops
+    /// the handles of controls no longer drawn (keeping the open form's
+    /// opener, hidden under it).
+    fn settle_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some((from, to)) = self.focus_after.take() {
+            if from.unmoved(window, cx) {
+                let target = to
+                    .and_then(|key| self.controls.find(&key))
+                    .unwrap_or_else(|| self.day_heading.clone());
+                a11y::focus(&target, window, cx);
+            }
+        }
+        let opener = self.form.as_ref().and_then(|form| form.opener.clone());
+        self.controls
+            .prune_keeping(window, |key| opener.as_ref() == Some(key));
+    }
+
+    /// Closes the form the user ended, with focus going back to the button
+    /// that opened it.
+    fn end_form(&mut self, from: Opener) {
+        let opener = self.form.as_ref().and_then(|form| form.opener.clone());
+        self.close_form();
+        self.focus_after = Some((from, opener));
     }
 
     pub(crate) fn set_visible(
@@ -202,9 +273,20 @@ impl Calendar {
         }
     }
 
+    /// Opens the form prefilled, from outside the calendar (a notice's
+    /// date, a task).
     pub(crate) fn prefill(&mut self, prefill: TodoPrefill, cx: &mut Context<Self>) {
+        self.prefill_from(prefill, None, cx);
+    }
+
+    fn prefill_from(
+        &mut self,
+        prefill: TodoPrefill,
+        opener: Option<SharedString>,
+        cx: &mut Context<Self>,
+    ) {
         self.show_day(&prefill.todo.day, cx);
-        self.pending = Some(prefill);
+        self.pending = Some((prefill, opener));
         self.feedback = None;
         cx.notify();
     }
@@ -300,7 +382,8 @@ impl Calendar {
             day: self.selected.to_string(),
             ..TodoInput::default()
         };
-        self.open_form(None, draft, None, window, cx);
+        let opener = self.focused_control(window, cx);
+        self.open_form(None, draft, None, opener, window, cx);
     }
 
     fn edit(&mut self, todo: &CalendarTodo, window: &mut Window, cx: &mut Context<Self>) {
@@ -312,14 +395,17 @@ impl Calendar {
             reminder_minutes: todo.reminder_minutes,
             document_id: todo.document_id,
         };
-        self.open_form(Some(todo.id), draft, None, window, cx);
+        let opener = self.focused_control(window, cx);
+        self.open_form(Some(todo.id), draft, None, opener, window, cx);
     }
 
+    /// Opens the todo form with focus in its 제목 (`#calendar-todo-title`).
     fn open_form(
         &mut self,
         id: Option<i64>,
         draft: TodoInput,
         caution: Option<&'static str>,
+        opener: Option<SharedString>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -343,12 +429,17 @@ impl Calendar {
         });
         let time = cx.new(|cx| TimeField::new(draft.time.as_deref(), true, window, cx));
         let reminder = Filter::new(window, cx);
-        let mut subscriptions = vec![
-            cx.subscribe(&title, |this, _, event: &InputEvent, cx| match event {
+        let title_events = cx.subscribe_in(
+            &title,
+            window,
+            |this, _, event: &InputEvent, window, cx| match event {
                 InputEvent::Change => cx.notify(),
-                InputEvent::PressEnter { .. } => this.submit(cx),
+                InputEvent::PressEnter { .. } => this.submit(window, cx),
                 _ => {}
-            }),
+            },
+        );
+        let mut subscriptions = vec![
+            title_events,
             cx.subscribe_in(&memo, window, |_, memo, event: &InputEvent, window, cx| {
                 if matches!(event, InputEvent::Change) {
                     // The component only offers a validation hook for single-line inputs.
@@ -407,18 +498,19 @@ impl Calendar {
                 }),
             );
         }
-        if caution.is_some() {
-            // The input joins the focus tree when this form is rendered.
-            let title = title.downgrade();
-            window.on_next_frame(move |window, cx| {
-                if let Some(title) = title.upgrade() {
-                    title.update(cx, |title, cx| title.focus(window, cx));
-                }
-            });
-        }
+        // The input joins the focus tree when this form is rendered.
+        let field = title.downgrade();
+        window.on_next_frame(move |window, cx| {
+            if let Some(title) = field.upgrade() {
+                title.update(cx, |title, cx| title.focus(window, cx));
+                let handle = title.read(cx).focus_handle(cx);
+                a11y::reveal_focus(&handle, window, cx);
+            }
+        });
         self.form_generation += 1;
         self.form = Some(Form {
             id,
+            opener,
             draft,
             caution,
             title,
@@ -431,7 +523,7 @@ impl Calendar {
         cx.notify();
     }
 
-    fn submit(&mut self, cx: &mut Context<Self>) {
+    fn submit(&mut self, window: &Window, cx: &mut Context<Self>) {
         let Some(form) = self.form.as_ref().filter(|_| !self.busy()) else {
             return;
         };
@@ -442,6 +534,7 @@ impl Calendar {
         }
         todo.memo = form.memo.read(cx).value().to_string();
         let id = form.id;
+        self.save_from = Some(Opener::record(window, cx));
         self.write(cx, move |app| async move {
             let calendar = app.calendar();
             let saved = match id {
@@ -490,6 +583,7 @@ impl Calendar {
         }
         self.activity = Activity::Writing;
         let id = todo.id;
+        let from = Opener::record(window, cx);
         let confirmed = dialog::confirm_with_error(
             &format!("'{}' 할 일을 삭제할까요?", todo.title),
             "삭제",
@@ -501,10 +595,16 @@ impl Calendar {
             let _ = this.update(cx, |this, cx| {
                 this.activity = Activity::Idle;
                 match answer {
-                    Ok(true) => this.write(cx, move |app| async move {
-                        app.calendar().delete_todo(id).await?;
-                        Ok(Write::Reload(Some("할 일을 삭제했습니다.")))
-                    }),
+                    Ok(true) => {
+                        // Its row goes, so focus goes to the day's heading.
+                        if this.active {
+                            this.delete_from = Some(from);
+                        }
+                        this.write(cx, move |app| async move {
+                            app.calendar().delete_todo(id).await?;
+                            Ok(Write::Reload(Some("할 일을 삭제했습니다.")))
+                        })
+                    }
                     Ok(false) => {}
                     Err(_) => this.error = Some("확인 창을 열지 못해 삭제하지 않았습니다.".into()),
                 }
@@ -569,7 +669,8 @@ impl Calendar {
                                 this.form_generation,
                                 editing,
                             ) {
-                                this.close_form();
+                                let from = this.save_from.take().unwrap_or_default();
+                                this.end_form(from);
                                 this.selected = day.parse().unwrap_or(this.selected);
                                 this.feedback = Some(message.into());
                             }
@@ -577,6 +678,9 @@ impl Calendar {
                             this.reload(cx);
                         }
                         Ok(Write::Reload(message)) => {
+                            if let Some(from) = this.delete_from.take() {
+                                this.focus_after = Some((from, None));
+                            }
                             this.feedback = message.map(Into::into);
                             this.activity = Activity::Refreshing;
                             this.reload(cx);
@@ -585,6 +689,8 @@ impl Calendar {
                         Err(error) => this.error = Some(archive_error(&error).into()),
                     }
                 }
+                this.save_from = None;
+                this.delete_from = None;
                 cx.notify();
             });
         })

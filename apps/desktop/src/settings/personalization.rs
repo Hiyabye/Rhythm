@@ -14,7 +14,7 @@
 use super::{
     enter_guard::{EnterGuard, Step},
     interest_picker::{self, Entering, Picks, Toggle},
-    widgets::{group_title, segmented, Group, Hint, Row, Segment},
+    widgets::{group_heading, group_title, segmented, Group, Hint, Row, Segment},
 };
 use crate::{
     a11y,
@@ -256,6 +256,13 @@ pub(crate) struct PersonalizationPane {
     /// Bumped by opening the editor and by every edit in it.
     revision: u64,
     entering: Entering,
+    /// The chips (their editor's trigger), 관심 분야's heading and
+    /// 초기화: focus goes back to the chip whose editor saved, to the
+    /// heading when the chip was deleted, and stays on 초기화 after a
+    /// reset, never in a 「+ 추가」 field.
+    chip_focus: a11y::Handles<i64>,
+    interests_heading: FocusHandle,
+    reset_focus: FocusHandle,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -316,6 +323,9 @@ impl PersonalizationPane {
             confirming: false,
             revision: 0,
             entering: Entering::default(),
+            chip_focus: a11y::Handles::default(),
+            interests_heading: cx.focus_handle(),
+            reset_focus: cx.focus_handle(),
             _subscriptions: subscriptions,
         };
         this.load(window, cx);
@@ -325,6 +335,19 @@ impl PersonalizationPane {
     /// Whether a reset is running.
     pub(crate) fn resetting(&self) -> bool {
         self.reset_pending
+    }
+
+    /// Whether focus may move after a write the user started at `from`:
+    /// it has stayed put, or it sits in an empty 「+ 추가」 field, which is
+    /// where a closing chip editor hands it (the next tab stop after the
+    /// chips). A field holding text, an IME composition included (its
+    /// marked text is part of the value), is the user's and keeps focus.
+    fn may_refocus(&self, from: &a11y::Opener, window: &Window, cx: &App) -> bool {
+        from.unmoved(window, cx)
+            || self.quick.iter().any(|quick| {
+                let input = quick.input.read(cx);
+                input.focus_handle(cx).is_focused(window) && input.value().is_empty()
+            })
     }
 
     fn load(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -588,13 +611,20 @@ impl PersonalizationPane {
         }
         let (id, revision) = (editor.id, self.revision);
         let interest = interest_input(Some(id), name, aliases, editor.priority, editor.polarity);
+        let from = a11y::Opener::record(window, cx);
         self.write(
             Write::Interest(interest),
             window,
             cx,
-            move |this, saved, _, _| {
+            move |this, saved, window, cx| {
                 if saved && closes_editor(revision, this.revision) {
                     this.close_editor(id);
+                    // As the WebView's popover hands focus back to its chip,
+                    // unless the user has moved on.
+                    if this.may_refocus(&from, window, cx) {
+                        let chip = this.chip_focus.get(id, cx);
+                        a11y::focus(&chip, window, cx);
+                    }
                 }
             },
         );
@@ -617,14 +647,20 @@ impl PersonalizationPane {
                     // Only 삭제 answers yes; the editor stays hidden until the
                     // delete ends, then closes, or shows again if it failed.
                     Ok(true) => {
+                        let from = a11y::Opener::record(window, cx);
                         this.confirming = this.write(
                             Write::Remove(id),
                             window,
                             cx,
-                            move |this, removed, _, _| {
+                            move |this, removed, window, cx| {
                                 this.confirming = false;
                                 if removed {
                                     this.close_editor(id);
+                                    // The chip is gone: its section's heading.
+                                    if this.may_refocus(&from, window, cx) {
+                                        let heading = this.interests_heading.clone();
+                                        a11y::focus(&heading, window, cx);
+                                    }
                                 }
                             },
                         );
@@ -650,8 +686,9 @@ impl PersonalizationPane {
                 match answer {
                     Ok(true) if !this.reset_pending => {
                         this.reset_pending = true;
+                        let from = a11y::Opener::record(window, cx);
                         let started =
-                            this.write(Write::Reset, window, cx, |this, reset, window, cx| {
+                            this.write(Write::Reset, window, cx, move |this, reset, window, cx| {
                                 this.reset_pending = false;
                                 cx.emit(PaneEvent::ResetEnded { reset });
                                 if !reset {
@@ -667,6 +704,10 @@ impl PersonalizationPane {
                                     this.data.as_ref().map(|data| data.profile.clone())
                                 {
                                     this.set_profile(&profile, window, cx);
+                                }
+                                if this.may_refocus(&from, window, cx) {
+                                    let reset = this.reset_focus.clone();
+                                    a11y::focus(&reset, window, cx);
                                 }
                             });
                         if !started {
@@ -738,6 +779,7 @@ impl PersonalizationPane {
         let learned = interest.origin == LEARNED;
         let editor = self.editor.as_ref().filter(|editor| editor.id == id);
         let trigger = Button::new(("interest", id as usize))
+            .track_focus(&self.chip_focus.get(id, cx))
             .custom(interest_picker::hover_accent(palette, cx))
             .small()
             .label(interest.name.clone())
@@ -1050,6 +1092,7 @@ impl PersonalizationPane {
             .row(
                 Row::new("개인화 초기화").control(
                     Button::new("personalization-reset")
+                        .track_focus(&self.reset_focus)
                         .outline()
                         .small()
                         .label("초기화")
@@ -1102,6 +1145,7 @@ fn chip_list(label: &str) -> Stateful<Div> {
 
 impl Render for PersonalizationPane {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.chip_focus.prune(window);
         let palette = *theme::palette(cx);
         if let Some(data) = &self.data {
             let rows = Picks::new(&data.interests).rows();
@@ -1113,9 +1157,10 @@ impl Render for PersonalizationPane {
                 .v_flex()
                 .child(group_title("프로필", None))
                 .child(self.profile_group(&palette, cx))
-                .child(group_title(
+                .child(group_heading(
                     "관심 분야",
                     Some(Hint::new("관심 분야", INTERESTS_HINT)),
+                    Some(&self.interests_heading),
                 ))
                 .child(self.interests_group(&data, &palette, window, cx))
                 .when(!self.compact, |body| {

@@ -379,6 +379,7 @@ impl ArchiveList {
                         text::HEADLINE
                             .apply(div())
                             .id("list-heading")
+                            .track_focus(&self.heading_focus)
                             .role(Role::Heading)
                             .aria_level(2)
                             .aria_label(format!(
@@ -453,7 +454,8 @@ impl ArchiveList {
             .iter()
             .all(|item| self.chosen.contains(&item.id));
         let none = self.chosen.is_empty();
-        let disabled = none || self.trash_busy;
+        // Also while a finished removal waits for its rows to be read.
+        let disabled = none || self.trash_busy || self.bulk_ending;
         let chosen = || self.chosen.iter().copied().collect::<Vec<_>>();
         // `.bulk-bar`
         div()
@@ -495,8 +497,8 @@ impl ArchiveList {
                             .outline()
                             .label("복원")
                             .disabled(disabled)
-                            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                                this.move_to_trash(ids.clone(), false, cx)
+                            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                                this.move_to_trash(ids.clone(), false, window, cx)
                             })),
                     )
                     .child(
@@ -519,8 +521,8 @@ impl ArchiveList {
                             .icon(icon(Name::Trash))
                             .label("휴지통으로 이동")
                             .disabled(disabled)
-                            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                                this.move_to_trash(ids.clone(), true, cx)
+                            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                                this.move_to_trash(ids.clone(), true, window, cx)
                             })),
                     )
                 }
@@ -556,9 +558,15 @@ impl ArchiveList {
                     .iter()
                     .filter_map(|id| items.get(id).copied())
                     .collect();
+                // Keyed by notice, not position: after a removal the
+                // focused row's unit is still its own (`a11y::reveal`
+                // reads containment from the last frame).
                 Some(
-                    self.row(item, &folded, row.member, today, window, cx)
-                        .into_any_element(),
+                    a11y::reveal(
+                        ("notice-unit", row.id as u64),
+                        self.row(item, &folded, row.member, today, window, cx),
+                    )
+                    .into_any_element(),
                 )
             })
             .collect()
@@ -744,7 +752,7 @@ impl ArchiveList {
         about.extend(missing.map(str::to_owned));
         div()
             .id(("notice-open", id as u64))
-            .tab_index(0)
+            .track_focus(&self.row_focus.get(id, cx))
             .role(Role::Button)
             .aria_label(format!(
                 "{} {}",
@@ -869,8 +877,8 @@ impl ArchiveList {
                         .label("복원")
                         .accessibility_label(format!("{title} 복원"))
                         .disabled(self.trash_busy)
-                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                            this.move_to_trash(vec![id], false, cx)
+                        .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                            this.move_to_trash(vec![id], false, window, cx)
                         })),
                 )
                 .child(
@@ -911,8 +919,8 @@ impl ArchiveList {
                             .icon(icon(Name::Trash))
                             .accessibility_label(format!("{title} 휴지통으로 이동"))
                             .disabled(self.trash_busy)
-                            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                                this.move_to_trash(vec![id], true, cx)
+                            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                                this.move_to_trash(vec![id], true, window, cx)
                             })),
                     ),
             )
@@ -958,7 +966,9 @@ impl ArchiveList {
                     .outline()
                     .label("이전")
                     .disabled(self.offset == 0 || self.loading)
-                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.paginate(-1, cx))),
+                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                        this.paginate(-1, window, cx)
+                    })),
             )
             .child(a11y::label(
                 "page-range",
@@ -970,7 +980,11 @@ impl ArchiveList {
                     .outline()
                     .label("다음")
                     .disabled(last >= total || self.loading)
-                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.paginate(1, cx))),
+                    .on_click(
+                        cx.listener(|this, _: &ClickEvent, window, cx| {
+                            this.paginate(1, window, cx)
+                        }),
+                    ),
             )
     }
 
@@ -1034,6 +1048,8 @@ impl ArchiveList {
 impl Render for ArchiveList {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.sync_filters(window, cx);
+        self.row_focus.prune(window);
+        self.apply_focus(window, cx);
         let palette = theme::palette(cx);
         let unclassified = self
             .result
@@ -1123,7 +1139,7 @@ impl Render for ArchiveList {
                     this.child(
                         div()
                             .v_flex()
-                            .children(a11y::reveal_each("notice-unit", self.rows(window, cx))),
+                            .children(self.rows(window, cx)),
                     )
                     .child(a11y::reveal("pagination-unit", self.pagination(cx)))
                 } else if !self.loading && self.error.is_none() {

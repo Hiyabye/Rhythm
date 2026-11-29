@@ -8,7 +8,7 @@ use super::{
     notice_date_todo, Calendar, CalendarEvent, Form, Layer, TodoPrefill,
 };
 use crate::{
-    a11y::{self, LiveRegion as _, Press as _},
+    a11y::{self, LiveRegion as _, Opener, Press as _},
     clock,
     icon::{icon, Name},
     reader::notice_date_mark,
@@ -351,6 +351,7 @@ impl Calendar {
                     .child(
                         div()
                             .id("calendar-day-heading")
+                            .track_focus(&self.day_heading)
                             .role(Role::Heading)
                             .aria_level(2)
                             .aria_label(if self.selected == self.today {
@@ -375,6 +376,7 @@ impl Calendar {
                     .when(self.form.is_none(), |header| {
                         header.child(
                             Button::new("calendar-add")
+                                .track_focus(&self.control("add", cx))
                                 .small()
                                 .primary()
                                 .label("할 일 추가")
@@ -422,6 +424,7 @@ impl Calendar {
                     task.course_key, task.category, task.item_id
                 ));
                 source_row(
+                    self,
                     id,
                     SourceRow {
                         entry: EntryRow {
@@ -457,6 +460,7 @@ impl Calendar {
                 let id =
                     SharedString::from(format!("academic-{}-{}", event.calendar_id, event.uid));
                 source_row(
+                    self,
                     id,
                     SourceRow {
                         entry: EntryRow {
@@ -482,6 +486,7 @@ impl Calendar {
                 let id =
                     SharedString::from(format!("notice-{}-{}", notice.document_id, notice.ordinal));
                 source_row(
+                    self,
                     id,
                     SourceRow {
                         entry: EntryRow {
@@ -562,12 +567,14 @@ impl Calendar {
             .when_some(todo.document_id, |buttons, id| {
                 buttons.child(
                     text_button("원문", format!("{} 원문 보기", todo.title))
+                        .track_focus(&self.control(format!("todo-{}:open", todo.id), cx))
                         .disabled(self.form.is_some())
                         .on_click(cx.listener(move |_, _, _, cx| cx.emit(CalendarEvent::Open(id)))),
                 )
             })
             .child(
                 text_button("수정", format!("{} 수정", todo.title))
+                    .track_focus(&self.control(format!("todo-{id}:edit"), cx))
                     .disabled(disabled)
                     .on_click(cx.listener({
                         let todo = todo.clone();
@@ -653,9 +660,17 @@ impl Calendar {
 
 impl Render for Calendar {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if let Some(prefill) = self.pending.take() {
-            self.open_form(None, prefill.todo, Some(prefill.caution), window, cx);
+        if let Some((prefill, opener)) = self.pending.take() {
+            self.open_form(
+                None,
+                prefill.todo,
+                Some(prefill.caution),
+                opener,
+                window,
+                cx,
+            );
         }
+        self.settle_focus(window, cx);
         let narrow = window.viewport_size().width <= px(1000.);
         if std::mem::take(&mut self.reveal_day) && narrow {
             self.day_anchor.scroll_to(window, cx);
@@ -697,6 +712,7 @@ struct SourceRow<'a> {
 }
 
 fn source_row(
+    calendar: &Calendar,
     id: SharedString,
     row: SourceRow<'_>,
     disabled: bool,
@@ -704,6 +720,11 @@ fn source_row(
     cx: &mut Context<Calendar>,
 ) -> Stateful<Div> {
     let title = row.entry.title.to_owned();
+    let open = row
+        .open
+        .is_some()
+        .then(|| calendar.control(format!("{id}:open"), cx));
+    let todo_key = SharedString::from(format!("{id}:todo"));
     div()
         .id(id)
         .h_flex()
@@ -711,7 +732,7 @@ fn source_row(
         .gap_1()
         .child(
             row.entry
-                .render("calendar-source", palette, row.open.is_some())
+                .render("calendar-source", palette, open.as_ref())
                 .when_some(row.open, |button, event| {
                     button.on_press(cx.listener(move |_, _, _, cx| match event {
                         CalendarEvent::Open(id) => cx.emit(CalendarEvent::Open(id)),
@@ -722,8 +743,11 @@ fn source_row(
         .when_some(row.prefill, |source, prefill| {
             source.child(
                 text_button("할 일로 추가", format!("{title} 할 일로 추가"))
+                    .track_focus(&calendar.control(todo_key.clone(), cx))
                     .disabled(disabled)
-                    .on_click(cx.listener(move |this, _, _, cx| this.prefill(prefill.clone(), cx))),
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.prefill_from(prefill.clone(), Some(todo_key.clone()), cx)
+                    })),
             )
         })
 }
@@ -770,17 +794,17 @@ fn render_form(
         .when(form.draft.reminder_minutes.is_some(), |form| {
             form.child(a11y::text_node(footnote_style(palette), "알림·백그라운드에서 알림을 켜 두고 Rhythm이 열려 있는 동안 보냅니다. 앱이 꺼져 있던 사이의 알림은 할 일 시간 전이면 다음 실행 때 보냅니다."))
         })
-        .child(field("메모 (선택)", Textarea::new(&form.memo).aria_label("메모 (선택)").disabled(busy), palette))
+        .child(field("메모 (선택)", a11y::multi_line(Textarea::new(&form.memo).aria_label("메모 (선택)").disabled(busy)), palette))
         .child(div().h_flex().justify_end().gap(px(6.))
             .child(Button::new("calendar-cancel").small().outline().label("취소").disabled(busy)
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.close_form();
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.end_form(Opener::record(window, cx));
                     cx.notify();
                 })))
             .child(Button::new("calendar-save").small().primary()
                 .label(if form.id.is_some() { "저장" } else { "추가" })
                 .disabled(busy || title_blank)
-                .on_click(cx.listener(|this, _, _, cx| this.submit(cx)))))
+                .on_click(cx.listener(|this, _, window, cx| this.submit(window, cx)))))
 }
 
 fn field(label: &'static str, control: impl IntoElement, palette: &Palette) -> Div {

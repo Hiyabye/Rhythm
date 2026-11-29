@@ -377,6 +377,10 @@ pub(crate) struct ProactivePane {
     /// focuses (`openSettings('notifications', 'notification-history-title')`).
     history_focus: FocusHandle,
     reveal: bool,
+    /// The focus when 알림 기록 비우기 was pressed, once the history is
+    /// cleared: the button goes with the rows, so focus moves to the
+    /// heading unless the user has moved it.
+    cleared_from: Option<a11y::Opener>,
     scroll: ScrollHandle,
 }
 
@@ -408,6 +412,7 @@ impl ProactivePane {
             quiet: None,
             history_focus: cx.focus_handle(),
             reveal: false,
+            cleared_from: None,
             scroll,
         };
         this.load(cx);
@@ -668,6 +673,7 @@ impl ProactivePane {
         }
         self.error = None;
         cx.emit(PaneEvent::Notice(None));
+        let from = a11y::Opener::record(window, cx);
         let answer = dialog::confirm_with_error(CLEAR_WARNING, "기록 비우기", window, cx);
         cx.spawn(async move |this, cx| {
             let answer = answer.await;
@@ -703,6 +709,7 @@ impl ProactivePane {
                 match result {
                     Ok(snapshot) => {
                         this.adopt(snapshot, Some(Vec::new()), cx);
+                        this.cleared_from = Some(from);
                         cx.emit(PaneEvent::Notice(Some(HISTORY_CLEARED.into())));
                     }
                     Err(error) => this.fail(&error),
@@ -1276,6 +1283,11 @@ fn refresh_button(
 
 impl Render for ProactivePane {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if let Some(from) = self.cleared_from.take() {
+            if from.unmoved(window, cx) && !self.compact {
+                a11y::focus(&self.history_focus, window, cx);
+            }
+        }
         let palette = *theme::palette(cx);
         let loaded = self.data.is_some() && self.lifecycle.is_some();
         let body = if self.loading {

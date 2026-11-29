@@ -12,12 +12,7 @@ use gpui_kit::{
     component::{dialog::DialogButtonProps, WindowExt as _},
     App, FocusHandle, KeyBinding, NoAction, PathPromptOptions, Window,
 };
-use std::{
-    cell::{Cell, RefCell},
-    future::Future,
-    path::PathBuf,
-    rc::Rc,
-};
+use std::{cell::RefCell, future::Future, path::PathBuf, rc::Rc};
 use tokio::sync::oneshot;
 
 /// Takes Return away from the dialog itself. gpui-base binds it to the
@@ -52,13 +47,11 @@ pub(crate) fn confirm_with_error(
 ) -> impl Future<Output = Result<bool, oneshot::error::RecvError>> + 'static {
     let (sender, receiver) = oneshot::channel();
     let sender = Rc::new(RefCell::new(Some(sender)));
-    let confirmed = Rc::new(Cell::new(false));
     let message = message.to_owned();
     let ok_label = ok_label.to_owned();
     window.open_alert_dialog(cx, move |alert, _, _| {
-        let confirmed_on_ok = confirmed.clone();
-        let confirmed_on_close = confirmed.clone();
-        let sender = sender.clone();
+        let sender_on_ok = sender.clone();
+        let sender_on_close = sender.clone();
         // gpui-component's AlertDialog does not pass a name to its
         // `AlertDialog` node, so the title and message are our own named
         // nodes, the message announced as the dialog opens.
@@ -73,14 +66,26 @@ pub(crate) fn confirm_with_error(
                     .ok_text(ok_label.clone())
                     .cancel_text("취소"),
             )
-            .on_ok(move |_, _, _| {
-                confirmed_on_ok.set(true);
-                true
+            // Left to gpui-component, OK closes with its exit animation and
+            // only then (250 ms on) puts focus back on the element that
+            // opened the dialog, drawn or not, undoing the focus move the
+            // action makes (the next row after a removal, a heading). So OK
+            // closes the dialog itself, which restores focus at once (the
+            // exit animation still plays), and answers at once: the action
+            // starts from its own button, as `a11y::Opener::unmoved`
+            // expects, and runs whatever the user does next.
+            .on_ok(move |_, window, cx| {
+                window.close_dialog(cx);
+                if let Some(sender) = sender_on_ok.borrow_mut().take() {
+                    let _ = sender.send(true);
+                }
+                // Closed already; gpui-component must not close it again.
+                false
             })
-            // Runs after OK, 취소 and Escape alike.
+            // 취소 and Escape close at once, focus already back.
             .on_close(move |_, _, _| {
-                if let Some(sender) = sender.borrow_mut().take() {
-                    let _ = sender.send(confirmed_on_close.get());
+                if let Some(sender) = sender_on_close.borrow_mut().take() {
+                    let _ = sender.send(false);
                 }
             })
     });

@@ -132,7 +132,7 @@ impl StudiumPage {
         }
         if self.keep_automatic_focus {
             if window.focused(cx).is_none() {
-                self.automatic_focus.focus(window, cx);
+                a11y::focus(&self.automatic_focus, window, cx);
             }
             self.keep_automatic_focus = false;
         }
@@ -149,10 +149,10 @@ impl StudiumPage {
                         .as_ref()
                         .is_some_and(|value| value.job_id.is_some())
                     {
-                        self.cancel_focus.focus(window, cx);
+                        a11y::focus(&self.cancel_focus, window, cx);
                     }
                 } else {
-                    self.start_focus.focus(window, cx);
+                    a11y::focus(&self.start_focus, window, cx);
                 }
                 self.keep_action_focus = running;
             } else {

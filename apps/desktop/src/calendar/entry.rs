@@ -71,11 +71,13 @@ pub(crate) struct EntryRow<'a> {
 }
 
 impl EntryRow<'_> {
+    /// The row, a button when it has a `focus` handle (one its view keeps,
+    /// so focus can return to the row after the reader it opens).
     pub(crate) fn render(
         self,
         id: impl Into<ElementId>,
         palette: &Palette,
-        interactive: bool,
+        focus: Option<&FocusHandle>,
     ) -> Stateful<Div> {
         div()
             .id(id)
@@ -87,14 +89,14 @@ impl EntryRow<'_> {
             .px(px(6.))
             .py(px(5.))
             .rounded(radius::ROW)
-            .when(interactive, |button| {
+            .when_some(focus, |button, focus| {
                 let label = match &self.mark {
                     Some(mark) => format!("{mark} {}", self.title),
                     None => self.title.to_owned(),
                 };
                 button
                     .cursor_pointer()
-                    .tab_index(0)
+                    .track_focus(focus)
                     .role(Role::Button)
                     .aria_label(label)
                     .aria_description(self.meta.clone())

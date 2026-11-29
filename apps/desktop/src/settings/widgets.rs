@@ -25,10 +25,11 @@ use gpui_kit::{
 };
 use std::rc::Rc;
 
-/// The pane's heading (`.pane-title`, an `h2` under the page's 설정).
-pub(crate) fn pane_title(title: &'static str) -> impl IntoElement {
+/// The pane's heading (`.pane-title`, an `h2` under the page's 설정),
+/// focusable as `tabindex="-1"` is, for a pane opened from elsewhere.
+pub(crate) fn pane_title(title: &'static str, focus: &FocusHandle) -> impl IntoElement {
     theme::text::PANE_TITLE
-        .apply(a11y::heading("settings-pane-title", 2, title))
+        .apply(a11y::heading("settings-pane-title", 2, title).track_focus(focus))
         .mt(px(2.))
         .mb(px(18.))
 }
