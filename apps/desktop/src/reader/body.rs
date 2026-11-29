@@ -4,11 +4,11 @@
 //! scroll sideways, images at most as wide as the page.
 //!
 //! Screen readers (#352) get every block with its role: text runs as
-//! labels and headings (`text.rs`), lists and their items, quotes, images,
+//! labels, paragraphs with links and headings (`text.rs`), lists and their items, quotes, images,
 //! and tables as `Table` → `Row` → cell nodes with their row and column
 //! indices, spans and header cells. The rule adds no node.
 
-use super::text::{Colors, Display, OnLink, RichText};
+use super::text::{rect, side_reveal, Colors, Display, OnLink, RichText};
 use crate::{fonts, theme::Palette};
 // Not a glob: `gpui_kit::*` would replace the tests' `#[test]` with GPUI's.
 use gpui_kit::{
@@ -231,7 +231,11 @@ impl Body<'_> {
             .when_some(table.caption.as_ref(), |this, caption| {
                 this.child(div().h_flex().justify_center().child(self.text(caption)))
             })
-            .child(
+            // A link that keyboard focus reaches in a column scrolled out
+            // of sight scrolls the table sideways.
+            .child(side_reveal(
+                ("reader-table-side", id as usize),
+                &scroll,
                 div()
                     .id(("reader-table", id as usize))
                     .track_scroll(&scroll)
@@ -264,7 +268,7 @@ impl Body<'_> {
                             .border_color(palette.line)
                             .children(table.cells.iter().enumerate().map(cell)),
                     ),
-            )
+            ))
             .into_any_element()
     }
 }
@@ -340,13 +344,7 @@ fn group_rows(
             .copied()
             .reduce(|a, b| a.union(&b));
         if let Some(bounds) = joint {
-            let at = |value: Pixels| f64::from(f32::from(value) * scale);
-            node.set_bounds(accesskit::Rect {
-                x0: at(bounds.left()),
-                y0: at(bounds.top()),
-                x1: at(bounds.right()),
-                y1: at(bounds.bottom()),
-            });
+            node.set_bounds(rect(bounds, scale));
         }
         let id = builder.synthetic_node_id(("reader-row", row.index));
         if builder.push_child(id, node) {

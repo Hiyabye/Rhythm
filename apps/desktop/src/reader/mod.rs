@@ -1504,12 +1504,15 @@ impl NoticeReader {
     }
 
     /// The body region's keys, as a focused scrolling region takes them in
-    /// the WebView: ArrowLeft and ArrowRight scroll the wide tables sideways
-    /// (Svelte scrolls the whole body; here each table scrolls on its own),
-    /// and the arrow, page, Home, End and Space keys scroll the page. Only
-    /// while the region itself has focus, not a link inside it.
+    /// the WebView: while the region itself has focus, ArrowLeft and
+    /// ArrowRight scroll the wide tables in view sideways (Svelte scrolls
+    /// the whole body; here each table scrolls on its own); while it or a
+    /// link inside it has focus, the arrow, page, Home, End and Space keys
+    /// scroll the page, as a browser scrolls it from a focused link (Enter
+    /// stays the link's).
     fn body_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.body_focus.is_focused(window) {
+        let on_region = self.body_focus.is_focused(window);
+        if !on_region && !self.body_focus.contains_focused(window, cx) {
             return;
         }
         let stroke = &event.keystroke;
@@ -1518,10 +1521,15 @@ impl NoticeReader {
             return;
         }
         let scrolled = match stroke.key.as_str() {
-            "left" | "right" if !modifiers.shift => {
+            "left" | "right" if on_region && !modifiers.shift => {
                 let step = if stroke.key == "left" { 80. } else { -80. };
+                // A table out of sight keeps its place for when it shows.
+                let view = self.page_scroll.bounds();
                 let mut moved = false;
                 for scroll in self.tables.borrow().values() {
+                    if !scroll.bounds().intersects(&view) {
+                        continue;
+                    }
                     let offset = scroll.offset();
                     let max = f32::from(scroll.max_offset().x);
                     let x = (f32::from(offset.x) + step).clamp(-max, 0.);
