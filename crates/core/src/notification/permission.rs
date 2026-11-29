@@ -16,7 +16,18 @@ mod macos {
     use std::sync::Mutex;
     use tokio::sync::oneshot;
 
+    /// `UNUserNotificationCenter` raises an uncaught exception, which aborts
+    /// the process, when it has no `.app` bundle (an unbundled development
+    /// binary such as the GPUI app's before #354, or a test binary), so
+    /// neither call touches it then.
+    fn has_bundle() -> bool {
+        mac_usernotifications::check_bundle().is_ok()
+    }
+
     pub(super) async fn authorization_status() -> Authorization {
+        if !has_bundle() {
+            return Authorization::Unavailable;
+        }
         let receiver = authorization_status_receiver();
         await_status(receiver, "알림 권한 상태")
             .await
@@ -40,6 +51,9 @@ mod macos {
     }
 
     pub(super) async fn request_permission() -> Authorization {
+        if !has_bundle() {
+            return Authorization::Unavailable;
+        }
         let receiver = request_permission_receiver();
         match await_status(receiver, "알림 권한 요청").await {
             Some(true) => authorization_status().await,
@@ -115,6 +129,20 @@ mod macos {
             assert_eq!(authorization_status_name(-1), Authorization::Unknown);
             assert_eq!(authorization_status_name(5), Authorization::Unknown);
         }
+
+        /// A test binary has no `.app` bundle, like the unbundled GPUI
+        /// development binary; asking the notification center there aborts.
+        #[tokio::test]
+        async fn a_process_without_a_bundle_is_unavailable() {
+            assert_eq!(
+                super::authorization_status().await,
+                Authorization::Unavailable
+            );
+            assert_eq!(
+                super::request_permission().await,
+                Authorization::Unavailable
+            );
+        }
     }
 }
 
@@ -164,6 +192,18 @@ pub async fn notification_authorization_status() -> Authorization {
 pub struct NotificationConnectionResult {
     status: Authorization,
     test_notification_requested: bool,
+}
+
+impl NotificationConnectionResult {
+    /// The authorization after the request.
+    pub fn status(&self) -> Authorization {
+        self.status
+    }
+
+    /// Windows sent its one test notification (never true on macOS).
+    pub fn test_notification_requested(&self) -> bool {
+        self.test_notification_requested
+    }
 }
 
 /// Invoked only by an explicit user action. macOS asks for authorization;

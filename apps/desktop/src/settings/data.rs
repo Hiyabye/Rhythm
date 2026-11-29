@@ -3,7 +3,9 @@
 //! the app version and, since this app has no updater yet (#355), the
 //! manual update steps of a build without an updater key.
 
-use super::widgets::{footnote, group_title, Group, Hint, Row};
+use super::widgets::{
+    footnote, group_title, sync_select, trailing_select, Choice, Group, Hint, Row,
+};
 use crate::{
     icon::{icon, Name},
     reader::tenths,
@@ -13,9 +15,8 @@ use crate::{
 use gpui_kit::{
     component::{
         collapsible::Collapsible,
-        searchable_list::SearchableListItem,
-        select::{Select, SelectEvent, SelectState},
-        Sizable as _, StyledExt as _,
+        select::{SelectEvent, SelectState},
+        StyledExt as _,
     },
     *,
 };
@@ -106,28 +107,9 @@ fn update_steps() -> (&'static [Step], &'static str) {
     }
 }
 
-/// One 오래된 공지 정리 choice.
-#[derive(Clone, PartialEq)]
-pub(crate) struct TrashChoice {
-    months: u32,
-    title: SharedString,
-}
-
-impl SearchableListItem for TrashChoice {
-    type Value = u32;
-
-    fn title(&self) -> SharedString {
-        self.title.clone()
-    }
-
-    fn value(&self) -> &u32 {
-        &self.months
-    }
-}
-
 /// The 오래된 공지 정리 select, made when the pane first renders.
 pub(crate) struct TrashSelect {
-    state: Entity<SelectState<Vec<TrashChoice>>>,
+    state: Entity<SelectState<Vec<Choice<u32>>>>,
     _subscription: Subscription,
 }
 
@@ -136,22 +118,17 @@ impl MainWindow {
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Entity<SelectState<Vec<TrashChoice>>> {
+    ) -> Entity<SelectState<Vec<Choice<u32>>>> {
         let current = self
             .snapshot
             .as_ref()
             .map_or(0, |snapshot| snapshot.settings.auto_trash_months);
         let select = self.auto_trash.get_or_insert_with(|| {
-            let choices = AUTO_TRASH_CHOICES
-                .map(|(months, title)| TrashChoice {
-                    months,
-                    title: title.into(),
-                })
-                .to_vec();
+            let choices = Choice::list(&AUTO_TRASH_CHOICES);
             let state = cx.new(|cx| SelectState::new(choices, None, window, cx));
             let subscription = cx.subscribe(
                 &state,
-                |this, _, event: &SelectEvent<Vec<TrashChoice>>, cx| {
+                |this, _, event: &SelectEvent<Vec<Choice<u32>>>, cx| {
                     let SelectEvent::Confirm(Some(months)) = event else {
                         return;
                     };
@@ -172,13 +149,7 @@ impl MainWindow {
             }
         });
         let state = select.state.clone();
-        // Follows the stored value, also after a refused save; not while a
-        // save runs, which would show the old value until it ends.
-        if !self.busy && state.read(cx).selected_value() != Some(&current) {
-            state.update(cx, |state, cx| {
-                state.set_selected_value(&current, window, cx)
-            });
-        }
+        sync_select(&state, &current, self.busy, window, cx);
         state
     }
 
@@ -202,18 +173,12 @@ impl MainWindow {
                 Group::default().row(
                     Row::new("오래된 공지 정리")
                         .hint(Hint::new("오래된 공지 정리", AUTO_TRASH_HINT))
-                        .control(
-                            // The select fills its parent, so the parent sets
-                            // its width (and its list's).
-                            div().flex_none().w(TRASH_SELECT_WIDTH).child(
-                                Select::new(&trash)
-                                    .small()
-                                    .w_full()
-                                    .menu_width(TRASH_SELECT_WIDTH)
-                                    .accessibility_label("오래된 공지 정리")
-                                    .disabled(self.snapshot.is_none() || self.busy),
-                            ),
-                        ),
+                        .control(trailing_select(
+                            &trash,
+                            TRASH_SELECT_WIDTH,
+                            "오래된 공지 정리",
+                            self.snapshot.is_none() || self.busy,
+                        )),
                 ),
             )
             .child(

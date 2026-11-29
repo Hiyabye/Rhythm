@@ -4,6 +4,7 @@
 //! the core shell and always shown.
 
 use rhythm_core::{proactive::NotificationActivation, shell::Event, studium::rooms::ROOMS};
+use std::collections::HashSet;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Page {
@@ -157,6 +158,30 @@ impl Route {
     }
 }
 
+/// The notice clicks already routed, by event and attempt
+/// (`handledActivations` in `App.svelte`). The same click can arrive as the
+/// event and as a snapshot's one-shot copy, even long after it was routed,
+/// and must open its notice only once; a later attempt is a new click.
+#[derive(Default)]
+pub(crate) struct RoutedClicks(HashSet<(i64, u32)>);
+
+impl RoutedClicks {
+    /// Records the click; `false` when it was routed before.
+    pub(crate) fn first(&mut self, activation: &NotificationActivation) -> bool {
+        self.0
+            .insert((activation.event_id, activation.attempt_count))
+    }
+
+    /// Whether `event` should route: any click but a notice click routed
+    /// before, which it records.
+    pub(crate) fn fresh(&mut self, event: &Event) -> bool {
+        match event {
+            Event::NoticeClicked(activation) => self.first(activation),
+            _ => true,
+        }
+    }
+}
+
 /// `YYYY-MM-DD`, as the Tauri app checks a reminder's day.
 fn is_day(value: &str) -> bool {
     let bytes = value.as_bytes();
@@ -294,6 +319,29 @@ mod tests {
         }
         assert!(Route::of(&Event::StudiumClicked("1".into())).is_none());
         assert!(Route::of(&Event::ThemeChanged("dark".into())).is_none());
+    }
+
+    #[test]
+    fn a_notice_click_routes_only_once_per_attempt() {
+        let mut routed = RoutedClicks::default();
+        let click = activation(vec![3]);
+        assert!(routed.fresh(&Event::NoticeClicked(click.clone())));
+        // The same click again, as the event or a snapshot's copy.
+        assert!(!routed.fresh(&Event::NoticeClicked(click.clone())));
+        assert!(!routed.first(&click));
+        // A later attempt of the same event is a new click.
+        let retried = NotificationActivation {
+            attempt_count: 2,
+            ..click.clone()
+        };
+        assert!(routed.first(&retried));
+        // So is another event, and a digest is tracked the same way.
+        assert!(routed.fresh(&Event::NoticeClicked(activation(vec![4, 5]))));
+        assert!(!routed.fresh(&Event::NoticeClicked(activation(vec![4, 5]))));
+        // Reminder and seat clicks are not deduplicated here.
+        let day = Event::ReminderClicked("2026-12-03".into());
+        assert!(routed.fresh(&day));
+        assert!(routed.fresh(&day));
     }
 
     #[test]

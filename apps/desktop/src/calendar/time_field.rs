@@ -127,21 +127,23 @@ impl Filter {
     }
 }
 
-pub(super) struct TimeChanged(pub(super) Option<String>);
+pub(crate) struct TimeChanged(pub(crate) Option<String>);
 impl EventEmitter<TimeChanged> for TimeField {}
 
-pub(super) struct TimeField {
+pub(crate) struct TimeField {
     time: TimeValue,
     hour: Filter,
     minute: Filter,
     clock: ClockFormat,
     optional: bool,
     disabled: bool,
+    /// The group's name (`aria-label`), such as 시작 시간.
+    label: Option<SharedString>,
     _subscriptions: [Subscription; 2],
 }
 
 impl TimeField {
-    pub(super) fn new(
+    pub(crate) fn new(
         time: Option<&str>,
         optional: bool,
         window: &mut Window,
@@ -182,11 +184,26 @@ impl TimeField {
             clock: ClockFormat::Twelve,
             optional,
             disabled: false,
+            label: None,
             _subscriptions: subscriptions,
         }
     }
 
-    pub(super) fn configure(&mut self, clock: ClockFormat, disabled: bool, cx: &mut Context<Self>) {
+    pub(crate) fn labelled(mut self, label: impl Into<SharedString>) -> Self {
+        self.label = Some(label.into());
+        self
+    }
+
+    /// Shows `time` (a stored `HH:MM`) unless it already does, as a changed
+    /// `value` prop does in `TimeField.svelte`.
+    pub(crate) fn set_value(&mut self, time: Option<&str>, cx: &mut Context<Self>) {
+        if self.time.value().as_deref() != time {
+            self.time = TimeValue::new(time);
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn configure(&mut self, clock: ClockFormat, disabled: bool, cx: &mut Context<Self>) {
         if self.clock != clock || self.disabled != disabled {
             self.clock = clock;
             self.disabled = disabled;
@@ -223,6 +240,10 @@ impl Render for TimeField {
             cx,
         );
         div()
+            .id("time-field")
+            .when_some(self.label.clone(), |field, label| {
+                field.role(Role::Group).aria_label(label)
+            })
             .h_flex()
             .flex_none()
             .items_center()

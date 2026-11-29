@@ -11,9 +11,13 @@ use crate::{
     clock::ClockFormat,
     icon::{icon, Name},
     motion,
-    nav::{self, Page, Pane, Route},
+    nav::{self, Page, Pane, Route, RoutedClicks},
     reader::{NoticeReader, ReaderEvent},
-    settings::{self, TrashSelect},
+    settings::{
+        self,
+        proactive::{PaneEvent, Part, ProactivePane},
+        TrashSelect,
+    },
     sidebar::{self, Scoped},
     theme::{self, radius, spacing, text, Palette},
     today::{Today, TodayEvent},
@@ -32,7 +36,6 @@ use rhythm_core::{
     storage::{
         cybercampus::{CybercampusCourse, CybercampusTask},
         feed::FeedStatus,
-        proactive::ProactiveSettings,
         Settings,
     },
 };
@@ -59,6 +62,8 @@ impl Global for LastPage {}
 struct PendingRoute(Route);
 
 impl Global for PendingRoute {}
+
+impl Global for RoutedClicks {}
 
 /// Core's one-shot copies of the clicks are read once per launch, by the
 /// first main window.
@@ -172,6 +177,9 @@ pub(crate) fn apply_event(event: Event, cx: &mut App) {
     let view = cx
         .try_global::<MainWindowRef>()
         .and_then(|main| main.view.upgrade());
+    if !cx.default_global::<RoutedClicks>().fresh(&event) {
+        return;
+    }
     if let Some(route) = Route::of(&event) {
         match view {
             Some(view) => view.update(cx, |this, cx| this.follow(route, cx)),
@@ -228,11 +236,12 @@ pub(crate) struct MainWindow {
     /// with each notice so it animates again.
     notice: Option<SharedString>,
     notice_key: u64,
-    /// The stored background switches.
-    pub(crate) lifecycle: ProactiveSettings,
-    /// Whether the OS starts this build at login; `None` when it cannot be
-    /// read, which is never replaced by the stored preference.
-    pub(crate) autostart: Option<bool>,
+    /// 알림·백그라운드's two parts while the pane is open; each opening
+    /// reads them again, as the Svelte components load when they mount.
+    proactive: Option<ProactivePanes>,
+    /// A digest click opened the pane: 알림 기록 comes into view once both
+    /// parts have loaded.
+    reveal_history: bool,
     /// A settings change is running.
     pub(crate) busy: bool,
     /// 데이터 및 정보's 오래된 공지 정리 select, made when the pane first
@@ -293,8 +302,8 @@ impl MainWindow {
             error: None,
             notice: None,
             notice_key: 0,
-            lifecycle: ProactiveSettings::default(),
-            autostart: None,
+            proactive: None,
+            reveal_history: false,
             busy: false,
             auto_trash: None,
             update_steps_open: false,
@@ -330,6 +339,8 @@ impl MainWindow {
             return;
         }
         if let Route::Notice(activation) = &route {
+            // A page change clears the save notice (`openProactiveDocument`).
+            self.notice = None;
             // The notice opens even when 받은 소식 cannot (a Cybercampus
             // notice with the feed's extension off): the page under the
             // reader falls back to 오늘, as in the Tauri app.
@@ -344,12 +355,19 @@ impl MainWindow {
             return;
         }
         if let Some(page) = route.arrive(&self.enabled(), self.trashed()) {
+            self.notice = None;
             if let Route::Day(day) = &route {
                 self.navigate(page, String::new(), String::new(), cx);
                 self.calendar
                     .update(cx, |calendar, cx| calendar.show_day(day, cx));
                 self.scroll.set_offset(Point::default());
             } else {
+                if matches!(route, Route::History) {
+                    // Read the panes again, with the digest's notices in
+                    // the history, and bring 알림 기록 into view.
+                    self.proactive = None;
+                    self.reveal_history = true;
+                }
                 self.page = page;
                 self.reader = None;
             }
@@ -515,6 +533,7 @@ impl MainWindow {
         self.reader = None;
         self.list = None;
         self.page_offset = None;
+        self.reveal_history = false;
         self.refresh_context(cx);
         cx.notify();
     }
@@ -729,7 +748,7 @@ impl MainWindow {
 
     /// Core's copies of a click that came before this app subscribed to its
     /// events, as the Tauri app reads them when its window mounts. A copy of
-    /// a click already routed only opens the same page again.
+    /// a notice click already routed is dropped.
     fn read_activations(&mut self, cx: &mut Context<Self>) {
         let task = cx.global::<Backend>().run(|app| async move {
             // Each is refused while its extension is off, which means no click.
@@ -761,8 +780,13 @@ impl MainWindow {
                 return;
             };
             let _ = this.update(cx, |this, cx| {
-                for route in clicks.iter().flatten().filter_map(Route::of) {
-                    this.follow(route, cx);
+                for event in clicks.iter().flatten() {
+                    if !cx.default_global::<RoutedClicks>().fresh(event) {
+                        continue;
+                    }
+                    if let Some(route) = Route::of(event) {
+                        this.follow(route, cx);
+                    }
                 }
             });
         })
@@ -780,8 +804,8 @@ impl MainWindow {
         })
     }
 
-    /// Reads the settings snapshot, the archive counts and the background
-    /// switch, after making `change`; a saved setting or extension switch
+    /// Reads the settings snapshot and the archive counts after making
+    /// `change`; a saved setting or extension switch
     /// shows the save notice.
     pub(crate) fn load(&mut self, change: Option<Change>, cx: &mut Context<Self>) {
         self.busy = change.is_some();
@@ -804,39 +828,23 @@ impl MainWindow {
                     }
                     app.settings().set_extension(id, enabled).await?
                 }
-                Some(Change::CloseToBackground(enabled)) => {
-                    app.settings().set_close_to_background(enabled).await?;
-                    app.settings().snapshot().await?
-                }
-                Some(Change::StartHidden(enabled)) => {
-                    app.settings().set_start_hidden(enabled).await?;
-                    app.settings().snapshot().await?
-                }
-                Some(Change::LaunchAtLogin(enabled)) => {
-                    crate::autostart::change(&app, enabled).await?;
-                    app.settings().snapshot().await?
-                }
                 None => app.settings().snapshot().await?,
             };
             let summary = app.archive().summary().await?;
-            let lifecycle = app.settings().proactive().await?;
-            let autostart = crate::autostart::status().ok();
-            Ok((snapshot, summary, lifecycle, autostart))
+            Ok((snapshot, summary))
         });
         cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |this, cx| {
                 this.busy = false;
                 match result {
-                    Ok((snapshot, summary, lifecycle, autostart)) => {
+                    Ok((snapshot, summary)) => {
                         if let Some(notice) = notice {
                             this.notice = Some(notice.into());
                             this.notice_key += 1;
                         }
                         this.snapshot = Some(snapshot);
                         this.summary = Some(summary);
-                        this.lifecycle = lifecycle;
-                        this.autostart = autostart;
                         this.error = None;
                         this.leave_unreachable();
                         this.sync_reader(cx);
@@ -1246,9 +1254,102 @@ pub(crate) enum Change {
     /// The general settings, saved whole.
     Save(Settings),
     Extension(&'static str, bool),
-    CloseToBackground(bool),
-    StartHidden(bool),
-    LaunchAtLogin(bool),
+}
+
+/// 알림·백그라운드's background and notifications parts.
+pub(crate) struct ProactivePanes {
+    pub(crate) background: Entity<ProactivePane>,
+    pub(crate) notifications: Entity<ProactivePane>,
+    _subscriptions: Vec<Subscription>,
+}
+
+impl MainWindow {
+    /// Makes 알림·백그라운드's parts when the pane opens, drops them when it
+    /// closes, and hands them the clock setting.
+    fn sync_proactive(&mut self, cx: &mut Context<Self>) {
+        let open = self.page == Page::Settings(Pane::Notifications)
+            && self.reader.is_none()
+            && self.snapshot.is_some();
+        if !open {
+            self.proactive = None;
+            if self.page != Page::Settings(Pane::Notifications) {
+                self.reveal_history = false;
+            }
+            return;
+        }
+        let clock = self.clock();
+        let scroll = self.scroll.clone();
+        let panes = self.proactive.get_or_insert_with(|| {
+            let [background, notifications] = [Part::Background, Part::Notifications].map(|part| {
+                cx.new(|cx| ProactivePane::new(part, false, clock, scroll.clone(), cx))
+            });
+            let subscriptions = [&background, &notifications]
+                .into_iter()
+                .flat_map(|pane| {
+                    [
+                        cx.subscribe(pane, |this, _, event: &PaneEvent, cx| {
+                            this.proactive_event(event, cx)
+                        }),
+                        // A part's own redraw skips the window's, which
+                        // waits for both to load before revealing 알림 기록.
+                        cx.observe(pane, |this, _, cx| {
+                            if this.reveal_history {
+                                cx.notify();
+                            }
+                        }),
+                    ]
+                })
+                .collect();
+            ProactivePanes {
+                background,
+                notifications,
+                _subscriptions: subscriptions,
+            }
+        });
+        let (background, notifications) = (panes.background.clone(), panes.notifications.clone());
+        for pane in [&background, &notifications] {
+            pane.update(cx, |pane, cx| pane.set_clock(clock, cx));
+        }
+        if self.reveal_history && background.read(cx).settled() && notifications.read(cx).settled()
+        {
+            // Once, after both reads: a failed one drops the reveal rather
+            // than leaving it for a later 다시 시도.
+            self.reveal_history = false;
+            if notifications.read(cx).ready() {
+                notifications.update(cx, |pane, cx| pane.reveal_history(cx));
+            }
+        }
+    }
+
+    pub(crate) fn proactive_panes(&self) -> Option<&ProactivePanes> {
+        self.proactive.as_ref()
+    }
+
+    fn proactive_event(&mut self, event: &PaneEvent, cx: &mut Context<Self>) {
+        match event {
+            // Only while the pane shows: a snapshot's click may have just
+            // opened the reader in its place.
+            PaneEvent::Notice(notice) => {
+                if self.page == Page::Settings(Pane::Notifications) && self.reader.is_none() {
+                    self.notice = notice.clone();
+                    if notice.is_some() {
+                        self.notice_key += 1;
+                    }
+                }
+            }
+            // As a one-notice notification click opens it.
+            PaneEvent::Open(activation) => self.follow(Route::Notice(activation.clone()), cx),
+            PaneEvent::Activation(activation) => {
+                if cx.default_global::<RoutedClicks>().first(activation) {
+                    let event = Event::NoticeClicked(activation.clone());
+                    if let Some(route) = Route::of(&event) {
+                        self.follow(route, cx);
+                    }
+                }
+            }
+        }
+        cx.notify();
+    }
 }
 
 pub(crate) fn placeholder(cx: &App) -> impl IntoElement {
@@ -1261,6 +1362,7 @@ impl Render for MainWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.sync_list(window, cx);
         self.sync_today(cx);
+        self.sync_proactive(cx);
         let calendar_visible = self.page == Page::Calendar && self.snapshot.is_some();
         let notices = self.enabled().contains(&extensions::NOTICES);
         let clock = self.clock();

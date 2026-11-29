@@ -2,7 +2,7 @@
 
 pub(crate) mod entry;
 pub(crate) mod format;
-mod time_field;
+pub(crate) mod time_field;
 mod view;
 
 pub(crate) use format::{notice_date_todo, TodoPrefill};

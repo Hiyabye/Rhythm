@@ -1,9 +1,11 @@
 //! The 설정 page (#351), ported from `App.svelte`'s settings layout: the pane
 //! list, the pane frame (title, loading line, save notice) and the 확장 기능
-//! (`ExtensionSettings.svelte`), 일반 and 알림·백그라운드 panes. 데이터 및 정보
-//! is in `data.rs`, the shared rows and controls in `widgets.rs`.
+//! (`ExtensionSettings.svelte`) and 일반 panes. 데이터 및 정보 is in
+//! `data.rs`, 알림·백그라운드 in `proactive.rs`, the shared rows and controls
+//! in `widgets.rs`.
 
 mod data;
+pub(crate) mod proactive;
 pub(crate) mod widgets;
 
 use crate::{
@@ -206,7 +208,7 @@ impl MainWindow {
         let body = match current {
             Pane::Extensions => self.extensions(false, cx).into_any_element(),
             Pane::General => self.general(cx).into_any_element(),
-            Pane::Notifications => self.background(cx).into_any_element(),
+            Pane::Notifications => self.notifications().into_any_element(),
             Pane::Data => self.data(window, cx).into_any_element(),
             _ => crate::window::placeholder(cx).into_any_element(),
         };
@@ -363,65 +365,14 @@ impl MainWindow {
             )
     }
 
-    /// The background switches of 알림·백그라운드, where the Tauri app keeps
-    /// them; the rest of the pane is still to come (#351).
-    fn background(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let tray = crate::lifecycle::tray_available(cx);
-        let tray_name = if cfg!(windows) {
-            "알림 영역 아이콘"
-        } else {
-            "메뉴 막대 아이콘"
-        };
-        let close_detail = if tray {
-            format!("창만 숨깁니다. {tray_name}에서 다시 열 수 있습니다.")
-        } else {
-            format!("{tray_name}을 사용할 수 없어 켤 수 없습니다.")
-        };
-        let login_detail = match self.autostart {
-            None => "운영체제의 등록 상태를 확인할 수 없습니다.",
-            Some(actual) if actual != self.lifecycle.launch_at_login => {
-                "저장된 설정과 운영체제의 등록 상태가 다릅니다."
-            }
-            Some(_) => "로그인하면 Rhythm을 엽니다.",
-        };
-        Group::default()
-            .row(switch_row(
-                "창을 닫아도 계속 실행",
-                close_detail,
-                Switch::new("close-to-background")
-                    .checked(self.lifecycle.close_to_background)
-                    .disabled(self.busy || !tray)
-                    .accessibility_label("창을 닫아도 백그라운드에서 실행")
-                    .on_click(cx.listener(|this, checked: &bool, _, cx| {
-                        this.load(Some(Change::CloseToBackground(*checked)), cx);
-                        cx.notify();
-                    })),
-            ))
-            // The OS state, not the stored preference, is what the switch shows.
-            .row(switch_row(
-                "로그인 시 자동 시작",
-                login_detail,
-                Switch::new("launch-at-login")
-                    .checked(self.autostart == Some(true))
-                    .disabled(self.busy || self.autostart.is_none())
-                    .accessibility_label("로그인 시 자동 시작")
-                    .on_click(cx.listener(|this, checked: &bool, _, cx| {
-                        this.load(Some(Change::LaunchAtLogin(*checked)), cx);
-                        cx.notify();
-                    })),
-            ))
-            .row(switch_row(
-                "로그인 후 창 숨기기",
-                "로그인으로 실행될 때만 창을 숨깁니다.",
-                Switch::new("start-hidden")
-                    .checked(self.lifecycle.start_hidden)
-                    .disabled(self.busy || self.autostart != Some(true))
-                    .accessibility_label("로그인 후 창 숨기기")
-                    .on_click(cx.listener(|this, checked: &bool, _, cx| {
-                        this.load(Some(Change::StartHidden(*checked)), cx);
-                        cx.notify();
-                    })),
-            ))
+    /// 알림·백그라운드: its two parts, each loading on its own.
+    fn notifications(&self) -> impl IntoElement {
+        div().v_flex().children(
+            self.proactive_panes()
+                .map(|panes| [panes.background.clone(), panes.notifications.clone()])
+                .into_iter()
+                .flatten(),
+        )
     }
 }
 
