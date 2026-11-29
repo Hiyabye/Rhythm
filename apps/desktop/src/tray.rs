@@ -1,15 +1,26 @@
 //! The tray icon and its menu (`tray-icon`, the crate the Tauri app uses).
 //! It is created on the UI thread once GPUI's loop runs, which pumps the OS
 //! messages it needs; menu clicks arrive on a channel a GPUI task drains.
+//! While Studium is on, the display worker puts the read-only 열람실 현황
+//! submenu and a summary tooltip on it (#349).
 
+use crate::studium::summary::{self, Summary};
 use gpui_kit::{App, Global};
 use tray_icon::{
-    menu::{Menu, MenuEvent, MenuId, MenuItem, PredefinedMenuItem},
+    menu::{Menu, MenuEvent, MenuId, MenuItem, PredefinedMenuItem, Submenu},
     Icon, TrayIcon, TrayIconBuilder,
 };
 
-/// Keeps the tray icon alive for the life of the app.
-struct Tray(#[allow(dead_code, reason = "dropping it removes the icon")] TrayIcon);
+/// Fixed, so that a menu rebuilt for a new summary keeps its actions.
+const OPEN: &str = "open";
+const QUIT: &str = "quit";
+
+/// Keeps the tray icon alive for the life of the app, with the summary its
+/// menu and tooltip show now.
+struct Tray {
+    icon: TrayIcon,
+    applied: Option<Summary>,
+}
 
 impl Global for Tray {}
 
@@ -17,9 +28,12 @@ impl Global for Tray {}
 /// window must quit: nothing else could bring a hidden window back on Windows.
 pub(crate) fn install(cx: &mut App) -> bool {
     match build() {
-        Ok((tray, open, quit)) => {
-            cx.set_global(Tray(tray));
-            serve(open, quit, cx);
+        Ok(icon) => {
+            cx.set_global(Tray {
+                icon,
+                applied: None,
+            });
+            serve(cx);
             true
         }
         Err(error) => {
@@ -29,22 +43,63 @@ pub(crate) fn install(cx: &mut App) -> bool {
     }
 }
 
-fn build() -> Result<(TrayIcon, MenuId, MenuId), String> {
-    let open = MenuItem::new("Rhythm 열기", true, None);
-    let quit = MenuItem::new("Rhythm 종료", true, None);
-    let menu = Menu::new();
-    menu.append_items(&[&open, &PredefinedMenuItem::separator(), &quit])
-        .map_err(|error| error.to_string())?;
-    let tray = TrayIconBuilder::new()
-        .with_menu(Box::new(menu))
+fn build() -> Result<TrayIcon, String> {
+    TrayIconBuilder::new()
+        .with_menu(Box::new(menu(&[])?))
         .with_menu_on_left_click(true)
         .with_tooltip("Rhythm")
         .with_icon(icon()?)
         // The monochrome template follows the macOS menu bar's appearance.
         .with_icon_as_template(cfg!(target_os = "macos"))
         .build()
+        .map_err(|error| error.to_string())
+}
+
+/// 「Rhythm 열기」, the 열람실 현황 submenu when there are rows, and 「Rhythm
+/// 종료」, as `update_studium_tray` builds it in the Tauri app.
+fn menu(rows: &[String]) -> Result<Menu, String> {
+    let open = MenuItem::with_id(OPEN, "Rhythm 열기", true, None);
+    let quit = MenuItem::with_id(QUIT, "Rhythm 종료", true, None);
+    let menu = Menu::new();
+    menu.append_items(&[&open, &PredefinedMenuItem::separator()])
         .map_err(|error| error.to_string())?;
-    Ok((tray, open.id().clone(), quit.id().clone()))
+    if !rows.is_empty() {
+        let items: Vec<_> = rows
+            .iter()
+            .enumerate()
+            .map(|(index, row)| {
+                MenuItem::with_id(format!("studium.summary.{index}"), row, false, None)
+            })
+            .collect();
+        let refs: Vec<&dyn tray_icon::menu::IsMenuItem> = items
+            .iter()
+            .map(|item| item as &dyn tray_icon::menu::IsMenuItem)
+            .collect();
+        let submenu =
+            Submenu::with_items("열람실 현황", true, &refs).map_err(|error| error.to_string())?;
+        menu.append_items(&[&submenu, &PredefinedMenuItem::separator()])
+            .map_err(|error| error.to_string())?;
+    }
+    menu.append(&quit).map_err(|error| error.to_string())?;
+    Ok(menu)
+}
+
+/// Shows the Studium summary on the tray, if one is installed; it never
+/// installs one. The menu is replaced only when the rows or the tooltip
+/// change, because replacing it closes it while it is open.
+pub(crate) fn show_summary(next: Summary, cx: &mut App) -> Result<(), String> {
+    let Some(tray) = cx.try_global::<Tray>() else {
+        return Ok(());
+    };
+    if !summary::changed(tray.applied.as_ref(), &next) {
+        return Ok(());
+    }
+    tray.icon.set_menu(Some(Box::new(menu(&next.rows)?)));
+    tray.icon
+        .set_tooltip(Some(&next.tooltip))
+        .map_err(|error| error.to_string())?;
+    cx.global_mut::<Tray>().applied = Some(next);
+    Ok(())
 }
 
 fn icon() -> Result<Icon, String> {
@@ -62,7 +117,8 @@ fn icon() -> Result<Icon, String> {
 
 /// Runs the menu's clicks on the UI thread. muda calls the handler on the
 /// thread that runs the OS loop, so it only forwards the ID.
-fn serve(open: MenuId, quit: MenuId, cx: &mut App) {
+fn serve(cx: &mut App) {
+    let (open, quit) = (MenuId::new(OPEN), MenuId::new(QUIT));
     let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel();
     MenuEvent::set_event_handler(Some(move |event: MenuEvent| {
         let _ = sender.send(event.id);
