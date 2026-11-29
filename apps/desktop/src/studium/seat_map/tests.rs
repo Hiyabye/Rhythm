@@ -1,0 +1,364 @@
+use super::{
+    layout_issue, legend, mark, source_clock, summary, valid_layout, SeatMark, SeatPositions,
+    ViewState, Zoom, MAX_EXTENT, MAX_SEATS,
+};
+use crate::clock::ClockFormat;
+use gpui_kit::{point, px, size};
+use rhythm_core::studium::model::{SeatData, SeatLayout, SeatPoint};
+use std::collections::HashSet;
+
+fn layout() -> SeatLayout {
+    SeatLayout {
+        width: 20_000,
+        height: 40_000,
+        points: vec![
+            SeatPoint {
+                number: 1,
+                x: 0,
+                y: 0,
+            },
+            SeatPoint {
+                number: 2,
+                x: 20_000,
+                y: 40_000,
+            },
+            SeatPoint {
+                number: 3,
+                x: 10_500,
+                y: 15_500,
+            },
+        ],
+    }
+}
+
+fn observation() -> SeatData {
+    SeatData {
+        total: 3,
+        used: 2,
+        remaining: 1,
+        source_time: "2026-11-28T16:02:03Z".into(),
+        seat_numbers: Some(vec![1]),
+        source_url: String::new(),
+        layout: Some(layout()),
+        layout_error: None,
+    }
+}
+
+#[test]
+fn valid_layout_requires_bounded_dimensions_and_exactly_one_point_per_seat() {
+    assert!(valid_layout(&layout(), 3));
+    for total in [0, MAX_SEATS + 1, 2, 4] {
+        assert!(!valid_layout(&layout(), total), "total {total}");
+    }
+    for extent in [0, MAX_EXTENT + 1] {
+        assert!(!valid_layout(
+            &SeatLayout {
+                width: extent,
+                ..layout()
+            },
+            3
+        ));
+        assert!(!valid_layout(
+            &SeatLayout {
+                height: extent,
+                ..layout()
+            },
+            3
+        ));
+    }
+    let max = SeatLayout {
+        width: MAX_EXTENT,
+        height: MAX_EXTENT,
+        points: (1..=MAX_SEATS)
+            .map(|number| {
+                let coordinate = match number {
+                    1 => 0,
+                    MAX_SEATS => MAX_EXTENT,
+                    _ => number,
+                };
+                SeatPoint {
+                    number,
+                    x: coordinate,
+                    y: coordinate,
+                }
+            })
+            .collect(),
+    };
+    assert!(valid_layout(&max, MAX_SEATS));
+}
+
+#[test]
+fn valid_layout_rejects_invalid_numbers_coordinates_and_duplicates() {
+    for (index, replacement) in [
+        (
+            2,
+            SeatPoint {
+                number: 1,
+                x: 10_500,
+                y: 15_500,
+            },
+        ),
+        (
+            2,
+            SeatPoint {
+                number: 3,
+                x: 0,
+                y: 0,
+            },
+        ),
+        (
+            2,
+            SeatPoint {
+                number: 0,
+                x: 10_500,
+                y: 15_500,
+            },
+        ),
+        (
+            2,
+            SeatPoint {
+                number: 4,
+                x: 10_500,
+                y: 15_500,
+            },
+        ),
+        (
+            2,
+            SeatPoint {
+                number: 3,
+                x: 20_001,
+                y: 15_500,
+            },
+        ),
+        (
+            2,
+            SeatPoint {
+                number: 3,
+                x: 10_500,
+                y: 40_001,
+            },
+        ),
+        // Each missing edge is independently invalid.
+        (
+            0,
+            SeatPoint {
+                number: 1,
+                x: 1,
+                y: 0,
+            },
+        ),
+        (
+            0,
+            SeatPoint {
+                number: 1,
+                x: 0,
+                y: 1,
+            },
+        ),
+        (
+            1,
+            SeatPoint {
+                number: 2,
+                x: 19_999,
+                y: 40_000,
+            },
+        ),
+        (
+            1,
+            SeatPoint {
+                number: 2,
+                x: 20_000,
+                y: 39_999,
+            },
+        ),
+    ] {
+        let mut layout = layout();
+        layout.points[index] = replacement.clone();
+        assert!(!valid_layout(&layout, 3), "{replacement:?}");
+    }
+}
+
+#[test]
+fn layout_issue_prefers_the_source_error_then_numbers_then_geometry() {
+    let mut data = observation();
+    assert_eq!(layout_issue(&data), None);
+    data.layout_error = Some("원본 오류".into());
+    data.seat_numbers = None;
+    data.layout = None;
+    assert_eq!(layout_issue(&data), Some("원본 오류"));
+    data.layout_error = Some(String::new());
+    assert_eq!(
+        layout_issue(&data),
+        Some("좌석 번호와 위치를 확인하지 못했습니다. 빈 좌석 수만 참고해 주세요.")
+    );
+    data.seat_numbers = Some(Vec::new());
+    assert_eq!(
+        layout_issue(&data),
+        Some("이 조회에는 좌석 위치 정보가 없습니다. 번호 목록을 이용해 주세요.")
+    );
+    data.layout = Some(SeatLayout {
+        width: 0,
+        ..layout()
+    });
+    assert_eq!(
+        layout_issue(&data),
+        Some("좌석 위치를 확인하지 못했습니다. 번호 목록을 이용해 주세요.")
+    );
+}
+
+#[test]
+fn summary_and_legend_follow_search_and_freshness() {
+    let data = observation();
+    assert_eq!(
+        summary(&data, "열람실", None, false),
+        "열람실 · 전체 3석 · 빈 좌석 1석 · 사용 중 2석"
+    );
+    assert_eq!(
+        summary(&data, "열람실", Some(true), false),
+        "열람실 · 전체 3석 · 빈 좌석 1석 · 사용 중 2석 · 검색 결과 1개"
+    );
+    assert_eq!(
+        summary(&data, "열람실", Some(false), true),
+        "열람실 · 전체 3석 · 빈 좌석 1석 · 사용 중 2석 · 검색 결과 0개 · 이전 조회 기준"
+    );
+    assert_eq!(
+        summary(&data, "열람실", None, true),
+        "열람실 · 전체 3석 · 빈 좌석 1석 · 사용 중 2석 · 이전 조회 기준"
+    );
+    assert_eq!(legend(false), ["○ 빈 좌석", "× 사용 중", "★ 선호 설정"]);
+    assert_eq!(
+        legend(true),
+        [
+            "○ 빈 좌석",
+            "× 사용 중",
+            "★ 선호 설정",
+            "밑줄 검색한 빈 좌석"
+        ]
+    );
+}
+
+#[test]
+fn zoom_steps_stop_at_both_bounds() {
+    let mut zoom = Zoom::default();
+    for expected in [75, 50, 50] {
+        zoom.step(false);
+        assert_eq!(zoom, Zoom(expected));
+    }
+    for expected in [75, 100, 125, 150, 175, 200, 200] {
+        zoom.step(true);
+        assert_eq!(zoom, Zoom(expected));
+    }
+}
+
+#[test]
+fn only_a_new_identity_or_issue_requests_a_scroll_reset() {
+    let mut view = ViewState::default();
+    let identity = || Some("1:7:source:checked".into());
+    assert!(view.sync(identity(), false));
+    assert!(!view.open);
+    view.open = true;
+    view.zoom.step(true);
+    assert!(!view.sync(identity(), false));
+    assert!(view.open);
+    assert_eq!(view.zoom, Zoom(125));
+    assert!(view.sync(identity(), true));
+    assert!(!view.open);
+    assert_eq!(view.zoom, Zoom(125));
+
+    for next in [
+        "2:7:source:checked",
+        "1:8:source:checked",
+        "1:7:new-source:checked",
+        "1:7:source:received",
+    ] {
+        view.sync(identity(), false);
+        view.open = true;
+        view.zoom.step(true);
+        assert!(view.sync(Some(next.into()), false), "{next}");
+        assert!(!view.open);
+        assert_eq!(view.zoom, Zoom(100));
+    }
+}
+
+#[test]
+fn marks_show_state_independent_of_color_and_only_underline_empty_matches() {
+    let available = HashSet::from([1, 3]);
+    let preferred = HashSet::from([2, 3]);
+    assert_eq!(
+        mark(1, &available, &preferred, None),
+        SeatMark {
+            marker: "○",
+            star: false,
+            underline: false
+        }
+    );
+    assert_eq!(
+        mark(2, &available, &preferred, Some(2)),
+        SeatMark {
+            marker: "×",
+            star: true,
+            underline: false
+        }
+    );
+    assert_eq!(
+        mark(3, &available, &preferred, Some(3)),
+        SeatMark {
+            marker: "○",
+            star: true,
+            underline: true
+        }
+    );
+    assert_eq!(
+        mark(4, &available, &preferred, Some(1)),
+        SeatMark {
+            marker: "×",
+            star: false,
+            underline: false
+        }
+    );
+}
+
+#[test]
+fn canvas_and_anchors_scale_with_zoom() {
+    let layout = layout();
+    for (zoom, canvas, marker, number, star) in [
+        (
+            50,
+            (34., 44.),
+            (17.25, 19.75),
+            (17.25, 26.25),
+            (22.75, 16.75),
+        ),
+        (100, (68., 88.), (34.5, 39.5), (34.5, 52.5), (45.5, 33.5)),
+        (200, (136., 176.), (69., 79.), (69., 105.), (91., 67.)),
+    ] {
+        let p = |(x, y)| point(px(x), px(y));
+        let zoom = Zoom(zoom);
+        assert_eq!(zoom.size(&layout), size(px(canvas.0), px(canvas.1)));
+        assert_eq!(
+            zoom.positions(&layout.points[2]),
+            SeatPositions {
+                marker: p(marker),
+                number: p(number),
+                star: p(star)
+            }
+        );
+    }
+}
+
+#[test]
+fn source_clock_uses_korean_month_day_and_seoul_time_with_seconds() {
+    let data = observation();
+    assert_eq!(
+        source_clock(&data.source_time, ClockFormat::Twelve),
+        "11. 29. 오전 1:02:03"
+    );
+    assert_eq!(
+        source_clock(&data.source_time, ClockFormat::TwentyFour),
+        "11. 29. 01:02:03"
+    );
+    assert_eq!(
+        source_clock("invalid", ClockFormat::TwentyFour),
+        "확인 불가"
+    );
+}
