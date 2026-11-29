@@ -1,0 +1,505 @@
+//! The 과제·마감 page, ported from CybercampusTasks.svelte.
+
+use crate::{
+    backend::Backend,
+    calendar::{format::task_todo, TodoPrefill},
+    clock::{wall_time, ClockFormat},
+    fonts,
+    icon::{icon, Name},
+    reader::archive_error,
+    settings::widgets::{disclosure, error_line, footnote, group_title},
+    sidebar::{kst_instant, open_task},
+    theme::{self, radius, Palette},
+};
+use chrono::{DateTime, Datelike as _, FixedOffset, NaiveDate, TimeDelta, Utc};
+use gpui_kit::{
+    component::{
+        button::{Button, ButtonVariants as _},
+        Sizable as _, StyledExt as _,
+    },
+    prelude::FluentBuilder as _,
+    *,
+};
+use rhythm_core::storage::cybercampus::CybercampusTask;
+use std::time::Duration;
+
+const OPEN: &str = "해야 할 일";
+const HISTORY: &str = "제출했거나 마감이 지난 항목";
+const DAY: TimeDelta = TimeDelta::days(1);
+const KST: FixedOffset = FixedOffset::east_opt(9 * 3600).unwrap();
+
+pub(crate) enum TasksEvent {
+    Settings,
+    Calendar(TodoPrefill),
+}
+
+impl EventEmitter<TasksEvent> for TasksPage {}
+
+pub(crate) struct TasksPage {
+    result: Option<Result<Vec<CybercampusTask>, String>>,
+    history_open: bool,
+    calendar: bool,
+    clock: ClockFormat,
+    now: DateTime<Utc>,
+    _load: Task<()>,
+    _clock: Task<()>,
+}
+
+impl TasksPage {
+    pub(crate) fn new(calendar: bool, clock: ClockFormat, cx: &mut Context<Self>) -> Self {
+        let read = cx
+            .global::<Backend>()
+            .run(|app| async move { app.cybercampus().tasks().await });
+        let load = cx.spawn(async move |this, cx| {
+            let result = read.await.map_err(|error| archive_error(&error));
+            let _ = this.update(cx, |this, cx| {
+                this.result = Some(result);
+                cx.notify();
+            });
+        });
+        let timer = cx.spawn(async move |this, cx| loop {
+            cx.background_executor()
+                .timer(Duration::from_secs(60))
+                .await;
+            if this.update(cx, |this, cx| this.tick(cx)).is_err() {
+                break;
+            }
+        });
+        Self {
+            result: None,
+            history_open: false,
+            calendar,
+            clock,
+            now: Utc::now(),
+            _load: load,
+            _clock: timer,
+        }
+    }
+
+    pub(crate) fn tick(&mut self, cx: &mut Context<Self>) {
+        self.now = Utc::now();
+        cx.notify();
+    }
+
+    pub(crate) fn set_context(
+        &mut self,
+        calendar: bool,
+        clock: ClockFormat,
+        cx: &mut Context<Self>,
+    ) {
+        if (self.calendar, self.clock) != (calendar, clock) {
+            self.calendar = calendar;
+            self.clock = clock;
+            cx.notify();
+        }
+    }
+
+    fn list(
+        &self,
+        tasks: Vec<&CybercampusTask>,
+        open: bool,
+        palette: &Palette,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let label = if open { OPEN } else { HISTORY };
+        div()
+            .id(label)
+            .role(Role::List)
+            .aria_label(label)
+            .v_flex()
+            .w_full()
+            .children(
+                tasks
+                    .into_iter()
+                    .map(|task| self.row(task, open, palette, cx)),
+            )
+    }
+
+    fn row(
+        &self,
+        task: &CybercampusTask,
+        open: bool,
+        palette: &Palette,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let due = task.due_at.as_deref();
+        let clock = self.clock;
+        let left = due.and_then(|due| time_left(due, self.now));
+        let remaining_color = if urgent(open, left) {
+            palette.danger
+        } else {
+            palette.text
+        };
+        div()
+            .id(SharedString::from(format!(
+                "{}-{}-{}",
+                task.course_key, task.category, task.item_id
+            )))
+            .role(Role::ListItem)
+            .v_flex()
+            .items_start()
+            .gap_1()
+            .px(px(22.))
+            .py(px(11.))
+            .border_b_1()
+            .border_color(palette.line)
+            .rounded(radius::PANEL)
+            .hover(|row| row.bg(palette.hover))
+            .child(
+                div()
+                    .h_flex()
+                    .w_full()
+                    .items_baseline()
+                    .gap_2()
+                    .text_size(px(14.))
+                    .font_weight(fonts::weight(600))
+                    .line_height(relative(1.5))
+                    .when(!task.label.is_empty(), |title| {
+                        title.child(
+                            div()
+                                .flex_shrink_0()
+                                .text_size(px(11.))
+                                .text_color(palette.secondary)
+                                .child(task.label.clone()),
+                        )
+                    })
+                    .child(div().min_w_0().child(task.title.clone())),
+            )
+            .child(
+                div()
+                    .h_flex()
+                    .w_full()
+                    .flex_wrap()
+                    .items_center()
+                    .min_w_0()
+                    .gap_x(px(10.))
+                    .gap_y(px(2.))
+                    .text_size(px(12.))
+                    .line_height(relative(1.5))
+                    .text_color(palette.secondary)
+                    .child(div().child(task.course_name.clone()))
+                    .when_some(task.week.filter(|week| *week != 0), |meta, week| {
+                        meta.child(div().child(format!("{week}주차")))
+                    })
+                    .child(div().child(due.map_or_else(
+                        || "마감 정보 없음".to_owned(),
+                        |due| format!("마감 {}", when(due, clock)),
+                    )))
+                    .when_some(left.filter(|_| open), |meta, left| {
+                        meta.child(
+                            div()
+                                .text_color(remaining_color)
+                                .font_weight(fonts::weight(650))
+                                .child(remaining(left, self.now)),
+                        )
+                    })
+                    .when_some(task.late_due_at.as_deref(), |meta, late| {
+                        meta.child(div().child(format!("지각 제출 {}까지", when(late, clock))))
+                    })
+                    .child(div().child(progress(task, clock))),
+            )
+            .when_some(
+                (open && self.calendar).then(|| task_todo(task)).flatten(),
+                |row, prefill| {
+                    row.child(
+                        Button::new("task-calendar")
+                            .small()
+                            .compact()
+                            .ghost()
+                            .text_size(px(13.))
+                            .text_color(palette.accent)
+                            .label("캘린더에 추가")
+                            .accessibility_label(format!("{} 캘린더에 할 일로 추가", task.title))
+                            .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
+                                cx.emit(TasksEvent::Calendar(prefill.clone()));
+                            })),
+                    )
+                },
+            )
+    }
+}
+
+impl Render for TasksPage {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let palette = theme::palette(cx);
+        let page = div()
+            .v_flex()
+            .max_w(px(820.))
+            .gap(px(12.))
+            .child(footnote("사이버캠퍼스에서 마지막으로 가져온 과제와 할 일입니다. 제출은 사이버캠퍼스에서 해 주세요. 새로고침하면 최신 상태로 바뀝니다.", cx));
+        let tasks = match &self.result {
+            None => {
+                return page.child(
+                    div()
+                        .id("tasks-loading")
+                        .role(Role::Status)
+                        .pb(px(25.))
+                        .text_size(px(12.))
+                        .text_color(palette.secondary)
+                        .child("과제와 마감을 불러오는 중입니다…"),
+                )
+            }
+            Some(Err(error)) => {
+                return page
+                    .child(error_line("tasks-error", error.clone(), palette))
+                    .child(empty(palette, cx))
+            }
+            Some(Ok(tasks)) if tasks.is_empty() => return page.child(empty(palette, cx)),
+            Some(Ok(tasks)) => tasks,
+        };
+        let (upcoming, rest) = split(tasks, self.now);
+        let upcoming_heading = group_title(heading(OPEN, upcoming.len()), None);
+        let upcoming = if upcoming.is_empty() {
+            div()
+                .text_size(px(12.5))
+                .line_height(relative(1.7))
+                .text_color(palette.secondary)
+                .child("마감 전인 할 일이 없습니다.")
+                .into_any_element()
+        } else {
+            self.list(upcoming, true, palette, cx).into_any_element()
+        };
+        page.child(upcoming_heading)
+            .child(upcoming)
+            .when(!rest.is_empty(), |page| {
+                page.child(
+                    div()
+                        .v_flex()
+                        .items_start()
+                        .child(
+                            disclosure(
+                                "task-history",
+                                heading(HISTORY, rest.len()),
+                                self.history_open,
+                                cx.listener(|this, _: &ClickEvent, _, cx| {
+                                    this.history_open = !this.history_open;
+                                    cx.notify();
+                                }),
+                                cx,
+                            )
+                            .py_2()
+                            .text_size(px(13.)),
+                        )
+                        .when(self.history_open, |history| {
+                            history.child(self.list(rest, false, palette, cx))
+                        }),
+                )
+            })
+    }
+}
+
+fn empty(palette: &Palette, cx: &Context<TasksPage>) -> Div {
+    div()
+        .v_flex()
+        .items_center()
+        .justify_center()
+        .min_h(px(430.))
+        .px(px(24.))
+        .pt(px(60.))
+        .pb(px(90.))
+        .child(icon(Name::Check).size(px(30.)).mb(px(16.)).text_color(palette.secondary))
+        .child(div()
+            .id("tasks-empty-title")
+            .role(Role::Heading)
+            .aria_level(2)
+            .mb(px(8.))
+            .text_size(px(17.))
+            .font_weight(fonts::weight(600))
+            .child("가져온 과제가 없습니다"))
+        .child(div()
+            .max_w(px(360.))
+            .text_center()
+            .text_size(px(13.))
+            .line_height(relative(1.7))
+            .text_color(palette.secondary)
+            .child("설정의 게시판에서 사이버캠퍼스 로그인 정보를 저장하고 강의 공지를 구독하세요. 새로고침하면 이번 학기 과제와 마감을 가져옵니다."))
+        .child(div().mt(px(23.)).child(
+            Button::new("tasks-settings")
+                .outline()
+                .label("게시판 설정하기")
+                .child(icon(Name::Arrow).size(px(16.)))
+                .on_click(cx.listener(|_, _: &ClickEvent, _, cx| cx.emit(TasksEvent::Settings))),
+        ))
+}
+
+fn split(
+    tasks: &[CybercampusTask],
+    now: DateTime<Utc>,
+) -> (Vec<&CybercampusTask>, Vec<&CybercampusTask>) {
+    let (mut open, mut rest): (Vec<_>, Vec<_>) =
+        tasks.iter().partition(|task| open_task(task, now));
+    open.sort_by_key(|task| task.due_at.as_deref().unwrap_or("9999"));
+    rest.sort_by_key(|task| std::cmp::Reverse(task.due_at.as_deref().unwrap_or("")));
+    (open, rest)
+}
+
+fn heading(label: &str, count: usize) -> String {
+    format!("{label} {count}개")
+}
+
+fn when(value: &str, clock: ClockFormat) -> String {
+    let Some(date) = value
+        .get(..10)
+        .and_then(|day| day.parse::<NaiveDate>().ok())
+    else {
+        return value.to_owned();
+    };
+    let weekday =
+        ["일", "월", "화", "수", "목", "금", "토"][date.weekday().num_days_from_sunday() as usize];
+    let day = format!("{}월 {}일 ({weekday})", date.month(), date.day());
+    match value.get(11..16) {
+        Some(time) => format!("{day} {}", wall_time(time, clock)),
+        None => day,
+    }
+}
+
+fn time_left(due: &str, now: DateTime<Utc>) -> Option<TimeDelta> {
+    Some(kst_instant(due)? - now)
+}
+
+fn remaining(left: TimeDelta, now: DateTime<Utc>) -> String {
+    if left < TimeDelta::zero() {
+        "마감 지남".into()
+    } else if left < DAY {
+        format!("{}시간 남음", left.num_hours())
+    } else {
+        let today = now.with_timezone(&KST).date_naive();
+        let due = (now + left).with_timezone(&KST).date_naive();
+        format!("D-{}", (due - today).num_days())
+    }
+}
+
+fn urgent(open: bool, left: Option<TimeDelta>) -> bool {
+    open && left.is_some_and(|left| left < DAY)
+}
+
+fn progress(task: &CybercampusTask, clock: ClockFormat) -> String {
+    if let Some(submitted) = &task.submitted_at {
+        let status = task.status.as_deref().unwrap_or("제출");
+        return format!("{status} · {}", when(submitted, clock));
+    }
+    task.status.clone().unwrap_or_else(|| {
+        if task.pending {
+            "미완료"
+        } else {
+            "제출 기록 없음"
+        }
+        .into()
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{heading, progress, remaining, split, time_left, urgent, when, HISTORY, OPEN};
+    use crate::clock::ClockFormat::{Twelve, TwentyFour};
+    use chrono::{DateTime, Utc};
+    use rhythm_core::storage::cybercampus::CybercampusTask;
+
+    fn utc(value: &str) -> DateTime<Utc> {
+        value.parse().unwrap()
+    }
+
+    fn task(id: &str, due: Option<&str>) -> CybercampusTask {
+        CybercampusTask {
+            course_key: "course".into(),
+            course_name: "자료구조".into(),
+            category: "assignment".into(),
+            item_id: id.into(),
+            label: "과제".into(),
+            title: "보고서 제출".into(),
+            week: None,
+            opens_at: None,
+            due_at: due.map(str::to_owned),
+            late_due_at: None,
+            status: None,
+            submitted_at: None,
+            pending: false,
+            updated_at: String::new(),
+        }
+    }
+
+    #[test]
+    fn open_tasks_sort_soonest_first_and_history_sorts_newest_first() {
+        let mut late = task("late", Some("2026-11-29T09:00"));
+        late.late_due_at = Some("2026-12-01T18:00".into());
+        let mut pending = task("pending", None);
+        pending.pending = true;
+        let mut submitted = task("submitted", Some("2026-12-02"));
+        submitted.pending = true;
+        submitted.submitted_at = Some("2026-11-29T09:30".into());
+        let tasks = [
+            pending,
+            task("old", Some("2026-11-28")),
+            task("undated", None),
+            task("later", Some("2026-12-01")),
+            submitted,
+            task("soon", Some("2026-11-29T20:00")),
+            late,
+        ];
+        let (open, rest) = split(&tasks, utc("2026-11-29T03:00:00Z"));
+        assert!(open
+            .iter()
+            .map(|task| task.item_id.as_str())
+            .eq(["late", "soon", "later", "pending"]));
+        assert!(rest
+            .iter()
+            .map(|task| task.item_id.as_str())
+            .eq(["submitted", "old", "undated"]));
+        assert_eq!(heading(OPEN, open.len()), "해야 할 일 4개");
+        assert_eq!(
+            heading(HISTORY, rest.len()),
+            "제출했거나 마감이 지난 항목 3개"
+        );
+    }
+
+    #[test]
+    fn dates_keep_their_weekday_and_times_follow_the_clock() {
+        for format in [Twelve, TwentyFour] {
+            assert_eq!(when("2026-11-29", format), "11월 29일 (일)");
+        }
+        assert_eq!(
+            when("2026-11-30T00:05", Twelve),
+            "11월 30일 (월) 오전 12:05"
+        );
+        assert_eq!(when("2026-11-29T14:05", Twelve), "11월 29일 (일) 오후 2:05");
+        assert_eq!(when("2026-11-29T14:05", TwentyFour), "11월 29일 (일) 14:05");
+    }
+
+    #[test]
+    fn remaining_time_uses_hours_below_a_day_and_kst_days_above() {
+        let now = utc("2026-11-29T15:00:00Z"); // 11/30 00:00 KST
+        for (due, label, is_urgent) in [
+            ("2026-11-29T23:59", "마감 지남", true),
+            ("2026-11-30T00:00", "0시간 남음", true),
+            ("2026-11-30T23:59", "23시간 남음", true),
+            ("2026-12-01T00:00", "D-1", false),
+        ] {
+            let left = time_left(due, now);
+            assert_eq!(remaining(left.unwrap(), now), label);
+            assert_eq!(urgent(true, left), is_urgent);
+            assert!(!urgent(false, left));
+        }
+        assert!(!urgent(true, None));
+        // The same deadline is D-2 a minute earlier, when KST is still on 11/29.
+        let before_midnight = utc("2026-11-29T14:59:00Z");
+        let left = time_left("2026-12-01T00:00", before_midnight).unwrap();
+        assert_eq!(remaining(left, before_midnight), "D-2");
+    }
+
+    #[test]
+    fn progress_prefers_submission_time_then_status_then_pending() {
+        let mut task = task("item", None);
+        assert_eq!(progress(&task, Twelve), "제출 기록 없음");
+        task.pending = true;
+        assert_eq!(progress(&task, Twelve), "미완료");
+        task.status = Some("채점 완료".into());
+        assert_eq!(progress(&task, Twelve), "채점 완료");
+        task.submitted_at = Some("2026-11-29T18:00".into());
+        assert_eq!(
+            progress(&task, Twelve),
+            "채점 완료 · 11월 29일 (일) 오후 6:00"
+        );
+        task.status = None;
+        assert_eq!(progress(&task, TwentyFour), "제출 · 11월 29일 (일) 18:00");
+    }
+}

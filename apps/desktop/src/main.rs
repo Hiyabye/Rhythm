@@ -28,6 +28,7 @@ mod setup;
 mod shell;
 mod sidebar;
 mod startup;
+mod tasks;
 mod theme;
 mod today;
 mod tray;
