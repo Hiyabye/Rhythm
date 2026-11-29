@@ -1,5 +1,6 @@
 pub mod cybercampus;
 pub mod model;
+pub mod reader;
 pub mod sync;
 #[cfg(windows)]
 pub mod windows_reveal;

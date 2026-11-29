@@ -223,15 +223,20 @@ impl Archive<'_> {
         )
     }
 
-    /// A downloaded image as a `data:` URI, after its hash and raster bytes
-    /// are checked.
-    pub async fn resource_image(&self, id: i64) -> Result<String, String> {
+    /// A downloaded image's bytes, after its hash and raster bytes are
+    /// checked.
+    pub async fn local_image(&self, id: i64) -> Result<LocalImage, String> {
         let app = self.0;
         let _lease = app.operation_gate.shared().await?;
         let (_, bytes) = sync::local_resource(&app.store, &app.data_root, id).await?;
         // Released archives may label an inline raster as an attachment when both
         // roles shared its URL. Local integrity, size and raster bytes are the boundary.
-        image_data_uri(&bytes)
+        LocalImage::check(bytes)
+    }
+
+    /// [`Self::local_image`] as a `data:` URI, for the WebView reader.
+    pub async fn resource_image(&self, id: i64) -> Result<String, String> {
+        Ok(self.local_image(id).await?.data_uri())
     }
 
     /// The path of a downloaded file whose hash matches, for the shell to
@@ -275,15 +280,29 @@ fn collected_ids(ids: Option<Vec<String>>) -> Result<Vec<String>, String> {
     }
 }
 
-fn image_data_uri(bytes: &[u8]) -> Result<String, String> {
-    if bytes.len() > IMAGE_LIMIT {
-        return Err("이 자료는 지원되는 로컬 이미지가 아닙니다.".into());
+/// A stored image whose hash, size and raster format were checked.
+pub struct LocalImage {
+    pub bytes: Vec<u8>,
+    /// `image/png`, `image/jpeg`, `image/gif` or `image/webp`.
+    pub mime: &'static str,
+}
+
+impl LocalImage {
+    fn check(bytes: Vec<u8>) -> Result<Self, String> {
+        if bytes.len() > IMAGE_LIMIT {
+            return Err("이 자료는 지원되는 로컬 이미지가 아닙니다.".into());
+        }
+        let mime = sync::image_mime(&bytes).ok_or("안전한 로컬 이미지 형식이 아닙니다.")?;
+        Ok(LocalImage { bytes, mime })
     }
-    let mime = sync::image_mime(bytes).ok_or("안전한 로컬 이미지 형식이 아닙니다.")?;
-    Ok(format!(
-        "data:{mime};base64,{}",
-        base64::engine::general_purpose::STANDARD.encode(bytes)
-    ))
+
+    fn data_uri(&self) -> String {
+        format!(
+            "data:{};base64,{}",
+            self.mime,
+            base64::engine::general_purpose::STANDARD.encode(&self.bytes)
+        )
+    }
 }
 
 #[cfg(test)]
@@ -307,13 +326,13 @@ mod tests {
 
     #[test]
     fn verified_raster_images_do_not_depend_on_legacy_resource_role() {
-        let png = b"\x89PNG\r\n\x1a\nlocal raster";
-        assert!(image_data_uri(png)
-            .unwrap()
-            .starts_with("data:image/png;base64,"));
-        assert!(image_data_uri(b"%PDF-document").is_err());
-        assert!(image_data_uri(b"<svg onload=\"alert(1)\"></svg>").is_err());
-        assert!(image_data_uri(&vec![0; IMAGE_LIMIT + 1]).is_err());
+        let png = b"\x89PNG\r\n\x1a\nlocal raster".to_vec();
+        let image = LocalImage::check(png.clone()).unwrap();
+        assert_eq!((image.mime, &image.bytes), ("image/png", &png));
+        assert!(image.data_uri().starts_with("data:image/png;base64,"));
+        assert!(LocalImage::check(b"%PDF-document".to_vec()).is_err());
+        assert!(LocalImage::check(b"<svg onload=\"alert(1)\"></svg>".to_vec()).is_err());
+        assert!(LocalImage::check(vec![0; IMAGE_LIMIT + 1]).is_err());
     }
 
     #[test]
