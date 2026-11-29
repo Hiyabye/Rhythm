@@ -3,7 +3,10 @@
 //! images from verified local bytes, its attachments listed for the file
 //! manager (never opened) and links handed to the OS browser on a click.
 //! Opening a feed notice fetches its body, then its files, from the school,
-//! as the WebView reader does.
+//! as the WebView reader does. Its controls mark it read or saved, move it to
+//! or from 휴지통, delete it for good, record 관심 피드백 and pick a kept
+//! version; while `ai` is on it also shows the classification and similar
+//! notices.
 
 mod body;
 mod format;
@@ -16,12 +19,14 @@ use crate::{
     theme::{self, Palette},
 };
 use body::Body;
-use format::{archive_error, archive_size, resource_status};
+use format::{archive_error, archive_size, notice_date_mark, notice_date_span, resource_status};
 use gpui_kit::{
     base::Disableable as _,
     component::{
         button::{Button, ButtonVariants as _},
-        StyledExt as _,
+        searchable_list::SearchableListItem,
+        select::{Select, SelectEvent, SelectState},
+        IndexPath, Selectable as _, Sizable as _, StyledExt as _,
     },
     prelude::FluentBuilder as _,
     *,
@@ -32,10 +37,15 @@ use rhythm_core::{
         model::{DocumentDetail, ResourceRecord},
         reader::{Block, Document},
     },
+    storage::{
+        intelligence::{AiClassification, SimilarNotice},
+        notice_dates::NoticeDate,
+    },
 };
 use std::{
     cell::Cell,
     collections::{HashMap, HashSet},
+    future::Future,
     rc::Rc,
     sync::Arc,
     time::Duration,
@@ -54,8 +64,11 @@ pub(crate) fn init(cx: &mut App) {
 pub(crate) enum ReaderEvent {
     /// 목록으로 돌아가기 or Escape.
     Close,
-    /// Read state, a fetched body or files changed what lists show.
+    /// Read, saved or trashed state, feedback, a fetched body or files
+    /// changed what lists show.
     Changed,
+    /// 읽기 on a similar notice.
+    Open(i64),
 }
 
 impl EventEmitter<ReaderEvent> for NoticeReader {}
@@ -66,6 +79,34 @@ struct Picture {
     image: Arc<RenderImage>,
     width: f32,
     height: f32,
+}
+
+/// One version in 보관 이력.
+#[derive(Clone, PartialEq)]
+struct RevisionItem {
+    id: i64,
+    title: SharedString,
+}
+
+impl SearchableListItem for RevisionItem {
+    type Value = i64;
+
+    fn title(&self) -> SharedString {
+        self.title.clone()
+    }
+
+    fn value(&self) -> &i64 {
+        &self.id
+    }
+}
+
+/// The 보관 이력 select, made again when its versions, their wording or the
+/// open one change.
+struct RevisionSelect {
+    items: Vec<RevisionItem>,
+    selected: Option<usize>,
+    state: Entity<SelectState<Vec<RevisionItem>>>,
+    _subscription: Subscription,
 }
 
 /// One fetch from the school (the body, or the files after it).
@@ -99,6 +140,20 @@ pub(crate) struct NoticeReader {
     revised: bool,
     /// A 다시 내려받기 job is running.
     retrying: bool,
+    /// A write of the header's controls is running; they wait for it.
+    busy: bool,
+    /// 관심 있어요 (`interested`) or 관심 없어요 (`not_interested`).
+    interest: Option<String>,
+    /// Counts feedback writes, so a read that started before one never
+    /// replaces its answer.
+    interest_writes: u64,
+    interest_pending: bool,
+    /// Found in the latest text, so shown only while that version is open.
+    dates: Vec<NoticeDate>,
+    classification: Option<AiClassification>,
+    /// From the latest revision's stored vector, whichever version is open.
+    similar: Vec<SimilarNotice>,
+    revision_select: Option<RevisionSelect>,
     /// Drops the answers of loads that a newer one replaced.
     generation: u64,
     focus: FocusHandle,
@@ -132,11 +187,21 @@ impl NoticeReader {
             files: Fetch::default(),
             revised: false,
             retrying: false,
+            busy: false,
+            interest: None,
+            interest_writes: 0,
+            interest_pending: false,
+            dates: Vec::new(),
+            classification: None,
+            similar: Vec::new(),
+            revision_select: None,
             generation: 0,
             focus,
             focused: false,
         };
         this.load(revision, true, false, cx);
+        this.load_dates(cx);
+        this.load_similar(cx);
         this
     }
 
@@ -148,10 +213,20 @@ impl NoticeReader {
         clock: ClockFormat,
         cx: &mut Context<Self>,
     ) {
+        let ai_was_on = self.ai_on();
         self.enabled = enabled;
         self.clock = clock;
+        if self.ai_on() && !ai_was_on {
+            self.load_classification(cx);
+            self.load_similar(cx);
+        }
         self.request_missing(cx);
         cx.notify();
+    }
+
+    /// Whether `ai` is on; core refuses its reads otherwise.
+    fn ai_on(&self) -> bool {
+        self.enabled.contains(&rhythm_core::extensions::AI)
     }
 
     fn drop_pictures(&mut self, cx: &mut App) {
@@ -195,10 +270,14 @@ impl NoticeReader {
             self.loading = true;
             self.detail = None;
             self.document = Rc::default();
+            self.classification = None;
             self.drop_pictures(cx);
         }
         self.error = None;
         let id = self.id;
+        // A feedback write in flight answers for itself.
+        let read_interest = !self.interest_pending;
+        let interest_writes = self.interest_writes;
         let task = cx.global::<Backend>().run(move |app| async move {
             let detail = app.archive().document(id, revision).await?;
             let document = Document::parse(&detail.body_html);
@@ -206,13 +285,18 @@ impl NoticeReader {
             for resource in wanted_images(&document, &detail.resources) {
                 images.push((resource, app.archive().local_image(resource).await));
             }
-            Ok((detail, document, images))
+            // The feedback controls stay usable when this read fails.
+            let interest = match read_interest {
+                true => app.personalization().feedback(id).await.ok(),
+                false => None,
+            };
+            Ok((detail, document, images, interest))
         });
         let svg = cx.svg_renderer();
         cx.spawn(async move |this, cx| {
             let result = task.await;
             let result = match result {
-                Ok((detail, document, images)) => {
+                Ok((detail, document, images, interest)) => {
                     let decoded = cx
                         .background_spawn(async move {
                             images
@@ -223,7 +307,7 @@ impl NoticeReader {
                                 .collect::<Vec<_>>()
                         })
                         .await;
-                    Ok((detail, document, decoded))
+                    Ok((detail, document, decoded, interest))
                 }
                 Err(error) => Err(error),
             };
@@ -233,8 +317,14 @@ impl NoticeReader {
                 }
                 this.loading = false;
                 match result {
-                    Ok((detail, document, decoded)) => {
+                    Ok((detail, document, decoded, interest)) => {
                         this.show(detail, document, decoded, cx);
+                        if let Some(interest) =
+                            interest.filter(|_| interest_writes == this.interest_writes)
+                        {
+                            this.interest = interest;
+                        }
+                        this.load_classification(cx);
                         if mark_read {
                             this.mark_read(cx);
                         }
@@ -285,12 +375,14 @@ impl NoticeReader {
             return;
         }
         let id = self.id;
+        self.busy = true;
         let task = cx
             .global::<Backend>()
             .run(move |app| async move { app.archive().set_state(id, Some(true), None).await });
         cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |this, cx| {
+                this.busy = false;
                 match result {
                     Ok(()) => {
                         if let Some(detail) = &mut this.detail {
@@ -351,6 +443,7 @@ impl NoticeReader {
                         this.revised = revised;
                         // Filled in place, so the open revision now holds it.
                         this.load(this.revision(), false, true, cx);
+                        this.load_dates(cx);
                         cx.emit(ReaderEvent::Changed);
                     }
                     Err(error) => this.body.error = Some(archive_error(&error)),
@@ -433,6 +526,8 @@ impl NoticeReader {
                         this.retrying = false;
                         this.feedback = Some(archive_error(&status.message));
                         this.load(this.revision(), false, false, cx);
+                        // A downloaded PDF can become the body and bring dates.
+                        this.load_dates(cx);
                         cx.emit(ReaderEvent::Changed);
                         cx.notify();
                         true
@@ -477,7 +572,302 @@ impl NoticeReader {
             cx.notify();
         }
     }
+
+    /// Dates are a supplement: without them the body stays readable.
+    fn load_dates(&mut self, cx: &mut Context<Self>) {
+        let id = self.id;
+        let task = cx
+            .global::<Backend>()
+            .run(move |app| async move { app.archive().document_dates(id).await });
+        cx.spawn(async move |this, cx| {
+            let dates = task.await.unwrap_or_default();
+            let _ = this.update(cx, |this, cx| {
+                this.dates = dates;
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// The open revision's label, filled in after the body. Optional, so a
+    /// failed read shows none.
+    fn load_classification(&mut self, cx: &mut Context<Self>) {
+        let Some(revision) = self.revision().filter(|_| self.ai_on()) else {
+            return;
+        };
+        let (id, generation) = (self.id, self.generation);
+        let task = cx
+            .global::<Backend>()
+            .run(move |app| async move { app.ai().classification(id, revision).await });
+        cx.spawn(async move |this, cx| {
+            let classification = task.await.ok().flatten();
+            let _ = this.update(cx, |this, cx| {
+                if generation == this.generation && this.revision() == Some(revision) {
+                    this.classification = classification;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn load_similar(&mut self, cx: &mut Context<Self>) {
+        if !self.ai_on() {
+            return;
+        }
+        let id = self.id;
+        let task = cx
+            .global::<Backend>()
+            .run(move |app| async move { app.ai().similar_notices(id).await });
+        cx.spawn(async move |this, cx| {
+            if let Ok(similar) = task.await {
+                let _ = this.update(cx, |this, cx| {
+                    this.similar = similar;
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    /// Runs one store write of the header's controls, which stay disabled
+    /// until it ends; lists refresh after it, and `done` applies its answer.
+    fn write<T, Fut>(
+        &mut self,
+        call: impl FnOnce(&Backend) -> Fut,
+        done: impl FnOnce(&mut Self, T, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) where
+        T: 'static,
+        Fut: Future<Output = Result<T, String>> + 'static,
+    {
+        if self.busy || self.detail.is_none() {
+            return;
+        }
+        self.busy = true;
+        self.error = None;
+        let task = call(cx.global::<Backend>());
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            let _ = this.update(cx, |this, cx| {
+                this.busy = false;
+                // Writes run one at a time, so no feedback write is left.
+                this.interest_pending = false;
+                match result {
+                    Ok(value) => {
+                        cx.emit(ReaderEvent::Changed);
+                        done(this, value, cx);
+                    }
+                    Err(error) => this.error = Some(archive_error(&error)),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn toggle_read(&mut self, cx: &mut Context<Self>) {
+        let Some(value) = self.detail.as_ref().map(|detail| !detail.item.is_read) else {
+            return;
+        };
+        let id = self.id;
+        self.write(
+            |backend| {
+                backend.run(move |app| async move {
+                    app.archive().set_state(id, Some(value), None).await
+                })
+            },
+            move |this, (), _| {
+                if let Some(detail) = &mut this.detail {
+                    detail.item.is_read = value;
+                }
+                this.feedback = Some(
+                    if value {
+                        "읽음으로 표시했습니다."
+                    } else {
+                        "읽지 않음으로 표시했습니다."
+                    }
+                    .into(),
+                );
+            },
+            cx,
+        );
+    }
+
+    fn toggle_saved(&mut self, cx: &mut Context<Self>) {
+        let Some(value) = self.detail.as_ref().map(|detail| !detail.item.saved) else {
+            return;
+        };
+        let id = self.id;
+        self.write(
+            |backend| {
+                backend.run(move |app| async move {
+                    app.archive().set_state(id, None, Some(value)).await
+                })
+            },
+            move |this, (), _| {
+                if let Some(detail) = &mut this.detail {
+                    detail.item.saved = value;
+                }
+                this.feedback = Some(
+                    if value {
+                        "보관함에 저장했습니다."
+                    } else {
+                        "보관함에서 해제했습니다."
+                    }
+                    .into(),
+                );
+            },
+            cx,
+        );
+    }
+
+    /// 휴지통 keeps the content, so moving there asks nothing; deleting for
+    /// good does.
+    fn set_trashed(&mut self, trash: bool, cx: &mut Context<Self>) {
+        let id = self.id;
+        self.write(
+            |backend| {
+                backend.run(move |app| async move {
+                    if trash {
+                        app.archive().trash(&[id]).await
+                    } else {
+                        app.archive().restore(&[id]).await
+                    }
+                })
+            },
+            move |this, (), _| {
+                if let Some(detail) = &mut this.detail {
+                    detail.item.trashed = trash;
+                }
+                this.feedback = Some(
+                    if trash {
+                        "휴지통으로 옮겼습니다. 휴지통에서 언제든 복원할 수 있습니다."
+                    } else {
+                        "휴지통에서 복원했습니다."
+                    }
+                    .into(),
+                );
+            },
+            cx,
+        );
+    }
+
+    fn purge(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.busy || self.detail.is_none() {
+            return;
+        }
+        let confirmed = dialog::confirm(PURGE_WARNING, "영구 삭제", window, cx);
+        cx.spawn(async move |this, cx| {
+            // Only 영구 삭제 answers yes.
+            if !confirmed.await {
+                return;
+            }
+            let _ = this.update(cx, |this, cx| {
+                let id = this.id;
+                this.write(
+                    |backend| {
+                        backend
+                            .run(move |app| async move { app.archive().purge(Some(&[id])).await })
+                    },
+                    |_, (), cx| cx.emit(ReaderEvent::Close),
+                    cx,
+                );
+            });
+        })
+        .detach();
+    }
+
+    /// `None` takes the feedback back.
+    fn set_interest(&mut self, value: Option<&'static str>, cx: &mut Context<Self>) {
+        if self.busy || self.detail.is_none() {
+            return;
+        }
+        let id = self.id;
+        self.interest_writes += 1;
+        self.interest_pending = true;
+        self.feedback = None;
+        self.write(
+            |backend| {
+                backend.run(move |app| async move {
+                    app.personalization()
+                        .set_feedback(id, value.map(Into::into))
+                        .await
+                })
+            },
+            |this, saved: Option<String>, _| {
+                this.feedback = Some(
+                    if saved.is_some() {
+                        "피드백을 저장했습니다. 언제든 취소하거나 바꿀 수 있습니다."
+                    } else {
+                        "피드백을 취소했습니다."
+                    }
+                    .into(),
+                );
+                this.interest = saved;
+            },
+            cx,
+        );
+    }
+
+    /// Keeps the 보관 이력 select in step with the open notice.
+    fn sync_revision_select(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(detail) = self.detail.as_ref().filter(|d| d.revisions.len() > 1) else {
+            self.revision_select = None;
+            return;
+        };
+        let count = detail.revisions.len();
+        let items: Vec<RevisionItem> = detail
+            .revisions
+            .iter()
+            .enumerate()
+            .map(|(index, revision)| RevisionItem {
+                id: revision.id,
+                title: format!(
+                    "{} · 버전 {}",
+                    clock::archive_date(Some(&revision.collected_at), Some(self.clock)),
+                    count - index
+                )
+                .into(),
+            })
+            .collect();
+        let selected = items.iter().position(|item| item.id == detail.revision_id);
+        if self
+            .revision_select
+            .as_ref()
+            .is_some_and(|select| select.items == items && select.selected == selected)
+        {
+            return;
+        }
+        let state = cx.new(|cx| {
+            SelectState::new(
+                items.clone(),
+                selected.map(|row| IndexPath::default().row(row)),
+                window,
+                cx,
+            )
+        });
+        let subscription = cx.subscribe(
+            &state,
+            |this, _, event: &SelectEvent<Vec<RevisionItem>>, cx| {
+                let SelectEvent::Confirm(Some(revision)) = event else {
+                    return;
+                };
+                if this.revision() != Some(*revision) {
+                    this.load(Some(*revision), false, false, cx);
+                }
+            },
+        );
+        self.revision_select = Some(RevisionSelect {
+            items,
+            selected,
+            state,
+            _subscription: subscription,
+        });
+    }
 }
+
+const PURGE_WARNING: &str = "이 공지를 영구 삭제할까요? 본문, 첨부 자료, AI 결과가 이 기기에서 지워집니다. 학교 사이트에 남아 있어도 다시 가져오지 않습니다.";
 
 /// The downloaded resources the body shows as images, each once.
 fn wanted_images(document: &Document, resources: &[ResourceRecord]) -> Vec<i64> {
@@ -590,12 +980,29 @@ impl NoticeReader {
 
     fn header(&self, detail: &DocumentDetail, cx: &mut Context<Self>) -> Div {
         let palette = theme::palette(cx);
+        let classification = self
+            .classification
+            .as_ref()
+            .filter(|_| self.ai_on())
+            .map(|c| {
+                format!(
+                    "분류 · {}{}",
+                    c.category,
+                    if c.low_confidence {
+                        " · 확신 낮음"
+                    } else {
+                        ""
+                    }
+                )
+            });
         let meta = [
             Some(clock::archive_date(Some(&detail.item.published_at), None)),
             detail.item.author.clone(),
             detail.item.category.clone(),
         ];
         let url = detail.canonical_url.clone();
+        let busy = self.busy;
+        let trashed = detail.item.trashed;
         div()
             .v_flex()
             .w_full()
@@ -618,6 +1025,41 @@ impl NoticeReader {
                     .line_height(relative(1.6))
                     .child(detail.item.title.clone()),
             )
+            .when(trashed, |this| {
+                this.child(
+                    Self::note(
+                        palette,
+                        "휴지통에 있는 공지입니다. 목록, 검색, 추천과 알림에 나타나지 않습니다.",
+                    )
+                    .h_flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap_x(px(12.))
+                    .gap_y(px(10.))
+                    .mb(px(14.))
+                    .child(
+                        Button::new("reader-restore")
+                            .small()
+                            .outline()
+                            .label("복원")
+                            .disabled(busy)
+                            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                                this.set_trashed(false, cx)
+                            })),
+                    )
+                    .child(
+                        Button::new("reader-purge")
+                            .small()
+                            .outline()
+                            .text_color(palette.danger)
+                            .label("영구 삭제")
+                            .disabled(busy)
+                            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                                this.purge(window, cx)
+                            })),
+                    ),
+                )
+            })
             .when(detail.removed, |this| {
                 this.child(Self::note(
                     palette,
@@ -637,18 +1079,62 @@ impl NoticeReader {
                     .gap_x(px(10.))
                     .text_size(px(12.))
                     .text_color(palette.secondary)
-                    .children(meta.into_iter().flatten()),
+                    .children(meta.into_iter().flatten())
+                    .when_some(classification, |this, label| {
+                        this.child(div().text_size(px(11.)).child(label))
+                    }),
             )
             .child(
-                div().h_flex().flex_wrap().gap(px(12.)).mt(px(24.)).mb(px(18.)).child(
-                    Button::new("reader-original")
-                        .link()
-                        .label("학교 원문 열기 ↗")
-                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                            this.open_link(&url, cx)
-                        })),
-                ),
+                actions_row()
+                    .child(
+                        Button::new("reader-read")
+                            .small()
+                            .outline()
+                            .label(if detail.item.is_read {
+                                "읽지 않음으로 표시"
+                            } else {
+                                "읽음으로 표시"
+                            })
+                            .disabled(busy)
+                            .on_click(
+                                cx.listener(|this, _: &ClickEvent, _, cx| this.toggle_read(cx)),
+                            ),
+                    )
+                    .child(
+                        Button::new("reader-save")
+                            .small()
+                            .outline()
+                            .label(if detail.item.saved {
+                                "저장 해제"
+                            } else {
+                                "보관함에 저장"
+                            })
+                            .disabled(busy)
+                            .on_click(
+                                cx.listener(|this, _: &ClickEvent, _, cx| this.toggle_saved(cx)),
+                            ),
+                    )
+                    .child(
+                        Button::new("reader-original")
+                            .link()
+                            .label("학교 원문 열기 ↗")
+                            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                                this.open_link(&url, cx)
+                            })),
+                    )
+                    .when(!trashed, |this| {
+                        this.child(
+                            Button::new("reader-trash")
+                                .link()
+                                .label("휴지통으로 이동")
+                                .disabled(busy)
+                                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                                    this.set_trashed(true, cx)
+                                })),
+                        )
+                    }),
             )
+            .child(self.interest_row(busy, cx))
             .child(
                 div()
                     .text_size(px(13.))
@@ -656,6 +1142,177 @@ impl NoticeReader {
                     .text_color(palette.secondary)
                     .child(local_status(detail, &self.file_errors)),
             )
+            .when_some(self.revision_select.as_ref(), |this, select| {
+                // `.revision-label`
+                this.child(
+                    div()
+                        .v_flex()
+                        .gap(px(7.))
+                        .mt(px(18.))
+                        .text_size(px(11.))
+                        .text_color(palette.secondary)
+                        .child("보관 이력")
+                        .child(
+                            Select::new(&select.state)
+                                .small()
+                                .w(px(260.))
+                                .menu_width(px(260.))
+                                .accessibility_label("보관 이력")
+                                .disabled(self.loading),
+                        ),
+                )
+            })
+    }
+
+    /// `관심 피드백`: each choice toggles, and 피드백 취소 takes it back.
+    fn interest_row(&self, busy: bool, cx: &mut Context<Self>) -> Div {
+        let current = self.interest.as_deref();
+        let choice = |id: &'static str, value: &'static str, label: &'static str| {
+            let pressed = current == Some(value);
+            Button::new(id)
+                .small()
+                .outline()
+                .label(label)
+                .selected(pressed)
+                .toggled(pressed)
+                .disabled(busy)
+                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    this.set_interest((!pressed).then_some(value), cx)
+                }))
+        };
+        let interested = choice("reader-interested", "interested", "관심 있어요");
+        let not_interested = choice("reader-not-interested", "not_interested", "관심 없어요");
+        actions_row()
+            .mt(px(0.))
+            .text_size(px(13.))
+            .child("이 공지가 도움이 되었나요?")
+            .child(interested)
+            .child(not_interested)
+            .when(current.is_some(), |this| {
+                this.child(
+                    Button::new("reader-interest-clear")
+                        .link()
+                        .label("피드백 취소")
+                        .disabled(busy)
+                        .on_click(
+                            cx.listener(|this, _: &ClickEvent, _, cx| this.set_interest(None, cx)),
+                        ),
+                )
+            })
+    }
+
+    /// A section below the body (`.reader-resources`): its heading with a
+    /// count, then a footnote.
+    fn section(palette: &Palette, title: &'static str, count: usize, note: &'static str) -> Div {
+        div()
+            .v_flex()
+            .w_full()
+            .mt(px(45.))
+            .pt(px(25.))
+            .border_t_1()
+            .border_color(palette.line)
+            .child(
+                div()
+                    .h_flex()
+                    .gap_2()
+                    .text_size(px(15.))
+                    .font_weight(crate::fonts::weight(600))
+                    .child(title)
+                    .child(div().text_color(palette.muted).child(count.to_string())),
+            )
+            .child(footnote(palette, note))
+    }
+
+    /// 공지 속 날짜. Adding one as a todo comes with the calendar (#348).
+    fn dates(&self, cx: &mut Context<Self>) -> Div {
+        let palette = theme::palette(cx);
+        let rows = self.dates.iter().map(|date| {
+            let when = if date.end_day.is_some() {
+                notice_date_span(date, self.clock)
+            } else {
+                clock::archive_date(Some(&date.day), None)
+            };
+            let name = if date.label.is_empty() {
+                &date.title
+            } else {
+                &date.label
+            };
+            row(palette).child(
+                div()
+                    .v_flex()
+                    .items_start()
+                    .min_w_0()
+                    .gap(px(7.))
+                    .child(
+                        div()
+                            .h_flex()
+                            .flex_wrap()
+                            .items_center()
+                            .gap(px(6.))
+                            .text_size(px(12.))
+                            .child(mark(palette, notice_date_mark(date, self.clock)))
+                            .child(div().min_w_0().child(name.clone())),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(11.))
+                            .text_color(palette.secondary)
+                            .child(when),
+                    ),
+            )
+        });
+        Self::section(
+            palette,
+            "공지 속 날짜",
+            self.dates.len(),
+            "본문에 적힌 날짜 표기를 찾았습니다. 연도가 없으면 게시일을 기준으로 정하니 원문에서 날짜와 의미를 확인하세요.",
+        )
+        .children(rows)
+    }
+
+    fn similar(&self, cx: &mut Context<Self>) -> Div {
+        let palette = theme::palette(cx);
+        let rows = self.similar.iter().map(|notice| {
+            let id = notice.document_id;
+            let line = format!(
+                "{} · {}",
+                notice.source_name,
+                clock::archive_date(Some(&notice.published_at), None)
+            );
+            row(palette)
+                .child(
+                    div()
+                        .v_flex()
+                        .items_start()
+                        .min_w_0()
+                        .gap(px(7.))
+                        .child(div().text_size(px(12.)).child(notice.title.clone()))
+                        .child(
+                            div()
+                                .text_size(px(11.))
+                                .text_color(palette.secondary)
+                                .child(line)
+                                .when(notice.duplicate, |this| this.child(" · 같은 공지")),
+                        ),
+                )
+                .child(
+                    Button::new(("reader-similar", id as usize))
+                        .link()
+                        .flex_shrink_0()
+                        .label("읽기")
+                        .accessibility_label(format!("{} 읽기", notice.title))
+                        .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
+                            cx.emit(ReaderEvent::Open(id))
+                        })),
+                )
+        });
+        Self::section(
+            palette,
+            "비슷한 공지",
+            self.similar.len(),
+            "분류에 쓰는 임베딩을 최근 공지와 비교했습니다. 제목과 본문의 날짜·시간·숫자가 모두 같을 때만 같은 공지로 표시합니다.",
+        )
+        .children(rows)
     }
 
     fn body(&self, detail: &DocumentDetail, cx: &mut Context<Self>) -> AnyElement {
@@ -823,14 +1480,7 @@ impl NoticeReader {
                 line.push_str(&format!(" · {mime}"));
             }
             let error = local_error.cloned().or_else(|| resource.error.clone());
-            div()
-                .h_flex()
-                .justify_between()
-                .items_start()
-                .gap(px(20.))
-                .py(px(18.))
-                .border_b_1()
-                .border_color(palette.line)
+            row(palette)
                 .child(
                     div()
                         .v_flex()
@@ -917,46 +1567,34 @@ impl NoticeReader {
                         ),
                 )
         });
-        div()
-            .v_flex()
-            .w_full()
-            .mt(px(45.))
-            .pt(px(25.))
-            .border_t_1()
-            .border_color(palette.line)
-            .child(
-                div()
-                    .h_flex()
-                    .gap_2()
-                    .text_size(px(15.))
-                    .font_weight(crate::fonts::weight(600))
-                    .child("첨부 자료 및 이미지")
-                    .child(
-                        div()
-                            .text_color(palette.muted)
-                            .child(detail.resources.len().to_string()),
-                    ),
-            )
-            .child(footnote(
+        Self::section(
+            palette,
+            "첨부 자료 및 이미지",
+            detail.resources.len(),
+            "저장된 파일은 폴더에서 직접 확인할 수 있습니다. 파일은 자동으로 실행되지 않습니다.",
+        )
+        .when(self.files.busy, |this| {
+            this.child(status(
                 palette,
-                "저장된 파일은 폴더에서 직접 확인할 수 있습니다. 파일은 자동으로 실행되지 않습니다.",
+                "학교 사이트에서 이미지와 첨부 파일을 내려받는 중입니다…",
             ))
-            .when(self.files.busy, |this| {
-                this.child(status(
+        })
+        .when_some(
+            self.files.error.clone().filter(|_| !self.files.busy),
+            |this, error| {
+                this.child(danger(
                     palette,
-                    "학교 사이트에서 이미지와 첨부 파일을 내려받는 중입니다…",
+                    format!("자료를 내려받지 못했습니다. {error}"),
                 ))
-            })
-            .when_some(self.files.error.clone().filter(|_| !self.files.busy), |this, error| {
-                this.child(danger(palette, format!("자료를 내려받지 못했습니다. {error}")))
-            })
-            .children(rows)
-            .when(!enabled, |this| {
-                this.child(footnote(
-                    palette,
-                    "자료를 추가로 받으려면 설정 → 확장 기능에서 이 공지의 정보원을 켜 주세요.",
-                ))
-            })
+            },
+        )
+        .children(rows)
+        .when(!enabled, |this| {
+            this.child(footnote(
+                palette,
+                "자료를 추가로 받으려면 설정 → 확장 기능에서 이 공지의 정보원을 켜 주세요.",
+            ))
+        })
     }
 
     fn footer(&self, detail: &DocumentDetail, cx: &App) -> Div {
@@ -991,6 +1629,44 @@ fn colors(palette: &Palette) -> Colors {
     }
 }
 
+/// `.reader-actions`
+fn actions_row() -> Div {
+    div()
+        .h_flex()
+        .flex_wrap()
+        .items_center()
+        .gap(px(12.))
+        .mt(px(24.))
+        .mb(px(18.))
+}
+
+/// One entry of a section below the body (`.resource-row`).
+fn row(palette: &Palette) -> Div {
+    div()
+        .h_flex()
+        .justify_between()
+        .items_start()
+        .gap(px(20.))
+        .py(px(18.))
+        .border_b_1()
+        .border_color(palette.line)
+}
+
+/// The kind and time before a notice date (`.ai-mark`).
+fn mark(palette: &Palette, text: String) -> Div {
+    div()
+        .flex_shrink_0()
+        .px(px(4.))
+        .border_1()
+        .border_color(palette.line_strong)
+        .rounded(px(4.))
+        .text_size(px(11.))
+        .font_weight(crate::fonts::weight(600))
+        .line_height(px(16.))
+        .text_color(palette.secondary)
+        .child(text)
+}
+
 fn status(palette: &Palette, text: &'static str) -> Div {
     div()
         .pb(px(25.))
@@ -1023,8 +1699,11 @@ impl Render for NoticeReader {
             self.focused = true;
             window.focus(&self.focus, cx);
         }
+        self.sync_revision_select(window, cx);
         let palette = theme::palette(cx);
         let detail = self.detail.clone();
+        let show_dates = self.latest() && !self.dates.is_empty();
+        let show_similar = self.ai_on() && !self.similar.is_empty();
         div()
             .key_context(CONTEXT)
             .track_focus(&self.focus)
@@ -1072,6 +1751,8 @@ impl Render for NoticeReader {
                     .when(!detail.resources.is_empty(), |this| {
                         this.child(self.resources(&detail, cx))
                     })
+                    .when(show_dates, |this| this.child(self.dates(cx)))
+                    .when(show_similar, |this| this.child(self.similar(cx)))
                     .child(self.footer(&detail, cx))
             })
     }

@@ -277,12 +277,40 @@ impl MainWindow {
                 this.route = None;
                 cx.notify();
             }
-            // Nothing on these pages lists notices yet (#347).
-            ReaderEvent::Changed => {}
+            // The 휴지통 count follows trash, restore and purge; the pages
+            // that list notices arrive with #347.
+            ReaderEvent::Changed => this.refresh_trashed(cx),
+            ReaderEvent::Open(id) => {
+                this.route = None;
+                this.open_reader(*id, None, cx);
+                cx.notify();
+            }
         });
         self.reader = Some((reader, subscription));
         // A notice starts at its top, as in the WebView.
         self.scroll.set_offset(point(px(0.), px(0.)));
+    }
+
+    /// Rereads the 휴지통 count after the reader changed a notice; an
+    /// emptied 휴지통 leaves its page as `load` does.
+    fn refresh_trashed(&mut self, cx: &mut Context<Self>) {
+        let task = cx
+            .global::<Backend>()
+            .run(|app| async move { Ok(app.archive().summary().await?.trashed) });
+        cx.spawn(async move |this, cx| {
+            let Ok(trashed) = task.await else {
+                return;
+            };
+            let _ = this.update(cx, |this, cx| {
+                this.trashed = trashed;
+                if !nav::shown(this.page, &this.enabled(), trashed) {
+                    this.page = Page::Today;
+                    this.reader = None;
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     fn clock(&self) -> ClockFormat {

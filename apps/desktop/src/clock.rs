@@ -3,8 +3,6 @@
 //! (their Korean `Intl` output). Every displayed time goes through these with
 //! the setting from the snapshot, which `Event::ClockFormatChanged` keeps
 //! current.
-// The pages that show times arrive with #346–#351.
-#![cfg_attr(not(test), expect(dead_code, reason = "no page shows a time yet"))]
 
 use chrono::{
     DateTime, Datelike as _, Local, NaiveDate, NaiveDateTime, NaiveTime, TimeZone, Timelike as _,
