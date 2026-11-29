@@ -40,6 +40,18 @@ pub(crate) struct Palette {
     pub family_other: Rgba,
 }
 
+impl Palette {
+    /// The board swatch's color (`.family-*` in `app.css`).
+    pub(crate) fn family_color(&self, family: &str) -> Rgba {
+        match family {
+            "main" => self.family_main,
+            "computing" => self.family_computing,
+            "engineering" => self.family_engineering,
+            _ => self.family_other,
+        }
+    }
+}
+
 const fn hex(value: u32) -> Rgba {
     translucent(value, 1.)
 }

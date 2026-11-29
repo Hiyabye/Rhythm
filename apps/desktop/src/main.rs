@@ -26,6 +26,7 @@ mod shell;
 mod sidebar;
 mod startup;
 mod theme;
+mod today;
 mod tray;
 mod window;
 
