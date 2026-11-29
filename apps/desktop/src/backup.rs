@@ -4,7 +4,7 @@
 //! quits without relaunching and the next launch finishes it.
 
 use crate::{
-    a11y::LiveRegion as _,
+    a11y::{self, LiveRegion as _},
     archive::count,
     backend::Backend,
     clock::{self, ClockFormat},
@@ -441,12 +441,10 @@ impl Render for BackupPane {
                 Some(Hint::new("백업 및 복원", HINT)),
             ))
             .when(self.restored, |pane| {
-                pane.child(
-                    div()
-                        .pb_2()
-                        .text_color(palette.secondary)
-                        .child("지난번에 준비한 복원을 마쳤습니다."),
-                )
+                pane.child(a11y::text_node(
+                    div().pb_2().text_color(palette.secondary),
+                    "지난번에 준비한 복원을 마쳤습니다.",
+                ))
             })
             .child(
                 Group::default()

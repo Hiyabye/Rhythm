@@ -484,7 +484,10 @@ impl Render for SeatMap {
                         .gap(px(14.))
                         .text_size(px(12.))
                         .children(labels.iter().enumerate().map(|(index, &label)| {
-                            let item = div().id(("studium-map-symbol", index)).role(Role::ListItem);
+                            let item = div()
+                                .id(("studium-map-symbol", index))
+                                .role(Role::ListItem)
+                                .aria_label(label);
                             if let Some(rest) = label.strip_prefix("밑줄") {
                                 let mut example =
                                     div().font_weight(fonts::weight(750)).child("밑줄");

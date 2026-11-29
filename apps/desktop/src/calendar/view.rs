@@ -130,7 +130,7 @@ impl Calendar {
                 .child(Checkbox::new(label).label(label).checked(checked).disabled(self.busy())
                     .flex_none()
                     .on_click(cx.listener(move |this, checked, _, cx| this.set_layer(layer, *checked, cx))))
-                .child(footnote(palette, note))
+                .child(a11y::text_node(footnote_style(palette), note))
         })
     }
 
@@ -503,7 +503,11 @@ impl Calendar {
                 .children(academic)
                 .children(notices)
                 .when(items.len() == 0 && !adding && !self.loading, |list| {
-                    list.child(footnote(palette, "일정 없음").px(px(6.)).py_2())
+                    list.child(
+                        a11y::text_node(footnote_style(palette), "일정 없음")
+                            .px(px(6.))
+                            .py_2(),
+                    )
                 }),
         )
     }
@@ -573,9 +577,35 @@ impl Calendar {
                         move |this, _, window, cx| this.remove(&todo, window, cx)
                     })),
             );
+        // Named by its time, title and state; the reminder and memo lines
+        // are its description.
+        let name = format!(
+            "{}{}{}",
+            todo.time
+                .as_deref()
+                .map(|time| format!("{} ", clock::wall_time(time, self.clock)))
+                .unwrap_or_default(),
+            todo.title,
+            if todo.done { ", 완료함" } else { "" }
+        );
+        let about = todo
+            .reminder_minutes
+            .map(|minutes| {
+                format!(
+                    "알림 {}",
+                    reminder_label(minutes, todo.time.is_some(), self.clock)
+                )
+            })
+            .into_iter()
+            .chain((!todo.memo.is_empty()).then(|| todo.memo.clone()))
+            .collect::<Vec<_>>()
+            .join(" · ");
         div().child(
             div()
                 .id(("calendar-todo", id as u64))
+                .role(Role::ListItem)
+                .aria_label(name)
+                .when(!about.is_empty(), |row| row.aria_description(about))
                 .h_flex()
                 .items_start()
                 .gap_2()
@@ -713,7 +743,7 @@ fn render_form(
     div().v_flex().gap_2().p(px(10.)).border_1().border_color(palette.line)
         .rounded(radius::PANEL).bg(palette.surface)
         .when_some(form.caution, |form, caution| {
-            form.child(footnote(palette, caution).p_2().rounded(radius::ROW).bg(palette.soft))
+            form.child(a11y::text_node(footnote_style(palette), caution).p_2().rounded(radius::ROW).bg(palette.soft))
         })
         .child(field("제목", Input::new(&form.title).small().aria_label("제목").disabled(busy), palette))
         .child(div().h_flex().flex_wrap().items_start().gap_2()
@@ -728,7 +758,7 @@ fn render_form(
             .child(field("알림", Select::new(&form.reminder.state).small().w(px(138.))
                 .accessibility_label("알림").disabled(busy), palette).flex_none()))
         .when(form.draft.reminder_minutes.is_some(), |form| {
-            form.child(footnote(palette, "알림·백그라운드에서 알림을 켜 두고 Rhythm이 열려 있는 동안 보냅니다. 앱이 꺼져 있던 사이의 알림은 할 일 시간 전이면 다음 실행 때 보냅니다."))
+            form.child(a11y::text_node(footnote_style(palette), "알림·백그라운드에서 알림을 켜 두고 Rhythm이 열려 있는 동안 보냅니다. 앱이 꺼져 있던 사이의 알림은 할 일 시간 전이면 다음 실행 때 보냅니다."))
         })
         .child(field("메모 (선택)", Textarea::new(&form.memo).aria_label("메모 (선택)").disabled(busy), palette))
         .child(div().h_flex().justify_end().gap(px(6.))
@@ -761,11 +791,14 @@ fn text_button(label: &'static str, accessible: String) -> Button {
 }
 
 fn footnote(palette: &Palette, message: impl Into<SharedString>) -> Div {
+    footnote_style(palette).child(message.into())
+}
+
+fn footnote_style(palette: &Palette) -> Div {
     div()
         .min_w_0()
         .max_w_full()
         .whitespace_normal()
         .text_size(px(11.5))
         .text_color(palette.secondary)
-        .child(message.into())
 }

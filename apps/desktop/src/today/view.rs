@@ -126,12 +126,10 @@ impl Today {
                     .apply(a11y::heading("today-blank-heading", 2, "오늘을 채울 확장 기능을 켜 보세요"))
                     .mb_2(),
             )
-            .child(
-                div()
-                    .max_w(px(360.))
-                    .text_color(palette.secondary)
-                    .child("Rhythm은 필요한 기능만 켜서 씁니다. 학교 공지나 사이버캠퍼스를 연결하고, 나를 위한 소식이나 앞으로 7일을 켜면 이곳에 나타납니다."),
-            )
+            .child(a11y::text_node(
+                div().max_w(px(360.)).text_color(palette.secondary),
+                "Rhythm은 필요한 기능만 켜서 씁니다. 학교 공지나 사이버캠퍼스를 연결하고, 나를 위한 소식이나 앞으로 7일을 켜면 이곳에 나타납니다.",
+            ))
             .child(
                 Button::new("open-extensions")
                     .mt_6()
@@ -150,12 +148,11 @@ impl Today {
             .v_flex()
             .items_start()
             .gap_2()
-            .child(text::HEADLINE.apply(div()).child("나를 위한 소식"))
-            .child(
-                div()
-                    .text_color(palette.secondary)
-                    .child(format::empty_message(self.sources_on, has_preferences)),
-            )
+            .child(text::HEADLINE.apply(a11y::heading("picks-heading", 2, "나를 위한 소식")))
+            .child(a11y::text_node(
+                div().text_color(palette.secondary),
+                format::empty_message(self.sources_on, has_preferences),
+            ))
             .when(!has_preferences, |this| {
                 this.child(personalization_link(cx))
             })
@@ -181,14 +178,18 @@ impl Today {
                     .pb_2()
                     .border_b_1()
                     .border_color(palette.line)
-                    .child(text::HEADLINE.apply(div()).child("나를 위한 소식"))
-                    .child(
+                    .child(text::HEADLINE.apply(a11y::heading(
+                        "picks-heading",
+                        2,
+                        "나를 위한 소식",
+                    )))
+                    .child(a11y::text_node(
                         text::META
                             .apply(div())
                             .flex_1()
-                            .text_color(palette.secondary)
-                            .child(format::note(picks.has_preferences)),
-                    )
+                            .text_color(palette.secondary),
+                        format::note(picks.has_preferences),
+                    ))
                     .when(!picks.has_preferences, |this| {
                         this.child(personalization_link(cx))
                     }),
@@ -223,6 +224,20 @@ impl Today {
         } else {
             "읽지 않음"
         };
+        // The meta line beside the title, read as the button's description.
+        let feedback = pick.feedback.as_deref().map(|feedback| {
+            if feedback == "interested" {
+                "관심"
+            } else {
+                "관심 없음"
+            }
+        });
+        let published = format::pick_date(Some(&item.published_at), now);
+        let about = feedback
+            .into_iter()
+            .chain([item.source_name.as_str(), published.as_str()])
+            .collect::<Vec<_>>()
+            .join(" · ");
         div()
             .id(("today-pick", key))
             .track_focus(focus)
@@ -252,8 +267,8 @@ impl Today {
                     .rounded(radius::ROW)
                     .tab_index(0)
                     .role(accesskit::Role::Button)
-                    .aria_label(item.title.clone())
-                    .aria_description(read_status)
+                    .aria_label(format!("{} {read_status}", item.title))
+                    .aria_description(about)
                     .focus_visible(|this| this.bg(palette.soft))
                     .on_press(cx.listener(move |_, _: &ClickEvent, _, cx| {
                         cx.stop_propagation();
@@ -290,17 +305,13 @@ impl Today {
                     .text_color(palette.secondary)
                     .when(focused, |this| this.opacity(0.))
                     .group_hover(group.clone(), |this| this.opacity(0.))
-                    .when_some(pick.feedback.as_deref(), |this, feedback| {
+                    .when_some(feedback, |this, feedback| {
                         this.child(
                             div()
                                 .flex_shrink_0()
                                 .font_weight(crate::fonts::weight(600))
                                 .text_color(palette.accent)
-                                .child(if feedback == "interested" {
-                                    "관심"
-                                } else {
-                                    "관심 없음"
-                                }),
+                                .child(feedback),
                         )
                     })
                     .child(
@@ -321,7 +332,7 @@ impl Today {
                             .flex_shrink_0()
                             .min_w(px(56.))
                             .text_right()
-                            .child(format::pick_date(Some(&item.published_at), now)),
+                            .child(published),
                     ),
             )
             .child(
@@ -396,12 +407,17 @@ fn first_run(palette: &Palette, cx: &mut Context<Today>) -> Div {
                 .apply(a11y::heading("first-run-heading", 2, "Rhythm 시작하기"))
                 .text_color(palette.text),
         )
-        .child("Rhythm은 공지를 이 기기에 보관하므로 인터넷 없이도 읽고 검색할 수 있습니다. 계정과 클라우드 없이 자료와 설정을 모두 이 기기에만 저장합니다.")
+        .child(a11y::text_node(div(), "Rhythm은 공지를 이 기기에 보관하므로 인터넷 없이도 읽고 검색할 수 있습니다. 계정과 클라우드 없이 자료와 설정을 모두 이 기기에만 저장합니다."))
         .child(
             div()
+                .id("first-run-steps")
+                .role(Role::List)
                 .v_flex()
                 .children(steps.into_iter().enumerate().map(|(index, step)| {
                     div()
+                        .id(("first-run-step", index))
+                        .role(Role::ListItem)
+                        .aria_label(format!("{}. {step}", index + 1))
                         .h_flex()
                         .items_start()
                         .gap_2()
@@ -409,7 +425,7 @@ fn first_run(palette: &Palette, cx: &mut Context<Today>) -> Div {
                         .child(div().flex_1().min_w_0().child(step))
                 })),
         )
-        .child("데이터 저장 위치는 설정 → 데이터 및 정보에서 확인할 수 있습니다.")
+        .child(a11y::text_node(div(), "데이터 저장 위치는 설정 → 데이터 및 정보에서 확인할 수 있습니다."))
         .child(
             div().h_flex().child(
                 Button::new("today-open-setup")
@@ -448,12 +464,10 @@ impl Today {
                     .border_b_1()
                     .border_color(palette.line)
                     .child(text::HEADLINE.apply(a11y::heading("week-heading", 2, "앞으로 7일")))
-                    .child(
-                        text::META
-                            .apply(div())
-                            .text_color(palette.secondary)
-                            .child(format::range_note(today, last)),
-                    ),
+                    .child(a11y::text_node(
+                        text::META.apply(div()).text_color(palette.secondary),
+                        format::range_note(today, last),
+                    )),
             )
             .when(current.is_none(), |pane| {
                 pane.child(
@@ -467,6 +481,7 @@ impl Today {
             })
             .children(days.into_iter().map(|day| {
                 let items = data.items(day, &now, tasks, self.calendar);
+                let empty = current.is_some() && items.is_empty();
                 div()
                     .id(SharedString::from(format!("week-day-{day}")))
                     .h_flex()
@@ -474,14 +489,15 @@ impl Today {
                     .gap(px(6.))
                     .py(px(6.))
                     .when(day != last, |row| row.border_b_1().border_color(palette.line))
-                    .child(day_label(day, today, palette))
+                    .child(day_label(day, today, empty, palette))
                     .child(
                         div()
                             .v_flex()
                             .flex_1()
                             .min_w_0()
                             .gap(px(2.))
-                            .when(current.is_some() && items.is_empty(), |list| {
+                            // Read with the day's name (`day_label`).
+                            .when(empty, |list| {
                                 list.child(
                                     text::META
                                         .apply(div())
@@ -500,7 +516,7 @@ impl Today {
             }))
             .when(data.truncated(&now), |pane| {
                 pane.child(
-                    week_note(palette, format!(
+                    a11y::text_node(week_note_style(palette), format!(
                         "오늘 공지가 많아 최근 {PAGE_SIZE}건만 표시합니다. 전체는 받은 소식에서 볼 수 있습니다."
                     ))
                     .mt_3(),
@@ -508,7 +524,7 @@ impl Today {
             })
             .when(later_dates.peek().is_some(), |pane| {
                 pane.child(
-                    div()
+                    a11y::heading("week-later-heading", 3, "이후 공지 날짜")
                         .mt_3()
                         .pt_3()
                         .pb_1()
@@ -516,8 +532,7 @@ impl Today {
                         .border_color(palette.line)
                         .text_size(px(12.))
                         .font_weight(crate::fonts::weight(650))
-                        .text_color(palette.secondary)
-                        .child("이후 공지 날짜"),
+                        .text_color(palette.secondary),
                 )
                 .child(
                     div()
@@ -531,7 +546,7 @@ impl Today {
                         })),
                 )
             })
-            .child(week_note(palette, data.footnote(self.tasks.is_some(), self.calendar, self.week_all_deadlines)).mt_3())
+            .child(a11y::text_node(week_note_style(palette), data.footnote(self.tasks.is_some(), self.calendar, self.week_all_deadlines)).mt_3())
     }
 
     fn week_entry(
@@ -593,13 +608,16 @@ impl Today {
             ),
             DayEntry::More(count) => {
                 let palette = theme::palette(cx);
-                return week_note(palette, format!("외 {count}건 · 받은 소식에서 모두 보기"))
-                    .pl(px(17.))
-                    .pr(px(6.))
-                    .pt(px(2.))
-                    .pb_1()
-                    .text_color(palette.secondary)
-                    .into_any_element();
+                return a11y::text_node(
+                    week_note_style(palette),
+                    format!("외 {count}건 · 받은 소식에서 모두 보기"),
+                )
+                .pl(px(17.))
+                .pr(px(6.))
+                .pt(px(2.))
+                .pb_1()
+                .text_color(palette.secondary)
+                .into_any_element();
             }
             DayEntry::Date(date) => {
                 return week_notice_date(date, None, clock, cx).into_any_element()
@@ -644,12 +662,16 @@ fn week_notice_date(
     )
 }
 
-fn day_label(day: NaiveDate, today: NaiveDate, palette: &Palette) -> Stateful<Div> {
+fn day_label(day: NaiveDate, today: NaiveDate, empty: bool, palette: &Palette) -> Stateful<Div> {
     let is_today = day == today;
+    let mut name = format::week_day_name(day, today);
+    if empty {
+        name.push_str(", 일정 없음");
+    }
     div()
         .id("day-label")
         .role(Role::Label)
-        .aria_value(format::week_day_name(day, today))
+        .aria_value(name)
         .h_flex()
         .w(px(58.))
         .h(px(30.))
@@ -684,6 +706,10 @@ fn day_label(day: NaiveDate, today: NaiveDate, palette: &Palette) -> Stateful<Di
 }
 
 fn week_note(palette: &Palette, message: impl Into<SharedString>) -> Div {
+    week_note_style(palette).child(message.into())
+}
+
+fn week_note_style(palette: &Palette) -> Div {
     div()
         .min_w_0()
         .max_w_full()
@@ -691,5 +717,4 @@ fn week_note(palette: &Palette, message: impl Into<SharedString>) -> Div {
         .text_size(px(11.))
         .line_height(relative(1.6))
         .text_color(palette.muted)
-        .child(message.into())
 }

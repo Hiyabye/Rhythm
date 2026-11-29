@@ -825,19 +825,16 @@ impl PersonalizationPane {
         div()
             .v_flex()
             .when(learned, |body| {
-                body.child(
+                body.child(a11y::text_node(
                     div()
                         .mb(px(4.))
                         .text_size(px(13.))
                         .font_weight(fonts::weight(650))
-                        .text_color(palette.text)
-                        .child(format!(
-                            "학습된 관심사 · 근거 {}건",
-                            interest.evidence_count
-                        )),
-                )
+                        .text_color(palette.text),
+                    format!("학습된 관심사 · 근거 {}건", interest.evidence_count),
+                ))
                 .when_some(interest.evidence_summary.clone(), |body, summary| {
-                    body.child(div().child(summary))
+                    body.child(a11y::text_node(div(), summary))
                 })
             })
             .child(field(
@@ -1011,12 +1008,14 @@ impl PersonalizationPane {
                 .collect();
             let content = if learned.is_empty() {
                 // `.chip-empty`
-                div()
-                    .pt(px(3.))
-                    .text_size(px(12.))
-                    .text_color(palette.secondary)
-                    .child("아직 없음")
-                    .into_any_element()
+                a11y::text_node(
+                    div()
+                        .pt(px(3.))
+                        .text_size(px(12.))
+                        .text_color(palette.secondary),
+                    "아직 없음",
+                )
+                .into_any_element()
             } else {
                 chip_list("학습된 관심사")
                     .children(learned)
@@ -1073,7 +1072,7 @@ fn chip_row(label: &'static str, content: impl IntoElement, palette: &Palette) -
         .px(px(14.))
         .py(px(10.))
         .child(
-            div()
+            a11y::label(label, label)
                 .flex_none()
                 .w(px(76.))
                 .min_h(px(26.))
@@ -1081,8 +1080,7 @@ fn chip_row(label: &'static str, content: impl IntoElement, palette: &Palette) -
                 .items_center()
                 .text_size(px(13.))
                 .font_weight(fonts::weight(500))
-                .text_color(palette.text)
-                .child(label),
+                .text_color(palette.text),
         )
         .child(div().flex_1().min_w_0().h_flex().child(content))
 }

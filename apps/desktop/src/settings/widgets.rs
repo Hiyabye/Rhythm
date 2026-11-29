@@ -395,13 +395,15 @@ impl<E: Element> Element for A11yDisabled<E> {
 }
 
 /// The footnote under a pane or a step list (`.footnote`).
-pub(crate) fn footnote(text: impl Into<SharedString>, cx: &App) -> Div {
-    div()
-        .mt(px(12.))
-        .text_size(px(11.5))
-        .line_height(relative(1.7))
-        .text_color(theme::palette(cx).muted)
-        .child(text.into())
+pub(crate) fn footnote(text: impl Into<SharedString>, cx: &App) -> Stateful<Div> {
+    a11y::text_node(
+        div()
+            .mt(px(12.))
+            .text_size(px(11.5))
+            .line_height(relative(1.7))
+            .text_color(theme::palette(cx).muted),
+        text,
+    )
 }
 
 /// A row's explanation (`Hint.svelte`): an ⓘ button named "<label> 설명"

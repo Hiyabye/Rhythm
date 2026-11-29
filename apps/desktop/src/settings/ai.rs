@@ -648,9 +648,11 @@ impl AiPane {
                                 model.expected_bytes.unwrap_or(0) as f64,
                             ))
                             .child(
-                                div()
-                                    .font_features(FontFeatures(Arc::new(vec![("tnum".into(), 1)])))
-                                    .child(download_line(model)),
+                                a11y::label("ai-download-line", download_line(model))
+                                    .font_features(FontFeatures(Arc::new(vec![(
+                                        "tnum".into(),
+                                        1,
+                                    )]))),
                             ),
                     )
                     .control(leading(
@@ -760,7 +762,7 @@ impl AiPane {
             .bg(palette.surface)
             .text_size(px(12.))
             .text_color(palette.text)
-            .child(remove_message(model))
+            .child(a11y::text_node(div(), remove_message(model)))
             .when(keep_files, |confirm| {
                 confirm.child(footnote(KEEP_FILES_NOTE, cx).mt(px(4.)))
             })

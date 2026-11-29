@@ -249,12 +249,14 @@ impl Render for TasksPage {
         let (upcoming, rest) = split(tasks, self.now);
         let upcoming_heading = group_title(heading(OPEN, upcoming.len()), None);
         let upcoming = if upcoming.is_empty() {
-            div()
-                .text_size(px(12.5))
-                .line_height(relative(1.7))
-                .text_color(palette.secondary)
-                .child("마감 전인 할 일이 없습니다.")
-                .into_any_element()
+            a11y::text_node(
+                div()
+                    .text_size(px(12.5))
+                    .line_height(relative(1.7))
+                    .text_color(palette.secondary),
+                "마감 전인 할 일이 없습니다.",
+            )
+            .into_any_element()
         } else {
             self.list(upcoming, true, palette, cx).into_any_element()
         };
@@ -301,13 +303,13 @@ fn empty(palette: &Palette, cx: &Context<TasksPage>) -> Div {
             .mb(px(8.))
             .text_size(px(17.))
             .font_weight(fonts::weight(600)))
-        .child(div()
+        .child(a11y::text_node(div()
             .max_w(px(360.))
             .text_center()
             .text_size(px(13.))
             .line_height(relative(1.7))
-            .text_color(palette.secondary)
-            .child("설정의 게시판에서 사이버캠퍼스 로그인 정보를 저장하고 강의 공지를 구독하세요. 새로고침하면 이번 학기 과제와 마감을 가져옵니다."))
+            .text_color(palette.secondary),
+            "설정의 게시판에서 사이버캠퍼스 로그인 정보를 저장하고 강의 공지를 구독하세요. 새로고침하면 이번 학기 과제와 마감을 가져옵니다."))
         .child(div().mt(px(23.)).child(
             Button::new("tasks-settings")
                 .outline()

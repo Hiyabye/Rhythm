@@ -7,6 +7,7 @@ use super::widgets::{
     disclosure, footnote, group_title, sync_select, trailing_select, Choice, Group, Hint, Row,
 };
 use crate::{
+    a11y,
     reader::tenths,
     theme::{self, radius},
     window::MainWindow,
@@ -185,14 +186,16 @@ impl MainWindow {
                     Group::default().row(
                         Row::new("로컬 데이터").hint(local_hint).control(
                             // `.value`
-                            div()
-                                .flex_shrink_0()
-                                .whitespace_nowrap()
-                                .text_size(px(12.))
-                                .text_color(palette.secondary)
-                                .child(storage.map_or("—".to_owned(), |storage| {
+                            a11y::label(
+                                "local-data-size",
+                                storage.map_or("—".to_owned(), |storage| {
                                     storage_size(storage.bytes)
-                                })),
+                                }),
+                            )
+                            .flex_shrink_0()
+                            .whitespace_nowrap()
+                            .text_size(px(12.))
+                            .text_color(palette.secondary),
                         ),
                     ),
                 ),
@@ -262,7 +265,11 @@ fn step_line(index: usize, (text, code): Step, cx: &App) -> impl IntoElement {
                 },
             )
         });
+    // The code style is lost to the screen reader; the words are not.
     div()
+        .id(("update-step", index))
+        .role(Role::Label)
+        .aria_value(format!("{}. {text}", index + 1))
         .h_flex()
         .items_start()
         .gap(px(6.))

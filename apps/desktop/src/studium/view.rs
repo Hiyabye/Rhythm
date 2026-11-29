@@ -178,6 +178,7 @@ impl StudiumPage {
                     .child(
                         Checkbox::new(("studium-target", index))
                             .label(room.label)
+                            .accessibility_label(format!("{} {}석", room.label, room.capacity))
                             .checked(self.drafts.targets.iter().any(|target| target == id))
                             .disabled(disabled)
                             .on_click(cx.listener(move |this, checked, _, cx| {
@@ -413,13 +414,16 @@ impl StudiumPage {
             let checked = result.and_then(|state| state.checked_at.as_deref());
             let error = result.and_then(|state| state.error.as_ref());
             detail
-                .child(actions().child("빈 좌석")
+                .child(actions().id("studium-remaining").role(Role::Label)
+                    .aria_value(format!("빈 좌석 {}석 / 전체 {}석", count(u64::from(data.remaining)), count(u64::from(data.total))))
+                    .child("빈 좌석")
                     .child(div().text_size(px(20.)).font_weight(fonts::weight(650)).child(format!("{}석", count(u64::from(data.remaining)))))
-                    .child(help(format!("/ 전체 {}석", count(u64::from(data.total))), palette)))
+                    .child(help_style(palette).child(format!("/ 전체 {}석", count(u64::from(data.total))))))
                 .when(old, |detail| detail.child(warning("studium-stale", "오래되었거나 PC 시계와 맞지 않는 정보입니다. 지금 확인을 눌러 다시 확인해 주세요.", palette)))
                 .when_some(search_count, |detail, matches| detail.child(status("studium-search-count",
                     format!("전체 빈 좌석 {}석 · 검색 결과 {matches}개{}", data.remaining, if old { " · 이전 조회 기준" } else { "" }), palette)))
-                .child(div().v_flex().gap(px(6.)).child(help("빈 좌석 번호", palette))
+                .child(div().id("studium-numbers").role(Role::Label).aria_value(format!("빈 좌석 번호: {line}"))
+                    .v_flex().gap(px(6.)).child(help_style(palette).child("빈 좌석 번호"))
                     .child(div().line_height(relative(1.8)).font_weight(fonts::weight(500)).child(preferred_numbers(line, palette))))
                 .when(search != Search::Empty && data.seat_numbers.is_none(), |detail| detail.child(help("좌석 번호를 확인하지 못해 검색할 수 없습니다.", palette)))
                 .child(self.map.clone())
@@ -628,12 +632,16 @@ pub(super) fn heading(id: &'static str, label: &'static str, size: f32) -> State
         .child(label)
 }
 
-pub(super) fn help(line: impl Into<SharedString>, palette: &Palette) -> Div {
+/// An explanation line, read as a label.
+pub(super) fn help(line: impl Into<SharedString>, palette: &Palette) -> Stateful<Div> {
+    a11y::text_node(help_style(palette), line)
+}
+
+pub(super) fn help_style(palette: &Palette) -> Div {
     div()
         .text_size(px(12.))
         .line_height(relative(1.6))
         .text_color(palette.secondary)
-        .child(line.into())
 }
 
 /// A named status line, silent: most of the page's lines change with the
@@ -644,10 +652,11 @@ pub(super) fn status(
     palette: &Palette,
 ) -> Stateful<Div> {
     let line = line.into();
-    help(line.clone(), palette)
+    help_style(palette)
         .id(id)
         .role(Role::Status)
-        .aria_label(line)
+        .aria_label(line.clone())
+        .child(line)
 }
 
 /// A warning in the danger color that the clock brings (old seat data),

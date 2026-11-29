@@ -9,6 +9,7 @@
 
 use super::widgets::{error_line, Hint};
 use crate::{
+    a11y,
     backend::Backend,
     clock::{self, ClockFormat},
     fonts,
@@ -284,12 +285,14 @@ impl FeedPane {
                 .when(!notes.failing.is_empty(), |body| {
                     body.child(
                         // `.popover-subtitle`
-                        div()
-                            .mt(px(10.))
-                            .text_size(px(12.))
-                            .font_weight(fonts::weight(650))
-                            .text_color(palette.text)
-                            .child(FAILING_TITLE),
+                        a11y::text_node(
+                            div()
+                                .mt(px(10.))
+                                .text_size(px(12.))
+                                .font_weight(fonts::weight(650))
+                                .text_color(palette.text),
+                            FAILING_TITLE,
+                        ),
                     )
                     .child(
                         // `.feed-failing`
@@ -336,7 +339,7 @@ impl FeedPane {
 }
 
 /// `.footnote`, without the top margin of a pane's closing note.
-fn footnote_line(text: impl Into<SharedString>, cx: &App) -> Div {
+fn footnote_line(text: impl Into<SharedString>, cx: &App) -> Stateful<Div> {
     super::widgets::footnote(text, cx).mt(px(4.))
 }
 

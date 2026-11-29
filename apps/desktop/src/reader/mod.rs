@@ -971,9 +971,13 @@ impl Focusable for NoticeReader {
 }
 
 impl NoticeReader {
-    fn note(palette: &Palette, children: impl IntoElement) -> Div {
+    /// A note above the meta line, named by its text (it may hold buttons).
+    fn note(palette: &Palette, text: &'static str) -> Stateful<Div> {
         // `.reader-trash`
         div()
+            .id(text)
+            .role(Role::Note)
+            .aria_label(text)
             .w_full()
             .my(px(10.))
             .px(px(14.))
@@ -981,7 +985,7 @@ impl NoticeReader {
             .rounded(theme::radius::PANEL)
             .bg(palette.soft)
             .text_size(px(12.))
-            .child(children)
+            .child(text)
     }
 
     fn header(&self, detail: &DocumentDetail, cx: &mut Context<Self>) -> Div {
@@ -1006,6 +1010,14 @@ impl NoticeReader {
             detail.item.author.clone(),
             detail.item.category.clone(),
         ];
+        // The meta line is read as one label, as it shows.
+        let meta_line = meta
+            .iter()
+            .flatten()
+            .chain(classification.as_ref())
+            .map(String::as_str)
+            .collect::<Vec<_>>()
+            .join(" · ");
         let url = detail.canonical_url.clone();
         let busy = self.busy;
         let trashed = detail.item.trashed;
@@ -1018,10 +1030,9 @@ impl NoticeReader {
             .border_b_1()
             .border_color(palette.line)
             .child(
-                div()
+                a11y::label("reader-source", detail.item.source_name.clone())
                     .text_size(px(11.))
-                    .text_color(palette.secondary)
-                    .child(detail.item.source_name.clone()),
+                    .text_color(palette.secondary),
             )
             .child(
                 a11y::heading("reader-title", 1, detail.item.title.clone())
@@ -1079,6 +1090,9 @@ impl NoticeReader {
             })
             .child(
                 div()
+                    .id("reader-meta")
+                    .role(Role::Label)
+                    .aria_value(meta_line)
                     .h_flex()
                     .flex_wrap()
                     .gap_x(px(10.))
@@ -1142,11 +1156,10 @@ impl NoticeReader {
             )
             .child(self.interest_row(busy, cx))
             .child(
-                div()
+                a11y::label("reader-local-status", local_status(detail, &self.file_errors))
                     .text_size(px(13.))
                     .line_height(relative(1.9))
-                    .text_color(palette.secondary)
-                    .child(local_status(detail, &self.file_errors)),
+                    .text_color(palette.secondary),
             )
             .when_some(self.revision_select.as_ref(), |this, select| {
                 // `.revision-label`
@@ -1171,7 +1184,7 @@ impl NoticeReader {
     }
 
     /// `관심 피드백`: each choice toggles, and 피드백 취소 takes it back.
-    fn interest_row(&self, busy: bool, cx: &mut Context<Self>) -> Div {
+    fn interest_row(&self, busy: bool, cx: &mut Context<Self>) -> Stateful<Div> {
         let current = self.interest.as_deref();
         let choice = |id: &'static str, value: &'static str, label: &'static str| {
             let pressed = current == Some(value);
@@ -1189,9 +1202,12 @@ impl NoticeReader {
         let interested = choice("reader-interested", "interested", "관심 있어요");
         let not_interested = choice("reader-not-interested", "not_interested", "관심 없어요");
         actions_row()
+            .id("reader-interest")
+            .role(Role::Group)
+            .aria_label(INTEREST_QUESTION)
             .mt(px(0.))
             .text_size(px(13.))
-            .child("이 공지가 도움이 되었나요?")
+            .child(INTEREST_QUESTION)
             .child(interested)
             .child(not_interested)
             .when(current.is_some(), |this| {
@@ -1220,6 +1236,10 @@ impl NoticeReader {
             .border_color(palette.line)
             .child(
                 div()
+                    .id(title)
+                    .role(Role::Heading)
+                    .aria_level(2)
+                    .aria_label(format!("{title} {count}"))
                     .h_flex()
                     .gap_2()
                     .text_size(px(15.))
@@ -1245,7 +1265,11 @@ impl NoticeReader {
                 &date.label
             };
             let calendar = self.enabled.contains(&rhythm_core::extensions::CALENDAR);
+            let mark_text = notice_date_mark(date, self.clock);
             row(palette)
+                .id(("reader-date", date.ordinal as u64))
+                .role(Role::ListItem)
+                .aria_label(format!("{mark_text} {name}, {when}"))
                 .child(
                     div()
                         .v_flex()
@@ -1259,7 +1283,7 @@ impl NoticeReader {
                                 .items_center()
                                 .gap(px(6.))
                                 .text_size(px(12.))
-                                .child(mark(palette, notice_date_mark(date, self.clock)))
+                                .child(mark(palette, mark_text))
                                 .child(div().min_w_0().child(name.clone())),
                         )
                         .child(
@@ -1303,6 +1327,17 @@ impl NoticeReader {
                 clock::archive_date(Some(&notice.published_at), None)
             );
             row(palette)
+                .id(("reader-similar-row", id as u64))
+                .role(Role::ListItem)
+                .aria_label(format!(
+                    "{}, {line}{}",
+                    notice.title,
+                    if notice.duplicate {
+                        " · 같은 공지"
+                    } else {
+                        ""
+                    }
+                ))
                 .child(
                     div()
                         .v_flex()
@@ -1524,7 +1559,14 @@ impl NoticeReader {
                 line.push_str(&format!(" · {mime}"));
             }
             let error = local_error.cloned().or_else(|| resource.error.clone());
+            let mut label = format!("{name}, {line}");
+            if let Some(error) = &error {
+                label.push_str(&format!(", {error}"));
+            }
             row(palette)
+                .id(("reader-resource", id as u64))
+                .role(Role::ListItem)
+                .aria_label(label)
                 .child(
                     div()
                         .v_flex()
@@ -1568,10 +1610,9 @@ impl NoticeReader {
                             )
                             .when(shown, |this| {
                                 this.child(
-                                    div()
+                                    a11y::label("reader-hash-value", format!("SHA-256 {sha}"))
                                         .text_size(px(11.))
-                                        .text_color(palette.secondary)
-                                        .child(format!("SHA-256 {sha}")),
+                                        .text_color(palette.secondary),
                                 )
                             })
                         }),
@@ -1658,13 +1699,19 @@ impl NoticeReader {
             .mt(px(28.))
             .text_size(px(11.))
             .text_color(palette.secondary)
-            .child(format!(
-                "처음 수집: {}",
-                clock::archive_date(Some(&detail.item.collected_at), Some(self.clock))
+            .child(a11y::label(
+                "reader-collected",
+                format!(
+                    "처음 수집: {}",
+                    clock::archive_date(Some(&detail.item.collected_at), Some(self.clock))
+                ),
             ))
-            .child(format!(
-                "이 버전 보관: {}",
-                clock::archive_date(kept, Some(self.clock))
+            .child(a11y::label(
+                "reader-kept",
+                format!(
+                    "이 버전 보관: {}",
+                    clock::archive_date(kept, Some(self.clock))
+                ),
             ))
     }
 }
@@ -1676,6 +1723,8 @@ fn colors(palette: &Palette) -> Colors {
         selection: palette.soft.into(),
     }
 }
+
+const INTEREST_QUESTION: &str = "이 공지가 도움이 되었나요?";
 
 /// `.reader-actions`
 fn actions_row() -> Div {
@@ -1732,13 +1781,15 @@ fn danger(id: &'static str, palette: &Palette, text: String) -> a11y::Live {
         .text_color(palette.danger)
 }
 
-fn footnote(palette: &Palette, text: &'static str) -> Div {
-    div()
-        .mt(px(12.))
-        .text_size(px(11.5))
-        .line_height(relative(1.7))
-        .text_color(palette.muted)
-        .child(text)
+fn footnote(palette: &Palette, text: impl Into<SharedString>) -> Stateful<Div> {
+    a11y::text_node(
+        div()
+            .mt(px(12.))
+            .text_size(px(11.5))
+            .line_height(relative(1.7))
+            .text_color(palette.muted),
+        text,
+    )
 }
 
 impl Render for NoticeReader {

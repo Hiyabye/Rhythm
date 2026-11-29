@@ -214,7 +214,7 @@ impl ArchiveList {
         Some(div().h_flex().flex_wrap().gap(px(4.)).children(chips))
     }
 
-    fn ai_chips(&self, cx: &mut Context<Self>) -> Option<Div> {
+    fn ai_chips(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
         let counts = self
             .result
             .ai_categories
@@ -250,6 +250,9 @@ impl ArchiveList {
         }
         Some(
             div()
+                .id("ai-chips")
+                .role(Role::Group)
+                .aria_label("AI 분류")
                 .h_flex()
                 .flex_wrap()
                 .items_center()
@@ -477,10 +480,10 @@ impl ArchiveList {
                         cx.notify();
                     })),
             )
+            // Changes only as the user picks rows, so it is announced.
             .child(
-                div()
-                    .text_color(palette.secondary)
-                    .child(format!("{}개 선택", self.chosen.len())),
+                a11y::live_status("bulk-count", format!("{}개 선택", self.chosen.len()))
+                    .text_color(palette.secondary),
             )
             .map(|this| {
                 if self.page == Page::Trash {
@@ -940,7 +943,10 @@ impl ArchiveList {
                     .disabled(self.offset == 0 || self.loading)
                     .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.paginate(-1, cx))),
             )
-            .child(format!("{first}–{last} / {total}"))
+            .child(a11y::label(
+                "page-range",
+                format!("{first}–{last} / {total}"),
+            ))
             .child(
                 Button::new("page-next")
                     .small()
@@ -978,21 +984,20 @@ impl ArchiveList {
                     .text_color(palette.secondary),
             )
             .child(
-                div()
+                a11y::heading("empty-title", 3, title)
                     .mb(px(8.))
                     .text_size(px(17.))
-                    .font_weight(crate::fonts::weight(600))
-                    .child(title),
+                    .font_weight(crate::fonts::weight(600)),
             )
-            .child(
+            .child(a11y::text_node(
                 div()
                     .max_w(px(360.))
                     .text_center()
                     .text_size(px(13.))
                     .line_height(relative(1.7))
-                    .text_color(palette.secondary)
-                    .child(detail),
-            )
+                    .text_color(palette.secondary),
+                detail,
+            ))
             .when(settings, |this| {
                 this.child(
                     div().mt(px(23.)).child(
@@ -1141,11 +1146,13 @@ fn highlighted(text: &str, query: &str, palette: &Palette) -> StyledText {
     )
 }
 
-fn footnote(palette: &Palette, text: String) -> Div {
-    div()
-        .mt(px(12.))
-        .text_size(px(11.5))
-        .line_height(relative(1.7))
-        .text_color(palette.muted)
-        .child(text)
+fn footnote(palette: &Palette, text: String) -> Stateful<Div> {
+    a11y::text_node(
+        div()
+            .mt(px(12.))
+            .text_size(px(11.5))
+            .line_height(relative(1.7))
+            .text_color(palette.muted),
+        text,
+    )
 }

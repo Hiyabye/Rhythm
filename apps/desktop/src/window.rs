@@ -1511,6 +1511,9 @@ impl MainWindow {
             .when_some(subtitle, |this, subtitle| {
                 this.child(
                     div()
+                        .id("page-subtitle")
+                        .role(Role::Label)
+                        .aria_value(subtitle.clone())
                         .mt(px(3.))
                         .text_size(px(13.))
                         .text_color(palette.secondary)
@@ -1846,9 +1849,10 @@ impl MainWindow {
 }
 
 pub(crate) fn placeholder(cx: &App) -> impl IntoElement {
-    div()
-        .text_color(theme::palette(cx).muted)
-        .child("GPUI 앱에서는 아직 준비 중인 화면입니다.")
+    a11y::text_node(
+        div().text_color(theme::palette(cx).muted),
+        "GPUI 앱에서는 아직 준비 중인 화면입니다.",
+    )
 }
 
 impl Render for MainWindow {

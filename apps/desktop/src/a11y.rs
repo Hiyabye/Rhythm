@@ -1,15 +1,19 @@
 //! Screen-reader nodes made correctly in one call.
 //!
 //! GPUI reports an element to assistive technology only when it has an id
-//! and a role, and names it only through `aria_label`: a plain text child
-//! adds no node. So each helper sets the role and names the node with the
-//! same text it shows; callers keep their own styling.
+//! and a role; a plain text child adds no node. So each helper sets the
+//! role and gives the node the text it shows (as its name through
+//! `aria_label`, or as a `Label`'s value); callers keep their own styling.
 //!
 //! Live regions (`Live`): only messages that appear because of the user's
 //! action or a finished operation announce themselves, like Svelte's
 //! `role="status"`/`role="alert"` (saves, errors, loading lines, results).
-//! Periodic text (the sync line, counts, clocks, seat ages) gets a role and
-//! a name but stays silent, so VoiceOver is not flooded.
+//! Standing or periodic text (the feed banner, the sync line, counts,
+//! clocks, seat ages) gets a role and a name but stays silent, so VoiceOver
+//! is not flooded.
+//!
+//! Presses (`Press`): a custom clickable div with a role answers the
+//! accessibility Click action itself.
 
 use gpui_kit::{accesskit, *};
 use std::rc::Rc;
@@ -30,6 +34,18 @@ pub(crate) fn label(id: impl Into<ElementId>, text: impl Into<SharedString>) -> 
     let text = text.into();
     div()
         .id(id)
+        .role(Role::Label)
+        .aria_value(text.clone())
+        .child(text)
+}
+
+/// Text the page shows on its own (a note, footnote or empty state) as a
+/// `Label` node on the caller's styled div. The text is its id too: the
+/// same sentence twice under one parent would be a bug of its own.
+pub(crate) fn text_node(element: Div, text: impl Into<SharedString>) -> Stateful<Div> {
+    let text = text.into();
+    element
+        .id(text.clone())
         .role(Role::Label)
         .aria_value(text.clone())
         .child(text)

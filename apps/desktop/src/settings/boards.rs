@@ -1475,13 +1475,15 @@ impl SourcesPane {
                             .child(node.group.name.clone()),
                     )
                     .child(
-                        div()
-                            .ml_auto()
-                            .text_size(px(12.))
-                            .text_color(palette.secondary)
-                            .whitespace_nowrap()
-                            .font_features(FontFeatures(Arc::new(vec![("tnum".into(), 1)])))
-                            .child(group_count(node)),
+                        a11y::label(
+                            SharedString::from(format!("board-group-count-{}", node.group.id)),
+                            group_count(node),
+                        )
+                        .ml_auto()
+                        .text_size(px(12.))
+                        .text_color(palette.secondary)
+                        .whitespace_nowrap()
+                        .font_features(FontFeatures(Arc::new(vec![("tnum".into(), 1)]))),
                     )
                     .child(
                         Switch::new(SharedString::from(format!(
@@ -1524,22 +1526,24 @@ fn position(catalog: &[SourceInfo], source: &SourceInfo) -> usize {
 fn status_body(source: &SourceInfo, look: Look, pane: &WeakEntity<SourcesPane>) -> Div {
     let palette = look.palette;
     let date = |value: &Option<String>| clock::archive_date(value.as_deref(), Some(look.clock));
+    // Every line is a named node, so VoiceOver reads the popover.
     let body = div().v_flex().child(
         // `.popover-title`
-        div()
+        a11y::heading("status-title", 3, source.definition.name.clone())
             .mb(px(4.))
             .text_size(px(13.))
             .font_weight(fonts::weight(650))
-            .text_color(palette.text)
-            .child(source.definition.name.clone()),
+            .text_color(palette.text),
     );
     let body = if !own(source) {
         match &source.feed {
-            Some(feed) => body.child(feed_label(feed)).child(facts(
-                vec![("서버 마지막 수집", date(&feed.last_success_at))],
-                &palette,
-            )),
-            None => body.child(NOT_RECEIVED),
+            Some(feed) => body
+                .child(a11y::text_node(div(), feed_label(feed)))
+                .child(facts(
+                    vec![("서버 마지막 수집", date(&feed.last_success_at))],
+                    &palette,
+                )),
+            None => body.child(a11y::text_node(div(), NOT_RECEIVED)),
         }
     } else {
         let mut rows = vec![
@@ -1555,22 +1559,25 @@ fn status_body(source: &SourceInfo, look: Look, pane: &WeakEntity<SourcesPane>) 
                 ),
             ));
         }
-        body.child(format!(
-            "{} · {}",
-            source_status(source.status),
-            history_label(source)
+        body.child(a11y::text_node(
+            div(),
+            format!(
+                "{} · {}",
+                source_status(source.status),
+                history_label(source)
+            ),
         ))
         .child(facts(rows, &palette))
         .when_some(
             source.last_error.clone().filter(|error| !error.is_empty()),
             |body, error| {
-                body.child(
+                body.child(a11y::text_node(
                     div()
                         .py(px(10.))
                         .line_height(relative(1.8))
-                        .text_color(palette.danger)
-                        .child(archive_error(&error)),
-                )
+                        .text_color(palette.danger),
+                    archive_error(&error),
+                ))
             },
         )
         .when(source.skipped_count > 0, |body| {
@@ -1637,6 +1644,9 @@ fn facts(rows: Vec<(&'static str, String)>, palette: &Palette) -> Div {
         .mt(px(8.))
         .children(rows.into_iter().map(|(term, value)| {
             div()
+                .id(term)
+                .role(Role::Label)
+                .aria_value(format!("{term} {value}"))
                 .h_flex()
                 .justify_between()
                 .gap(px(12.))
@@ -1656,13 +1666,16 @@ fn skipped(body: Div, source: &SourceInfo, look: Look, pane: &WeakEntity<Sources
     let shown = source.skipped.len();
     body.child(
         // `.popover-subtitle`
-        div()
-            .mt(px(10.))
-            .font_weight(fonts::weight(650))
-            .text_color(palette.text)
-            .child(format!("가져오지 못한 공지 {}건", source.skipped_count)),
+        a11y::heading(
+            "skipped-title",
+            4,
+            format!("가져오지 못한 공지 {}건", source.skipped_count),
+        )
+        .mt(px(10.))
+        .font_weight(fonts::weight(650))
+        .text_color(palette.text),
     )
-    .child(SKIPPED_NOTE)
+    .child(a11y::text_node(div(), SKIPPED_NOTE))
     .child(
         // `.skipped-list`
         div()
@@ -1712,12 +1725,14 @@ fn skipped(body: Div, source: &SourceInfo, look: Look, pane: &WeakEntity<Sources
     .when(source.skipped_count > shown as u64, |body| {
         body.child(
             // `.footnote`
-            div()
-                .mt(px(12.))
-                .text_size(px(11.5))
-                .line_height(relative(1.7))
-                .text_color(palette.muted)
-                .child(format!("최근 {shown}건만 표시합니다.")),
+            a11y::text_node(
+                div()
+                    .mt(px(12.))
+                    .text_size(px(11.5))
+                    .line_height(relative(1.7))
+                    .text_color(palette.muted),
+                format!("최근 {shown}건만 표시합니다."),
+            ),
         )
     })
 }

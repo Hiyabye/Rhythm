@@ -787,12 +787,10 @@ impl MainWindow {
                                             .aria_label(step.title)
                                             .child(step.title),
                                     )
-                                    .child(
-                                        div()
-                                            .mt(px(4.))
-                                            .text_color(palette.secondary)
-                                            .child(step.line),
-                                    ),
+                                    .child(a11y::text_node(
+                                        div().mt(px(4.)).text_color(palette.secondary),
+                                        step.line,
+                                    )),
                             )
                             .when_some(self.error.clone(), |body, error| {
                                 body.child(error_line("setup-error", error, &palette))
@@ -956,6 +954,11 @@ impl MainWindow {
                     } else {
                         name.to_string()
                     })
+                    .aria_description(format!(
+                        "{} · {}",
+                        entry.use_case,
+                        archive_size(Some(entry.bytes))
+                    ))
                     .v_flex()
                     .gap(px(3.))
                     .w(px(280.))
@@ -1127,11 +1130,10 @@ impl MainWindow {
 
 /// A summary row's value (`.value`).
 fn value(text: String, palette: &Palette) -> impl IntoElement {
-    div()
+    a11y::label("summary-value", text)
         .flex_shrink_0()
         .text_size(px(13.))
         .text_color(palette.secondary)
-        .child(text)
 }
 
 /// The step indicator (`.setup-steps`): one connected row in which each

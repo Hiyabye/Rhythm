@@ -1138,13 +1138,10 @@ impl ProactivePane {
         let mut part = div().v_flex().child(title);
         if self.history.is_empty() {
             // `.group-empty`
-            return part.child(
-                div()
-                    .px(px(4.))
-                    .py(px(2.))
-                    .text_color(palette.muted)
-                    .child("알림 기록이 없습니다."),
-            );
+            return part.child(a11y::text_node(
+                div().px(px(4.)).py(px(2.)).text_color(palette.muted),
+                "알림 기록이 없습니다.",
+            ));
         }
         let shown = if self.show_all_history {
             self.history.len()
