@@ -269,7 +269,7 @@ impl Today {
                     .role(accesskit::Role::Button)
                     .aria_label(format!("{} {read_status}", item.title))
                     .aria_description(about)
-                    .focus_visible(|this| this.bg(palette.soft))
+                    .focus_visible(|this| a11y::focus_ring(this, palette.accent))
                     .on_press(cx.listener(move |_, _: &ClickEvent, _, cx| {
                         cx.stop_propagation();
                         cx.emit(TodayEvent::Open(id));

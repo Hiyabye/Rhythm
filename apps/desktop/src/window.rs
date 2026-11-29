@@ -254,6 +254,8 @@ fn visible_studium(cx: &App) -> Option<Entity<StudiumPage>> {
     main.studium.as_ref().map(|(page, _)| page.clone())
 }
 
+const SKIP_LINK: &str = "본문으로 건너뛰기";
+
 pub(crate) struct MainWindow {
     pub(crate) page: Page,
     pub(crate) snapshot: Option<Snapshot>,
@@ -330,6 +332,9 @@ pub(crate) struct MainWindow {
     /// Where the page was scrolled when a row opened the reader.
     page_offset: Option<Point<Pixels>>,
     scroll: ScrollHandle,
+    /// The page column (`<main tabindex="-1">`): focusable, never a tab
+    /// stop; the skip link moves keyboard focus here.
+    main_focus: FocusHandle,
     _appearance: Subscription,
     _activation: Subscription,
     _poll: Task<()>,
@@ -401,6 +406,7 @@ impl MainWindow {
             meals: None,
             page_offset: None,
             scroll,
+            main_focus: cx.focus_handle(),
             _appearance: appearance,
             _activation: activation,
             _poll: cx.spawn(async move |this, cx| Self::poll(this, cx).await),
@@ -1137,10 +1143,10 @@ impl MainWindow {
         let board = matches!(lead, Lead::Swatch(_));
         let label = label.into();
         // Named like Svelte's buttons (`aria-label`, the count read with
-        // what it counts); a board's caller replaces the name. Keyboard
-        // reach is #352 PR 2.
+        // what it counts); a board's caller replaces the name.
         div()
             .id(id)
+            .tab_index(0)
             .role(Role::Button)
             .aria_label(label.clone())
             .aria_selected(active)
@@ -1165,6 +1171,7 @@ impl MainWindow {
                 item.bg(palette.soft).font_weight(crate::fonts::weight(600))
             })
             .when(!active, |item| item.hover(|item| item.bg(palette.hover)))
+            .focus_visible(|item| a11y::focus_ring(item, palette.accent))
             .map(|item| match lead {
                 Lead::Icon(name) => item.child(
                     icon(name)
@@ -1435,6 +1442,7 @@ impl MainWindow {
                             "no-boards-{}",
                             section.extension
                         )))
+                        .tab_index(0)
                         .role(Role::Button)
                         .aria_label("구독한 게시판 없음 · 설정")
                         .min_h(px(30.))
@@ -1446,6 +1454,7 @@ impl MainWindow {
                         .text_size(px(12.))
                         .text_color(palette.secondary)
                         .hover(|item| item.bg(palette.hover))
+                        .focus_visible(|item| a11y::focus_ring(item, palette.accent))
                         .child("구독한 게시판 없음 · 설정")
                         .on_press(cx.listener(move |this, _: &ClickEvent, _, cx| {
                             this.navigate(Page::Settings(pane), String::new(), String::new(), cx)
@@ -1920,6 +1929,7 @@ impl Render for MainWindow {
                 div()
                     .id("page")
                     .role(Role::Main)
+                    .track_focus(&self.main_focus)
                     .track_scroll(&self.scroll)
                     .v_flex()
                     .flex_1()
@@ -1946,11 +1956,38 @@ impl Render for MainWindow {
             .when_some(self.notice.clone(), |root, notice| {
                 root.child(settings::save_notice(notice, self.notice_key, cx))
             })
+            .child(self.skip_link(palette, cx))
             .into_any_element()
     }
 }
 
 impl MainWindow {
+    /// 「본문으로 건너뛰기」 (`.skip-link`): out of sight above the window
+    /// until it has focus, then at the top left. It comes last so it paints
+    /// over the sidebar, and its negative tab index sorts it before every
+    /// other tab stop (GPUI orders tab stops by index, then by paint order),
+    /// so it is the window's first stop.
+    fn skip_link(&self, palette: &Palette, cx: &mut Context<Self>) -> Stateful<Div> {
+        div()
+            .id("skip-link")
+            .tab_index(-1)
+            .role(Role::Button)
+            .aria_label(SKIP_LINK)
+            .absolute()
+            .left(px(20.))
+            .top(px(-100.))
+            .p(px(12.))
+            .rounded(px(4.))
+            .bg(palette.accent_fill)
+            .text_color(palette.accent_text)
+            .text_size(px(13.))
+            .focus(|link| link.top(px(12.)))
+            .child(SKIP_LINK)
+            .on_press(cx.listener(|this, _: &ClickEvent, window, cx| {
+                window.focus(&this.main_focus, cx);
+            }))
+    }
+
     /// The setup flow in place of the whole shell (`showSetup`): the
     /// shell's pages and panes are dropped, as the Svelte shell unmounts.
     fn render_setup(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {

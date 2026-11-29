@@ -285,7 +285,7 @@ pub(crate) fn disclosure(
         .text_size(px(12.))
         .text_color(palette.secondary)
         .hover(|summary| summary.text_color(palette.text))
-        .focus_visible(|summary| summary.text_color(palette.text).bg(palette.hover))
+        .focus_visible(|summary| a11y::focus_ring(summary, palette.accent).text_color(palette.text))
         .child(
             icon(if open {
                 Name::DisclosureOpen

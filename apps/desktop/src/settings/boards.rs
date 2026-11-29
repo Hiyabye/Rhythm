@@ -1349,6 +1349,7 @@ impl SourcesPane {
                     .when(supported, |toggle| {
                         toggle
                             .tab_index(0)
+                            .focus_visible(|toggle| a11y::focus_ring(toggle, palette.accent))
                             .when(!locked, |toggle| toggle.cursor_pointer())
                             .on_press(cx.listener(move |this, _: &ClickEvent, _, cx| {
                                 this.subscribe(&clicked, cx)

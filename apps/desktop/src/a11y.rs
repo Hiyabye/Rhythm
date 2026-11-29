@@ -86,6 +86,16 @@ pub(crate) fn current_description(active: bool, rest: Option<String>) -> Option<
     }
 }
 
+/// The keyboard focus ring of a custom tab stop, for `focus_visible`: the
+/// 2px `--accent` outline of Svelte's `:focus-visible`. It is drawn inset,
+/// so it moves no layout and a clipping ancestor (a scrolling list) cannot
+/// cut it off.
+pub(crate) fn focus_ring(style: StyleRefinement, accent: impl Into<Hsla>) -> StyleRefinement {
+    style.shadow(vec![BoxShadow::new(px(0.), px(0.), accent.into())
+        .spread_radius(px(2.))
+        .inset()])
+}
+
 /// A click handler that also answers VoiceOver's press. Without it GPUI
 /// turns the press into a synthetic mouse click at the node's centre, which
 /// can miss; every custom div with a role and a click handler uses this
@@ -234,10 +244,13 @@ impl Element for Live {
 
 #[cfg(test)]
 mod tests {
-    use super::{alert, current_description, heading, label, live_status, status, LiveRegion as _};
+    use super::{
+        alert, current_description, focus_ring, heading, label, live_status, status,
+        LiveRegion as _,
+    };
     use gpui_kit::{
-        accesskit, div, px, Element, InteractiveElement as _, ParentElement as _, Role,
-        StatefulInteractiveElement as _, Styled as _,
+        accesskit, div, px, rgb, Element, Hsla, InteractiveElement as _, ParentElement as _, Role,
+        StatefulInteractiveElement as _, StyleRefinement, Styled as _,
     };
 
     fn node_of(element: &impl Element) -> accesskit::Node {
@@ -318,5 +331,19 @@ mod tests {
             .live(accesskit::Live::Polite);
         let node = node_of(&element);
         assert_eq!(node.value(), Some("설정을 저장했습니다"));
+    }
+
+    #[test]
+    fn the_focus_ring_is_drawn_inside_the_element() {
+        let accent = rgb(0x0a62d0);
+        let shadows = focus_ring(StyleRefinement::default(), accent)
+            .box_shadow
+            .expect("a ring");
+        assert_eq!(shadows.len(), 1);
+        // Inset, so it moves no layout and a clipping list keeps it whole.
+        assert!(shadows[0].inset);
+        assert_eq!(shadows[0].spread_radius, px(2.));
+        assert_eq!(shadows[0].blur_radius, px(0.));
+        assert_eq!(shadows[0].color, Hsla::from(accent));
     }
 }

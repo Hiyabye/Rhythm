@@ -204,7 +204,7 @@ impl MainWindow {
                         item.bg(palette.soft).font_weight(crate::fonts::weight(600))
                     })
                     .when(!active, |item| item.hover(|item| item.bg(palette.hover)))
-                    .focus_visible(|item| item.bg(palette.hover))
+                    .focus_visible(|item| a11y::focus_ring(item, palette.accent))
                     .child(
                         icon(pane_icon(item.id))
                             .size(px(17.))

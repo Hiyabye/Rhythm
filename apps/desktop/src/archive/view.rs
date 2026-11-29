@@ -527,7 +527,7 @@ impl ArchiveList {
             })
     }
 
-    fn rows(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    fn rows(&self, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let ai = self.ai_on();
         let ids: Vec<i64> = self.result.items.iter().map(|item| item.id).collect();
         let duplicates: HashMap<i64, Vec<i64>> = if ai {
@@ -557,7 +557,7 @@ impl ArchiveList {
                     .filter_map(|id| items.get(id).copied())
                     .collect();
                 Some(
-                    self.row(item, &folded, row.member, today, cx)
+                    self.row(item, &folded, row.member, today, window, cx)
                         .into_any_element(),
                 )
             })
@@ -570,11 +570,18 @@ impl ArchiveList {
         folded: &[&DocumentItem],
         member: bool,
         today: NaiveDate,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let palette = theme::palette(cx);
         let id = item.id;
         let expanded = self.expanded.contains(&id);
+        // Not a tab stop: it only tells whether keyboard focus is in the
+        // row (`li:focus-within`), which shows the trash button.
+        let focus = window.use_keyed_state(("notice-row-focus", id as u64), cx, |_, cx| {
+            cx.focus_handle()
+        });
+        let focused = focus.read(cx).contains_focused(window, cx);
         // A collapsed leader also carries the unread state of its copies.
         let hidden_unread = if expanded {
             0
@@ -584,6 +591,7 @@ impl ArchiveList {
         let group: SharedString = format!("notice-row-{id}").into();
         div()
             .id(("notice-row", id as u64))
+            .track_focus(focus.read(cx))
             .group(group.clone())
             .relative()
             .h_flex()
@@ -609,7 +617,7 @@ impl ArchiveList {
                 )
             })
             .child(self.row_body(item, hidden_unread, member, today, cx))
-            .child(self.row_actions(item, &group, cx))
+            .child(self.row_actions(item, &group, focused, cx))
             .when(!folded.is_empty(), |this| {
                 let label = if expanded {
                     format!("같은 공지 {}건 접기", folded.len())
@@ -721,7 +729,7 @@ impl ArchiveList {
             (item.content_status == "missing_resources").then_some("일부 첨부 자료 미저장");
         // `.notice-open`: named by the title and the read state the dot
         // shows (Svelte's `sr-only` text), with the other lines as its
-        // description. Keyboard reach is #352 PR 2.
+        // description.
         let mut about = vec![item.source_name.clone(), published.clone()];
         about.extend(item.category.clone());
         about.extend(deadline.map(|deadline| deadline_label(deadline, today, self.clock)));
@@ -732,6 +740,7 @@ impl ArchiveList {
         about.extend(missing.map(str::to_owned));
         div()
             .id(("notice-open", id as u64))
+            .tab_index(0)
             .role(Role::Button)
             .aria_label(format!(
                 "{} {}",
@@ -746,7 +755,9 @@ impl ArchiveList {
             .pl(left)
             .pr(right)
             .py(px(11.))
+            .rounded(radius::PANEL)
             .cursor_pointer()
+            .focus_visible(|this| a11y::focus_ring(this, palette.accent))
             .on_press(cx.listener(move |_, _: &ClickEvent, _, cx| cx.emit(ListEvent::Open(id))))
             .child(
                 // `.notice-title` with its read dot.
@@ -830,6 +841,7 @@ impl ArchiveList {
         &self,
         item: &DocumentItem,
         group: &SharedString,
+        focused: bool,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let palette = theme::palette(cx);
@@ -881,9 +893,10 @@ impl ArchiveList {
             .h_flex()
             .gap(px(8.))
             .child(
-                // Out of the way until the row is pointed at, or while selecting.
+                // Out of the way until the row is pointed at or holds
+                // keyboard focus, or while selecting.
                 div()
-                    .when(!self.selecting, |this| {
+                    .when(!self.selecting && !focused, |this| {
                         this.opacity(0.)
                             .group_hover(group.clone(), |this| this.opacity(1.))
                     })
@@ -1098,7 +1111,7 @@ impl Render for ArchiveList {
             })
             .map(|this| {
                 if has_rows {
-                    this.child(div().v_flex().children(self.rows(cx)))
+                    this.child(div().v_flex().children(self.rows(window, cx)))
                         .child(self.pagination(cx))
                 } else if !self.loading && self.error.is_none() {
                     this.child(self.empty(cx))
