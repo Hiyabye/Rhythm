@@ -156,18 +156,20 @@ fn status_detail(status: Status, windows: bool) -> Option<&'static str> {
     }
 }
 
-/// The 알림 row's detail: `platform_capabilities`' notifications reason
-/// (unavailable unless the OS delivers), or the fallback when the state
-/// could not be read at all.
-fn availability_detail(
-    authorization: Option<Authorization>,
-    windows: bool,
-) -> Option<&'static str> {
-    match authorization {
+/// `platform_capabilities`' notifications availability: whether the OS
+/// delivers, `None` when the state could not be read.
+fn delivers(authorization: Option<Authorization>) -> Option<bool> {
+    authorization.map(Authorization::allows_delivery)
+}
+
+/// The 알림 row's detail: the unavailable reason, or the fallback when
+/// availability could not be read at all.
+fn availability_detail(delivers: Option<bool>, windows: bool) -> Option<&'static str> {
+    match delivers {
         None => Some("알림 사용 가능 여부를 확인하지 못했습니다."),
-        Some(authorization) if authorization.allows_delivery() => None,
-        Some(_) if windows => Some("Windows 알림 설정과 앱 설치 상태를 확인해 주세요."),
-        Some(_) => Some("운영체제의 알림 설정에서 Rhythm 알림을 허용해 주세요."),
+        Some(true) => None,
+        Some(false) if windows => Some("Windows 알림 설정과 앱 설치 상태를 확인해 주세요."),
+        Some(false) => Some("운영체제의 알림 설정에서 Rhythm 알림을 허용해 주세요."),
     }
 }
 
@@ -176,9 +178,10 @@ fn availability_detail(
 fn notifications_locked(
     windows: bool,
     enabled: bool,
-    authorization: Option<Authorization>,
+    delivers: Option<bool>,
+    status: Status,
 ) -> bool {
-    windows && !enabled && !authorization.is_some_and(Authorization::allows_delivery)
+    windows && !enabled && !(delivers == Some(true) && status == Status::Granted)
 }
 
 /// `historyLabel`.
@@ -289,6 +292,15 @@ fn merged(
     current
 }
 
+/// `clearHistory`'s error when the confirmation could not open; nothing
+/// was cleared.
+fn confirm_failed(reason: &str) -> String {
+    format!(
+        "{} 확인 창을 열지 못해 기록을 비우지 않았습니다.",
+        archive_error(reason)
+    )
+}
+
 /// The one-notice click a history row's 열기 stands for (`onopen` with the
 /// row's event as its only one).
 fn row_activation(item: &ProactiveHistoryItem) -> NotificationActivation {
@@ -351,8 +363,12 @@ pub(crate) struct ProactivePane {
     /// The full history (up to 200), kept when a snapshot brings only its
     /// newest part.
     history: Vec<ProactiveHistoryItem>,
-    /// `None` when it could not be read.
+    /// The status the permission row shows; `None` when it could not be
+    /// read.
     authorization: Option<Authorization>,
+    /// Availability as of the last read (`capabilities`), which a
+    /// permission request leaves as it is, as in Svelte.
+    delivers: Option<bool>,
     interval: Option<(ChoiceSelect<u32>, Subscription)>,
     sensitivity: Option<(ChoiceSelect<NotificationSensitivity>, Subscription)>,
     quiet: Option<[(Entity<TimeField>, Subscription); 2]>,
@@ -385,6 +401,7 @@ impl ProactivePane {
             lifecycle: None,
             history: Vec::new(),
             authorization: None,
+            delivers: None,
             interval: None,
             sensitivity: None,
             quiet: None,
@@ -403,9 +420,14 @@ impl ProactivePane {
         }
     }
 
-    /// Whether the first read has finished, for a reveal to wait on.
-    pub(crate) fn loaded(&self) -> bool {
+    /// Whether no read is running, for a reveal to wait on.
+    pub(crate) fn settled(&self) -> bool {
         !self.loading
+    }
+
+    /// Whether the part shows its settings (a read has succeeded).
+    pub(crate) fn ready(&self) -> bool {
+        self.data.is_some() && self.lifecycle.is_some()
     }
 
     /// Scrolls 알림 기록 to the top of the page and focuses its heading on
@@ -447,6 +469,7 @@ impl ProactivePane {
                     Ok((snapshot, lifecycle, history, authorization)) => {
                         this.lifecycle = Some(lifecycle);
                         this.authorization = authorization;
+                        this.delivers = delivers(authorization);
                         this.adopt(snapshot, Some(history), cx);
                     }
                     Err(error) => this.error = Some(archive_error(&error).into()),
@@ -597,7 +620,7 @@ impl ProactivePane {
                         }
                     }
                     Err(error) => {
-                        this.authorization = None;
+                        this.authorization = Some(Authorization::Unavailable);
                         this.fail(&error);
                     }
                 }
@@ -637,20 +660,27 @@ impl ProactivePane {
         .detach();
     }
 
-    /// `clearHistory`, after `dialog::confirm` answers yes.
+    /// `clearHistory`, after the confirmation answers yes.
     fn clear_history(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.data.is_none() || self.busy || self.history_busy {
             return;
         }
         self.error = None;
         cx.emit(PaneEvent::Notice(None));
-        let confirmed = dialog::confirm(CLEAR_WARNING, "기록 비우기", window, cx);
+        let answer = dialog::confirm_with_error(CLEAR_WARNING, "기록 비우기", window, cx);
         cx.spawn(async move |this, cx| {
-            // Only 기록 비우기 answers yes.
-            if !confirmed.await {
-                return;
-            }
+            let answer = answer.await;
             let Ok(task) = this.update(cx, |this, cx| {
+                match answer {
+                    // Only 기록 비우기 answers yes.
+                    Ok(true) => {}
+                    Ok(false) => return None,
+                    Err(error) => {
+                        this.error = Some(confirm_failed(&error.to_string()).into());
+                        cx.notify();
+                        return None;
+                    }
+                }
                 if this.history_busy {
                     return None;
                 }
@@ -975,7 +1005,7 @@ impl ProactivePane {
                 if windows { "Windows 설정" } else { "시스템 권한" }
             ),
         ));
-        if let Some(detail) = availability_detail(authorization, windows) {
+        if let Some(detail) = availability_detail(self.delivers, windows) {
             notifications = notifications.detail(detail);
         }
         let mut permission = Row::new("운영체제 알림 권한").detail(status_label(status, windows));
@@ -1036,7 +1066,8 @@ impl ProactivePane {
                             busy || notifications_locked(
                                 windows,
                                 settings.notifications_enabled,
-                                authorization,
+                                self.delivers,
+                                status,
                             ),
                         )
                         .accessibility_label("알림 활성화")
@@ -1144,13 +1175,7 @@ impl ProactivePane {
                     })),
             )
         });
-        part = part.child(
-            div()
-                .id("notification-history")
-                .role(Role::Group)
-                .aria_label("알림 기록")
-                .child(Group::default().rows(rows)),
-        );
+        part = part.child(Group::default().list("알림 기록").rows(rows));
         let total = self.history.len();
         let all = self.show_all_history;
         // `.group-footer`
@@ -1298,12 +1323,12 @@ impl Render for ProactivePane {
 mod tests {
     // Not `super::*`, which brings GPUI's `test` attribute.
     use super::{
-        availability_detail, history_label, local_timestamp_in, login_detail, merged,
-        notifications_locked, outcome_label, row_activation, scheduler_error, scheduler_line_in,
-        status, status_detail, status_label, tray_name, Authorization, ClockFormat,
-        NotificationSensitivity, ProactiveEventKind, ProactiveEventState, ProactiveHistoryItem,
-        ProactiveSchedulerStatus, ProactiveSettings, QuietHours, SchedulerOutcome, Status,
-        INTERVALS, SENSITIVITIES,
+        availability_detail, confirm_failed, delivers, history_label, local_timestamp_in,
+        login_detail, merged, notifications_locked, outcome_label, row_activation, scheduler_error,
+        scheduler_line_in, status, status_detail, status_label, tray_name, Authorization,
+        ClockFormat, NotificationSensitivity, ProactiveEventKind, ProactiveEventState,
+        ProactiveHistoryItem, ProactiveSchedulerStatus, ProactiveSettings, QuietHours,
+        SchedulerOutcome, Status, INTERVALS, SENSITIVITIES,
     };
     use chrono::FixedOffset;
     use rhythm_core::storage::proactive::ProactiveEvent;
@@ -1375,8 +1400,7 @@ mod tests {
             Authorization::Provisional,
             Authorization::Ephemeral,
         ] {
-            assert_eq!(availability_detail(Some(authorization), false), None);
-            assert_eq!(availability_detail(Some(authorization), true), None);
+            assert_eq!(delivers(Some(authorization)), Some(true));
         }
         for authorization in [
             Authorization::NotDetermined,
@@ -1384,15 +1408,20 @@ mod tests {
             Authorization::Unknown,
             Authorization::Unavailable,
         ] {
-            assert_eq!(
-                availability_detail(Some(authorization), false),
-                Some("운영체제의 알림 설정에서 Rhythm 알림을 허용해 주세요.")
-            );
-            assert_eq!(
-                availability_detail(Some(authorization), true),
-                Some("Windows 알림 설정과 앱 설치 상태를 확인해 주세요.")
-            );
+            assert_eq!(delivers(Some(authorization)), Some(false));
         }
+        assert_eq!(delivers(None), None);
+        for windows in [false, true] {
+            assert_eq!(availability_detail(Some(true), windows), None);
+        }
+        assert_eq!(
+            availability_detail(Some(false), false),
+            Some("운영체제의 알림 설정에서 Rhythm 알림을 허용해 주세요.")
+        );
+        assert_eq!(
+            availability_detail(Some(false), true),
+            Some("Windows 알림 설정과 앱 설치 상태를 확인해 주세요.")
+        );
         assert_eq!(
             availability_detail(None, false),
             Some("알림 사용 가능 여부를 확인하지 못했습니다.")
@@ -1400,20 +1429,35 @@ mod tests {
     }
 
     #[test]
-    fn windows_turns_notifications_on_only_when_authorized() {
-        let granted = Some(Authorization::Authorized);
-        for blocked in [
-            None,
-            Some(Authorization::NotDetermined),
-            Some(Authorization::Denied),
-            Some(Authorization::Unavailable),
+    fn windows_turns_notifications_on_only_when_available_and_authorized() {
+        for (delivers, status) in [
+            (None, Status::Granted),
+            (Some(false), Status::Granted),
+            (Some(true), Status::NotDetermined),
+            // A failed request marks the status unavailable and keeps the
+            // availability already read.
+            (Some(true), Status::Unavailable),
+            (Some(false), Status::Denied),
         ] {
-            assert!(notifications_locked(true, false, blocked));
+            assert!(notifications_locked(true, false, delivers, status));
             // Turning them off always works, and macOS never locks.
-            assert!(!notifications_locked(true, true, blocked));
-            assert!(!notifications_locked(false, false, blocked));
+            assert!(!notifications_locked(true, true, delivers, status));
+            assert!(!notifications_locked(false, false, delivers, status));
         }
-        assert!(!notifications_locked(true, false, granted));
+        assert!(!notifications_locked(
+            true,
+            false,
+            Some(true),
+            Status::Granted
+        ));
+    }
+
+    #[test]
+    fn a_failed_confirmation_says_nothing_was_cleared() {
+        assert_eq!(
+            confirm_failed("channel closed"),
+            "작업을 완료하지 못했습니다. 다시 시도해 주세요. 확인 창을 열지 못해 기록을 비우지 않았습니다."
+        );
     }
 
     fn item(event_type: ProactiveEventKind, state: ProactiveEventState) -> ProactiveHistoryItem {

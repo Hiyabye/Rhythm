@@ -69,9 +69,16 @@ pub(crate) fn group_heading(
 #[derive(Default, IntoElement)]
 pub(crate) struct Group {
     rows: Vec<AnyElement>,
+    /// Exposed as a list of this name, each row an item (`<ul aria-label>`).
+    list: Option<SharedString>,
 }
 
 impl Group {
+    pub(crate) fn list(mut self, label: impl Into<SharedString>) -> Self {
+        self.list = Some(label.into());
+        self
+    }
+
     pub(crate) fn row(mut self, row: impl IntoElement) -> Self {
         self.rows.push(row.into_any_element());
         self
@@ -87,14 +94,25 @@ impl Group {
 impl RenderOnce for Group {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let palette = theme::palette(cx);
+        let list = self.list;
+        let listed = list.is_some();
         div()
+            .id(SharedString::from(format!(
+                "group-{}",
+                list.as_deref().unwrap_or_default()
+            )))
+            .when_some(list, |group, label| {
+                group.role(Role::List).aria_label(label)
+            })
             .v_flex()
             .bg(palette.pane)
             .border_1()
             .border_color(palette.line)
             .rounded(radius::CARD)
-            .children(self.rows.into_iter().enumerate().map(|(index, row)| {
+            .children(self.rows.into_iter().enumerate().map(move |(index, row)| {
                 div()
+                    .id(("row", index))
+                    .when(listed, |row| row.role(Role::ListItem))
                     .when(index > 0, |row| row.border_t_1().border_color(palette.line))
                     .child(row)
             }))

@@ -1307,9 +1307,14 @@ impl MainWindow {
         for pane in [&background, &notifications] {
             pane.update(cx, |pane, cx| pane.set_clock(clock, cx));
         }
-        if self.reveal_history && background.read(cx).loaded() && notifications.read(cx).loaded() {
+        if self.reveal_history && background.read(cx).settled() && notifications.read(cx).settled()
+        {
+            // Once, after both reads: a failed one drops the reveal rather
+            // than leaving it for a later 다시 시도.
             self.reveal_history = false;
-            notifications.update(cx, |pane, cx| pane.reveal_history(cx));
+            if notifications.read(cx).ready() {
+                notifications.update(cx, |pane, cx| pane.reveal_history(cx));
+            }
         }
     }
 
@@ -1319,10 +1324,14 @@ impl MainWindow {
 
     fn proactive_event(&mut self, event: &PaneEvent, cx: &mut Context<Self>) {
         match event {
+            // Only while the pane shows: a snapshot's click may have just
+            // opened the reader in its place.
             PaneEvent::Notice(notice) => {
-                self.notice = notice.clone();
-                if notice.is_some() {
-                    self.notice_key += 1;
+                if self.page == Page::Settings(Pane::Notifications) && self.reader.is_none() {
+                    self.notice = notice.clone();
+                    if notice.is_some() {
+                        self.notice_key += 1;
+                    }
                 }
             }
             // As a one-notice notification click opens it.
