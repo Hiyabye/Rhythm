@@ -235,8 +235,10 @@ impl Requests {
         request >= self.applied
     }
 
-    /// A change's own snapshot is newer than every read still running.
+    /// A change's own snapshot is newer than every read still running: it
+    /// takes a number of its own, past all of theirs.
     fn supersede(&mut self) {
+        self.issued += 1;
         self.applied = self.issued;
     }
 }
@@ -1203,9 +1205,11 @@ fn step_indicator(steps: &[&'static Step], current: usize, palette: &Palette) ->
                 .h_flex()
                 .items_center()
                 .min_w_0()
+                // `li.current` comes after `li:first-child` in app.css, so
+                // the first step grows too while it is current.
                 .map(|item| match (index, here) {
-                    (0, _) => item.flex_none(),
                     (_, true) => item.flex_grow(1.).flex_shrink_0(),
+                    (0, _) => item.flex_none(),
                     _ => item.flex_1().flex_basis(px(32.)),
                 })
                 .when(index > 0, |item| {
@@ -1494,9 +1498,12 @@ mod tests {
         // An install's own snapshot outdates every read still running.
         let running = requests.issue();
         requests.supersede();
-        assert!(requests.accept(running));
-        let late = third;
-        assert!(!requests.accept(late));
+        assert!(!requests.accept(running));
+        assert!(!requests.current(running));
+        assert!(!requests.accept(third));
+        // The next poll after it lands again.
+        let next = requests.issue();
+        assert!(requests.accept(next));
     }
 
     fn extension(id: &'static str, name: &'static str, enabled: bool) -> ExtensionInfo {

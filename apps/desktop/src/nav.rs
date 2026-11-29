@@ -208,6 +208,30 @@ impl Deferred {
             .flatten()
             .collect()
     }
+
+    /// The clicks kept while the setup flow showed, once it has ended on
+    /// 오늘 (`finishSetup`), each once: a notice opens in the reader over
+    /// 오늘, where the Tauri app's list opens it, then a seat alert or
+    /// reminder opens its page. A digest is never kept then.
+    pub(crate) fn after_setup(&mut self) -> Vec<Replay> {
+        self.take()
+            .into_iter()
+            .filter_map(|route| match route {
+                Route::Notice(_) => Some(Replay::Reader(route)),
+                Route::History => None,
+                route => Some(Replay::Page(route)),
+            })
+            .collect()
+    }
+}
+
+/// What a click kept during the setup flow does when it ends.
+#[derive(Debug)]
+pub(crate) enum Replay {
+    /// A notice, opened in the reader over 오늘.
+    Reader(Route),
+    /// A seat alert or reminder, routed as usual to its page.
+    Page(Route),
 }
 
 /// The notice clicks already routed, by event and attempt
@@ -427,6 +451,36 @@ mod tests {
         assert!(matches!(&routes[2], Route::Day(d) if d == "2026-12-04"));
         // Replayed once.
         assert!(deferred.take().is_empty());
+    }
+
+    #[test]
+    fn clicks_kept_during_setup_replay_once_after_it() {
+        let mut deferred = Deferred::default();
+        let clicks = [
+            Route::Notice(activation(vec![3])),
+            // A digest after the notice is dropped and leaves the notice kept.
+            Route::History,
+            Route::Day("2026-12-03".into()),
+            Route::Room("19".into()),
+        ];
+        for route in clicks {
+            match arrival(&route, true, true) {
+                Arrival::Keep => deferred.keep(route),
+                Arrival::Drop => assert!(matches!(route, Route::History)),
+                Arrival::Now => panic!("a click routed while setup shows"),
+            }
+        }
+        let replays = deferred.after_setup();
+        assert_eq!(replays.len(), 3);
+        assert!(matches!(&replays[0], Replay::Reader(Route::Notice(a)) if a.document_id == 7));
+        assert!(
+            matches!(&replays[1], Replay::Page(route @ Route::Room(r)) if r == "19" && route.page() == Page::Studium)
+        );
+        assert!(
+            matches!(&replays[2], Replay::Page(route @ Route::Day(d)) if d == "2026-12-03" && route.page() == Page::Calendar)
+        );
+        // Each is replayed once.
+        assert!(deferred.after_setup().is_empty());
     }
 
     #[test]

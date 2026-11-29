@@ -336,7 +336,7 @@ impl MainWindow {
                     .map(|segment| segment.value)
             })
         };
-        Group::default()
+        let choices = Group::default()
             .row(Row::new("화면 테마").control(segmented(
                 "theme",
                 "화면 테마",
@@ -380,23 +380,28 @@ impl MainWindow {
                         }),
                         cx,
                     )),
+            );
+        // 초기 설정 is a group of its own, as in `App.svelte`.
+        div().v_flex().child(choices).when(rerun, |pane| {
+            pane.child(
+                div().mt(px(14.)).child(
+                    Group::default().row(
+                        Row::new("초기 설정")
+                            .hint(Hint::new("초기 설정", SETUP_HINT))
+                            .control(
+                                Button::new("setup-rerun")
+                                    .outline()
+                                    .small()
+                                    .label("다시 실행")
+                                    .disabled(settings.is_none() || self.busy)
+                                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                                        this.open_setup(cx)
+                                    })),
+                            ),
+                    ),
+                ),
             )
-            .when(rerun, |group| {
-                group.row(
-                    Row::new("초기 설정")
-                        .hint(Hint::new("초기 설정", SETUP_HINT))
-                        .control(
-                            Button::new("setup-rerun")
-                                .outline()
-                                .small()
-                                .label("다시 실행")
-                                .disabled(settings.is_none() || self.busy)
-                                .on_click(
-                                    cx.listener(|this, _: &ClickEvent, _, cx| this.open_setup(cx)),
-                                ),
-                        ),
-                )
-            })
+        })
     }
 
     /// 알림·백그라운드: its two parts, each loading on its own.

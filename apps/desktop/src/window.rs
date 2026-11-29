@@ -13,7 +13,7 @@ use crate::{
     clock::ClockFormat,
     icon::{icon, Name},
     motion,
-    nav::{self, Arrival, Deferred, Page, Pane, Route, RoutedClicks},
+    nav::{self, Arrival, Deferred, Page, Pane, Replay, Route, RoutedClicks},
     reader::{NoticeReader, ReaderEvent},
     settings::{
         self,
@@ -420,13 +420,12 @@ impl MainWindow {
     }
 
     /// The clicks kept while the setup flow showed, once it has ended on
-    /// 오늘 (`finishSetup`): a notice opens over 오늘, where the Tauri app's
-    /// list opens it, and a seat or reminder click then opens its page.
+    /// 오늘 (`Deferred::after_setup`).
     pub(crate) fn replay_after_setup(&mut self, cx: &mut Context<Self>) {
-        for route in self.pending.take() {
-            match route {
-                Route::Notice(_) => self.open_notice(route, Page::Today, cx),
-                route => self.follow(route, cx),
+        for replay in self.pending.after_setup() {
+            match replay {
+                Replay::Reader(route) => self.open_notice(route, Page::Today, cx),
+                Replay::Page(route) => self.follow(route, cx),
             }
         }
     }
