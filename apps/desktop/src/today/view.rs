@@ -127,7 +127,9 @@ impl Today {
                             .text_color(palette.secondary)
                             .child(format::note(picks.has_preferences)),
                     )
-                    .child(personalization_link(cx)),
+                    .when(!picks.has_preferences, |this| {
+                        this.child(personalization_link(cx))
+                    }),
             )
             .children(
                 picks
