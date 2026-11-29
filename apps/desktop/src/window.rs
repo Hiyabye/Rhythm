@@ -1,13 +1,16 @@
 //! The main window: a sidebar built from the extension registry and one page
 //! at a time. Pages not yet ported to GPUI are placeholders (#347–#351);
 //! 캘린더 has only its export and 데이터 및 정보 only backup and restore (#345).
+//! A clicked notice opens the reader (#346) in place of its page.
 
 use crate::{
     backend::Backend,
     backup::BackupPane,
     calendar::CalendarExport,
+    clock::ClockFormat,
     motion,
     nav::{self, Page, Pane, Route},
+    reader::{NoticeReader, ReaderEvent},
     theme::{self, radius, spacing, text},
 };
 use gpui_kit::{
@@ -168,7 +171,10 @@ pub(crate) fn apply_event(event: Event, cx: &mut App) {
         };
         match event {
             Event::ThemeChanged(theme) => snapshot.settings.theme = theme,
-            Event::ClockFormatChanged(format) => snapshot.settings.clock_format = format,
+            Event::ClockFormatChanged(format) => {
+                snapshot.settings.clock_format = format;
+                this.sync_reader(cx);
+            }
             // Routed above, or not a day or room at all.
             Event::NoticeClicked(_) | Event::ReminderClicked(_) | Event::StudiumClicked(_) => {
                 return
@@ -198,6 +204,10 @@ pub(crate) struct MainWindow {
     route: Option<Route>,
     backup: Entity<BackupPane>,
     calendar: Entity<CalendarExport>,
+    /// The open notice, shown in place of its page until it is closed or
+    /// the page changes.
+    reader: Option<(Entity<NoticeReader>, Subscription)>,
+    scroll: ScrollHandle,
     _appearance: Subscription,
     _activation: Subscription,
 }
@@ -225,6 +235,8 @@ impl MainWindow {
             route: None,
             backup: cx.new(BackupPane::new),
             calendar: cx.new(|_| CalendarExport::default()),
+            reader: None,
+            scroll: ScrollHandle::new(),
             _appearance: appearance,
             _activation: activation,
         };
@@ -245,8 +257,48 @@ impl MainWindow {
         }
         if let Some(page) = route.arrive(&self.enabled(), self.trashed) {
             self.page = page;
+            self.reader = None;
+            if let Route::Notice(activation) = &route {
+                self.open_reader(activation.document_id, Some(activation.revision_id), cx);
+            }
             self.route = Some(route);
             cx.notify();
+        }
+    }
+
+    /// Opens a notice (a revision of it, or the latest) in the reader.
+    fn open_reader(&mut self, id: i64, revision: Option<i64>, cx: &mut Context<Self>) {
+        let enabled = self.enabled();
+        let clock = self.clock();
+        let reader = cx.new(|cx| NoticeReader::new(id, revision, enabled, clock, cx));
+        let subscription = cx.subscribe(&reader, |this, _, event, cx| match event {
+            ReaderEvent::Close => {
+                this.reader = None;
+                this.route = None;
+                cx.notify();
+            }
+            // Nothing on these pages lists notices yet (#347).
+            ReaderEvent::Changed => {}
+        });
+        self.reader = Some((reader, subscription));
+        // A notice starts at its top, as in the WebView.
+        self.scroll.set_offset(point(px(0.), px(0.)));
+    }
+
+    fn clock(&self) -> ClockFormat {
+        self.snapshot
+            .as_ref()
+            .map_or(ClockFormat::Twelve, |snapshot| {
+                ClockFormat::from_setting(&snapshot.settings.clock_format)
+            })
+    }
+
+    /// Hands the reader the extension switches and clock setting.
+    fn sync_reader(&mut self, cx: &mut Context<Self>) {
+        let enabled = self.enabled();
+        let clock = self.clock();
+        if let Some((reader, _)) = &self.reader {
+            reader.update(cx, |reader, cx| reader.update_settings(enabled, clock, cx));
         }
     }
 
@@ -344,7 +396,9 @@ impl MainWindow {
                         this.error = None;
                         if !nav::shown(this.page, &this.enabled(), trashed) {
                             this.page = Page::Today;
+                            this.reader = None;
                         }
+                        this.sync_reader(cx);
                         if let Some(route) = this.pending.take() {
                             this.follow(route, cx);
                         }
@@ -381,6 +435,7 @@ impl MainWindow {
             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                 this.page = target;
                 this.route = None;
+                this.reader = None;
                 cx.notify();
             }))
     }
@@ -602,10 +657,16 @@ fn placeholder(cx: &App) -> impl IntoElement {
 
 impl Render for MainWindow {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let body = match self.page {
-            Page::Settings(pane) => self.settings(pane, cx).into_any_element(),
-            Page::Calendar => self.calendar.clone().into_any_element(),
+        let reader = self.reader.as_ref().map(|(reader, _)| reader.clone());
+        let body = match (self.page, &reader) {
+            (_, Some(reader)) => reader.clone().into_any_element(),
+            (Page::Settings(pane), None) => self.settings(pane, cx).into_any_element(),
+            (Page::Calendar, None) => self.calendar.clone().into_any_element(),
             _ => placeholder(cx).into_any_element(),
+        };
+        let key = match &reader {
+            Some(reader) => format!("reader-{}", reader.entity_id()),
+            None => format!("page-{:?}", self.page),
         };
         let palette = theme::palette(cx);
         text::BODY
@@ -618,20 +679,26 @@ impl Render for MainWindow {
             .child(
                 div()
                     .id("page")
+                    .track_scroll(&self.scroll)
                     .v_flex()
                     .flex_1()
+                    // Long text must wrap, not widen the page past the window.
+                    .min_w_0()
                     .h_full()
                     .overflow_y_scroll()
                     .px(spacing::CONTENT_X)
                     .py_6()
                     .gap_4()
-                    .child(text::DISPLAY.apply(div()).child(nav::heading(self.page)))
+                    // The reader shows the notice's own title instead.
+                    .when(reader.is_none(), |page| {
+                        page.child(text::DISPLAY.apply(div()).child(nav::heading(self.page)))
+                    })
                     .when_some(self.error.clone(), |page, error| {
                         page.child(div().text_color(palette.danger).child(error))
                     })
                     // Page swaps animate entry only, so two pages never coexist.
                     .child(div().child(body).with_animation(
-                        SharedString::from(format!("page-{:?}", self.page)),
+                        SharedString::from(key),
                         motion::ease_out(motion::ENTRY_FADE),
                         |page, delta| page.opacity(delta),
                     )),

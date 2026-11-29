@@ -111,7 +111,6 @@ pub(crate) fn open_path(
 /// Opens a notice's original page in the OS browser. Call it only from the
 /// user's own click: core accepts only the links it allows
 /// (`original_link`), and the browser, never the app, loads the page.
-#[expect(dead_code, reason = "the reader (#346) calls it")]
 pub(crate) fn open_original(url: &str, cx: &App) -> Result<(), String> {
     let link = rhythm_core::app::original_link(url)?;
     cx.open_url(link.as_str());
@@ -120,7 +119,6 @@ pub(crate) fn open_original(url: &str, cx: &App) -> Result<(), String> {
 
 /// Shows an archived file in Finder or Explorer, selected and never opened.
 /// Core checks that the file belongs to the archive and still exists.
-#[expect(dead_code, reason = "the reader (#346) calls it")]
 pub(crate) fn reveal_resource(
     id: i64,
     cx: &mut App,
