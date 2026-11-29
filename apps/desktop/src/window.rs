@@ -262,7 +262,8 @@ impl MainWindow {
                 motion::follow_os(cx);
             }
         });
-        let calendar = cx.new(Calendar::new);
+        let scroll = ScrollHandle::new();
+        let calendar = cx.new(|cx| Calendar::new(scroll.clone(), cx));
         let calendar_subscription = cx.subscribe(&calendar, |this, _, event, cx| match event {
             CalendarEvent::Open(id) => this.open_row(*id, cx),
             CalendarEvent::Tasks => this.navigate(Page::Tasks, String::new(), String::new(), cx),
@@ -295,7 +296,7 @@ impl MainWindow {
             list: None,
             today: None,
             page_offset: None,
-            scroll: ScrollHandle::new(),
+            scroll,
             _appearance: appearance,
             _activation: activation,
             _poll: cx.spawn(async move |this, cx| Self::poll(this, cx).await),
@@ -331,13 +332,14 @@ impl MainWindow {
         }
         if let Some(page) = route.arrive(&self.enabled(), self.trashed()) {
             if let Route::Day(day) = &route {
+                self.navigate(page, String::new(), String::new(), cx);
                 self.calendar
                     .update(cx, |calendar, cx| calendar.show_day(day, cx));
                 self.scroll.set_offset(Point::default());
-                self.page_offset = None;
+            } else {
+                self.page = page;
+                self.reader = None;
             }
-            self.page = page;
-            self.reader = None;
             self.route = Some(route);
             cx.notify();
         }
@@ -519,11 +521,7 @@ impl MainWindow {
             } else {
                 Vec::new()
             };
-            let tasks = if cybercampus
-                && sources
-                    .iter()
-                    .any(|source| source.subscribed && sidebar::is_cybercampus(source))
-            {
+            let tasks = if cybercampus {
                 app.cybercampus().tasks().await
             } else {
                 Ok(Vec::new())
@@ -552,8 +550,17 @@ impl MainWindow {
                     Err(error) => (Vec::new(), Some(error)),
                 };
                 this.tasks = tasks.into();
+                let calendar_tasks = cybercampus
+                    && this
+                        .sources
+                        .iter()
+                        .any(|source| source.subscribed && sidebar::is_cybercampus(source));
                 this.calendar.update(cx, |calendar, cx| {
-                    calendar.set_tasks(this.tasks.clone(), error.as_deref(), cx);
+                    if calendar_tasks {
+                        calendar.set_tasks(this.tasks.clone(), error.as_deref(), cx);
+                    } else {
+                        calendar.set_tasks(Arc::default(), None, cx);
+                    }
                 });
                 this.set_feed(feed, cx);
                 this.leave_unreachable();

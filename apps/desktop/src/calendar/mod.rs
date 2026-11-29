@@ -19,8 +19,8 @@ use gpui_kit::{
         input::{InputEvent, InputState, TextareaState},
         select::SelectEvent,
     },
-    AppContext as _, Context, Entity, EventEmitter, FocusHandle, SharedString, Subscription,
-    Window,
+    AppContext as _, Context, Entity, EventEmitter, FocusHandle, ScrollAnchor, ScrollHandle,
+    SharedString, Subscription, Window,
 };
 use rhythm_core::{
     app::App as Rhythm,
@@ -80,6 +80,7 @@ pub(crate) struct Calendar {
     open_tasks: Vec<usize>,
     tasks_error: Option<SharedString>,
     generation: u64,
+    form_generation: u64,
     loading: bool,
     activity: Activity,
     load_error: Option<SharedString>,
@@ -87,10 +88,12 @@ pub(crate) struct Calendar {
     feedback: Option<SharedString>,
     pending: Option<TodoPrefill>,
     form: Option<Form>,
+    day_anchor: ScrollAnchor,
+    reveal_day: bool,
 }
 
 impl Calendar {
-    pub(crate) fn new(cx: &mut Context<Self>) -> Self {
+    pub(crate) fn new(scroll: ScrollHandle, cx: &mut Context<Self>) -> Self {
         let today = Local::now().date_naive();
         Self {
             active: false,
@@ -110,6 +113,7 @@ impl Calendar {
             open_tasks: Vec::new(),
             tasks_error: None,
             generation: 0,
+            form_generation: 0,
             loading: false,
             activity: Activity::Idle,
             load_error: None,
@@ -117,6 +121,8 @@ impl Calendar {
             feedback: None,
             pending: None,
             form: None,
+            day_anchor: ScrollAnchor::for_handle(scroll),
+            reveal_day: false,
         }
     }
 
@@ -134,8 +140,8 @@ impl Calendar {
                 self.reload(cx);
             } else {
                 self.generation += 1;
-                self.form = None;
-                self.pending = None;
+                self.close_form();
+                self.reveal_day = false;
                 self.feedback = None;
                 self.error = None;
                 self.load_error = None;
@@ -191,6 +197,7 @@ impl Calendar {
     pub(crate) fn show_day(&mut self, day: &str, cx: &mut Context<Self>) {
         if let Ok(day) = day.parse() {
             self.select(day, cx);
+            self.reveal_day = true;
         }
     }
 
@@ -205,12 +212,18 @@ impl Calendar {
         let range_changed =
             (self.selected.year(), self.selected.month()) != (day.year(), day.month());
         self.selected = day;
-        self.form = None;
-        self.pending = None;
+        self.close_form();
+        self.reveal_day = false;
         if range_changed {
             self.reload(cx);
         }
         cx.notify();
+    }
+
+    fn close_form(&mut self) {
+        self.form_generation += 1;
+        self.form = None;
+        self.pending = None;
     }
 
     pub(crate) fn reload(&mut self, cx: &mut Context<Self>) {
@@ -402,6 +415,7 @@ impl Calendar {
                 }
             });
         }
+        self.form_generation += 1;
         self.form = Some(Form {
             id,
             draft,
@@ -540,6 +554,7 @@ impl Calendar {
         self.activity = Activity::Writing;
         self.error = None;
         self.feedback = None;
+        let form_generation = self.form_generation;
         let task = cx.global::<Backend>().run(call);
         cx.spawn(async move |this, cx| {
             let result = task.await;
@@ -548,17 +563,15 @@ impl Calendar {
                 if this.active {
                     match result {
                         Ok(Write::Saved(day, editing)) => {
-                            this.form = None;
-                            this.pending = None;
-                            this.selected = day.parse().unwrap_or(this.selected);
-                            this.feedback = Some(
-                                if editing {
-                                    "할 일을 고쳤습니다."
-                                } else {
-                                    "할 일을 추가했습니다."
-                                }
-                                .into(),
-                            );
+                            if let Some(message) = format::saved_feedback(
+                                form_generation,
+                                this.form_generation,
+                                editing,
+                            ) {
+                                this.close_form();
+                                this.selected = day.parse().unwrap_or(this.selected);
+                                this.feedback = Some(message.into());
+                            }
                             this.activity = Activity::Refreshing;
                             this.reload(cx);
                         }

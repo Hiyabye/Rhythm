@@ -635,6 +635,11 @@ impl Render for Calendar {
             self.open_form(None, prefill.todo, Some(prefill.caution), window, cx);
         }
         let narrow = window.viewport_size().width <= px(1000.);
+        if std::mem::take(&mut self.reveal_day) && narrow {
+            self.day_anchor.scroll_to(window, cx);
+            // The anchor changes the offset after prepaint, so draw that offset as well.
+            window.on_next_frame(|window, _| window.refresh());
+        }
         let month = div()
             .v_flex()
             .min_w_0()
@@ -643,9 +648,13 @@ impl Render for Calendar {
             .child(self.toolbar(cx))
             .children(self.layer_options(cx))
             .child(self.grid(narrow, cx));
-        let panel = self.day_panel(window, cx).when(!narrow, |panel| {
-            panel.w(px(340.)).min_w(px(260.)).max_w(relative(0.42))
-        });
+        let panel = self
+            .day_panel(window, cx)
+            .id("calendar-day-panel")
+            .anchor_scroll(narrow.then(|| self.day_anchor.clone()))
+            .when(!narrow, |panel| {
+                panel.w(px(340.)).min_w(px(260.)).max_w(relative(0.42))
+            });
         div()
             .flex()
             .items_start()
@@ -777,7 +786,7 @@ fn render_form(
         .child(div().h_flex().justify_end().gap(px(6.))
             .child(Button::new("calendar-cancel").small().outline().label("취소").disabled(busy)
                 .on_click(cx.listener(|this, _, _, cx| {
-                    this.form = None;
+                    this.close_form();
                     cx.notify();
                 })))
             .child(Button::new("calendar-save").small().primary()

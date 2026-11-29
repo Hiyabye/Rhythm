@@ -238,10 +238,10 @@ impl Render for TimeField {
                                 .label(label)
                                 .selected(pm == self.time.pm())
                                 .disabled(self.disabled)
-                        }))
-                        .on_click(cx.listener(|this, selected: &Vec<usize>, _, cx| {
-                            this.time.set_pm(selected.contains(&1));
-                            this.changed(cx);
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.time.set_pm(pm);
+                                    this.changed(cx);
+                                }))
                         })),
                 )
             })

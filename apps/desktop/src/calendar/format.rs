@@ -227,6 +227,14 @@ pub(super) fn exported(todos: usize, deadlines: usize) -> String {
     )
 }
 
+pub(super) fn saved_feedback(started: u64, current: u64, editing: bool) -> Option<&'static str> {
+    (started == current).then_some(if editing {
+        "할 일을 고쳤습니다."
+    } else {
+        "할 일을 추가했습니다."
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -466,5 +474,13 @@ mod tests {
         assert!(exported(2, 3).starts_with("할 일 2개와 마감 3개를 내보냈습니다."));
         assert!(exported(0, 1).starts_with("마감 1개를 내보냈습니다."));
         assert!(exported(4, 0).starts_with("할 일 4개를 내보냈습니다."));
+    }
+
+    #[test]
+    fn save_feedback_is_only_for_the_form_that_started_the_write() {
+        assert_eq!(saved_feedback(7, 7, false), Some("할 일을 추가했습니다."));
+        assert_eq!(saved_feedback(7, 7, true), Some("할 일을 고쳤습니다."));
+        assert_eq!(saved_feedback(7, 8, false), None);
+        assert_eq!(saved_feedback(7, 8, true), None);
     }
 }
