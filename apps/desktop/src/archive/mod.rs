@@ -16,7 +16,8 @@ use crate::{
     nav::{Page, Pane},
     reader::archive_error,
 };
-use format::{group_scope, scope_group, PAGE_SIZE};
+use format::PAGE_SIZE;
+pub(crate) use format::{count, group_scope, organization_label, scope_group};
 use gpui_kit::{
     component::{
         input::{InputEvent, InputState},
@@ -33,12 +34,7 @@ use rhythm_core::{
         intelligence::{AiClassification, SimilarNotice},
     },
 };
-use std::{
-    collections::{HashMap, HashSet},
-    time::Duration,
-};
-
-use format::organization_label;
+use std::collections::{HashMap, HashSet};
 
 /// Whether `page` is one of the list pages.
 pub(crate) fn lists(page: Page) -> bool {
@@ -57,6 +53,8 @@ pub(crate) enum ListEvent {
     Paged,
     /// 정보원 설정하기 or the feed banner's 상태 보기.
     Settings(Pane),
+    /// The scope (board, `group:` scope or "") and category changed here.
+    Scope(String, String),
 }
 
 impl EventEmitter<ListEvent> for ArchiveList {}
@@ -147,7 +145,6 @@ pub(crate) struct ArchiveList {
     category_filter: Filter<Vec<Choice>>,
     sort_filter: Filter<Vec<Choice>>,
     _subscriptions: Vec<Subscription>,
-    _poll: Task<()>,
 }
 
 impl ArchiveList {
@@ -185,6 +182,7 @@ impl ArchiveList {
                     this.category = value.clone().unwrap_or_default();
                     this.offset = 0;
                     this.fetch(cx);
+                    this.report_scope(cx);
                 },
             ),
             cx.subscribe(&sorts, |this, _, event: &SelectEvent<Vec<Choice>>, cx| {
@@ -200,7 +198,6 @@ impl ArchiveList {
                 this.fetch(cx);
             }),
         ];
-        let poll = cx.spawn(async move |this, cx| Self::poll(this, cx).await);
         let mut this = Self {
             page,
             enabled,
@@ -249,7 +246,6 @@ impl ArchiveList {
                 shown: Vec::new(),
             },
             _subscriptions: subscriptions,
-            _poll: poll,
         };
         this.fetch(cx);
         this.refresh_context(cx);
@@ -388,6 +384,7 @@ impl ArchiveList {
                             && this.category != this.opened_category
                         {
                             this.category.clear();
+                            this.report_scope(cx);
                         }
                         // Removing the model takes the chips away; a chosen
                         // category would leave no way back.
@@ -447,45 +444,12 @@ impl ArchiveList {
         .detach();
     }
 
-    /// Every two seconds: a finished Cybercampus job or feed sync may have
-    /// changed the list, and the feed's age decides the banner.
-    async fn poll(this: WeakEntity<Self>, cx: &mut AsyncApp) {
-        let mut job_running = false;
-        let mut feed_running = false;
-        loop {
-            cx.background_executor().timer(Duration::from_secs(2)).await;
-            let Ok(task) = this.update(cx, |this, cx| {
-                let feed = this.enabled.contains(&extensions::NOTICES);
-                cx.global::<Backend>().run(move |app| async move {
-                    let job = app.archive().status().await?;
-                    // Refused while the feed's extension is off.
-                    let feed = match feed {
-                        true => app.feed().status().await.ok(),
-                        false => None,
-                    };
-                    Ok((job, feed))
-                })
-            }) else {
-                return;
-            };
-            let Ok((job, feed)) = task.await else {
-                continue;
-            };
-            let finished = (job_running && !job.running)
-                || (feed_running && feed.as_ref().is_some_and(|feed| !feed.running));
-            job_running = job.running;
-            feed_running = feed.as_ref().is_some_and(|feed| feed.running);
-            let alive = this.update(cx, |this, cx| {
-                this.feed = feed;
-                if finished {
-                    this.refresh(cx);
-                    cx.emit(ListEvent::Changed);
-                }
-                cx.notify();
-            });
-            if alive.is_err() {
-                return;
-            }
+    /// The feed's status from the window's poll, which decides 받은 소식's
+    /// banner.
+    pub(crate) fn set_feed(&mut self, feed: Option<FeedStatus>, cx: &mut Context<Self>) {
+        if self.feed != feed {
+            self.feed = feed;
+            cx.notify();
         }
     }
 
@@ -500,6 +464,12 @@ impl ArchiveList {
         self.category.clear();
         self.offset = 0;
         self.fetch(cx);
+        self.report_scope(cx);
+    }
+
+    /// Tells the window the scope, for the sidebar entry and the heading.
+    fn report_scope(&self, cx: &mut Context<Self>) {
+        cx.emit(ListEvent::Scope(self.source.clone(), self.category.clone()));
     }
 
     fn choose_ai_category(&mut self, value: String, cx: &mut Context<Self>) {

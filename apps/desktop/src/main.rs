@@ -23,6 +23,7 @@ mod motion;
 mod nav;
 mod reader;
 mod shell;
+mod sidebar;
 mod startup;
 mod theme;
 mod tray;

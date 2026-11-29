@@ -74,15 +74,11 @@ pub(crate) fn archive_date(value: Option<&str>, time: Option<ClockFormat>) -> St
     archive_date_in(value, time, &Local)
 }
 
-fn archive_date_in<Z: TimeZone>(
-    value: Option<&str>,
-    format: Option<ClockFormat>,
-    zone: &Z,
-) -> String {
-    let Some(value) = value.filter(|value| !value.is_empty()) else {
-        return "기록 없음".into();
-    };
-    let local = if value.len() == 10 {
+/// A stored time as wall-clock time in `zone`: `YYYY-MM-DD HH:MM:SS` is UTC
+/// (collection times), `YYYY-MM-DD` a local day and RFC 3339 carries its
+/// offset; anything else is `None`.
+pub(crate) fn local_time<Z: TimeZone>(value: &str, zone: &Z) -> Option<NaiveDateTime> {
+    if value.len() == 10 {
         NaiveDate::parse_from_str(value, "%Y-%m-%d")
             .ok()
             .map(|day| day.and_time(NaiveTime::MIN))
@@ -98,8 +94,18 @@ fn archive_date_in<Z: TimeZone>(
         DateTime::parse_from_rfc3339(value)
             .ok()
             .map(|at| at.with_timezone(zone).naive_local())
+    }
+}
+
+fn archive_date_in<Z: TimeZone>(
+    value: Option<&str>,
+    format: Option<ClockFormat>,
+    zone: &Z,
+) -> String {
+    let Some(value) = value.filter(|value| !value.is_empty()) else {
+        return "기록 없음".into();
     };
-    let Some(local) = local else {
+    let Some(local) = local_time(value, zone) else {
         return value.into();
     };
     let day = format!("{}년 {}월 {}일", local.year(), local.month(), local.day());
