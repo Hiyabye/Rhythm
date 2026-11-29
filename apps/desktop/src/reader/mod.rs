@@ -48,7 +48,7 @@ use rhythm_core::{
     },
 };
 use std::{
-    cell::Cell,
+    cell::{Cell, RefCell},
     collections::{HashMap, HashSet},
     future::Future,
     rc::Rc,
@@ -178,6 +178,13 @@ pub(crate) struct NoticeReader {
     trash_focus: FocusHandle,
     restore_focus: FocusHandle,
     trash_moved: Option<(a11y::Opener, bool)>,
+    /// The body region (`.reader-body`, `role="region" tabindex="0"`): a
+    /// tab stop whose arrow and page keys scroll the body.
+    body_focus: FocusHandle,
+    /// The page column's scroll, which the body region's vertical keys move.
+    page_scroll: ScrollHandle,
+    /// The open document's tables' sideways scrolls (`Body::tables`).
+    tables: RefCell<HashMap<u64, ScrollHandle>>,
 }
 
 impl NoticeReader {
@@ -186,6 +193,7 @@ impl NoticeReader {
         revision: Option<i64>,
         enabled: Vec<&'static str>,
         clock: ClockFormat,
+        page_scroll: ScrollHandle,
         cx: &mut Context<Self>,
     ) -> Self {
         let focus = cx.focus_handle();
@@ -222,6 +230,9 @@ impl NoticeReader {
             trash_focus: cx.focus_handle(),
             restore_focus: cx.focus_handle(),
             trash_moved: None,
+            body_focus: cx.focus_handle().tab_stop(true),
+            page_scroll,
+            tables: RefCell::default(),
         };
         this.load(revision, true, false, cx);
         this.load_dates(cx);
@@ -295,6 +306,7 @@ impl NoticeReader {
             self.focus_title = true;
             self.detail = None;
             self.document = Rc::default();
+            self.tables.get_mut().clear();
             self.classification = None;
             self.drop_pictures(cx);
         }
@@ -387,7 +399,11 @@ impl NoticeReader {
             }
         }
         self.detail = Some(detail);
-        self.document = Rc::new(document);
+        // A refresh that brings the same text keeps the tables' scrolls.
+        if *self.document != document {
+            self.tables.get_mut().clear();
+            self.document = Rc::new(document);
+        }
     }
 
     /// A failed write never hides the notice.
@@ -1471,13 +1487,82 @@ impl NoticeReader {
             on_link: self.link_handler(cx),
             image: &image,
             order: Cell::new(0),
+            tables: &self.tables,
         };
         div()
+            .id("reader-body")
+            .role(Role::Region)
+            .aria_label(BODY_LABEL)
+            .track_focus(&self.body_focus)
+            .focus_visible(|body| a11y::focus_ring(body, palette.accent))
+            .on_key_down(cx.listener(Self::body_key))
             .w_full()
             .text_size(px(14.))
             .line_height(px(28.))
             .child(body.blocks(&self.document.blocks, 0))
             .into_any_element()
+    }
+
+    /// The body region's keys, as a focused scrolling region takes them in
+    /// the WebView: while the region itself has focus, ArrowLeft and
+    /// ArrowRight scroll the wide tables in view sideways (Svelte scrolls
+    /// the whole body; here each table scrolls on its own); while it or a
+    /// link inside it has focus, the arrow, page, Home, End and Space keys
+    /// scroll the page, as a browser scrolls it from a focused link (Enter
+    /// stays the link's).
+    fn body_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let on_region = self.body_focus.is_focused(window);
+        if !on_region && !self.body_focus.contains_focused(window, cx) {
+            return;
+        }
+        let stroke = &event.keystroke;
+        let modifiers = stroke.modifiers;
+        if modifiers.control || modifiers.alt || modifiers.platform || modifiers.function {
+            return;
+        }
+        let scrolled = match stroke.key.as_str() {
+            "left" | "right" if on_region && !modifiers.shift => {
+                let step = if stroke.key == "left" { 80. } else { -80. };
+                // A table out of sight keeps its place for when it shows.
+                let view = self.page_scroll.bounds();
+                let mut moved = false;
+                for scroll in self.tables.borrow().values() {
+                    if !scroll.bounds().intersects(&view) {
+                        continue;
+                    }
+                    let offset = scroll.offset();
+                    let max = f32::from(scroll.max_offset().x);
+                    let x = (f32::from(offset.x) + step).clamp(-max, 0.);
+                    if x != f32::from(offset.x) {
+                        scroll.set_offset(point(px(x), offset.y));
+                        moved = true;
+                    }
+                }
+                moved
+            }
+            key => {
+                let offset = self.page_scroll.offset();
+                let Some(y) = page_offset(
+                    key,
+                    modifiers.shift,
+                    f32::from(offset.y),
+                    f32::from(self.page_scroll.max_offset().y),
+                    f32::from(self.page_scroll.bounds().size.height),
+                ) else {
+                    return;
+                };
+                if y != f32::from(offset.y) {
+                    self.page_scroll.set_offset(point(offset.x, px(y)));
+                }
+                // The page's own key, even at its end.
+                true
+            }
+        };
+        if scrolled {
+            cx.stop_propagation();
+            window.prevent_default();
+            cx.notify();
+        }
     }
 
     /// Text without HTML (a feed excerpt, or a PDF notice's text), with its
@@ -1745,7 +1830,31 @@ fn colors(palette: &Palette) -> Colors {
         link: palette.accent.into(),
         code_bg: palette.soft.into(),
         selection: palette.soft.into(),
+        focus: palette.accent.into(),
     }
+}
+
+/// The body region's name, as the WebView's `aria-label`.
+const BODY_LABEL: &str = "공지 본문 · 넓은 표는 좌우로 이동할 수 있습니다";
+
+/// Where a vertical scroll key moves the page from `offset` (0 at the top,
+/// negative downwards, down to `-max`) in a view `view` high: a line of
+/// 40px for the arrows, a view less 40px of overlap for Page Up, Page Down
+/// and Space (Shift-Space goes up), the ends for Home and End. `None` for
+/// other keys.
+fn page_offset(key: &str, shift: bool, offset: f32, max: f32, view: f32) -> Option<f32> {
+    const LINE: f32 = 40.;
+    let page = (view - LINE).max(LINE);
+    let target = match (key, shift) {
+        ("up", false) => offset + LINE,
+        ("down", false) => offset - LINE,
+        ("pageup", false) | ("space", true) => offset + page,
+        ("pagedown", false) | ("space", false) => offset - page,
+        ("home", false) => 0.,
+        ("end", false) => -max,
+        _ => return None,
+    };
+    Some(target.clamp(-max, 0.))
 }
 
 const INTEREST_QUESTION: &str = "이 공지가 도움이 되었나요?";
@@ -1889,8 +1998,8 @@ impl Render for NoticeReader {
                 ))
             })
             .when_some(detail, |this, detail| {
-                // The sections with controls are scrolled into view as
-                // keyboard focus reaches them; the body's links are #352 PR 4.
+                // Every part is a unit that keyboard focus scrolls into
+                // view; the body's links are units of their own (`text.rs`).
                 this.child(a11y::reveal("reader-header-unit", self.header(&detail, cx)))
                     .child(self.body(&detail, cx))
                     .when(!detail.resources.is_empty(), |this| {
@@ -1907,5 +2016,43 @@ impl Render for NoticeReader {
                     })
                     .child(a11y::reveal("reader-footer-unit", self.footer(&detail, cx)))
             })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::page_offset;
+
+    // A page scrolled 500px down a 2000px range, in a 600px view.
+    fn at(key: &str, shift: bool) -> Option<f32> {
+        page_offset(key, shift, -500., 2000., 600.)
+    }
+
+    #[test]
+    fn arrows_move_a_line_and_page_keys_a_view_less_a_line() {
+        assert_eq!(at("down", false), Some(-540.));
+        assert_eq!(at("up", false), Some(-460.));
+        assert_eq!(at("pagedown", false), Some(-1060.));
+        assert_eq!(at("space", false), Some(-1060.));
+        assert_eq!(at("pageup", false), Some(0.));
+        assert_eq!(at("space", true), Some(0.));
+    }
+
+    #[test]
+    fn home_and_end_go_to_the_ends_and_nothing_goes_past_them() {
+        assert_eq!(at("home", false), Some(0.));
+        assert_eq!(at("end", false), Some(-2000.));
+        assert_eq!(
+            page_offset("down", false, -1990., 2000., 600.),
+            Some(-2000.)
+        );
+        assert_eq!(page_offset("up", false, 0., 2000., 600.), Some(0.));
+    }
+
+    #[test]
+    fn other_keys_and_shifted_ones_are_not_the_pages() {
+        assert_eq!(at("left", false), None);
+        assert_eq!(at("down", true), None);
+        assert_eq!(at("tab", false), None);
     }
 }

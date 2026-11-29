@@ -619,7 +619,7 @@ struct RevealUnit {
 }
 
 /// Space kept between a revealed unit and the container's edge.
-const REVEAL_MARGIN: f32 = 12.;
+pub(crate) const REVEAL_MARGIN: f32 = 12.;
 
 /// Marks `child` as a part of a scrolling container that keyboard focus
 /// scrolls into view. `id` keys the unit's own state and must be unique
@@ -1124,8 +1124,13 @@ fn press_shift(
 /// shows inside `viewport` (top, bottom) with `margin` to spare, moving as
 /// little as possible: nothing when it is already in view, and for a unit
 /// taller than the view, nothing while any of it shows (the focused part
-/// may be the visible one), else its nearer edge is brought in.
-fn reveal_delta(viewport: (Pixels, Pixels), unit: (Pixels, Pixels), margin: Pixels) -> Pixels {
+/// may be the visible one), else its nearer edge is brought in. Either
+/// axis: the reader's tables use it sideways (left, right).
+pub(crate) fn reveal_delta(
+    viewport: (Pixels, Pixels),
+    unit: (Pixels, Pixels),
+    margin: Pixels,
+) -> Pixels {
     let (top, bottom) = (viewport.0 + margin, viewport.1 - margin);
     let (unit_top, unit_bottom) = unit;
     if unit_bottom - unit_top > bottom - top {
