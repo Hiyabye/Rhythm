@@ -9,7 +9,7 @@ use crate::{
     archive::{self, count, group_scope, organization_label, ArchiveList, ListEvent},
     backend::Backend,
     backup::BackupPane,
-    calendar::{Calendar, CalendarEvent},
+    calendar::{Calendar, CalendarEvent, TodoPrefill},
     clock::ClockFormat,
     icon::{icon, Name},
     motion,
@@ -26,6 +26,7 @@ use crate::{
     },
     setup::{self, Setup},
     sidebar::{self, Scoped},
+    tasks::{TasksEvent, TasksPage},
     theme::{self, radius, spacing, text, Palette},
     today::{Today, TodayEvent},
 };
@@ -283,6 +284,8 @@ pub(crate) struct MainWindow {
     list: Option<(Entity<ArchiveList>, Subscription)>,
     /// 오늘, kept under the reader as long as it is the current page.
     today: Option<(Entity<Today>, [Subscription; 2])>,
+    /// 과제·마감 reads its stored rows on entry and ticks only while shown.
+    tasks_page: Option<(Entity<TasksPage>, Subscription)>,
     /// Where the page was scrolled when a row opened the reader.
     page_offset: Option<Point<Pixels>>,
     scroll: ScrollHandle,
@@ -295,9 +298,12 @@ impl MainWindow {
     fn new(page: Page, window: &mut Window, cx: &mut Context<Self>) -> Self {
         // Neither follows the OS on its own.
         let appearance = cx.observe_window_appearance(window, |_, _, cx| theme::refresh(cx));
-        let activation = cx.observe_window_activation(window, |_, window, cx| {
+        let activation = cx.observe_window_activation(window, |this, window, cx| {
             if window.is_window_active() {
                 motion::follow_os(cx);
+                if let Some((page, _)) = &this.tasks_page {
+                    page.update(cx, |page, cx| page.tick(cx));
+                }
             }
         });
         let scroll = ScrollHandle::new();
@@ -346,6 +352,7 @@ impl MainWindow {
             reader: None,
             list: None,
             today: None,
+            tasks_page: None,
             page_offset: None,
             scroll,
             _appearance: appearance,
@@ -459,14 +466,7 @@ impl MainWindow {
                 this.open_reader(*id, None, cx);
                 cx.notify();
             }
-            ReaderEvent::Calendar(prefill) => {
-                if this.reachable(Page::Calendar) {
-                    this.navigate(Page::Calendar, String::new(), String::new(), cx);
-                    this.scroll.set_offset(Point::default());
-                    this.calendar
-                        .update(cx, |calendar, cx| calendar.prefill(prefill.clone(), cx));
-                }
-            }
+            ReaderEvent::Calendar(prefill) => this.open_calendar_prefill(prefill, cx),
         });
         self.reader = Some((reader, subscription));
         // A notice starts at its top, as in the WebView.
@@ -571,6 +571,40 @@ impl MainWindow {
         cx.notify();
     }
 
+    fn open_calendar_prefill(&mut self, prefill: &TodoPrefill, cx: &mut Context<Self>) {
+        if self.reachable(Page::Calendar) {
+            self.navigate(Page::Calendar, String::new(), String::new(), cx);
+            self.scroll.set_offset(Point::default());
+            self.calendar
+                .update(cx, |calendar, cx| calendar.prefill(prefill.clone(), cx));
+        }
+    }
+
+    fn sync_tasks_page(&mut self, cx: &mut Context<Self>) {
+        if self.page != Page::Tasks || self.snapshot.is_none() || self.reader.is_some() {
+            self.tasks_page = None;
+            return;
+        }
+        let calendar = self.reachable(Page::Calendar);
+        let clock = self.clock();
+        let (page, _) = self.tasks_page.get_or_insert_with(|| {
+            let page = cx.new(|cx| TasksPage::new(calendar, clock, cx));
+            let subscription = cx.subscribe(&page, |this, _, event, cx| match event {
+                TasksEvent::Settings => {
+                    this.navigate(
+                        Page::Settings(Pane::Cybercampus),
+                        String::new(),
+                        String::new(),
+                        cx,
+                    );
+                }
+                TasksEvent::Calendar(prefill) => this.open_calendar_prefill(prefill, cx),
+            });
+            (page, subscription)
+        });
+        page.update(cx, |page, cx| page.set_context(calendar, clock, cx));
+    }
+
     /// Opens a page from the sidebar, optionally scoped to a board, group or
     /// course; it starts with no filters.
     pub(crate) fn navigate(
@@ -580,6 +614,9 @@ impl MainWindow {
         category: String,
         cx: &mut Context<Self>,
     ) {
+        if page != Page::Tasks {
+            self.tasks_page = None;
+        }
         self.page = page;
         self.notice = None;
         self.scope = scope;
@@ -1661,6 +1698,7 @@ impl Render for MainWindow {
         }
         self.sync_list(window, cx);
         self.sync_today(cx);
+        self.sync_tasks_page(cx);
         self.sync_proactive(cx);
         self.sync_personalization(window, cx);
         self.sync_ai(cx);
@@ -1688,6 +1726,9 @@ impl Render for MainWindow {
                 self.settings(pane, window, cx).into_any_element()
             }
             (Page::Calendar, None, None) => self.calendar.clone().into_any_element(),
+            (Page::Tasks, None, None) => div()
+                .children(self.tasks_page.as_ref().map(|(page, _)| page.clone()))
+                .into_any_element(),
             _ => placeholder(cx).into_any_element(),
         };
         let key = match &reader {
@@ -1743,6 +1784,7 @@ impl MainWindow {
         self.reader = None;
         self.list = None;
         self.today = None;
+        self.tasks_page = None;
         self.proactive = None;
         self.ai = None;
         self.boards = None;

@@ -224,7 +224,7 @@ pub(super) fn open_deadline(task: &CybercampusTask, now: DateTime<Utc>) -> bool 
     deadline_state(task, now).is_some()
 }
 
-pub(super) fn task_todo(task: &CybercampusTask) -> Option<TodoPrefill> {
+pub(crate) fn task_todo(task: &CybercampusTask) -> Option<TodoPrefill> {
     Some(TodoPrefill {
         todo: TodoInput {
             title: todo_title(&task.title),
@@ -434,7 +434,17 @@ mod tests {
         assert_eq!(timed.todo.day, "2026-11-28");
         assert_eq!(timed.todo.time.as_deref(), Some("14:05"));
         assert_eq!(timed.todo.memo, "자료구조");
-        assert_eq!(task_todo(&task("2026-11-28")).unwrap().todo.time, None);
+        assert_eq!(timed.todo.document_id, None);
+        assert_eq!(
+            timed.caution,
+            "사이버캠퍼스 마감을 옮겨 만든 할 일입니다. 마감이 바뀌어도 이 할 일은 바뀌지 않으니 과제·마감에서 확인하세요."
+        );
+        let mut untimed = task("2026-11-28");
+        untimed.title = format!(" {} ", "가".repeat(201));
+        let untimed = task_todo(&untimed).unwrap();
+        assert_eq!(untimed.todo.title, format!("{}…", "가".repeat(199)));
+        assert_eq!(untimed.todo.day, "2026-11-28");
+        assert_eq!(untimed.todo.time, None);
     }
 
     #[test]
