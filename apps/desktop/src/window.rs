@@ -1,6 +1,6 @@
 //! The main window: a sidebar built from the extension registry and one page
-//! at a time. The list pages are ported (#347); the others are placeholders
-//! (#347–#351), 캘린더 has only its export and 데이터 및 정보 only backup and
+//! at a time. 오늘 and the list pages are ported (#347); the others are
+//! placeholders (#348–#351), 캘린더 has only its export and 데이터 및 정보 only backup and
 //! restore (#345). A clicked notice opens the reader (#346) in place of its
 //! page, which keeps its filters and place until the reader closes.
 
@@ -16,6 +16,7 @@ use crate::{
     reader::{NoticeReader, ReaderEvent},
     sidebar::{self, Scoped},
     theme::{self, radius, spacing, text, Palette},
+    today::{Today, TodayEvent},
 };
 use chrono::{Local, Utc};
 use gpui_kit::{
@@ -35,7 +36,7 @@ use rhythm_core::{
         proactive::ProactiveSettings,
     },
 };
-use std::time::Duration;
+use std::{sync::Arc, time::Duration};
 
 /// The open main window, if any. GPUI keeps no per-window hide, so a closed
 /// window is gone and [`show_main`] opens a new one.
@@ -209,7 +210,7 @@ pub(crate) struct MainWindow {
     /// The sources and groups the sidebar lists, Cybercampus's courses and
     /// tasks (its entries and 과제·마감 count), reread after writes, syncs
     /// and page changes.
-    sources: Vec<SourceInfo>,
+    sources: Arc<[SourceInfo]>,
     groups: Vec<SourceGroup>,
     courses: Vec<CybercampusCourse>,
     tasks: Vec<CybercampusTask>,
@@ -242,8 +243,10 @@ pub(crate) struct MainWindow {
     reader: Option<(Entity<NoticeReader>, Subscription)>,
     /// The list page under the reader, made when a list page first renders.
     list: Option<(Entity<ArchiveList>, Subscription)>,
-    /// Where the list was scrolled when a row opened the reader.
-    list_offset: Option<Point<Pixels>>,
+    /// 오늘, kept under the reader as long as it is the current page.
+    today: Option<(Entity<Today>, Subscription)>,
+    /// Where the page was scrolled when a row opened the reader.
+    page_offset: Option<Point<Pixels>>,
     scroll: ScrollHandle,
     _appearance: Subscription,
     _activation: Subscription,
@@ -263,7 +266,7 @@ impl MainWindow {
             page,
             snapshot: None,
             summary: None,
-            sources: Vec::new(),
+            sources: Arc::default(),
             groups: Vec::new(),
             courses: Vec::new(),
             tasks: Vec::new(),
@@ -284,7 +287,8 @@ impl MainWindow {
             calendar: cx.new(|_| CalendarExport::default()),
             reader: None,
             list: None,
-            list_offset: None,
+            today: None,
+            page_offset: None,
             scroll: ScrollHandle::new(),
             _appearance: appearance,
             _activation: activation,
@@ -336,16 +340,15 @@ impl MainWindow {
             ReaderEvent::Close => {
                 this.reader = None;
                 this.route = None;
-                // Back where the row was; a page the reader was opened on
-                // without its list (a notification) starts at the top.
+                // Back where the row was; a reader opened by a notification
+                // starts its page at the top.
                 this.scroll
-                    .set_offset(this.list_offset.take().unwrap_or_default());
+                    .set_offset(this.page_offset.take().unwrap_or_default());
                 this.refresh_context(cx);
                 this.refresh_list(cx);
                 cx.notify();
             }
-            // The sidebar and the list follow trash, restore, purge, read
-            // and saved state.
+            // The sidebar, list and Today picks follow the reader's writes.
             ReaderEvent::Changed => {
                 this.refresh_context(cx);
                 this.refresh_list(cx);
@@ -387,10 +390,7 @@ impl MainWindow {
         list.update(cx, |list, cx| list.set_feed(feed, cx));
         let subscription = cx.subscribe(&list, |this, _, event, cx| match event {
             ListEvent::Open(id) => {
-                this.list_offset = Some(this.scroll.offset());
-                this.route = None;
-                this.open_reader(*id, None, cx);
-                cx.notify();
+                this.open_row(*id, cx);
             }
             ListEvent::Changed => this.refresh_context(cx),
             ListEvent::Paged => this.scroll.set_offset(point(px(0.), px(0.))),
@@ -406,6 +406,39 @@ impl MainWindow {
         self.list = Some((list, subscription));
     }
 
+    fn sync_today(&mut self, cx: &mut Context<Self>) {
+        if self.page != Page::Today || self.snapshot.is_none() {
+            self.today = None;
+            return;
+        }
+        let (today, _) = self.today.get_or_insert_with(|| {
+            let today = cx.new(|_| Today::default());
+            let subscription = cx.subscribe(&today, |this, _, event, cx| match event {
+                TodayEvent::Open(id) => this.open_row(*id, cx),
+                TodayEvent::Settings(pane) => {
+                    this.navigate(Page::Settings(*pane), String::new(), String::new(), cx);
+                }
+            });
+            (today, subscription)
+        });
+        let today = today.clone();
+        let enabled = self.enabled();
+        let archive_empty = self
+            .summary
+            .as_ref()
+            .is_some_and(|summary| summary.documents == 0);
+        today.update(cx, |today, cx| {
+            today.update_context(&enabled, archive_empty, &self.sources, cx);
+        });
+    }
+
+    fn open_row(&mut self, id: i64, cx: &mut Context<Self>) {
+        self.page_offset = Some(self.scroll.offset());
+        self.route = None;
+        self.open_reader(id, None, cx);
+        cx.notify();
+    }
+
     /// Opens a page from the sidebar, optionally scoped to a board, group or
     /// course; it starts with no filters.
     fn navigate(&mut self, page: Page, scope: String, category: String, cx: &mut Context<Self>) {
@@ -415,7 +448,7 @@ impl MainWindow {
         self.route = None;
         self.reader = None;
         self.list = None;
-        self.list_offset = None;
+        self.page_offset = None;
         self.refresh_context(cx);
         cx.notify();
     }
@@ -442,9 +475,14 @@ impl MainWindow {
         }
     }
 
-    /// Rereads what the sidebar and the header show; an emptied 휴지통 or a
-    /// board no longer subscribed leaves its page.
+    /// Rereads the sidebar, header and Today's picks; an emptied 휴지통 or
+    /// a board no longer subscribed leaves its page.
     fn refresh_context(&mut self, cx: &mut Context<Self>) {
+        if self.page == Page::Today {
+            if let Some((today, _)) = &self.today {
+                today.update(cx, |today, cx| today.refresh(cx));
+            }
+        }
         self.context_generation += 1;
         let generation = self.context_generation;
         let enabled = self.enabled();
@@ -480,7 +518,7 @@ impl MainWindow {
                     return;
                 }
                 this.summary = Some(summary);
-                this.sources = sources;
+                this.sources = sources.into();
                 this.groups = groups;
                 this.courses = courses;
                 this.tasks = tasks;
@@ -936,7 +974,7 @@ impl MainWindow {
                     self.source_item(
                         SharedString::from(format!("feed-{}", feed.group.id)),
                         feed.group.name.clone(),
-                        Lead::Swatch(family_color(feed.family, palette)),
+                        Lead::Swatch(palette.family_color(feed.family)),
                         (feed.unread > 0).then_some(feed.unread),
                         scoped.feed() == Some(feed.group.id.as_str()),
                         (Page::Inbox, group_scope(&feed.group.id), String::new()),
@@ -963,7 +1001,7 @@ impl MainWindow {
                     );
                 }
                 for board in boards {
-                    let swatch = family_color(&board.definition.family, palette);
+                    let swatch = palette.family_color(&board.definition.family);
                     if sidebar::is_cybercampus(board) && !self.courses.is_empty() {
                         // Cybercampus is one board; each course is its own
                         // feed (its notices' category).
@@ -1246,16 +1284,6 @@ fn page_icon(page: Page) -> Name {
     }
 }
 
-/// The board swatch's color (`.family-*` in `app.css`).
-fn family_color(family: &str, palette: &Palette) -> Rgba {
-    match family {
-        "main" => palette.family_main,
-        "computing" => palette.family_computing,
-        "engineering" => palette.family_engineering,
-        _ => palette.family_other,
-    }
-}
-
 /// A settings change [`MainWindow::load`] makes before reading again.
 #[derive(Clone, Copy)]
 enum Change {
@@ -1304,11 +1332,15 @@ fn placeholder(cx: &App) -> impl IntoElement {
 impl Render for MainWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.sync_list(window, cx);
+        self.sync_today(cx);
         let reader = self.reader.as_ref().map(|(reader, _)| reader.clone());
         let list = self.list.as_ref().map(|(list, _)| list.clone());
         let body = match (self.page, &reader, list) {
             (_, Some(reader), _) => reader.clone().into_any_element(),
             (_, None, Some(list)) => list.into_any_element(),
+            (Page::Today, None, None) => div()
+                .children(self.today.as_ref().map(|(today, _)| today.clone()))
+                .into_any_element(),
             (Page::Settings(pane), None, None) => self.settings(pane, cx).into_any_element(),
             (Page::Calendar, None, None) => self.calendar.clone().into_any_element(),
             _ => placeholder(cx).into_any_element(),
