@@ -23,7 +23,7 @@ mod studium;
 mod tests;
 
 pub use ai::{Ai, AiSnapshot, DuplicateNotices};
-pub use archive::{original_link, Archive};
+pub use archive::{original_link, Archive, LocalImage};
 pub use backup::Backup;
 pub use calendar::Calendar;
 pub use cybercampus::Cybercampus;
