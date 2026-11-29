@@ -1,0 +1,603 @@
+//! The calendar's selected day, range reads and explicit todo writes.
+
+mod format;
+mod time_field;
+mod view;
+
+pub(crate) use format::{notice_date_todo, TodoPrefill};
+
+use crate::{backend::Backend, clock::ClockFormat, dialog, reader::archive_error};
+use chrono::{Datelike as _, Local, NaiveDate, Utc};
+use format::{
+    calendar_event_on, exported, month_weeks, notice_date_on, open_deadline, reminder_options,
+    task_day, DayItems,
+};
+use gpui_kit::{
+    component::{
+        calendar::Date,
+        date_picker::{DatePickerEvent, DatePickerState},
+        input::{InputEvent, InputState, TextareaState},
+        select::SelectEvent,
+    },
+    AppContext as _, Context, Entity, EventEmitter, FocusHandle, ScrollAnchor, ScrollHandle,
+    SharedString, Subscription, Window,
+};
+use rhythm_core::{
+    app::App as Rhythm,
+    storage::{
+        calendar::{CalendarTodo, TodoInput},
+        cybercampus::CybercampusTask,
+        notice_dates::CalendarNoticeDates,
+    },
+};
+use std::{future::Future, sync::Arc};
+use time_field::{Choice, Filter, TimeChanged, TimeField};
+
+const CALENDAR_NAME: &str = "Rhythm-calendar.ics";
+
+pub(crate) enum CalendarEvent {
+    Open(i64),
+    Tasks,
+}
+
+impl EventEmitter<CalendarEvent> for Calendar {}
+
+#[derive(Clone, Copy)]
+enum Layer {
+    AllDeadlines,
+    Academic,
+}
+
+struct Form {
+    id: Option<i64>,
+    draft: TodoInput,
+    caution: Option<&'static str>,
+    title: Entity<InputState>,
+    memo: Entity<TextareaState>,
+    date: Option<Entity<DatePickerState>>,
+    time: Entity<TimeField>,
+    reminder: Filter,
+    _subscriptions: Vec<Subscription>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Activity {
+    Idle,
+    Writing,
+    Refreshing,
+}
+
+pub(crate) struct Calendar {
+    active: bool,
+    selected: NaiveDate,
+    today: NaiveDate,
+    grid_focus: FocusHandle,
+    clock: ClockFormat,
+    notices: bool,
+    todos: Vec<CalendarTodo>,
+    dates: CalendarNoticeDates,
+    tasks: Arc<[CybercampusTask]>,
+    open_tasks: Vec<usize>,
+    tasks_error: Option<SharedString>,
+    generation: u64,
+    form_generation: u64,
+    loading: bool,
+    activity: Activity,
+    load_error: Option<SharedString>,
+    error: Option<SharedString>,
+    feedback: Option<SharedString>,
+    pending: Option<TodoPrefill>,
+    form: Option<Form>,
+    day_anchor: ScrollAnchor,
+    reveal_day: bool,
+}
+
+impl Calendar {
+    pub(crate) fn new(scroll: ScrollHandle, cx: &mut Context<Self>) -> Self {
+        let today = Local::now().date_naive();
+        Self {
+            active: false,
+            selected: today,
+            today,
+            grid_focus: cx.focus_handle().tab_stop(true),
+            clock: ClockFormat::Twelve,
+            notices: false,
+            todos: Vec::new(),
+            dates: CalendarNoticeDates {
+                all_deadlines: false,
+                academic: true,
+                dates: Vec::new(),
+                events: Vec::new(),
+            },
+            tasks: Arc::default(),
+            open_tasks: Vec::new(),
+            tasks_error: None,
+            generation: 0,
+            form_generation: 0,
+            loading: false,
+            activity: Activity::Idle,
+            load_error: None,
+            error: None,
+            feedback: None,
+            pending: None,
+            form: None,
+            day_anchor: ScrollAnchor::for_handle(scroll),
+            reveal_day: false,
+        }
+    }
+
+    pub(crate) fn set_visible(
+        &mut self,
+        active: bool,
+        notices: bool,
+        clock: ClockFormat,
+        cx: &mut Context<Self>,
+    ) {
+        if self.active != active {
+            self.active = active;
+            if active {
+                self.tick(cx);
+                self.reload(cx);
+            } else {
+                self.generation += 1;
+                self.close_form();
+                self.reveal_day = false;
+                self.feedback = None;
+                self.error = None;
+                self.load_error = None;
+                if self.activity == Activity::Refreshing {
+                    self.activity = Activity::Idle;
+                }
+            }
+        }
+        if self.notices != notices || self.clock != clock {
+            self.notices = notices;
+            self.clock = clock;
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn set_tasks(
+        &mut self,
+        tasks: Arc<[CybercampusTask]>,
+        error: Option<&str>,
+        cx: &mut Context<Self>,
+    ) {
+        self.tasks = tasks;
+        self.tasks_error = error.map(|error| archive_error(error).into());
+        self.update_open_tasks();
+        cx.notify();
+    }
+
+    fn update_open_tasks(&mut self) -> bool {
+        let now = Utc::now();
+        let mut open: Vec<_> = self
+            .tasks
+            .iter()
+            .enumerate()
+            .filter_map(|(index, task)| open_deadline(task, now).then_some(index))
+            .collect();
+        open.sort_by(|&a, &b| self.tasks[a].due_at.cmp(&self.tasks[b].due_at));
+        if open == self.open_tasks {
+            return false;
+        }
+        self.open_tasks = open;
+        true
+    }
+
+    pub(crate) fn tick(&mut self, cx: &mut Context<Self>) {
+        let today = Local::now().date_naive();
+        let deadlines_changed = self.update_open_tasks();
+        if self.today != today || deadlines_changed {
+            self.today = today;
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn show_day(&mut self, day: &str, cx: &mut Context<Self>) {
+        if let Ok(day) = day.parse() {
+            self.select(day, cx);
+            self.reveal_day = true;
+        }
+    }
+
+    pub(crate) fn prefill(&mut self, prefill: TodoPrefill, cx: &mut Context<Self>) {
+        self.show_day(&prefill.todo.day, cx);
+        self.pending = Some(prefill);
+        self.feedback = None;
+        cx.notify();
+    }
+
+    fn select(&mut self, day: NaiveDate, cx: &mut Context<Self>) {
+        let range_changed =
+            (self.selected.year(), self.selected.month()) != (day.year(), day.month());
+        self.selected = day;
+        self.close_form();
+        self.reveal_day = false;
+        if range_changed {
+            self.reload(cx);
+        }
+        cx.notify();
+    }
+
+    fn close_form(&mut self) {
+        self.form_generation += 1;
+        self.form = None;
+        self.pending = None;
+    }
+
+    pub(crate) fn reload(&mut self, cx: &mut Context<Self>) {
+        if !self.active {
+            return;
+        }
+        let weeks = month_weeks(self.selected);
+        let from = weeks[0][0].to_string();
+        let to = weeks.last().unwrap()[6].to_string();
+        debug_assert!(weeks.len() * 7 <= 62);
+        self.generation += 1;
+        let generation = self.generation;
+        self.loading = true;
+        let task = cx.global::<Backend>().run(move |app| async move {
+            let calendar = app.calendar();
+            tokio::try_join!(
+                calendar.todos(&from, &to),
+                calendar.notice_dates(&from, &to)
+            )
+        });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            let _ = this.update(cx, |this, cx| {
+                if generation != this.generation {
+                    return;
+                }
+                this.loading = false;
+                if this.activity == Activity::Refreshing {
+                    this.activity = Activity::Idle;
+                }
+                match result {
+                    Ok((todos, dates)) => {
+                        this.todos = todos;
+                        this.dates = dates;
+                        this.load_error = None;
+                    }
+                    Err(error) => this.load_error = Some(archive_error(&error).into()),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn items(&self, day: NaiveDate) -> DayItems<'_> {
+        let day = day.to_string();
+        DayItems {
+            tasks: self
+                .open_tasks
+                .iter()
+                .map(|&index| &self.tasks[index])
+                .filter(|task| task_day(task) == Some(&day))
+                .collect(),
+            todos: self.todos.iter().filter(|todo| todo.day == day).collect(),
+            events: self
+                .dates
+                .events
+                .iter()
+                .filter(|event| calendar_event_on(event, &day))
+                .collect(),
+            dates: self
+                .dates
+                .dates
+                .iter()
+                .filter(|date| notice_date_on(date, &day))
+                .collect(),
+        }
+    }
+
+    fn add(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let draft = TodoInput {
+            day: self.selected.to_string(),
+            ..TodoInput::default()
+        };
+        self.open_form(None, draft, None, window, cx);
+    }
+
+    fn edit(&mut self, todo: &CalendarTodo, window: &mut Window, cx: &mut Context<Self>) {
+        let draft = TodoInput {
+            title: todo.title.clone(),
+            day: todo.day.clone(),
+            time: todo.time.clone(),
+            memo: todo.memo.clone(),
+            reminder_minutes: todo.reminder_minutes,
+            document_id: todo.document_id,
+        };
+        self.open_form(Some(todo.id), draft, None, window, cx);
+    }
+
+    fn open_form(
+        &mut self,
+        id: Option<i64>,
+        draft: TodoInput,
+        caution: Option<&'static str>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let title = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder("예: 장학금 서류 내기")
+                .default_value(draft.title.clone())
+                .validate(|text, _| text.chars().count() <= 200)
+        });
+        let memo = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .rows(2)
+                .default_value(draft.memo.clone())
+        });
+        let date = (id.is_some() || caution.is_some()).then(|| {
+            cx.new(|cx| {
+                let mut state = DatePickerState::new(window, cx).date_format("%Y-%m-%d");
+                state.set_date(Date::Single(draft.day.parse().ok()), window, cx);
+                state
+            })
+        });
+        let time = cx.new(|cx| TimeField::new(draft.time.as_deref(), true, window, cx));
+        let reminder = Filter::new(window, cx);
+        let mut subscriptions = vec![
+            cx.subscribe(&title, |this, _, event: &InputEvent, cx| match event {
+                InputEvent::Change => cx.notify(),
+                InputEvent::PressEnter { .. } => this.submit(cx),
+                _ => {}
+            }),
+            cx.subscribe_in(&memo, window, |_, memo, event: &InputEvent, window, cx| {
+                if matches!(event, InputEvent::Change) {
+                    // The component only offers a validation hook for single-line inputs.
+                    let text = memo.read(cx).value();
+                    if let Some((end, _)) = text.char_indices().nth(2000) {
+                        memo.update(cx, |memo, cx| {
+                            memo.set_value(text[..end].to_owned(), window, cx)
+                        });
+                    }
+                }
+            }),
+            cx.subscribe(&time, |this, source, event: &TimeChanged, cx| {
+                if let Some(form) = this.form.as_mut().filter(|form| form.time == source) {
+                    form.draft.time.clone_from(&event.0);
+                    let options = reminder_options(form.draft.time.is_some());
+                    if form
+                        .draft
+                        .reminder_minutes
+                        .is_some_and(|minutes| !options.contains(&minutes))
+                    {
+                        form.draft.reminder_minutes = None;
+                    }
+                    cx.notify();
+                }
+            }),
+            cx.subscribe(
+                &reminder.state,
+                |this, source, event: &SelectEvent<Vec<Choice>>, cx| {
+                    let SelectEvent::Confirm(Some(value)) = event else {
+                        return;
+                    };
+                    if let Some(form) = this
+                        .form
+                        .as_mut()
+                        .filter(|form| form.reminder.state == source)
+                    {
+                        form.draft.reminder_minutes = *value;
+                        cx.notify();
+                    }
+                },
+            ),
+        ];
+        if let Some(date) = &date {
+            subscriptions.push(
+                cx.subscribe(date, |this, source, event: &DatePickerEvent, cx| {
+                    let DatePickerEvent::Change(value) = event;
+                    let Some(date) = value.start() else { return };
+                    if let Some(form) = this
+                        .form
+                        .as_mut()
+                        .filter(|form| form.date.as_ref() == Some(&source))
+                    {
+                        form.draft.day = date.date().to_string();
+                        cx.notify();
+                    }
+                }),
+            );
+        }
+        if caution.is_some() {
+            // The input joins the focus tree when this form is rendered.
+            let title = title.downgrade();
+            window.on_next_frame(move |window, cx| {
+                if let Some(title) = title.upgrade() {
+                    title.update(cx, |title, cx| title.focus(window, cx));
+                }
+            });
+        }
+        self.form_generation += 1;
+        self.form = Some(Form {
+            id,
+            draft,
+            caution,
+            title,
+            memo,
+            date,
+            time,
+            reminder,
+            _subscriptions: subscriptions,
+        });
+        cx.notify();
+    }
+
+    fn submit(&mut self, cx: &mut Context<Self>) {
+        let Some(form) = self.form.as_ref().filter(|_| !self.busy()) else {
+            return;
+        };
+        let mut todo = form.draft.clone();
+        todo.title = form.title.read(cx).value().to_string();
+        if todo.title.trim().is_empty() {
+            return;
+        }
+        todo.memo = form.memo.read(cx).value().to_string();
+        let id = form.id;
+        self.write(cx, move |app| async move {
+            let calendar = app.calendar();
+            let saved = match id {
+                Some(id) => calendar.update_todo(id, &todo).await?,
+                None => calendar.create_todo(&todo).await?,
+            };
+            Ok(Write::Saved(saved.day, id.is_some()))
+        });
+    }
+
+    fn set_layer(&mut self, layer: Layer, enabled: bool, cx: &mut Context<Self>) {
+        self.write(cx, move |app| async move {
+            let calendar = app.calendar();
+            let message = match layer {
+                Layer::AllDeadlines => {
+                    calendar.set_all_deadlines(enabled).await?;
+                    if enabled {
+                        "모든 공지의 마감을 표시합니다."
+                    } else {
+                        "저장한 공지의 날짜만 표시합니다."
+                    }
+                }
+                Layer::Academic => {
+                    calendar.set_academic(enabled).await?;
+                    if enabled {
+                        "학사 일정을 표시합니다."
+                    } else {
+                        "학사 일정을 숨깁니다."
+                    }
+                }
+            };
+            Ok(Write::Reload(Some(message)))
+        });
+    }
+
+    fn toggle(&mut self, id: i64, done: bool, cx: &mut Context<Self>) {
+        self.write(cx, move |app| async move {
+            app.calendar().set_todo_done(id, done).await?;
+            Ok(Write::Reload(None))
+        });
+    }
+
+    fn remove(&mut self, todo: &CalendarTodo, window: &mut Window, cx: &mut Context<Self>) {
+        if self.busy() {
+            return;
+        }
+        self.activity = Activity::Writing;
+        let id = todo.id;
+        let confirmed = dialog::confirm_with_error(
+            &format!("'{}' 할 일을 삭제할까요?", todo.title),
+            "삭제",
+            window,
+            cx,
+        );
+        cx.spawn(async move |this, cx| {
+            let answer = confirmed.await;
+            let _ = this.update(cx, |this, cx| {
+                this.activity = Activity::Idle;
+                match answer {
+                    Ok(true) => this.write(cx, move |app| async move {
+                        app.calendar().delete_todo(id).await?;
+                        Ok(Write::Reload(Some("할 일을 삭제했습니다.")))
+                    }),
+                    Ok(false) => {}
+                    Err(_) => this.error = Some("확인 창을 열지 못해 삭제하지 않았습니다.".into()),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn export(&mut self, cx: &mut Context<Self>) {
+        if self.busy() {
+            return;
+        }
+        self.activity = Activity::Writing;
+        self.feedback = None;
+        self.error = None;
+        let destination = dialog::save_path(CALENDAR_NAME, cx);
+        cx.spawn(async move |this, cx| {
+            let destination = destination.await;
+            let _ = this.update(cx, |this, cx| {
+                this.activity = Activity::Idle;
+                match destination {
+                    Ok(Some(destination)) => this.write(cx, move |app| async move {
+                        let export = app.calendar().export(&destination).await?;
+                        Ok(Write::Exported(exported(export.todos, export.deadlines)))
+                    }),
+                    Ok(None) => cx.notify(),
+                    Err(error) => {
+                        this.error = Some(error.into());
+                        cx.notify();
+                    }
+                }
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn write<F, Fut>(&mut self, cx: &mut Context<Self>, call: F)
+    where
+        F: FnOnce(Arc<Rhythm>) -> Fut + Send + 'static,
+        Fut: Future<Output = Result<Write, String>> + Send + 'static,
+    {
+        if self.busy() || !self.active {
+            return;
+        }
+        self.activity = Activity::Writing;
+        self.error = None;
+        self.feedback = None;
+        let form_generation = self.form_generation;
+        let task = cx.global::<Backend>().run(call);
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            let _ = this.update(cx, |this, cx| {
+                this.activity = Activity::Idle;
+                if this.active {
+                    match result {
+                        Ok(Write::Saved(day, editing)) => {
+                            if let Some(message) = format::saved_feedback(
+                                form_generation,
+                                this.form_generation,
+                                editing,
+                            ) {
+                                this.close_form();
+                                this.selected = day.parse().unwrap_or(this.selected);
+                                this.feedback = Some(message.into());
+                            }
+                            this.activity = Activity::Refreshing;
+                            this.reload(cx);
+                        }
+                        Ok(Write::Reload(message)) => {
+                            this.feedback = message.map(Into::into);
+                            this.activity = Activity::Refreshing;
+                            this.reload(cx);
+                        }
+                        Ok(Write::Exported(message)) => this.feedback = Some(message.into()),
+                        Err(error) => this.error = Some(archive_error(&error).into()),
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn busy(&self) -> bool {
+        self.activity != Activity::Idle
+    }
+}
+
+enum Write {
+    Saved(String, bool),
+    Reload(Option<&'static str>),
+    Exported(String),
+}

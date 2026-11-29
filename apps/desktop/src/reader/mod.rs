@@ -14,13 +14,14 @@ mod text;
 
 use crate::{
     backend::Backend,
+    calendar::{notice_date_todo, TodoPrefill},
     clock::{self, ClockFormat},
     dialog,
     theme::{self, Palette},
 };
 use body::Body;
-pub(crate) use format::archive_error;
-use format::{archive_size, notice_date_mark, notice_date_span, resource_status};
+pub(crate) use format::{archive_error, notice_date_kind, notice_date_mark, notice_date_span};
+use format::{archive_size, resource_status};
 use gpui_kit::{
     base::Disableable as _,
     component::{
@@ -70,6 +71,7 @@ pub(crate) enum ReaderEvent {
     Changed,
     /// 읽기 on a similar notice.
     Open(i64),
+    Calendar(TodoPrefill),
 }
 
 impl EventEmitter<ReaderEvent> for NoticeReader {}
@@ -1224,7 +1226,7 @@ impl NoticeReader {
             .child(footnote(palette, note))
     }
 
-    /// 공지 속 날짜. Adding one as a todo comes with the calendar (#348).
+    /// 공지 속 날짜 and the calendar's editable todo suggestion.
     fn dates(&self, cx: &mut Context<Self>) -> Div {
         let palette = theme::palette(cx);
         let rows = self.dates.iter().map(|date| {
@@ -1238,29 +1240,45 @@ impl NoticeReader {
             } else {
                 &date.label
             };
-            row(palette).child(
-                div()
-                    .v_flex()
-                    .items_start()
-                    .min_w_0()
-                    .gap(px(7.))
-                    .child(
-                        div()
-                            .h_flex()
-                            .flex_wrap()
-                            .items_center()
-                            .gap(px(6.))
-                            .text_size(px(12.))
-                            .child(mark(palette, notice_date_mark(date, self.clock)))
-                            .child(div().min_w_0().child(name.clone())),
+            let calendar = self.enabled.contains(&rhythm_core::extensions::CALENDAR);
+            row(palette)
+                .child(
+                    div()
+                        .v_flex()
+                        .items_start()
+                        .min_w_0()
+                        .gap(px(7.))
+                        .child(
+                            div()
+                                .h_flex()
+                                .flex_wrap()
+                                .items_center()
+                                .gap(px(6.))
+                                .text_size(px(12.))
+                                .child(mark(palette, notice_date_mark(date, self.clock)))
+                                .child(div().min_w_0().child(name.clone())),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(11.))
+                                .text_color(palette.secondary)
+                                .child(when),
+                        ),
+                )
+                .when(calendar, |row| {
+                    let prefill = notice_date_todo(date);
+                    row.child(
+                        Button::new(("calendar-add-date", date.ordinal as u64))
+                            .small()
+                            .compact()
+                            .ghost()
+                            .label("할 일로 추가")
+                            .accessibility_label(format!("{name} 할 일로 추가"))
+                            .on_click(cx.listener(move |_, _, _, cx| {
+                                cx.emit(ReaderEvent::Calendar(prefill.clone()));
+                            })),
                     )
-                    .child(
-                        div()
-                            .text_size(px(11.))
-                            .text_color(palette.secondary)
-                            .child(when),
-                    ),
-            )
+                })
         });
         Self::section(
             palette,
