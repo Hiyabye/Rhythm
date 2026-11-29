@@ -95,7 +95,9 @@ fn main() {
         .and_then(|app| runtime.block_on(app.settings().snapshot()).ok())
         .map(|snapshot| snapshot.settings.theme);
 
-    let application = gpui_kit::application();
+    // gpui-component's own icons (check marks, select carets), which its
+    // controls load by asset path.
+    let application = gpui_kit::application().with_assets(gpui_kit::assets::Assets);
     application.on_reopen(window::show_main);
     application.run(move |cx: &mut App| {
         gpui_kit::init(cx);
