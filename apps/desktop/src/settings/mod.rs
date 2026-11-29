@@ -18,6 +18,7 @@ pub(crate) mod proactive;
 pub(crate) mod widgets;
 
 use crate::{
+    a11y::{self, LiveRegion as _, Press as _},
     clock::ClockFormat,
     icon::{icon, Name},
     motion,
@@ -179,13 +180,16 @@ impl MainWindow {
                 let active = item.id == current;
                 let target = Page::Settings(item.id);
                 // `.pane-item`: a button; GPUI has no `aria-current`, so the
-                // open pane is exposed as selected.
+                // open pane is selected and says 현재 페이지.
                 div()
                     .id(("pane", index))
                     .tab_index(0)
                     .role(Role::Button)
                     .aria_label(item.label)
                     .aria_selected(active)
+                    .when_some(a11y::current_description(active, None), |item, current| {
+                        item.aria_description(current)
+                    })
                     .min_h(px(30.))
                     .h_flex()
                     .items_center()
@@ -210,7 +214,7 @@ impl MainWindow {
                     .child(item.label)
                     // As `settingsPane = id` in `App.svelte`: only the pane
                     // changes, and the save notice stays.
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    .on_press(cx.listener(move |this, _: &ClickEvent, _, cx| {
                         this.page = target;
                         cx.notify();
                     }))
@@ -254,11 +258,13 @@ impl MainWindow {
                     .when(loading, |pane| {
                         // `.loading`
                         pane.child(
-                            div()
-                                .pb(px(25.))
-                                .text_size(px(12.))
-                                .text_color(palette.secondary)
-                                .child("저장된 설정을 불러오는 중입니다…"),
+                            a11y::live_status(
+                                "settings-loading",
+                                "저장된 설정을 불러오는 중입니다…",
+                            )
+                            .pb(px(25.))
+                            .text_size(px(12.))
+                            .text_color(palette.secondary),
                         )
                     })
                     .child(body),
@@ -421,9 +427,13 @@ impl MainWindow {
 /// as it appears. `key` changes with every notice so each one animates.
 pub(crate) fn save_notice(notice: SharedString, key: u64, cx: &App) -> impl IntoElement {
     let palette = theme::palette(cx);
+    // A new notice is a new node (the key is in its ID), so each one is
+    // announced (`aria-live="polite"`).
     div()
         .id("save-notice")
         .role(Role::Status)
+        .aria_label(notice.clone())
+        .live(accesskit::Live::Polite)
         .absolute()
         .right(px(28.))
         .bottom(px(24.))

@@ -8,6 +8,7 @@
 mod format;
 
 use crate::{
+    a11y::Press as _,
     backend::Backend,
     clock::{wall_time, ClockFormat},
     dialog, fonts,
@@ -273,7 +274,7 @@ impl MealsPage {
                             div()
                                 .id("meals-footnote")
                                 .role(Role::Label)
-                                .aria_label(note.clone())
+                                .aria_value(note.clone())
                                 .text_size(px(11.5))
                                 .line_height(relative(1.7))
                                 .text_color(palette.muted)
@@ -357,7 +358,7 @@ impl MealsPage {
                     })
                     .focus_visible(|tab| tab.border_color(palette.accent))
                     .cursor_pointer()
-                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                    .on_press(cx.listener(move |this, _: &ClickEvent, window, cx| {
                         this.selected = index;
                         this.tabs.focus(window, cx);
                         cx.notify();
@@ -457,7 +458,7 @@ impl Render for MealsPage {
             .gap(px(14.))
             .when(!self.notices, |page| page.child(self.note(palette, cx)))
             .when_some(error, |page, error| {
-                page.child(error_line("meals-error", error.clone(), palette).aria_label(error))
+                page.child(error_line("meals-error", error, palette))
             });
         match &self.result {
             None => {
@@ -516,7 +517,7 @@ fn empty(
             div()
                 .id("meals-empty-text")
                 .role(Role::Label)
-                .aria_label(text.clone())
+                .aria_value(text.clone())
                 .max_w(px(360.))
                 .text_center()
                 .text_size(px(13.))

@@ -11,6 +11,7 @@
 //! window's usual paths.
 
 use crate::{
+    a11y,
     archive::count,
     backend::Backend,
     fonts,
@@ -783,14 +784,13 @@ impl MainWindow {
                                             .track_focus(&heading)
                                             .role(Role::Heading)
                                             .aria_level(1)
+                                            .aria_label(step.title)
                                             .child(step.title),
                                     )
-                                    .child(
-                                        div()
-                                            .mt(px(4.))
-                                            .text_color(palette.secondary)
-                                            .child(step.line),
-                                    ),
+                                    .child(a11y::text_node(
+                                        div().mt(px(4.)).text_color(palette.secondary),
+                                        step.line,
+                                    )),
                             )
                             .when_some(self.error.clone(), |body, error| {
                                 body.child(error_line("setup-error", error, &palette))
@@ -831,6 +831,7 @@ impl MainWindow {
                 footer.child(
                     Button::new("setup-skip")
                         .link()
+                        .role(Role::Button)
                         .label("건너뛰기")
                         .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.finish_setup(cx))),
                 )
@@ -918,12 +919,9 @@ impl MainWindow {
                     .child(self.model_tile(entry, model, ai.busy, &palette, cx))
                     .child(footnote(AI_FOOTNOTE, cx).mx(px(4.))),
                 None if setup.ai_error.is_none() => step.child(
-                    div()
-                        .id("setup-ai-loading")
-                        .role(Role::Status)
+                    a11y::live_status("setup-ai-loading", AI_LOADING)
                         .text_size(px(12.))
-                        .text_color(palette.secondary)
-                        .child(AI_LOADING),
+                        .text_color(palette.secondary),
                 ),
                 None => step,
             })
@@ -951,6 +949,16 @@ impl MainWindow {
                 div()
                     .id("setup-model-tile")
                     .role(Role::ListItem)
+                    .aria_label(if view.installed {
+                        format!("{name} · 설치됨")
+                    } else {
+                        name.to_string()
+                    })
+                    .aria_description(format!(
+                        "{} · {}",
+                        entry.use_case,
+                        archive_size(Some(entry.bytes))
+                    ))
                     .v_flex()
                     .gap(px(3.))
                     .w(px(280.))
@@ -971,13 +979,9 @@ impl MainWindow {
                             .justify_between()
                             .gap(px(8.))
                             .child(
-                                div()
-                                    .id("setup-model-name")
-                                    .role(Role::Heading)
-                                    .aria_level(4)
+                                a11y::heading("setup-model-name", 4, name.clone())
                                     .text_size(px(14.))
-                                    .font_weight(fonts::weight(650))
-                                    .child(name.clone()),
+                                    .font_weight(fonts::weight(650)),
                             )
                             .when(view.installed, |heading| {
                                 heading.child(
@@ -1034,12 +1038,9 @@ impl MainWindow {
                                 ),
                         ),
                         (TileBody::Verifying, _) => tile.child(
-                            div()
-                                .id("setup-ai-verifying")
-                                .role(Role::Status)
+                            a11y::live_status("setup-ai-verifying", "파일 확인 중")
                                 .text_size(px(12.))
-                                .text_color(palette.secondary)
-                                .child("파일 확인 중"),
+                                .text_color(palette.secondary),
                         ),
                         _ => tile,
                     })
@@ -1129,11 +1130,10 @@ impl MainWindow {
 
 /// A summary row's value (`.value`).
 fn value(text: String, palette: &Palette) -> impl IntoElement {
-    div()
+    a11y::label("summary-value", text)
         .flex_shrink_0()
         .text_size(px(13.))
         .text_color(palette.secondary)
-        .child(text)
 }
 
 /// The step indicator (`.setup-steps`): one connected row in which each

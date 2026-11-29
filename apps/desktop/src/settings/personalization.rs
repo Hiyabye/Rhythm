@@ -17,6 +17,7 @@ use super::{
     widgets::{group_title, segmented, Group, Hint, Row, Segment},
 };
 use crate::{
+    a11y,
     backend::Backend,
     dialog, fonts,
     reader::archive_error,
@@ -824,19 +825,16 @@ impl PersonalizationPane {
         div()
             .v_flex()
             .when(learned, |body| {
-                body.child(
+                body.child(a11y::text_node(
                     div()
                         .mb(px(4.))
                         .text_size(px(13.))
                         .font_weight(fonts::weight(650))
-                        .text_color(palette.text)
-                        .child(format!(
-                            "학습된 관심사 · 근거 {}건",
-                            interest.evidence_count
-                        )),
-                )
+                        .text_color(palette.text),
+                    format!("학습된 관심사 · 근거 {}건", interest.evidence_count),
+                ))
                 .when_some(interest.evidence_summary.clone(), |body, summary| {
-                    body.child(div().child(summary))
+                    body.child(a11y::text_node(div(), summary))
                 })
             })
             .child(field(
@@ -855,12 +853,9 @@ impl PersonalizationPane {
             ))
             .when(invalid, |body| {
                 body.child(
-                    div()
-                        .id("aliases-invalid")
-                        .role(Role::Alert)
+                    a11y::alert("aliases-invalid", ALIASES_INVALID)
                         .pt(px(6.))
-                        .text_color(palette.danger)
-                        .child(ALIASES_INVALID),
+                        .text_color(palette.danger),
                 )
             })
             .child(field(
@@ -1013,12 +1008,14 @@ impl PersonalizationPane {
                 .collect();
             let content = if learned.is_empty() {
                 // `.chip-empty`
-                div()
-                    .pt(px(3.))
-                    .text_size(px(12.))
-                    .text_color(palette.secondary)
-                    .child("아직 없음")
-                    .into_any_element()
+                a11y::text_node(
+                    div()
+                        .pt(px(3.))
+                        .text_size(px(12.))
+                        .text_color(palette.secondary),
+                    "아직 없음",
+                )
+                .into_any_element()
             } else {
                 chip_list("학습된 관심사")
                     .children(learned)
@@ -1075,7 +1072,7 @@ fn chip_row(label: &'static str, content: impl IntoElement, palette: &Palette) -
         .px(px(14.))
         .py(px(10.))
         .child(
-            div()
+            a11y::label(label, label)
                 .flex_none()
                 .w(px(76.))
                 .min_h(px(26.))
@@ -1083,8 +1080,7 @@ fn chip_row(label: &'static str, content: impl IntoElement, palette: &Palette) -
                 .items_center()
                 .text_size(px(13.))
                 .font_weight(fonts::weight(500))
-                .text_color(palette.text)
-                .child(label),
+                .text_color(palette.text),
         )
         .child(div().flex_1().min_w_0().h_flex().child(content))
 }
@@ -1130,17 +1126,15 @@ impl Render for PersonalizationPane {
                 }),
             // `.loading`
             None if self.loading => div().child(
-                div()
-                    .id("personalization-loading")
-                    .role(Role::Status)
+                a11y::live_status("personalization-loading", LOADING)
                     .pb(px(25.))
                     .text_size(px(12.))
-                    .text_color(palette.secondary)
-                    .child(LOADING),
+                    .text_color(palette.secondary),
             ),
             None => div().child(
                 Button::new("personalization-retry")
                     .link()
+                    .role(Role::Button)
                     .label("다시 시도")
                     .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                         this.load(window, cx);
@@ -1153,24 +1147,18 @@ impl Render for PersonalizationPane {
             // `.archive-error` (`role="alert"`)
             .when_some(self.error.clone(), |pane, error| {
                 pane.child(
-                    div()
-                        .id("personalization-error")
-                        .role(Role::Alert)
+                    a11y::alert("personalization-error", error)
                         .py(px(10.))
                         .text_size(px(12.))
                         .line_height(relative(1.8))
-                        .text_color(palette.danger)
-                        .child(error),
+                        .text_color(palette.danger),
                 )
             })
             .when(self.reset_pending, |pane| {
                 pane.child(
-                    div()
-                        .id("personalization-status")
-                        .role(Role::Status)
+                    a11y::live_status("personalization-status", RESETTING)
                         .text_size(px(12.))
-                        .text_color(palette.secondary)
-                        .child(RESETTING),
+                        .text_color(palette.secondary),
                 )
             })
             .child(body)

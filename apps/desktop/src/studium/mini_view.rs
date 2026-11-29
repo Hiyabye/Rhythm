@@ -9,6 +9,7 @@ use super::{
     view::{actions, button, help, status},
 };
 use crate::{
+    a11y::{self, LiveRegion as _},
     backend::Backend,
     clock::{self, ClockFormat},
     fonts, motion,
@@ -499,10 +500,9 @@ impl MiniView {
             .rounded(radius::PANEL)
             .bg(palette.pane)
             .child(
-                div()
+                a11y::label("mini-room", room.map_or("", |room| room.label))
                     .text_size(px(13.))
-                    .font_weight(fonts::weight(650))
-                    .child(room.map_or("", |room| room.label)),
+                    .font_weight(fonts::weight(650)),
             )
             .child(status(
                 "mini-current-state",
@@ -515,6 +515,12 @@ impl MiniView {
                     detail
                         .child(
                             div()
+                                .id("mini-remaining")
+                                .role(Role::Label)
+                                .aria_value(format!(
+                                    "빈 좌석 {}석 / 전체 {}석",
+                                    data.remaining, data.total
+                                ))
                                 .h_flex()
                                 .items_baseline()
                                 .gap(px(4.))
@@ -642,9 +648,9 @@ impl Render for MiniView {
         let palette = theme::palette(cx);
         let phase = phase(self.loading, self.snapshot.is_some(), self.enabled);
         let body = match phase {
-            Phase::Loading => {
-                status("mini-loading", "좌석 현황을 불러오는 중입니다…", palette).into_any_element()
-            }
+            Phase::Loading => status("mini-loading", "좌석 현황을 불러오는 중입니다…", palette)
+                .live(accesskit::Live::Polite)
+                .into_any_element(),
             Phase::Reload => button("mini-reload", "다시 불러오기")
                 .on_click(cx.listener(|this, _, _, cx| this.refresh(true, false, cx)))
                 .into_any_element(),
@@ -681,6 +687,7 @@ impl Render for MiniView {
                                 div()
                                     .id("mini-title")
                                     .role(Role::Heading)
+                                    .aria_label("Studium 미니 창")
                                     .text_size(px(18.))
                                     .font_weight(fonts::weight(650))
                                     .child("Studium 미니 창"),
@@ -757,9 +764,21 @@ fn summary_row(
     palette: &Palette,
 ) -> Stateful<Div> {
     let data = state.and_then(|state| state.result.as_ref());
+    let old = data.is_some_and(|data| stale(&data.source_time, now));
+    let mut name = format!("{label} · {}", studium_state_label(state));
+    if let Some(data) = data {
+        name.push_str(&format!(
+            " · 기준 {} · 한국시간",
+            seoul_clock(Some(&data.source_time), format)
+        ));
+    }
+    if old {
+        name.push_str(" · 오래됨 · 이전 조회 기준");
+    }
     div()
         .id(("mini-summary", index))
         .role(Role::ListItem)
+        .aria_label(name)
         .h_flex()
         .flex_wrap()
         .justify_between()
@@ -783,7 +802,7 @@ fn summary_row(
                             "기준 {} · 한국시간",
                             seoul_clock(Some(&data.source_time), format)
                         )))
-                        .when(stale(&data.source_time, now), |values| {
+                        .when(old, |values| {
                             values.child(
                                 div()
                                     .text_color(palette.danger)

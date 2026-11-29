@@ -4,12 +4,13 @@
 
 use super::{
     format::{
-        self, count, deadline_label, fold_rows, group_scope, highlight_ranges, scope_group,
-        PAGE_SIZE,
+        self, count, deadline_label, fold_rows, group_scope, highlight_ranges, read_state,
+        scope_group, PAGE_SIZE,
     },
     ArchiveList, ListEvent, Sort,
 };
 use crate::{
+    a11y::{self, LiveRegion as _, Press as _},
     icon::{icon, Name},
     nav::{Page, Pane},
     theme::{self, radius, text, Palette},
@@ -64,6 +65,7 @@ impl ArchiveList {
                     .child(
                         Button::new("search-submit")
                             .link()
+                            .role(Role::Button)
                             .label("검색")
                             .disabled(self.loading)
                             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.submit(cx))),
@@ -212,7 +214,7 @@ impl ArchiveList {
         Some(div().h_flex().flex_wrap().gap(px(4.)).children(chips))
     }
 
-    fn ai_chips(&self, cx: &mut Context<Self>) -> Option<Div> {
+    fn ai_chips(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
         let counts = self
             .result
             .ai_categories
@@ -248,6 +250,9 @@ impl ArchiveList {
         }
         Some(
             div()
+                .id("ai-chips")
+                .role(Role::Group)
+                .aria_label("AI 분류")
                 .h_flex()
                 .flex_wrap()
                 .items_center()
@@ -263,7 +268,7 @@ impl ArchiveList {
         )
     }
 
-    fn feed_banner(&self, cx: &mut Context<Self>) -> Option<Div> {
+    fn feed_banner(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
         if self.page != Page::Inbox || !self.enabled.contains(&extensions::NOTICES) {
             return None;
         }
@@ -289,9 +294,14 @@ impl ArchiveList {
                 "서버에서 3시간 넘게 새 피드를 만들지 못했습니다. 받은 공지는 그대로 볼 수 있고, 갱신되면 자동으로 받습니다.",
             ),
         };
-        // `.banner`
+        // `.banner` (`role="status"`): named but silent. It is the feed's
+        // standing state, and accesskit_macos announces a live node each
+        // time the list mounts again (after the reader, on every visit).
         Some(
             div()
+                .id("feed-banner")
+                .role(Role::Status)
+                .aria_label(format!("{title}. {detail}"))
                 .h_flex()
                 .items_start()
                 .gap(px(10.))
@@ -337,6 +347,7 @@ impl ArchiveList {
                 .child(
                     Button::new("feed-status")
                         .link()
+                        .role(Role::Button)
                         .label("상태 보기")
                         .on_click(cx.listener(|_, _: &ClickEvent, _, cx| {
                             cx.emit(ListEvent::Settings(Pane::Boards))
@@ -364,8 +375,17 @@ impl ArchiveList {
                     .items_baseline()
                     .gap(px(8.))
                     .child(
+                        // Svelte's `h2` holds the count too.
                         text::HEADLINE
                             .apply(div())
+                            .id("list-heading")
+                            .role(Role::Heading)
+                            .aria_level(2)
+                            .aria_label(format!(
+                                "{} {}",
+                                format::heading(self.page, &self.query),
+                                count(self.result.total)
+                            ))
                             .child(format::heading(self.page, &self.query)),
                     )
                     .child(
@@ -384,6 +404,7 @@ impl ArchiveList {
                         this.child(
                             Button::new("list-select")
                                 .link()
+                                .role(Role::Button)
                                 .label(if self.selecting {
                                     "선택 끝내기"
                                 } else {
@@ -404,6 +425,7 @@ impl ArchiveList {
                         this.child(
                             Button::new("trash-empty")
                                 .link()
+                                .role(Role::Button)
                                 .when(!self.trash_busy, |this| this.text_color(palette.danger))
                                 .label("휴지통 비우기")
                                 .disabled(self.trash_busy)
@@ -415,6 +437,7 @@ impl ArchiveList {
                     .child(
                         Button::new("list-refresh")
                             .link()
+                            .role(Role::Button)
                             .label("목록 새로고침")
                             .disabled(self.loading)
                             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.refresh(cx))),
@@ -457,10 +480,10 @@ impl ArchiveList {
                         cx.notify();
                     })),
             )
+            // Changes only as the user picks rows, so it is announced.
             .child(
-                div()
-                    .text_color(palette.secondary)
-                    .child(format!("{}개 선택", self.chosen.len())),
+                a11y::live_status("bulk-count", format!("{}개 선택", self.chosen.len()))
+                    .text_color(palette.secondary),
             )
             .map(|this| {
                 if self.page == Page::Trash {
@@ -558,7 +581,6 @@ impl ArchiveList {
         } else {
             folded.iter().filter(|copy| !copy.is_read).count()
         };
-        let unread = !item.is_read || hidden_unread > 0;
         let group: SharedString = format!("notice-row-{id}").into();
         div()
             .id(("notice-row", id as u64))
@@ -586,7 +608,7 @@ impl ArchiveList {
                     ),
                 )
             })
-            .child(self.row_body(item, unread, member, today, cx))
+            .child(self.row_body(item, hidden_unread, member, today, cx))
             .child(self.row_actions(item, &group, cx))
             .when(!folded.is_empty(), |this| {
                 let label = if expanded {
@@ -609,6 +631,7 @@ impl ArchiveList {
                         .child(
                             Button::new(("notice-duplicates", id as u64))
                                 .link()
+                                .role(Role::Button)
                                 .text_size(px(12.))
                                 .label(label)
                                 .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
@@ -625,13 +648,14 @@ impl ArchiveList {
     fn row_body(
         &self,
         item: &DocumentItem,
-        unread: bool,
+        hidden_unread: usize,
         member: bool,
         today: NaiveDate,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let palette = theme::palette(cx);
         let id = item.id;
+        let unread = !item.is_read || hidden_unread > 0;
         let label = self
             .labels
             .get(&id)
@@ -665,9 +689,56 @@ impl ArchiveList {
                 .text_color(palette.secondary)
                 .child(text)
         };
-        // `.notice-open`
+        let published = crate::clock::archive_date(Some(&item.published_at), None);
+        let label = label.map(|label| {
+            format!(
+                "분류 · {}{}",
+                label.category,
+                if label.low_confidence {
+                    " · 확신 낮음"
+                } else {
+                    ""
+                }
+            )
+        });
+        let meaning_only = self
+            .result
+            .meaning_only
+            .contains(&id)
+            .then_some("검색어는 없지만 뜻이 비슷한 공지");
+        let copies = copies.map(|copies| {
+            let mut boards: Vec<&str> = Vec::new();
+            for copy in copies {
+                if !boards.contains(&copy.source_name.as_str()) {
+                    boards.push(&copy.source_name);
+                }
+            }
+            format!("같은 공지 {}건 · {}", copies.len(), boards.join(", "))
+        });
+        let snippet = (self.page == Page::Search && !item.snippet.is_empty())
+            .then_some(item.snippet.as_str());
+        let missing =
+            (item.content_status == "missing_resources").then_some("일부 첨부 자료 미저장");
+        // `.notice-open`: named by the title and the read state the dot
+        // shows (Svelte's `sr-only` text), with the other lines as its
+        // description. Keyboard reach is #352 PR 2.
+        let mut about = vec![item.source_name.clone(), published.clone()];
+        about.extend(item.category.clone());
+        about.extend(deadline.map(|deadline| deadline_label(deadline, today, self.clock)));
+        about.extend(label.clone());
+        about.extend(meaning_only.map(str::to_owned));
+        about.extend(copies.clone());
+        about.extend(snippet.map(str::to_owned));
+        about.extend(missing.map(str::to_owned));
         div()
             .id(("notice-open", id as u64))
+            .role(Role::Button)
+            .aria_label(format!(
+                "{} {}",
+                item.title,
+                read_state(item.is_read, hidden_unread)
+            ))
+            .aria_description(about.join(" · "))
             .v_flex()
             .flex_1()
             .min_w_0()
@@ -676,7 +747,7 @@ impl ArchiveList {
             .pr(right)
             .py(px(11.))
             .cursor_pointer()
-            .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| cx.emit(ListEvent::Open(id))))
+            .on_press(cx.listener(move |_, _: &ClickEvent, _, cx| cx.emit(ListEvent::Open(id))))
             .child(
                 // `.notice-title` with its read dot.
                 div()
@@ -708,7 +779,7 @@ impl ArchiveList {
                     .line_height(relative(1.5))
                     .text_color(palette.secondary)
                     .child(item.source_name.clone())
-                    .child(crate::clock::archive_date(Some(&item.published_at), None))
+                    .child(published)
                     .when_some(item.category.clone(), |this, category| this.child(category))
                     .when_some(deadline, |this, deadline| {
                         let label = deadline_label(deadline, today, self.clock);
@@ -736,48 +807,23 @@ impl ArchiveList {
                     div()
                         .text_size(px(11.))
                         .text_color(palette.secondary)
-                        .child(format!(
-                            "분류 · {}{}",
-                            label.category,
-                            if label.low_confidence {
-                                " · 확신 낮음"
-                            } else {
-                                ""
-                            }
-                        )),
+                        .child(label),
                 )
             })
-            .when(self.result.meaning_only.contains(&id), |this| {
-                this.child(small_note("검색어는 없지만 뜻이 비슷한 공지".into()))
+            .when_some(meaning_only, |this, note| {
+                this.child(small_note(note.into()))
             })
-            .when_some(copies, |this, copies| {
-                let mut boards: Vec<&str> = Vec::new();
-                for copy in copies {
-                    if !boards.contains(&copy.source_name.as_str()) {
-                        boards.push(&copy.source_name);
-                    }
-                }
-                this.child(small_note(format!(
-                    "같은 공지 {}건 · {}",
-                    copies.len(),
-                    boards.join(", ")
-                )))
+            .when_some(copies, |this, copies| this.child(small_note(copies)))
+            .when_some(snippet, |this, snippet| {
+                this.child(
+                    div()
+                        .text_size(px(12.))
+                        .line_height(relative(1.85))
+                        .text_color(palette.secondary)
+                        .child(highlighted(snippet, &self.query, palette)),
+                )
             })
-            .when(
-                self.page == Page::Search && !item.snippet.is_empty(),
-                |this| {
-                    this.child(
-                        div()
-                            .text_size(px(12.))
-                            .line_height(relative(1.85))
-                            .text_color(palette.secondary)
-                            .child(highlighted(&item.snippet, &self.query, palette)),
-                    )
-                },
-            )
-            .when(item.content_status == "missing_resources", |this| {
-                this.child(small_note("일부 첨부 자료 미저장".into()))
-            })
+            .when_some(missing, |this, note| this.child(small_note(note.into())))
     }
 
     fn row_actions(
@@ -803,6 +849,7 @@ impl ArchiveList {
                 .child(
                     Button::new(("notice-restore", id as u64))
                         .link()
+                        .role(Role::Button)
                         .label("복원")
                         .accessibility_label(format!("{title} 복원"))
                         .disabled(self.trash_busy)
@@ -813,6 +860,7 @@ impl ArchiveList {
                 .child(
                     Button::new(("notice-purge", id as u64))
                         .link()
+                        .role(Role::Button)
                         .when(!self.trash_busy, |this| this.text_color(palette.danger))
                         .label("영구 삭제")
                         .accessibility_label(format!("{title} 영구 삭제"))
@@ -895,7 +943,10 @@ impl ArchiveList {
                     .disabled(self.offset == 0 || self.loading)
                     .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.paginate(-1, cx))),
             )
-            .child(format!("{first}–{last} / {total}"))
+            .child(a11y::label(
+                "page-range",
+                format!("{first}–{last} / {total}"),
+            ))
             .child(
                 Button::new("page-next")
                     .small()
@@ -933,21 +984,20 @@ impl ArchiveList {
                     .text_color(palette.secondary),
             )
             .child(
-                div()
+                a11y::heading("empty-title", 3, title)
                     .mb(px(8.))
                     .text_size(px(17.))
-                    .font_weight(crate::fonts::weight(600))
-                    .child(title),
+                    .font_weight(crate::fonts::weight(600)),
             )
-            .child(
+            .child(a11y::text_node(
                 div()
                     .max_w(px(360.))
                     .text_center()
                     .text_size(px(13.))
                     .line_height(relative(1.7))
-                    .text_color(palette.secondary)
-                    .child(detail),
-            )
+                    .text_color(palette.secondary),
+                detail,
+            ))
             .when(settings, |this| {
                 this.child(
                     div().mt(px(23.)).child(
@@ -1004,9 +1054,13 @@ impl Render for ArchiveList {
             })
             .when(self.selecting && has_rows, |this| this.child(self.bulk_bar(cx)))
             .when_some(self.error.clone(), |this, error| {
-                // `.archive-error`
+                // `.archive-error` (`role="alert"`)
                 this.child(
                     div()
+                        .id("list-error")
+                        .role(Role::Alert)
+                        .aria_label(error.clone())
+                        .live(accesskit::Live::Assertive)
                         .h_flex()
                         .flex_wrap()
                         .items_center()
@@ -1019,6 +1073,7 @@ impl Render for ArchiveList {
                         .child(
                             Button::new("list-retry")
                                 .link()
+                                .role(Role::Button)
                                 .label("다시 시도")
                                 .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.refresh(cx))),
                         ),
@@ -1026,21 +1081,19 @@ impl Render for ArchiveList {
             })
             .when_some(self.feedback.clone(), |this, feedback| {
                 this.child(
-                    div()
+                    a11y::live_status("list-feedback", feedback)
                         .my(px(8.))
                         .text_size(px(12.))
                         .line_height(relative(1.6))
-                        .text_color(palette.secondary)
-                        .child(feedback),
+                        .text_color(palette.secondary),
                 )
             })
             .when(self.loading, |this| {
                 this.child(
-                    div()
+                    a11y::live_status("list-loading", "로컬 공지를 불러오는 중입니다…")
                         .pb(px(25.))
                         .text_size(px(12.))
-                        .text_color(palette.secondary)
-                        .child("로컬 공지를 불러오는 중입니다…"),
+                        .text_color(palette.secondary),
                 )
             })
             .map(|this| {
@@ -1093,11 +1146,13 @@ fn highlighted(text: &str, query: &str, palette: &Palette) -> StyledText {
     )
 }
 
-fn footnote(palette: &Palette, text: String) -> Div {
-    div()
-        .mt(px(12.))
-        .text_size(px(11.5))
-        .line_height(relative(1.7))
-        .text_color(palette.muted)
-        .child(text)
+fn footnote(palette: &Palette, text: String) -> Stateful<Div> {
+    a11y::text_node(
+        div()
+            .mt(px(12.))
+            .text_size(px(11.5))
+            .line_height(relative(1.7))
+            .text_color(palette.muted),
+        text,
+    )
 }

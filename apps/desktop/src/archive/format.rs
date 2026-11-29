@@ -228,9 +228,27 @@ pub(crate) fn count(value: u64) -> String {
     out
 }
 
+/// A row's read state as read aloud; the dot only shows it (Svelte's
+/// `sr-only` text). A collapsed row also counts its unread copies.
+pub(crate) fn read_state(is_read: bool, hidden_unread: usize) -> String {
+    let state = if is_read { "읽음" } else { "읽지 않음" };
+    if hidden_unread > 0 {
+        format!("{state}, 접힌 같은 공지 {hidden_unread}건 읽지 않음")
+    } else {
+        state.to_owned()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn read_state_names_the_dot_and_hidden_copies() {
+        assert_eq!(read_state(true, 0), "읽음");
+        assert_eq!(read_state(false, 0), "읽지 않음");
+        assert_eq!(read_state(true, 2), "읽음, 접힌 같은 공지 2건 읽지 않음");
+    }
 
     fn at(day: &str, time: Option<&str>, closed: bool) -> ItemDeadline {
         ItemDeadline {

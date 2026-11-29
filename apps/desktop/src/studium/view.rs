@@ -1,5 +1,6 @@
 use super::{model::*, seat_map::MapInput, Action, Field, StudiumEvent, StudiumPage};
 use crate::{
+    a11y::{self, LiveRegion as _},
     archive::count,
     clock, fonts,
     settings::widgets::{error_line, sync_select, trailing_select, Choice, Hint},
@@ -46,23 +47,21 @@ impl Render for StudiumPage {
                         .on_click(cx.listener(|this, _, _, cx| this.open_mini(cx))),
                 )
                 .when(!self.mini_notice.is_empty(), |row| {
-                    row.child(
-                        div()
-                            .id("studium-mini-notice")
-                            .role(Role::Status)
-                            .child(self.mini_notice),
-                    )
+                    row.child(a11y::live_status("studium-mini-notice", self.mini_notice))
                 }),
         );
         if let Some(error) = &self.mini_error {
             page = page.child(error_line("studium-mini-error", error.clone(), &palette));
         }
         if self.loading {
-            return page.child(status(
-                "studium-loading",
-                "열람실 설정을 불러오는 중입니다…",
-                &palette,
-            ));
+            return page.child(
+                status(
+                    "studium-loading",
+                    "열람실 설정을 불러오는 중입니다…",
+                    &palette,
+                )
+                .live(accesskit::Live::Polite),
+            );
         }
         if self.snapshot.is_none() {
             return page.child(
@@ -179,6 +178,7 @@ impl StudiumPage {
                     .child(
                         Checkbox::new(("studium-target", index))
                             .label(room.label)
+                            .accessibility_label(format!("{} {}석", room.label, room.capacity))
                             .checked(self.drafts.targets.iter().any(|target| target == id))
                             .disabled(disabled)
                             .on_click(cx.listener(move |this, checked, _, cx| {
@@ -295,6 +295,7 @@ impl StudiumPage {
                 div()
                     .id(("studium-summary", index))
                     .role(Role::ListItem)
+                    .aria_label(format!("{} · {}", room.label, studium_state_label(state)))
                     .h_flex()
                     .flex_wrap()
                     .justify_between()
@@ -413,13 +414,16 @@ impl StudiumPage {
             let checked = result.and_then(|state| state.checked_at.as_deref());
             let error = result.and_then(|state| state.error.as_ref());
             detail
-                .child(actions().child("빈 좌석")
+                .child(actions().id("studium-remaining").role(Role::Label)
+                    .aria_value(format!("빈 좌석 {}석 / 전체 {}석", count(u64::from(data.remaining)), count(u64::from(data.total))))
+                    .child("빈 좌석")
                     .child(div().text_size(px(20.)).font_weight(fonts::weight(650)).child(format!("{}석", count(u64::from(data.remaining)))))
-                    .child(help(format!("/ 전체 {}석", count(u64::from(data.total))), palette)))
-                .when(old, |detail| detail.child(validation("studium-stale", "오래되었거나 PC 시계와 맞지 않는 정보입니다. 지금 확인을 눌러 다시 확인해 주세요.", palette)))
+                    .child(help_style(palette).child(format!("/ 전체 {}석", count(u64::from(data.total))))))
+                .when(old, |detail| detail.child(warning("studium-stale", "오래되었거나 PC 시계와 맞지 않는 정보입니다. 지금 확인을 눌러 다시 확인해 주세요.", palette)))
                 .when_some(search_count, |detail, matches| detail.child(status("studium-search-count",
                     format!("전체 빈 좌석 {}석 · 검색 결과 {matches}개{}", data.remaining, if old { " · 이전 조회 기준" } else { "" }), palette)))
-                .child(div().v_flex().gap(px(6.)).child(help("빈 좌석 번호", palette))
+                .child(div().id("studium-numbers").role(Role::Label).aria_value(format!("빈 좌석 번호: {line}"))
+                    .v_flex().gap(px(6.)).child(help_style(palette).child("빈 좌석 번호"))
                     .child(div().line_height(relative(1.8)).font_weight(fonts::weight(500)).child(preferred_numbers(line, palette))))
                 .when(search != Search::Empty && data.seat_numbers.is_none(), |detail| detail.child(help("좌석 번호를 확인하지 못해 검색할 수 없습니다.", palette)))
                 .child(self.map.clone())
@@ -622,31 +626,56 @@ pub(super) fn heading(id: &'static str, label: &'static str, size: f32) -> State
     div()
         .id(id)
         .role(Role::Heading)
+        .aria_label(label)
         .text_size(px(size))
         .font_weight(fonts::weight(650))
         .child(label)
 }
 
-pub(super) fn help(line: impl Into<SharedString>, palette: &Palette) -> Div {
+/// An explanation line, read as a label.
+pub(super) fn help(line: impl Into<SharedString>, palette: &Palette) -> Stateful<Div> {
+    a11y::text_node(help_style(palette), line)
+}
+
+pub(super) fn help_style(palette: &Palette) -> Div {
     div()
         .text_size(px(12.))
         .line_height(relative(1.6))
         .text_color(palette.secondary)
-        .child(line.into())
 }
 
+/// A named status line, silent: most of the page's lines change with the
+/// automatic checks or the clock (`a11y` live rule).
 pub(super) fn status(
     id: &'static str,
     line: impl Into<SharedString>,
     palette: &Palette,
 ) -> Stateful<Div> {
-    help(line, palette).id(id).role(Role::Status)
+    let line = line.into();
+    help_style(palette)
+        .id(id)
+        .role(Role::Status)
+        .aria_label(line.clone())
+        .child(line)
 }
 
-pub(super) fn validation(
+/// A warning in the danger color that the clock brings (old seat data),
+/// so it stays silent (`a11y` live rule).
+pub(super) fn warning(
     id: &'static str,
     line: impl Into<SharedString>,
     palette: &Palette,
 ) -> Stateful<Div> {
     status(id, line, palette).text_color(palette.danger)
+}
+
+/// A message about what the user entered, announced when it appears.
+pub(super) fn validation(
+    id: &'static str,
+    line: impl Into<SharedString>,
+    palette: &Palette,
+) -> a11y::Live {
+    status(id, line, palette)
+        .text_color(palette.danger)
+        .live(accesskit::Live::Polite)
 }

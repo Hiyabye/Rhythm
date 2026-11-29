@@ -9,6 +9,7 @@
 
 use super::widgets::{error_line, Hint};
 use crate::{
+    a11y,
     backend::Backend,
     clock::{self, ClockFormat},
     fonts,
@@ -284,12 +285,14 @@ impl FeedPane {
                 .when(!notes.failing.is_empty(), |body| {
                     body.child(
                         // `.popover-subtitle`
-                        div()
-                            .mt(px(10.))
-                            .text_size(px(12.))
-                            .font_weight(fonts::weight(650))
-                            .text_color(palette.text)
-                            .child(FAILING_TITLE),
+                        a11y::text_node(
+                            div()
+                                .mt(px(10.))
+                                .text_size(px(12.))
+                                .font_weight(fonts::weight(650))
+                                .text_color(palette.text),
+                            FAILING_TITLE,
+                        ),
                     )
                     .child(
                         // `.feed-failing`
@@ -305,6 +308,11 @@ impl FeedPane {
                                 div()
                                     .id(("feed-failing-board", index))
                                     .role(Role::ListItem)
+                                    .aria_label(format!(
+                                        "{} {}",
+                                        board.name,
+                                        failing_line(board, clock)
+                                    ))
                                     .h_flex()
                                     .flex_wrap()
                                     .items_center()
@@ -331,7 +339,7 @@ impl FeedPane {
 }
 
 /// `.footnote`, without the top margin of a pane's closing note.
-fn footnote_line(text: impl Into<SharedString>, cx: &App) -> Div {
+fn footnote_line(text: impl Into<SharedString>, cx: &App) -> Stateful<Div> {
     super::widgets::footnote(text, cx).mt(px(4.))
 }
 
@@ -363,6 +371,8 @@ impl Render for FeedPane {
                         div()
                             .id("feed-settings-title")
                             .role(Role::Heading)
+                            .aria_level(3)
+                            .aria_label("공지 피드")
                             .text_size(px(13.))
                             .font_weight(fonts::weight(650))
                             .child("공지 피드"),
@@ -381,7 +391,11 @@ impl Render for FeedPane {
                         // `.feed-state`
                         div()
                             .id("feed-state")
+                            // Named, not live: it ages with the clock.
                             .role(Role::Status)
+                            .when_some(state.as_ref(), |line, state| {
+                                line.aria_label(state.text.clone())
+                            })
                             .flex_1()
                             .min_w_0()
                             .h_flex()

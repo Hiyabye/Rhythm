@@ -20,6 +20,7 @@ use super::{
     widgets::{a11y_disabled, disclosure, error_line, footnote, group_title, popover, Hint},
 };
 use crate::{
+    a11y::{self, Press as _},
     archive::organization_label,
     backend::Backend,
     clock::{self, ClockFormat},
@@ -960,10 +961,12 @@ impl SourcesPane {
             )
             .child(Hint::new("가져오기", COLLECT_HINT))
             .child(
-                // `.collect-status`
+                // `.collect-status`: named, not live (it counts pages while
+                // a run goes on).
                 div()
                     .id("collect-status")
                     .role(Role::Status)
+                    .when_some(line.clone(), |status, line| status.aria_label(line))
                     .flex_1()
                     .min_w_0()
                     .h_flex()
@@ -982,6 +985,7 @@ impl SourcesPane {
                 bar.child(
                     Button::new("collect-cancel")
                         .link()
+                        .role(Role::Button)
                         .label("중단")
                         .accessibility_label("가져오기 중단")
                         .disabled(self.busy)
@@ -1135,7 +1139,7 @@ impl SourcesPane {
                             }
                         })
                         .focus_visible(|switch| switch.border_color(palette.accent))
-                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        .on_press(cx.listener(move |this, _: &ClickEvent, _, cx| {
                             this.subscribe(&clicked, cx)
                         }))
                 })
@@ -1299,7 +1303,7 @@ impl SourcesPane {
                                 .size(px(13.))
                                 .when(expanded, |plus| plus.rotate(radians(FRAC_PI_4))),
                         )
-                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        .on_press(cx.listener(move |this, _: &ClickEvent, _, cx| {
                             this.press_category(&id, cx)
                         }));
                 a11y_disabled(button, locked).into_any_element()
@@ -1346,7 +1350,7 @@ impl SourcesPane {
                         toggle
                             .tab_index(0)
                             .when(!locked, |toggle| toggle.cursor_pointer())
-                            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                            .on_press(cx.listener(move |this, _: &ClickEvent, _, cx| {
                                 this.subscribe(&clicked, cx)
                             }))
                     });
@@ -1459,6 +1463,7 @@ impl SourcesPane {
                             )))
                             .role(Role::Heading)
                             .aria_level(3)
+                            .aria_label(node.group.name.clone())
                             .min_w_0()
                             .text_size(px(15.))
                             .font_weight(fonts::weight(650))
@@ -1470,13 +1475,15 @@ impl SourcesPane {
                             .child(node.group.name.clone()),
                     )
                     .child(
-                        div()
-                            .ml_auto()
-                            .text_size(px(12.))
-                            .text_color(palette.secondary)
-                            .whitespace_nowrap()
-                            .font_features(FontFeatures(Arc::new(vec![("tnum".into(), 1)])))
-                            .child(group_count(node)),
+                        a11y::label(
+                            SharedString::from(format!("board-group-count-{}", node.group.id)),
+                            group_count(node),
+                        )
+                        .ml_auto()
+                        .text_size(px(12.))
+                        .text_color(palette.secondary)
+                        .whitespace_nowrap()
+                        .font_features(FontFeatures(Arc::new(vec![("tnum".into(), 1)]))),
                     )
                     .child(
                         Switch::new(SharedString::from(format!(
@@ -1519,22 +1526,24 @@ fn position(catalog: &[SourceInfo], source: &SourceInfo) -> usize {
 fn status_body(source: &SourceInfo, look: Look, pane: &WeakEntity<SourcesPane>) -> Div {
     let palette = look.palette;
     let date = |value: &Option<String>| clock::archive_date(value.as_deref(), Some(look.clock));
+    // Every line is a named node, so VoiceOver reads the popover.
     let body = div().v_flex().child(
         // `.popover-title`
-        div()
+        a11y::heading("status-title", 3, source.definition.name.clone())
             .mb(px(4.))
             .text_size(px(13.))
             .font_weight(fonts::weight(650))
-            .text_color(palette.text)
-            .child(source.definition.name.clone()),
+            .text_color(palette.text),
     );
     let body = if !own(source) {
         match &source.feed {
-            Some(feed) => body.child(feed_label(feed)).child(facts(
-                vec![("서버 마지막 수집", date(&feed.last_success_at))],
-                &palette,
-            )),
-            None => body.child(NOT_RECEIVED),
+            Some(feed) => body
+                .child(a11y::text_node(div(), feed_label(feed)))
+                .child(facts(
+                    vec![("서버 마지막 수집", date(&feed.last_success_at))],
+                    &palette,
+                )),
+            None => body.child(a11y::text_node(div(), NOT_RECEIVED)),
         }
     } else {
         let mut rows = vec![
@@ -1550,22 +1559,25 @@ fn status_body(source: &SourceInfo, look: Look, pane: &WeakEntity<SourcesPane>) 
                 ),
             ));
         }
-        body.child(format!(
-            "{} · {}",
-            source_status(source.status),
-            history_label(source)
+        body.child(a11y::text_node(
+            div(),
+            format!(
+                "{} · {}",
+                source_status(source.status),
+                history_label(source)
+            ),
         ))
         .child(facts(rows, &palette))
         .when_some(
             source.last_error.clone().filter(|error| !error.is_empty()),
             |body, error| {
-                body.child(
+                body.child(a11y::text_node(
                     div()
                         .py(px(10.))
                         .line_height(relative(1.8))
-                        .text_color(palette.danger)
-                        .child(archive_error(&error)),
-                )
+                        .text_color(palette.danger),
+                    archive_error(&error),
+                ))
             },
         )
         .when(source.skipped_count > 0, |body| {
@@ -1632,6 +1644,9 @@ fn facts(rows: Vec<(&'static str, String)>, palette: &Palette) -> Div {
         .mt(px(8.))
         .children(rows.into_iter().map(|(term, value)| {
             div()
+                .id(term)
+                .role(Role::Label)
+                .aria_value(format!("{term} {value}"))
                 .h_flex()
                 .justify_between()
                 .gap(px(12.))
@@ -1651,13 +1666,16 @@ fn skipped(body: Div, source: &SourceInfo, look: Look, pane: &WeakEntity<Sources
     let shown = source.skipped.len();
     body.child(
         // `.popover-subtitle`
-        div()
-            .mt(px(10.))
-            .font_weight(fonts::weight(650))
-            .text_color(palette.text)
-            .child(format!("가져오지 못한 공지 {}건", source.skipped_count)),
+        a11y::heading(
+            "skipped-title",
+            4,
+            format!("가져오지 못한 공지 {}건", source.skipped_count),
+        )
+        .mt(px(10.))
+        .font_weight(fonts::weight(650))
+        .text_color(palette.text),
     )
-    .child(SKIPPED_NOTE)
+    .child(a11y::text_node(div(), SKIPPED_NOTE))
     .child(
         // `.skipped-list`
         div()
@@ -1675,6 +1693,15 @@ fn skipped(body: Div, source: &SourceInfo, look: Look, pane: &WeakEntity<Sources
                 div()
                     .id(("skipped-item", index))
                     .role(Role::ListItem)
+                    .aria_label(format!(
+                        "공지 {} · {}",
+                        item.external_id,
+                        if item.archived {
+                            ARCHIVED_SKIP.to_owned()
+                        } else {
+                            archive_error(&item.reason)
+                        }
+                    ))
                     .v_flex()
                     .gap(px(1.))
                     .child(
@@ -1698,12 +1725,14 @@ fn skipped(body: Div, source: &SourceInfo, look: Look, pane: &WeakEntity<Sources
     .when(source.skipped_count > shown as u64, |body| {
         body.child(
             // `.footnote`
-            div()
-                .mt(px(12.))
-                .text_size(px(11.5))
-                .line_height(relative(1.7))
-                .text_color(palette.muted)
-                .child(format!("최근 {shown}건만 표시합니다.")),
+            a11y::text_node(
+                div()
+                    .mt(px(12.))
+                    .text_size(px(11.5))
+                    .line_height(relative(1.7))
+                    .text_color(palette.muted),
+                format!("최근 {shown}건만 표시합니다."),
+            ),
         )
     })
 }
@@ -1812,13 +1841,10 @@ impl Render for SourcesPane {
             .when(self.loading && sources.is_empty(), |pane| {
                 // `.loading`
                 pane.child(
-                    div()
-                        .id("source-loading")
-                        .role(Role::Status)
+                    a11y::live_status("source-loading", LOADING)
                         .pb(px(25.))
                         .text_size(px(12.))
-                        .text_color(palette.secondary)
-                        .child(LOADING),
+                        .text_color(palette.secondary),
                 )
             })
             .children(cards)

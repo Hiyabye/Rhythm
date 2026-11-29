@@ -13,6 +13,7 @@ use super::widgets::{
     group_heading, group_title, sync_select, trailing_select, Choice, Group, Hint, Row,
 };
 use crate::{
+    a11y,
     backend::Backend,
     calendar::time_field::{TimeChanged, TimeField},
     clock::{self, ClockFormat},
@@ -1137,13 +1138,10 @@ impl ProactivePane {
         let mut part = div().v_flex().child(title);
         if self.history.is_empty() {
             // `.group-empty`
-            return part.child(
-                div()
-                    .px(px(4.))
-                    .py(px(2.))
-                    .text_color(palette.muted)
-                    .child("알림 기록이 없습니다."),
-            );
+            return part.child(a11y::text_node(
+                div().px(px(4.)).py(px(2.)).text_color(palette.muted),
+                "알림 기록이 없습니다.",
+            ));
         }
         let shown = if self.show_all_history {
             self.history.len()
@@ -1167,6 +1165,7 @@ impl ProactivePane {
             row.control(
                 Button::new(("history-open", item.event.id as usize))
                     .link()
+                    .role(Role::Button)
                     .label("열기")
                     .accessibility_label(format!("{} 공지 열기", item.title))
                     .disabled(history_busy)
@@ -1189,6 +1188,7 @@ impl ProactivePane {
                     footer.child(
                         Button::new("history-all")
                             .link()
+                            .role(Role::Button)
                             .label(if all {
                                 "최근 기록만 보기".to_owned()
                             } else {
@@ -1204,6 +1204,7 @@ impl ProactivePane {
                 .child(
                     Button::new("history-clear")
                         .link()
+                        .role(Role::Button)
                         .loading(history_busy)
                         .label(if history_busy {
                             "기록을 비우는 중…"
@@ -1279,11 +1280,15 @@ impl Render for ProactivePane {
         let loaded = self.data.is_some() && self.lifecycle.is_some();
         let body = if self.loading {
             // `.loading`
-            div()
+            div().child(
+                a11y::live_status(
+                    ("proactive-loading", self.part as usize),
+                    "설정을 불러오는 중입니다…",
+                )
                 .pb(px(25.))
                 .text_size(px(12.))
-                .text_color(palette.secondary)
-                .child("설정을 불러오는 중입니다…")
+                .text_color(palette.secondary),
+            )
         } else if loaded {
             match self.part {
                 Part::Background => self.background(window, cx),
@@ -1293,6 +1298,7 @@ impl Render for ProactivePane {
             div().child(
                 Button::new(("proactive-retry", self.part as usize))
                     .link()
+                    .role(Role::Button)
                     .label("다시 시도")
                     .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                         this.load(cx);
@@ -1305,14 +1311,11 @@ impl Render for ProactivePane {
             // `.archive-error` (`role="alert"`)
             .when_some(self.error.clone(), |part, error| {
                 part.child(
-                    div()
-                        .id(("proactive-error", self.part as usize))
-                        .role(Role::Alert)
+                    a11y::alert(("proactive-error", self.part as usize), error)
                         .py(px(10.))
                         .text_size(px(12.))
                         .line_height(relative(1.8))
-                        .text_color(palette.danger)
-                        .child(error),
+                        .text_color(palette.danger),
                 )
             })
             .child(body)

@@ -1,6 +1,7 @@
 //! The 과제·마감 page, ported from CybercampusTasks.svelte.
 
 use crate::{
+    a11y,
     backend::Backend,
     calendar::{format::task_todo, TodoPrefill},
     clock::{wall_time, ClockFormat},
@@ -122,20 +123,24 @@ impl TasksPage {
         palette: &Palette,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let due = task.due_at.as_deref();
-        let clock = self.clock;
-        let left = due.and_then(|due| time_left(due, self.now));
+        let left = task
+            .due_at
+            .as_deref()
+            .and_then(|due| time_left(due, self.now));
         let remaining_color = if urgent(open, left) {
             palette.danger
         } else {
             palette.text
         };
+        let meta = Meta::of(task, open, self.now, self.clock);
         div()
             .id(SharedString::from(format!(
                 "{}-{}-{}",
                 task.course_key, task.category, task.item_id
             )))
             .role(Role::ListItem)
+            .aria_label(meta.name(task))
+            .aria_description(meta.description())
             .v_flex()
             .items_start()
             .gap_1()
@@ -177,26 +182,23 @@ impl TasksPage {
                     .text_size(px(12.))
                     .line_height(relative(1.5))
                     .text_color(palette.secondary)
-                    .child(div().child(task.course_name.clone()))
-                    .when_some(task.week.filter(|week| *week != 0), |meta, week| {
-                        meta.child(div().child(format!("{week}주차")))
+                    .child(div().child(meta.course.clone()))
+                    .when_some(meta.week.clone(), |line, week| {
+                        line.child(div().child(week))
                     })
-                    .child(div().child(due.map_or_else(
-                        || "마감 정보 없음".to_owned(),
-                        |due| format!("마감 {}", when(due, clock)),
-                    )))
-                    .when_some(left.filter(|_| open), |meta, left| {
-                        meta.child(
+                    .child(div().child(meta.due.clone()))
+                    .when_some(meta.left.clone(), |line, left| {
+                        line.child(
                             div()
                                 .text_color(remaining_color)
                                 .font_weight(fonts::weight(650))
-                                .child(remaining(left, self.now)),
+                                .child(left),
                         )
                     })
-                    .when_some(task.late_due_at.as_deref(), |meta, late| {
-                        meta.child(div().child(format!("지각 제출 {}까지", when(late, clock))))
+                    .when_some(meta.late.clone(), |line, late| {
+                        line.child(div().child(late))
                     })
-                    .child(div().child(progress(task, clock))),
+                    .child(div().child(meta.progress.clone())),
             )
             .when_some(
                 (open && self.calendar).then(|| task_todo(task)).flatten(),
@@ -230,13 +232,10 @@ impl Render for TasksPage {
         let tasks = match &self.result {
             None => {
                 return page.child(
-                    div()
-                        .id("tasks-loading")
-                        .role(Role::Status)
+                    a11y::live_status("tasks-loading", "과제와 마감을 불러오는 중입니다…")
                         .pb(px(25.))
                         .text_size(px(12.))
-                        .text_color(palette.secondary)
-                        .child("과제와 마감을 불러오는 중입니다…"),
+                        .text_color(palette.secondary),
                 )
             }
             Some(Err(error)) => {
@@ -250,12 +249,14 @@ impl Render for TasksPage {
         let (upcoming, rest) = split(tasks, self.now);
         let upcoming_heading = group_title(heading(OPEN, upcoming.len()), None);
         let upcoming = if upcoming.is_empty() {
-            div()
-                .text_size(px(12.5))
-                .line_height(relative(1.7))
-                .text_color(palette.secondary)
-                .child("마감 전인 할 일이 없습니다.")
-                .into_any_element()
+            a11y::text_node(
+                div()
+                    .text_size(px(12.5))
+                    .line_height(relative(1.7))
+                    .text_color(palette.secondary),
+                "마감 전인 할 일이 없습니다.",
+            )
+            .into_any_element()
         } else {
             self.list(upcoming, true, palette, cx).into_any_element()
         };
@@ -298,21 +299,17 @@ fn empty(palette: &Palette, cx: &Context<TasksPage>) -> Div {
         .pt(px(60.))
         .pb(px(90.))
         .child(icon(Name::Check).size(px(30.)).mb(px(16.)).text_color(palette.secondary))
-        .child(div()
-            .id("tasks-empty-title")
-            .role(Role::Heading)
-            .aria_level(2)
+        .child(a11y::heading("tasks-empty-title", 2, "가져온 과제가 없습니다")
             .mb(px(8.))
             .text_size(px(17.))
-            .font_weight(fonts::weight(600))
-            .child("가져온 과제가 없습니다"))
-        .child(div()
+            .font_weight(fonts::weight(600)))
+        .child(a11y::text_node(div()
             .max_w(px(360.))
             .text_center()
             .text_size(px(13.))
             .line_height(relative(1.7))
-            .text_color(palette.secondary)
-            .child("설정의 게시판에서 사이버캠퍼스 로그인 정보를 저장하고 강의 공지를 구독하세요. 새로고침하면 이번 학기 과제와 마감을 가져옵니다."))
+            .text_color(palette.secondary),
+            "설정의 게시판에서 사이버캠퍼스 로그인 정보를 저장하고 강의 공지를 구독하세요. 새로고침하면 이번 학기 과제와 마감을 가져옵니다."))
         .child(div().mt(px(23.)).child(
             Button::new("tasks-settings")
                 .outline()
@@ -331,6 +328,73 @@ fn split(
     open.sort_by_key(|task| task.due_at.as_deref().unwrap_or("9999"));
     rest.sort_by_key(|task| std::cmp::Reverse(task.due_at.as_deref().unwrap_or("")));
     (open, rest)
+}
+
+/// A row's meta line, shown as separate items. The deadline and time left
+/// are read with the title as the row's name, as Svelte's row reads them
+/// inline; the rest is its description.
+struct Meta {
+    course: String,
+    week: Option<String>,
+    due: String,
+    /// Only on open rows.
+    left: Option<String>,
+    late: Option<String>,
+    progress: String,
+}
+
+impl Meta {
+    fn of(task: &CybercampusTask, open: bool, now: DateTime<Utc>, clock: ClockFormat) -> Self {
+        let due = task.due_at.as_deref();
+        Self {
+            course: task.course_name.clone(),
+            week: task
+                .week
+                .filter(|week| *week != 0)
+                .map(|week| format!("{week}주차")),
+            due: due.map_or_else(
+                || "마감 정보 없음".to_owned(),
+                |due| format!("마감 {}", when(due, clock)),
+            ),
+            left: due
+                .and_then(|due| time_left(due, now))
+                .filter(|_| open)
+                .map(|left| remaining(left, now)),
+            late: task
+                .late_due_at
+                .as_deref()
+                .map(|late| format!("지각 제출 {}까지", when(late, clock))),
+            progress: progress(task, clock),
+        }
+    }
+
+    /// Its kind and title, as the title line shows them, then the deadline.
+    fn name(&self, task: &CybercampusTask) -> String {
+        let mut name = if task.label.is_empty() {
+            task.title.clone()
+        } else {
+            format!("{} {}", task.label, task.title)
+        };
+        name.push_str(&format!(", {}", self.due));
+        if let Some(left) = &self.left {
+            name.push_str(&format!(", {left}"));
+        }
+        name
+    }
+
+    fn description(&self) -> String {
+        [
+            Some(&self.course),
+            self.week.as_ref(),
+            self.late.as_ref(),
+            Some(&self.progress),
+        ]
+        .into_iter()
+        .flatten()
+        .map(String::as_str)
+        .collect::<Vec<_>>()
+        .join(" · ")
+    }
 }
 
 fn heading(label: &str, count: usize) -> String {
@@ -390,7 +454,9 @@ fn progress(task: &CybercampusTask, clock: ClockFormat) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{heading, progress, remaining, split, time_left, urgent, when, HISTORY, OPEN};
+    use super::{
+        heading, progress, remaining, split, time_left, urgent, when, Meta, HISTORY, OPEN,
+    };
     use crate::clock::ClockFormat::{Twelve, TwentyFour};
     use chrono::{DateTime, Utc};
     use rhythm_core::storage::cybercampus::CybercampusTask;
@@ -416,6 +482,29 @@ mod tests {
             pending: false,
             updated_at: String::new(),
         }
+    }
+
+    #[test]
+    fn rows_are_read_with_their_kind_and_meta_line() {
+        let now = utc("2026-11-29T03:00:00Z");
+        let mut open = task("open", Some("2026-11-29T20:00"));
+        open.week = Some(13);
+        open.pending = true;
+        let meta = Meta::of(&open, true, now, Twelve);
+        assert_eq!(
+            meta.name(&open),
+            "과제 보고서 제출, 마감 11월 29일 (일) 오후 8:00, 8시간 남음"
+        );
+        assert_eq!(meta.description(), "자료구조 · 13주차 · 미완료");
+        let mut done = task("done", None);
+        done.label = String::new();
+        done.late_due_at = Some("2026-12-01T18:00".into());
+        let meta = Meta::of(&done, false, now, TwentyFour);
+        assert_eq!(meta.name(&done), "보고서 제출, 마감 정보 없음");
+        assert_eq!(
+            meta.description(),
+            "자료구조 · 지각 제출 12월 1일 (화) 18:00까지 · 제출 기록 없음"
+        );
     }
 
     #[test]

@@ -60,6 +60,18 @@ pub(super) fn week_day_label(day: NaiveDate, today: NaiveDate) -> &'static str {
     }
 }
 
+/// A day row's spoken name: the shown day name and number read as a date,
+/// with the weekday kept for 오늘 (Svelte adds it as `sr-only`).
+pub(super) fn week_day_name(day: NaiveDate, today: NaiveDate) -> String {
+    let weekday = WEEKDAYS[day.weekday().num_days_from_sunday() as usize];
+    let date = short_day(day);
+    if day == today {
+        format!("오늘 {date} {weekday}요일")
+    } else {
+        format!("{date} {weekday}요일")
+    }
+}
+
 pub(super) fn short_day(day: NaiveDate) -> String {
     format!("{}월 {}일", day.month(), day.day())
 }
@@ -249,6 +261,16 @@ fn week_footnote(show_tasks: bool, calendar: bool, events: bool, all_deadlines: 
 mod tests {
     use super::*;
     use chrono::FixedOffset;
+
+    #[test]
+    fn day_rows_are_read_as_dates() {
+        let today = NaiveDate::from_ymd_opt(2026, 11, 30).unwrap();
+        assert_eq!(week_day_name(today, today), "오늘 11월 30일 월요일");
+        assert_eq!(
+            week_day_name(today.succ_opt().unwrap(), today),
+            "12월 1일 화요일"
+        );
+    }
 
     #[test]
     fn dates_use_the_local_year_and_keep_date_only_values() {

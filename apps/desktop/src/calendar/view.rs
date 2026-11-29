@@ -8,6 +8,7 @@ use super::{
     notice_date_todo, Calendar, CalendarEvent, Form, Layer, TodoPrefill,
 };
 use crate::{
+    a11y::{self, LiveRegion as _, Press as _},
     clock,
     icon::{icon, Name},
     reader::notice_date_mark,
@@ -40,14 +41,13 @@ impl Calendar {
             .flex_wrap()
             .gap_2()
             .child(
-                div()
-                    .text_size(px(17.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(format!(
-                        "{}년 {}월",
-                        self.selected.year(),
-                        self.selected.month()
-                    )),
+                a11y::heading(
+                    "calendar-month-heading",
+                    2,
+                    format!("{}년 {}월", self.selected.year(), self.selected.month()),
+                )
+                .text_size(px(17.))
+                .font_weight(FontWeight::SEMIBOLD),
             )
             .child(
                 div()
@@ -130,7 +130,7 @@ impl Calendar {
                 .child(Checkbox::new(label).label(label).checked(checked).disabled(self.busy())
                     .flex_none()
                     .on_click(cx.listener(move |this, checked, _, cx| this.set_layer(layer, *checked, cx))))
-                .child(footnote(palette, note))
+                .child(a11y::text_node(footnote_style(palette), note))
         })
     }
 
@@ -158,6 +158,7 @@ impl Calendar {
                         div()
                             .id(weekday)
                             .role(Role::ColumnHeader)
+                            .aria_label(format!("{weekday}요일"))
                             .flex_1()
                             .px_2()
                             .py_1()
@@ -261,7 +262,7 @@ impl Calendar {
                 })
             })
             .cursor_pointer()
-            .on_click(cx.listener(move |this, _, window, cx| {
+            .on_press(cx.listener(move |this, _, window, cx| {
                 this.select(day, cx);
                 this.grid_focus.focus(window, cx);
             }))
@@ -343,6 +344,14 @@ impl Calendar {
                     .gap_2()
                     .child(
                         div()
+                            .id("calendar-day-heading")
+                            .role(Role::Heading)
+                            .aria_level(2)
+                            .aria_label(if self.selected == self.today {
+                                format!("{} · 오늘", day_label(self.selected))
+                            } else {
+                                day_label(self.selected)
+                            })
                             .h_flex()
                             .flex_wrap()
                             .text_size(px(15.))
@@ -370,7 +379,13 @@ impl Calendar {
                     }),
             )
             .when_some(self.feedback.clone(), |panel, message| {
-                panel.child(footnote(palette, message))
+                panel.child(
+                    footnote(palette, message.clone())
+                        .id("calendar-feedback")
+                        .role(Role::Status)
+                        .aria_label(message)
+                        .live(accesskit::Live::Polite),
+                )
             })
             .when_some(
                 self.error
@@ -379,13 +394,12 @@ impl Calendar {
                     .or_else(|| self.tasks_error.clone()),
                 |panel, error| {
                     panel.child(
-                        div()
+                        a11y::alert("calendar-error", error)
                             .min_w_0()
                             .max_w_full()
                             .whitespace_normal()
                             .text_size(px(12.))
-                            .text_color(palette.danger)
-                            .child(error),
+                            .text_color(palette.danger),
                     )
                 },
             );
@@ -489,7 +503,11 @@ impl Calendar {
                 .children(academic)
                 .children(notices)
                 .when(items.len() == 0 && !adding && !self.loading, |list| {
-                    list.child(footnote(palette, "일정 없음").px(px(6.)).py_2())
+                    list.child(
+                        a11y::text_node(footnote_style(palette), "일정 없음")
+                            .px(px(6.))
+                            .py_2(),
+                    )
                 }),
         )
     }
@@ -559,9 +577,35 @@ impl Calendar {
                         move |this, _, window, cx| this.remove(&todo, window, cx)
                     })),
             );
+        // Named by its time, title and state; the reminder and memo lines
+        // are its description.
+        let name = format!(
+            "{}{}{}",
+            todo.time
+                .as_deref()
+                .map(|time| format!("{} ", clock::wall_time(time, self.clock)))
+                .unwrap_or_default(),
+            todo.title,
+            if todo.done { ", 완료함" } else { "" }
+        );
+        let about = todo
+            .reminder_minutes
+            .map(|minutes| {
+                format!(
+                    "알림 {}",
+                    reminder_label(minutes, todo.time.is_some(), self.clock)
+                )
+            })
+            .into_iter()
+            .chain((!todo.memo.is_empty()).then(|| todo.memo.clone()))
+            .collect::<Vec<_>>()
+            .join(" · ");
         div().child(
             div()
                 .id(("calendar-todo", id as u64))
+                .role(Role::ListItem)
+                .aria_label(name)
+                .when(!about.is_empty(), |row| row.aria_description(about))
                 .h_flex()
                 .items_start()
                 .gap_2()
@@ -660,7 +704,7 @@ fn source_row(
             row.entry
                 .render("calendar-source", palette, row.open.is_some())
                 .when_some(row.open, |button, event| {
-                    button.on_click(cx.listener(move |_, _, _, cx| match event {
+                    button.on_press(cx.listener(move |_, _, _, cx| match event {
                         CalendarEvent::Open(id) => cx.emit(CalendarEvent::Open(id)),
                         CalendarEvent::Tasks => cx.emit(CalendarEvent::Tasks),
                     }))
@@ -699,18 +743,22 @@ fn render_form(
     div().v_flex().gap_2().p(px(10.)).border_1().border_color(palette.line)
         .rounded(radius::PANEL).bg(palette.surface)
         .when_some(form.caution, |form, caution| {
-            form.child(footnote(palette, caution).p_2().rounded(radius::ROW).bg(palette.soft))
+            form.child(a11y::text_node(footnote_style(palette), caution).p_2().rounded(radius::ROW).bg(palette.soft))
         })
         .child(field("제목", Input::new(&form.title).small().aria_label("제목").disabled(busy), palette))
         .child(div().h_flex().flex_wrap().items_start().gap_2()
             .when_some(form.date.as_ref(), |row, date| {
-                row.child(field("날짜", DatePicker::new(date).small().w(px(124.)).disabled(busy), palette).flex_none())
+                // gpui-component's DatePicker takes no accessible name, so a
+                // labelled group carries it.
+                let picker = div().id("calendar-date").role(Role::Group).aria_label("날짜")
+                    .child(DatePicker::new(date).small().w(px(124.)).disabled(busy));
+                row.child(field("날짜", picker, palette).flex_none())
             })
             .child(field("시간 (선택)", form.time.clone(), palette).flex_none())
             .child(field("알림", Select::new(&form.reminder.state).small().w(px(138.))
                 .accessibility_label("알림").disabled(busy), palette).flex_none()))
         .when(form.draft.reminder_minutes.is_some(), |form| {
-            form.child(footnote(palette, "알림·백그라운드에서 알림을 켜 두고 Rhythm이 열려 있는 동안 보냅니다. 앱이 꺼져 있던 사이의 알림은 할 일 시간 전이면 다음 실행 때 보냅니다."))
+            form.child(a11y::text_node(footnote_style(palette), "알림·백그라운드에서 알림을 켜 두고 Rhythm이 열려 있는 동안 보냅니다. 앱이 꺼져 있던 사이의 알림은 할 일 시간 전이면 다음 실행 때 보냅니다."))
         })
         .child(field("메모 (선택)", Textarea::new(&form.memo).aria_label("메모 (선택)").disabled(busy), palette))
         .child(div().h_flex().justify_end().gap(px(6.))
@@ -743,11 +791,14 @@ fn text_button(label: &'static str, accessible: String) -> Button {
 }
 
 fn footnote(palette: &Palette, message: impl Into<SharedString>) -> Div {
+    footnote_style(palette).child(message.into())
+}
+
+fn footnote_style(palette: &Palette) -> Div {
     div()
         .min_w_0()
         .max_w_full()
         .whitespace_normal()
         .text_size(px(11.5))
         .text_color(palette.secondary)
-        .child(message.into())
 }

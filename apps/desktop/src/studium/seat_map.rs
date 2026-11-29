@@ -2,7 +2,7 @@
 
 use super::{
     model::stale,
-    view::{actions, button, heading, help, status, validation},
+    view::{actions, button, heading, help, status, validation, warning},
 };
 use crate::{
     clock::{self, ClockFormat},
@@ -469,7 +469,7 @@ impl Render for SeatMap {
                     &palette,
                 ))
                 .when(self.stale, |content| {
-                    content.child(validation(
+                    content.child(warning(
                         "studium-map-stale",
                         "이전 조회의 위치와 상태입니다. 현재 빈자리 여부는 확인되지 않았습니다.",
                         &palette,
@@ -484,7 +484,10 @@ impl Render for SeatMap {
                         .gap(px(14.))
                         .text_size(px(12.))
                         .children(labels.iter().enumerate().map(|(index, &label)| {
-                            let item = div().id(("studium-map-symbol", index)).role(Role::ListItem);
+                            let item = div()
+                                .id(("studium-map-symbol", index))
+                                .role(Role::ListItem)
+                                .aria_label(label);
                             if let Some(rest) = label.strip_prefix("밑줄") {
                                 let mut example =
                                     div().font_weight(fonts::weight(750)).child("밑줄");

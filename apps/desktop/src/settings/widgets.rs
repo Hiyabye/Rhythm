@@ -5,6 +5,7 @@
 //! segmented control (`.segmented`) and the switch row.
 
 use crate::{
+    a11y::{self, Press as _},
     fonts,
     icon::{icon, Name},
     theme::{self, radius, Palette},
@@ -24,14 +25,12 @@ use gpui_kit::{
 };
 use std::rc::Rc;
 
-/// The pane's heading (`.pane-title`).
+/// The pane's heading (`.pane-title`, an `h2` under the page's 설정).
 pub(crate) fn pane_title(title: &'static str) -> impl IntoElement {
     theme::text::PANE_TITLE
-        .apply(div().id("settings-pane-title"))
-        .role(Role::Heading)
+        .apply(a11y::heading("settings-pane-title", 2, title))
         .mt(px(2.))
         .mb(px(18.))
-        .child(title)
 }
 
 /// A group's title (`.settings-group-title`), with its explanation.
@@ -59,6 +58,8 @@ pub(crate) fn group_heading(
                 .id(SharedString::from(format!("group-title-{title}")))
                 .when_some(focus, |heading, focus| heading.track_focus(focus))
                 .role(Role::Heading)
+                .aria_level(3)
+                .aria_label(title.clone())
                 .text_size(px(13.))
                 .font_weight(fonts::weight(650))
                 .child(title),
@@ -183,7 +184,10 @@ impl Row {
 impl RenderOnce for Row {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let palette = theme::palette(cx);
+        // The label and detail lines are named nodes, so VoiceOver reads
+        // them beside the controls; the ID keeps them apart between rows.
         let label = div()
+            .id(SharedString::from(format!("row-{}", self.label)))
             .flex_1()
             .min_w_0()
             .v_flex()
@@ -195,13 +199,19 @@ impl RenderOnce for Row {
                     .text_size(px(13.))
                     .font_weight(fonts::weight(500))
                     .text_color(palette.text)
-                    .child(self.label)
+                    .child(a11y::label("row-label", self.label))
                     .children(self.hint),
             )
             .children(
                 self.details
                     .into_iter()
-                    .map(|(line, error)| detail(line, error, palette)),
+                    .enumerate()
+                    .map(|(index, (line, error))| {
+                        detail(line.clone(), error, palette)
+                            .id(("row-detail", index))
+                            .role(Role::Label)
+                            .aria_value(line)
+                    }),
             );
         let controls = self.controls;
         div().px(px(14.)).map(|row| {
@@ -285,23 +295,20 @@ pub(crate) fn disclosure(
             .size(px(10.)),
         )
         .child(label)
-        .on_click(on_toggle)
+        .on_press(on_toggle)
 }
 
-/// `.archive-error` (`role="alert"`).
+/// `.archive-error` (`role="alert"`), announced at once.
 pub(crate) fn error_line(
     id: &'static str,
     error: impl Into<SharedString>,
     palette: &Palette,
-) -> Stateful<Div> {
-    div()
-        .id(id)
-        .role(Role::Alert)
+) -> a11y::Live {
+    a11y::alert(id, error)
         .py(px(10.))
         .text_size(px(12.))
         .line_height(relative(1.8))
         .text_color(palette.danger)
-        .child(error.into())
 }
 
 /// An element whose accessibility node is marked disabled while `disabled`
@@ -388,13 +395,15 @@ impl<E: Element> Element for A11yDisabled<E> {
 }
 
 /// The footnote under a pane or a step list (`.footnote`).
-pub(crate) fn footnote(text: impl Into<SharedString>, cx: &App) -> Div {
-    div()
-        .mt(px(12.))
-        .text_size(px(11.5))
-        .line_height(relative(1.7))
-        .text_color(theme::palette(cx).muted)
-        .child(text.into())
+pub(crate) fn footnote(text: impl Into<SharedString>, cx: &App) -> Stateful<Div> {
+    a11y::text_node(
+        div()
+            .mt(px(12.))
+            .text_size(px(11.5))
+            .line_height(relative(1.7))
+            .text_color(theme::palette(cx).muted),
+        text,
+    )
 }
 
 /// A row's explanation (`Hint.svelte`): an ⓘ button named "<label> 설명"
@@ -452,7 +461,15 @@ impl RenderOnce for Hint {
                 .accessibility_label(name),
         )
         .content(move |_, _, _| {
+            // A named node, so VoiceOver reads the explanation.
+            let note = match &code {
+                Some(code) => format!("{text} {code}"),
+                None => text.to_string(),
+            };
             div()
+                .id("hint-text")
+                .role(Role::Note)
+                .aria_label(note)
                 .v_flex()
                 .child(text.clone())
                 .when_some(code.clone(), |content, code| {
