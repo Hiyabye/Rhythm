@@ -37,7 +37,7 @@ use rhythm_core::{
     },
     storage::intelligence::AiModel,
 };
-use std::time::Duration;
+use std::{sync::Arc, time::Duration};
 
 const LOADING: &str = "모델 정보를 불러오는 중입니다…";
 const NO_MODEL: &str = "분류 모델을 제공하지 않는 빌드입니다.";
@@ -300,6 +300,29 @@ pub(crate) enum PaneEvent {
 
 impl EventEmitter<PaneEvent> for AiPane {}
 
+/// Counts the pane's changes, so a snapshot read that started before a
+/// change ended cannot land after it and show the state from before it (a
+/// removed model coming back until the next poll).
+#[derive(Default)]
+struct Epoch(u64);
+
+impl Epoch {
+    /// A change started or ended.
+    fn bump(&mut self) {
+        self.0 += 1;
+    }
+
+    /// What a starting read remembers.
+    fn current(&self) -> u64 {
+        self.0
+    }
+
+    /// Whether a read that started at `started` may still be shown.
+    fn fresh(&self, started: u64) -> bool {
+        started == self.0
+    }
+}
+
 enum Action {
     Install(String),
     Remove { id: String, keep_files: bool },
@@ -315,6 +338,8 @@ pub(crate) struct AiPane {
     cancelling: bool,
     /// A snapshot read is running; a poll tick skips while one is.
     refreshing: bool,
+    /// Drops a read that a change overtook.
+    epoch: Epoch,
     error: Option<SharedString>,
     fetch_error: Option<SharedString>,
     /// The model whose inline remove confirmation is open.
@@ -337,6 +362,7 @@ impl AiPane {
             busy: false,
             cancelling: false,
             refreshing: false,
+            epoch: Epoch::default(),
             error: None,
             fetch_error: None,
             removal: None,
@@ -357,6 +383,7 @@ impl AiPane {
             return;
         }
         self.refreshing = true;
+        let started = self.epoch.current();
         let task = cx
             .global::<Backend>()
             .run(|app| async move { app.ai().snapshot().await });
@@ -364,8 +391,10 @@ impl AiPane {
             let result = task.await;
             let _ = this.update(cx, |this, cx| {
                 this.refreshing = false;
-                this.adopt(result);
-                cx.notify();
+                if this.epoch.fresh(started) {
+                    this.adopt(result);
+                    cx.notify();
+                }
             });
         })
         .detach();
@@ -385,11 +414,19 @@ impl AiPane {
         }
     }
 
+    /// A change's own snapshot, read after it: always shown, and every read
+    /// that started before it is dropped.
+    fn adopt_change(&mut self, result: Result<AiSnapshot, String>) {
+        self.epoch.bump();
+        self.adopt(result);
+    }
+
     /// Starts a change: none may run, and the last notice and error go.
     fn begin(&mut self, cx: &mut Context<Self>) -> bool {
         if self.controls_busy() {
             return false;
         }
+        self.epoch.bump();
         self.busy = true;
         self.error = None;
         cx.emit(PaneEvent::Notice(None));
@@ -426,7 +463,7 @@ impl AiPane {
                             Ok(()) => cx.emit(PaneEvent::Notice(Some(success.into()))),
                             Err(error) => this.error = Some(archive_error(&error).into()),
                         }
-                        this.adopt(snapshot);
+                        this.adopt_change(snapshot);
                     }
                     Err(error) => this.error = Some(archive_error(&error).into()),
                 }
@@ -442,6 +479,7 @@ impl AiPane {
             return;
         }
         self.cancelling = true;
+        self.epoch.bump();
         cx.notify();
         let task = cx.global::<Backend>().run(|app| async move {
             let ai = app.ai();
@@ -460,7 +498,7 @@ impl AiPane {
                     Ok((Ok(()), snapshot)) => {
                         cx.emit(PaneEvent::Notice(Some(DOWNLOAD_CANCELLED.into())));
                         if let Some(snapshot) = snapshot {
-                            this.adopt(snapshot);
+                            this.adopt_change(snapshot);
                         }
                     }
                     Ok((Err(error), _)) | Err(error) => {
@@ -513,7 +551,7 @@ impl AiPane {
                     Ok(false) => {}
                     Err(error) => this.error = Some(archive_error(&error).into()),
                 }
-                this.adopt(snapshot);
+                this.adopt_change(snapshot);
                 cx.notify();
             });
         })
@@ -606,7 +644,11 @@ impl AiPane {
                                 model.downloaded_bytes as f64,
                                 model.expected_bytes.unwrap_or(0) as f64,
                             ))
-                            .child(download_line(model)),
+                            .child(
+                                div()
+                                    .font_features(FontFeatures(Arc::new(vec![("tnum".into(), 1)])))
+                                    .child(download_line(model)),
+                            ),
                     )
                     .control(leading(
                         Button::new("ai-cancel-download")
@@ -708,7 +750,8 @@ impl AiPane {
             .role(Role::Group)
             .aria_label(format!("{} 삭제 확인", model.name))
             .v_flex()
-            .mt(px(2.))
+            // `.ai-confirm`'s margin, on top of the stacked row's gap.
+            .mt(px(10.))
             .px(px(14.))
             .py(px(12.))
             .border_1()
@@ -790,8 +833,12 @@ impl AiPane {
             .detail(space_line(storage.available_bytes))
             .stacked()
             .control(
-                // `.path`
+                // `.path`: held to the row's width, where GPUI breaks a
+                // word longer than the line anywhere, as `overflow-wrap:
+                // anywhere` does.
                 div()
+                    .w_full()
+                    .min_w_0()
                     .font_family(fonts::MONO)
                     .text_size(px(11.))
                     .line_height(relative(1.7))
@@ -967,7 +1014,8 @@ mod tests {
         classification, classification_label, device_line, download_line, embedding_entry,
         embedding_model, folder_label, installed_line, managed, model_status, offer_line,
         remove_label, remove_message, remove_success, retired_detail, retired_models,
-        retired_remove_label, space_line, status_detail, variant, AiModel, Hardware, Variant,
+        retired_remove_label, space_line, status_detail, variant, AiModel, Epoch, Hardware,
+        Variant,
     };
     use rhythm_core::intelligence::models::catalog;
 
@@ -1206,18 +1254,24 @@ mod tests {
 
     #[test]
     fn model_lines_carry_sizes_and_origin() {
-        let catalog = catalog();
-        let entry = embedding_entry(&catalog).unwrap();
+        // Fixed values, so the lines do not follow catalog updates.
+        let mut entry = catalog().remove(0);
+        entry.bytes = 639_150_592;
+        entry.memory_bytes = 2 * 1024 * 1024 * 1024;
+        entry.repository = "Qwen/Qwen3-Embedding-0.6B-GGUF".into();
+        entry.license = "Apache-2.0".into();
         let mut installed = model("e5", "embedding", "installed", "managed");
         installed.bytes = 300 * 1024 * 1024;
         assert_eq!(
-            installed_line(&installed, Some(entry)),
-            format!("모델 300.0 MB · {} · {}", entry.repository, entry.license)
+            installed_line(&installed, Some(&entry)),
+            "모델 300.0 MB · Qwen/Qwen3-Embedding-0.6B-GGUF · Apache-2.0"
         );
         // No size yet: the catalog's; no catalog entry either: 0 B.
         installed.bytes = 0;
-        assert!(installed_line(&installed, Some(entry))
-            .starts_with(&format!("모델 {}", super::archive_size(Some(entry.bytes)))));
+        assert_eq!(
+            installed_line(&installed, Some(&entry)),
+            "모델 609.5 MB · Qwen/Qwen3-Embedding-0.6B-GGUF · Apache-2.0"
+        );
         assert_eq!(
             installed_line(&installed, None),
             "모델 0 B · 목록에서 내려간 모델"
@@ -1227,8 +1281,25 @@ mod tests {
         let mut unknown = downloading.clone();
         unknown.expected_bytes = None;
         assert_eq!(download_line(&unknown), "150.0 MB / 0 B");
-        assert!(offer_line(entry).starts_with("다운로드 "));
-        assert!(offer_line(entry).contains(" · 메모리 약 "));
+        assert_eq!(
+            offer_line(&entry),
+            "다운로드 609.5 MB · 메모리 약 2048.0 MB"
+        );
+    }
+
+    #[test]
+    fn a_read_overtaken_by_a_change_is_dropped() {
+        let mut epoch = Epoch::default();
+        let before = epoch.current();
+        assert!(epoch.fresh(before));
+        // A change starts while the read runs.
+        epoch.bump();
+        assert!(!epoch.fresh(before));
+        // A read that started during the change, before its own snapshot.
+        let during = epoch.current();
+        epoch.bump();
+        assert!(!epoch.fresh(during));
+        assert!(epoch.fresh(epoch.current()));
     }
 
     #[test]

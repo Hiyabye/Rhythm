@@ -14,10 +14,6 @@ use gpui_kit::{
 };
 use std::time::Duration;
 
-/// One pass of the running sheen (`progress-sheen`).
-const SHEEN: u64 = 1800;
-/// One pass of the indeterminate sweep (`progress-sweep`).
-const SWEEP: u64 = 1300;
 const SHEEN_WIDTH: f32 = 48.;
 /// The indeterminate segment's share of the track.
 const SEGMENT: f32 = 0.32;
@@ -83,7 +79,7 @@ impl RenderOnce for Progress {
                 .w(relative(SEGMENT))
                 .with_animation(
                     ElementId::from((self.id.clone(), "sweep")),
-                    Animation::new(Duration::from_millis(SWEEP))
+                    Animation::new(Duration::from_millis(motion::PROGRESS_SWEEP))
                         .repeat()
                         .with_easing(ease_in_out),
                     // From just before the track to just past it.
@@ -134,7 +130,7 @@ fn sheen(id: ElementId) -> impl IntoElement {
         )))
         .with_animation(
             ElementId::from((id, "sheen")),
-            Animation::new(Duration::from_millis(SHEEN))
+            Animation::new(Duration::from_millis(motion::PROGRESS_SHEEN))
                 .repeat()
                 .with_easing(ease_in_out),
             // From fully left of the fill to fully right of it.
