@@ -1,7 +1,10 @@
 //! The 열람실 page. All observation reads are local and page-owned.
 
+pub(crate) mod mini;
+mod mini_view;
 mod model;
 mod seat_map;
+pub(crate) mod summary;
 mod view;
 pub(crate) mod worker;
 
@@ -211,6 +214,10 @@ pub(crate) struct StudiumPage {
     poll_error: Option<String>,
     event_error: Option<String>,
     notice: &'static str,
+    /// 미니 창 열기: running, its notice and its error.
+    mini_busy: bool,
+    mini_notice: &'static str,
+    mini_error: Option<String>,
     notification: NotificationContext,
     clock: ClockFormat,
     now: DateTime<Utc>,
@@ -308,6 +315,9 @@ impl StudiumPage {
             poll_error: None,
             event_error: None,
             notice: "",
+            mini_busy: false,
+            mini_notice: "",
+            mini_error: None,
             notification: NotificationContext::default(),
             clock,
             now: Utc::now(),
@@ -395,6 +405,30 @@ impl StudiumPage {
                         context.settings = None;
                         context.error = Some(archive_error(&error));
                     }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// 미니 창 열기: opens the mini window or focuses the open one.
+    fn open_mini(&mut self, cx: &mut Context<Self>) {
+        if self.mini_busy {
+            return;
+        }
+        self.mini_busy = true;
+        self.mini_error = None;
+        self.mini_notice = "";
+        let open = mini::open(cx);
+        cx.spawn(async move |this, cx| {
+            let result = open.await;
+            let _ = this.update(cx, |this, cx| {
+                this.mini_busy = false;
+                match result {
+                    Ok(()) => this.mini_notice = "미니 창을 열었습니다.",
+                    Err(error) => this.mini_error = Some(archive_error(&error)),
                 }
                 cx.notify();
             });

@@ -178,6 +178,10 @@ pub(crate) fn close(window: &mut Window, cx: &mut App) {
     let main = cx
         .try_global::<MainWindowRef>()
         .is_some_and(|main| main.window == window.window_handle());
+    if !main {
+        // The mini window saves its geometry and records the close first.
+        crate::studium::mini::before_remove(window, cx);
+    }
     if !main || should_close(window, cx) {
         window.remove_window();
     }
@@ -188,6 +192,7 @@ pub(crate) fn apply_event(event: Event, cx: &mut App) {
     if let Event::ThemeChanged(setting) = &event {
         theme::set(setting.clone(), cx);
     }
+    crate::studium::mini::apply_event(&event, cx);
     let view = cx
         .try_global::<MainWindowRef>()
         .and_then(|main| main.view.upgrade());

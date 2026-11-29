@@ -35,7 +35,28 @@ impl Render for StudiumPage {
         {
             page = page.child(error_line("studium-error", error.clone(), &palette));
         }
-        // The 미니 창 열기 row goes here in #349 PR 3.
+        page = page.child(
+            actions()
+                .gap(px(10.))
+                .text_size(px(12.))
+                .text_color(palette.secondary)
+                .child(
+                    button("studium-open-mini", "미니 창 열기")
+                        .disabled(self.mini_busy)
+                        .on_click(cx.listener(|this, _, _, cx| this.open_mini(cx))),
+                )
+                .when(!self.mini_notice.is_empty(), |row| {
+                    row.child(
+                        div()
+                            .id("studium-mini-notice")
+                            .role(Role::Status)
+                            .child(self.mini_notice),
+                    )
+                }),
+        );
+        if let Some(error) = &self.mini_error {
+            page = page.child(error_line("studium-mini-error", error.clone(), &palette));
+        }
         if self.loading {
             return page.child(status(
                 "studium-loading",

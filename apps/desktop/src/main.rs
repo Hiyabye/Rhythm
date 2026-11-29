@@ -34,6 +34,7 @@ mod theme;
 mod today;
 mod tray;
 mod window;
+mod window_level;
 
 use backend::Backend;
 use gpui_kit::*;
@@ -129,6 +130,8 @@ fn main() {
             runtime: runtime.clone(),
         });
         cx.on_app_quit(|cx| {
+            // While the mini window still exists, as the Tauri app does.
+            studium::mini::save_on_exit(cx);
             // Blocks the UI thread until every job and loop has stopped, as
             // the Tauri app does at exit. The shell's commands only queue, so
             // nothing core waits for needs this thread.

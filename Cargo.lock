@@ -7060,6 +7060,8 @@ dependencies = [
  "chrono",
  "gpui-kit",
  "image",
+ "objc2-app-kit 0.3.2",
+ "raw-window-handle",
  "rhythm-core",
  "serde_json",
  "tokio",
