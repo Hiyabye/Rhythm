@@ -175,13 +175,13 @@ impl Drop for RemoveDirectoryOnDrop {
 }
 #[derive(Clone, Debug, Serialize)]
 pub struct BackupPreview {
-    format_version: u32,
-    created_at: String,
-    database_schema: i64,
-    documents: u64,
-    resources: u64,
-    resource_bytes: u64,
-    includes_model_weights: bool,
+    pub format_version: u32,
+    pub created_at: String,
+    pub database_schema: i64,
+    pub documents: u64,
+    pub resources: u64,
+    pub resource_bytes: u64,
+    pub includes_model_weights: bool,
 }
 impl From<&Manifest> for BackupPreview {
     fn from(m: &Manifest) -> Self {

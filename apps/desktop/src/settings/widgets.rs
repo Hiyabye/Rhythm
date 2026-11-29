@@ -1,0 +1,355 @@
+//! The settings panes' building blocks, from `app.css` and `Hint.svelte`:
+//! group titles and groups (`.settings-group-title`, `.settings-group`),
+//! rows (`.settings-row`, `.row-label`, `.row-detail`, `.stacked`), the ⓘ
+//! explanation (`Hint`, a light-dismiss popover named "<title> 설명"), the
+//! segmented control (`.segmented`) and the switch row.
+
+use crate::{
+    fonts,
+    icon::{icon, Name},
+    theme::{self, radius, Palette},
+};
+use gpui_kit::{
+    base::Disableable as _,
+    component::{
+        button::{Button, ButtonVariants as _},
+        popover::Popover,
+        switch::Switch,
+        Selectable as _, Sizable as _, StyledExt as _,
+    },
+    prelude::FluentBuilder as _,
+    *,
+};
+use std::rc::Rc;
+
+/// The pane's heading (`.pane-title`).
+pub(crate) fn pane_title(title: &'static str) -> impl IntoElement {
+    theme::text::PANE_TITLE
+        .apply(div().id("settings-pane-title"))
+        .role(Role::Heading)
+        .mt(px(2.))
+        .mb(px(18.))
+        .child(title)
+}
+
+/// A group's title (`.settings-group-title`), with its explanation.
+pub(crate) fn group_title(title: &'static str, hint: Option<Hint>) -> impl IntoElement {
+    div()
+        .h_flex()
+        .items_center()
+        .gap(px(2.))
+        .mt(px(26.))
+        .mb(px(8.))
+        .ml(px(4.))
+        .child(
+            div()
+                .id(SharedString::from(format!("group-title-{title}")))
+                .role(Role::Heading)
+                .text_size(px(13.))
+                .font_weight(fonts::weight(650))
+                .child(title),
+        )
+        .children(hint)
+}
+
+/// One `.settings-group`: a card of rows split by hairlines.
+#[derive(Default, IntoElement)]
+pub(crate) struct Group {
+    rows: Vec<AnyElement>,
+}
+
+impl Group {
+    pub(crate) fn row(mut self, row: impl IntoElement) -> Self {
+        self.rows.push(row.into_any_element());
+        self
+    }
+
+    pub(crate) fn rows(mut self, rows: impl IntoIterator<Item = impl IntoElement>) -> Self {
+        self.rows
+            .extend(rows.into_iter().map(IntoElement::into_any_element));
+        self
+    }
+}
+
+impl RenderOnce for Group {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let palette = theme::palette(cx);
+        div()
+            .v_flex()
+            .bg(palette.pane)
+            .border_1()
+            .border_color(palette.line)
+            .rounded(radius::CARD)
+            .children(self.rows.into_iter().enumerate().map(|(index, row)| {
+                div()
+                    .when(index > 0, |row| row.border_t_1().border_color(palette.line))
+                    .child(row)
+            }))
+    }
+}
+
+/// One `.settings-row`: the label with its explanation and detail lines,
+/// then the controls beside it, or under it when stacked.
+#[derive(IntoElement)]
+pub(crate) struct Row {
+    lead: Option<AnyElement>,
+    label: SharedString,
+    hint: Option<Hint>,
+    details: Vec<SharedString>,
+    controls: Vec<AnyElement>,
+    stacked: bool,
+}
+
+impl Row {
+    pub(crate) fn new(label: impl Into<SharedString>) -> Self {
+        Self {
+            lead: None,
+            label: label.into(),
+            hint: None,
+            details: Vec::new(),
+            controls: Vec::new(),
+            stacked: false,
+        }
+    }
+
+    /// A mark before the label, such as 정보's beat.
+    pub(crate) fn lead(mut self, lead: impl IntoElement) -> Self {
+        self.lead = Some(lead.into_any_element());
+        self
+    }
+
+    pub(crate) fn hint(mut self, hint: Hint) -> Self {
+        self.hint = Some(hint);
+        self
+    }
+
+    /// A `.row-detail` line under the label; rows may carry several.
+    pub(crate) fn detail(mut self, detail: impl Into<SharedString>) -> Self {
+        self.details.push(detail.into());
+        self
+    }
+
+    pub(crate) fn control(mut self, control: impl IntoElement) -> Self {
+        self.controls.push(control.into_any_element());
+        self
+    }
+
+    /// `.settings-row.stacked`: the controls go under the label.
+    pub(crate) fn stacked(mut self) -> Self {
+        self.stacked = true;
+        self
+    }
+}
+
+impl RenderOnce for Row {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let palette = theme::palette(cx);
+        let label = div()
+            .flex_1()
+            .min_w_0()
+            .v_flex()
+            .child(
+                div()
+                    .h_flex()
+                    .items_center()
+                    .gap(px(2.))
+                    .text_size(px(13.))
+                    .font_weight(fonts::weight(500))
+                    .text_color(palette.text)
+                    .child(self.label)
+                    .children(self.hint),
+            )
+            .children(self.details.into_iter().map(|line| detail(line, palette)));
+        let controls = self.controls;
+        div().px(px(14.)).map(|row| {
+            if self.stacked {
+                row.v_flex()
+                    .gap(px(8.))
+                    .py(px(12.))
+                    .child(label)
+                    .children(controls)
+            } else {
+                row.h_flex()
+                    .items_center()
+                    .gap(px(10.))
+                    .min_h(px(46.))
+                    .py(px(8.))
+                    .children(self.lead)
+                    .child(label)
+                    .children(controls)
+            }
+        })
+    }
+}
+
+/// A `.row-detail` line.
+fn detail(line: SharedString, palette: &Palette) -> Div {
+    div()
+        .mt(px(2.))
+        .text_size(px(12.))
+        .line_height(relative(1.5))
+        .text_color(palette.secondary)
+        .child(line)
+}
+
+/// A titled row with its explanation line and switch.
+pub(crate) fn switch_row(
+    title: impl Into<SharedString>,
+    detail: impl Into<SharedString>,
+    switch: Switch,
+) -> Row {
+    Row::new(title).detail(detail).control(switch)
+}
+
+/// The footnote under a pane or a step list (`.footnote`).
+pub(crate) fn footnote(text: impl Into<SharedString>, cx: &App) -> Div {
+    div()
+        .mt(px(12.))
+        .text_size(px(11.5))
+        .line_height(relative(1.7))
+        .text_color(theme::palette(cx).muted)
+        .child(text.into())
+}
+
+/// A row's explanation (`Hint.svelte`): an ⓘ button named "<label> 설명"
+/// that opens a 300 px popover (360 px when wide). Escape and an outside
+/// click close it.
+#[derive(IntoElement)]
+pub(crate) struct Hint {
+    label: SharedString,
+    text: SharedString,
+    code: Option<SharedString>,
+    wide: bool,
+}
+
+impl Hint {
+    pub(crate) fn new(label: impl Into<SharedString>, text: impl Into<SharedString>) -> Self {
+        Self {
+            label: label.into(),
+            text: text.into(),
+            code: None,
+            wide: false,
+        }
+    }
+
+    /// A code-styled line under the text (`.popover-code`), such as a path.
+    pub(crate) fn code(mut self, code: impl Into<SharedString>) -> Self {
+        self.code = Some(code.into());
+        self
+    }
+
+    #[expect(dead_code, reason = "the later settings panes (#351) use it")]
+    pub(crate) fn wide(mut self) -> Self {
+        self.wide = true;
+        self
+    }
+}
+
+impl RenderOnce for Hint {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let palette = *theme::palette(cx);
+        let name = SharedString::from(format!("{} 설명", self.label));
+        let (text, code) = (self.text, self.code);
+        Popover::new(SharedString::from(format!("hint-{}", self.label)))
+            .anchor(Anchor::TopCenter)
+            .w(px(if self.wide { 360. } else { 300. }))
+            .px(px(14.))
+            .py(px(12.))
+            .bg(palette.surface)
+            .border_color(palette.line_strong)
+            .rounded(radius::CARD)
+            .text_size(px(12.))
+            .line_height(relative(1.65))
+            .text_color(palette.text_2)
+            .trigger(
+                Button::new(SharedString::from(format!("hint-button-{}", self.label)))
+                    .ghost()
+                    .xsmall()
+                    .compact()
+                    .rounded(px(11.))
+                    .text_color(palette.muted)
+                    .icon(icon(Name::Info).size(px(15.)))
+                    .accessibility_label(name),
+            )
+            .content(move |_, _, _| {
+                div()
+                    .v_flex()
+                    .child(text.clone())
+                    .when_some(code.clone(), |content, code| {
+                        content.child(
+                            div()
+                                .mt(px(6.))
+                                .px(px(8.))
+                                .py(px(6.))
+                                .rounded(radius::ROW)
+                                .bg(palette.pane)
+                                .font_family(fonts::MONO)
+                                .text_size(px(11.))
+                                .text_color(palette.secondary)
+                                .child(code),
+                        )
+                    })
+            })
+    }
+}
+
+/// One choice of a segmented control.
+pub(crate) struct Segment<T> {
+    pub(crate) value: T,
+    pub(crate) label: &'static str,
+    pub(crate) icon: Option<Name>,
+}
+
+/// A segmented control (`.segmented`): a group named `label` whose buttons
+/// are toggles, the current one pressed.
+pub(crate) fn segmented<T: Copy + PartialEq + 'static>(
+    id: &'static str,
+    label: &'static str,
+    segments: &[Segment<T>],
+    current: Option<T>,
+    disabled: bool,
+    on_pick: impl Fn(&T, &mut Window, &mut App) + 'static,
+    cx: &App,
+) -> impl IntoElement {
+    let palette = theme::palette(cx);
+    let on_pick = Rc::new(on_pick);
+    div()
+        .id(id)
+        .role(Role::Group)
+        .aria_label(label)
+        .h_flex()
+        .flex_shrink_0()
+        .gap(px(2.))
+        .p(px(2.))
+        .border_1()
+        .border_color(palette.line)
+        .rounded(px(7.))
+        .bg(palette.sidebar)
+        .children(segments.iter().enumerate().map(|(index, segment)| {
+            let selected = current == Some(segment.value);
+            let value = segment.value;
+            let on_pick = on_pick.clone();
+            Button::new((id, index))
+                .ghost()
+                .small()
+                .label(segment.label)
+                .when_some(segment.icon, |button, name| {
+                    button.icon(icon(name).size(px(15.)))
+                })
+                .selected(selected)
+                .toggled(selected)
+                .disabled(disabled)
+                .min_h(px(24.))
+                .px(px(10.))
+                .rounded(px(5.))
+                .text_size(px(12.))
+                .map(|button| {
+                    if selected {
+                        button.bg(palette.surface).text_color(palette.accent)
+                    } else {
+                        button.text_color(palette.secondary)
+                    }
+                })
+                .on_click(move |_, window, cx| on_pick(&value, window, cx))
+        }))
+}

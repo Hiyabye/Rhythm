@@ -13,6 +13,9 @@ use std::time::Duration;
 /// Views, panes and page swaps fading in (`fade` in `motion.ts`).
 pub(crate) const ENTRY_FADE: u64 = 140;
 
+/// The save notice rising into place (`fly` in `motion.ts`).
+pub(crate) const FLY: u64 = 180;
+
 /// A one-shot ease-out animation of `ms` milliseconds.
 pub(crate) fn ease_out(ms: u64) -> Animation {
     Animation::new(Duration::from_millis(ms)).with_easing(cubic_out)

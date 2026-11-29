@@ -35,9 +35,18 @@ pub(crate) fn archive_size(bytes: Option<u64>) -> String {
     match bytes {
         None => "크기 알 수 없음".into(),
         Some(bytes) if bytes < 1024 => format!("{bytes} B"),
-        Some(bytes) if bytes < 1024 * 1024 => format!("{:.1} KB", bytes as f64 / 1024.),
-        Some(bytes) => format!("{:.1} MB", bytes as f64 / 1024. / 1024.),
+        Some(bytes) if bytes < 1024 * 1024 => format!("{} KB", tenths(bytes, 1024)),
+        Some(bytes) => format!("{} MB", tenths(bytes, 1024 * 1024)),
     }
+}
+
+/// `(bytes / unit).toFixed(1)`. JavaScript rounds a tie up (2.5 → 3) where
+/// Rust's `{:.1}` rounds it to even, and `bytes / 1024ⁿ` ties exactly, so
+/// this rounds in integers instead of floats.
+pub(crate) fn tenths(bytes: u64, unit: u64) -> String {
+    let (bytes, unit) = (u128::from(bytes), u128::from(unit));
+    let tenths = (bytes * 20 + unit) / (unit * 2);
+    format!("{}.{}", tenths / 10, tenths % 10)
 }
 
 pub(crate) fn resource_status(status: &str) -> &'static str {
@@ -140,6 +149,11 @@ mod tests {
         assert_eq!(archive_size(Some(512)), "512 B");
         assert_eq!(archive_size(Some(1536)), "1.5 KB");
         assert_eq!(archive_size(Some(5 * 1024 * 1024)), "5.0 MB");
+        // Exact ties round up, as `toFixed(1)` does.
+        assert_eq!(archive_size(Some(1280)), "1.3 KB");
+        assert_eq!(archive_size(Some(1_310_720)), "1.3 MB");
+        assert_eq!(archive_size(Some(1_100_000)), "1.0 MB");
+        assert_eq!(archive_size(Some(1024 * 1024 - 1)), "1024.0 KB");
         assert_eq!(resource_status("downloaded"), "로컬 저장됨");
         assert_eq!(resource_status("too_large"), "용량 제한 초과");
         assert_eq!(resource_status("other"), "확인 필요");
