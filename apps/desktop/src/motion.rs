@@ -20,6 +20,15 @@ pub(crate) const FLY: u64 = 180;
 /// element scale, so it only fades.
 pub(crate) const POP: u64 = 160;
 
+/// A progress bar easing between status polls (`Progress.svelte`).
+pub(crate) const PROGRESS: u64 = 400;
+
+/// One pass of a running progress bar's sheen (`progress-sheen`).
+pub(crate) const PROGRESS_SHEEN: u64 = 1800;
+
+/// One pass of an indeterminate progress bar's sweep (`progress-sweep`).
+pub(crate) const PROGRESS_SWEEP: u64 = 1300;
+
 /// A one-shot ease-out animation of `ms` milliseconds.
 pub(crate) fn ease_out(ms: u64) -> Animation {
     Animation::new(Duration::from_millis(ms)).with_easing(cubic_out)

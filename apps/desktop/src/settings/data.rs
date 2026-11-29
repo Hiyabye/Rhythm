@@ -4,10 +4,9 @@
 //! manual update steps of a build without an updater key.
 
 use super::widgets::{
-    footnote, group_title, sync_select, trailing_select, Choice, Group, Hint, Row,
+    disclosure, footnote, group_title, sync_select, trailing_select, Choice, Group, Hint, Row,
 };
 use crate::{
-    icon::{icon, Name},
     reader::tenths,
     theme::{self, radius},
     window::MainWindow,
@@ -215,7 +214,16 @@ impl MainWindow {
                                 div()
                                     .v_flex()
                                     .items_start()
-                                    .child(disclosure(open, cx))
+                                    .child(disclosure(
+                                        "manual-update-steps",
+                                        "설치 방법",
+                                        open,
+                                        cx.listener(|this, _: &ClickEvent, _, cx| {
+                                            this.update_steps_open = !this.update_steps_open;
+                                            cx.notify();
+                                        }),
+                                        cx,
+                                    ))
                                     .child(
                                         Collapsible::new().open(open).content(
                                             div()
@@ -237,41 +245,6 @@ impl MainWindow {
                     ),
             )
     }
-}
-
-/// The 설치 방법 summary (`.manual-update-steps>summary`): a fit-content
-/// toggle with the `<details>` marker, `secondary` until hovered.
-fn disclosure(open: bool, cx: &mut Context<MainWindow>) -> impl IntoElement {
-    let palette = theme::palette(cx);
-    div()
-        .id("manual-update-steps")
-        .tab_index(0)
-        .role(Role::Button)
-        .aria_label("설치 방법")
-        .aria_expanded(open)
-        .h_flex()
-        .items_center()
-        .gap(px(4.))
-        .py(px(2.))
-        .rounded(px(4.))
-        .cursor_pointer()
-        .text_size(px(12.))
-        .text_color(palette.secondary)
-        .hover(|summary| summary.text_color(palette.text))
-        .focus_visible(|summary| summary.text_color(palette.text).bg(palette.hover))
-        .child(
-            icon(if open {
-                Name::DisclosureOpen
-            } else {
-                Name::DisclosureClosed
-            })
-            .size(px(10.)),
-        )
-        .child("설치 방법")
-        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-            this.update_steps_open = !this.update_steps_open;
-            cx.notify();
-        }))
 }
 
 /// One numbered step (`.manual-update`), its command in the code style.

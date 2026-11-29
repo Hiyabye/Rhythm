@@ -247,6 +247,45 @@ pub(crate) fn switch_row(
     Row::new(title).detail(detail).control(switch)
 }
 
+/// A `<details>` summary (`.manual-update-steps>summary`): a fit-content
+/// toggle with the disclosure marker, `secondary` until hovered. A caller
+/// may restyle it, as 고급 does for `.advanced>summary`.
+pub(crate) fn disclosure(
+    id: &'static str,
+    label: &'static str,
+    open: bool,
+    on_toggle: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    cx: &App,
+) -> Stateful<Div> {
+    let palette = theme::palette(cx);
+    div()
+        .id(id)
+        .tab_index(0)
+        .role(Role::Button)
+        .aria_label(label)
+        .aria_expanded(open)
+        .h_flex()
+        .items_center()
+        .gap(px(4.))
+        .py(px(2.))
+        .rounded(px(4.))
+        .cursor_pointer()
+        .text_size(px(12.))
+        .text_color(palette.secondary)
+        .hover(|summary| summary.text_color(palette.text))
+        .focus_visible(|summary| summary.text_color(palette.text).bg(palette.hover))
+        .child(
+            icon(if open {
+                Name::DisclosureOpen
+            } else {
+                Name::DisclosureClosed
+            })
+            .size(px(10.)),
+        )
+        .child(label)
+        .on_click(on_toggle)
+}
+
 /// The footnote under a pane or a step list (`.footnote`).
 pub(crate) fn footnote(text: impl Into<SharedString>, cx: &App) -> Div {
     div()
