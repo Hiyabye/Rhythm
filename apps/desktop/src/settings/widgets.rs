@@ -14,6 +14,8 @@ use gpui_kit::{
     component::{
         button::{Button, ButtonVariants as _},
         popover::Popover,
+        searchable_list::SearchableListItem,
+        select::{Select, SelectState},
         switch::Switch,
         Selectable as _, Sizable as _, StyledExt as _,
     },
@@ -33,7 +35,17 @@ pub(crate) fn pane_title(title: &'static str) -> impl IntoElement {
 }
 
 /// A group's title (`.settings-group-title`), with its explanation.
-pub(crate) fn group_title(title: &'static str, hint: Option<Hint>) -> impl IntoElement {
+pub(crate) fn group_title(title: &'static str, hint: Option<Hint>) -> Div {
+    group_heading(title, hint, None)
+}
+
+/// A group's title whose heading can take focus, as `tabindex="-1"` does,
+/// for a page that opens on it.
+pub(crate) fn group_heading(
+    title: &'static str,
+    hint: Option<Hint>,
+    focus: Option<&FocusHandle>,
+) -> Div {
     div()
         .h_flex()
         .items_center()
@@ -44,6 +56,7 @@ pub(crate) fn group_title(title: &'static str, hint: Option<Hint>) -> impl IntoE
         .child(
             div()
                 .id(SharedString::from(format!("group-title-{title}")))
+                .when_some(focus, |heading, focus| heading.track_focus(focus))
                 .role(Role::Heading)
                 .text_size(px(13.))
                 .font_weight(fonts::weight(650))
@@ -95,7 +108,8 @@ pub(crate) struct Row {
     lead: Option<AnyElement>,
     label: SharedString,
     hint: Option<Hint>,
-    details: Vec<SharedString>,
+    /// Each `.row-detail` line, and whether it is an `.error-text` one.
+    details: Vec<(SharedString, bool)>,
     controls: Vec<AnyElement>,
     stacked: bool,
 }
@@ -125,7 +139,13 @@ impl Row {
 
     /// A `.row-detail` line under the label; rows may carry several.
     pub(crate) fn detail(mut self, detail: impl Into<SharedString>) -> Self {
-        self.details.push(detail.into());
+        self.details.push((detail.into(), false));
+        self
+    }
+
+    /// A detail line in the danger color (`.row-detail.error-text`).
+    pub(crate) fn error_detail(mut self, detail: impl Into<SharedString>) -> Self {
+        self.details.push((detail.into(), true));
         self
     }
 
@@ -159,7 +179,11 @@ impl RenderOnce for Row {
                     .child(self.label)
                     .children(self.hint),
             )
-            .children(self.details.into_iter().map(|line| detail(line, palette)));
+            .children(
+                self.details
+                    .into_iter()
+                    .map(|(line, error)| detail(line, error, palette)),
+            );
         let controls = self.controls;
         div().px(px(14.)).map(|row| {
             if self.stacked {
@@ -183,12 +207,16 @@ impl RenderOnce for Row {
 }
 
 /// A `.row-detail` line.
-fn detail(line: SharedString, palette: &Palette) -> Div {
+fn detail(line: SharedString, error: bool, palette: &Palette) -> Div {
     div()
         .mt(px(2.))
         .text_size(px(12.))
         .line_height(relative(1.5))
-        .text_color(palette.secondary)
+        .text_color(if error {
+            palette.danger
+        } else {
+            palette.secondary
+        })
         .child(line)
 }
 
@@ -352,4 +380,70 @@ pub(crate) fn segmented<T: Copy + PartialEq + 'static>(
                 })
                 .on_click(move |_, window, cx| on_pick(&value, window, cx))
         }))
+}
+
+/// One choice of a settings select (an `<option>`): the stored value and its
+/// label.
+#[derive(Clone, PartialEq)]
+pub(crate) struct Choice<T> {
+    value: T,
+    title: SharedString,
+}
+
+impl<T: Copy> Choice<T> {
+    pub(crate) fn list(choices: &[(T, &'static str)]) -> Vec<Self> {
+        choices
+            .iter()
+            .map(|(value, title)| Self {
+                value: *value,
+                title: (*title).into(),
+            })
+            .collect()
+    }
+}
+
+impl<T: Clone + PartialEq> SearchableListItem for Choice<T> {
+    type Value = T;
+
+    fn title(&self) -> SharedString {
+        self.title.clone()
+    }
+
+    fn value(&self) -> &T {
+        &self.value
+    }
+}
+
+/// Points a settings select at the stored value, also after a refused save;
+/// not while a save runs, which would show the old value until it ends.
+pub(crate) fn sync_select<T: Clone + PartialEq + 'static>(
+    state: &Entity<SelectState<Vec<Choice<T>>>>,
+    current: &T,
+    busy: bool,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    if !busy && state.read(cx).selected_value() != Some(current) {
+        state.update(cx, |state, cx| {
+            state.set_selected_value(current, window, cx)
+        });
+    }
+}
+
+/// A row's trailing select at a fixed width, right-aligned. The select
+/// fills its parent, so the parent sets its width (and its list's).
+pub(crate) fn trailing_select<T: Clone + PartialEq + 'static>(
+    state: &Entity<SelectState<Vec<Choice<T>>>>,
+    width: Pixels,
+    label: &'static str,
+    disabled: bool,
+) -> impl IntoElement {
+    div().flex_none().w(width).child(
+        Select::new(state)
+            .small()
+            .w_full()
+            .menu_width(width)
+            .accessibility_label(label)
+            .disabled(disabled),
+    )
 }

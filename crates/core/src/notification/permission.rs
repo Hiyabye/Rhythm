@@ -166,6 +166,18 @@ pub struct NotificationConnectionResult {
     test_notification_requested: bool,
 }
 
+impl NotificationConnectionResult {
+    /// The authorization after the request.
+    pub fn status(&self) -> Authorization {
+        self.status
+    }
+
+    /// Windows sent its one test notification (never true on macOS).
+    pub fn test_notification_requested(&self) -> bool {
+        self.test_notification_requested
+    }
+}
+
 /// Invoked only by an explicit user action. macOS asks for authorization;
 /// Windows has no prompt, so it checks the installed connection and sends one
 /// test notification without changing Windows settings.

@@ -29,6 +29,7 @@ pub(crate) enum Name {
     Person,
     Cpu,
     Database,
+    Refresh,
     /// Not in `Icon.svelte`: the closed and open marker of a `<details>`
     /// summary, which the WebView draws itself.
     DisclosureClosed,
@@ -60,6 +61,7 @@ impl Name {
             Self::Person => "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8Zm-7 9a7 7 0 0 1 14 0",
             Self::Cpu => "M6 6h12v12H6V6Zm3 3h6v6H9V9ZM9 2v4m6-4v4M9 18v4m6-4v4M2 9h4m-4 6h4m12-6h4m-4 6h4",
             Self::Database => "M4 6c0-1.7 3.6-3 8-3s8 1.3 8 3-3.6 3-8 3-8-1.3-8-3Zm0 0v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3",
+            Self::Refresh => "M20 7v5h-5M4 17v-5h5M6 6a8 8 0 0 1 14 6M4 12a8 8 0 0 0 14 6",
             Self::DisclosureClosed => "m9 6 6 6-6 6",
             Self::DisclosureOpen => "m6 9 6 6 6-6",
         }
