@@ -2,11 +2,14 @@
 //! list, the pane frame (title, loading line, save notice) and the 확장 기능
 //! (`ExtensionSettings.svelte`) and 일반 panes. 데이터 및 정보 is in
 //! `data.rs`, 알림·백그라운드 in `proactive.rs`, 개인화 in `personalization.rs`
-//! (its picker in `interest_picker.rs`), AI in `ai.rs`, the shared rows and
-//! controls in `widgets.rs`.
+//! (its picker in `interest_picker.rs`), AI in `ai.rs`, 게시판 and
+//! 사이버캠퍼스 in `feed.rs` (공지 피드) and `boards.rs` (the board manager),
+//! the shared rows and controls in `widgets.rs`.
 
 pub(crate) mod ai;
+pub(crate) mod boards;
 mod data;
+pub(crate) mod feed;
 mod interest_picker;
 pub(crate) mod personalization;
 pub(crate) mod proactive;
@@ -218,7 +221,11 @@ impl MainWindow {
                 .into_any_element(),
             Pane::Ai => div().children(self.ai_pane().cloned()).into_any_element(),
             Pane::Data => self.data(window, cx).into_any_element(),
-            _ => crate::window::placeholder(cx).into_any_element(),
+            Pane::Boards | Pane::Cybercampus => div()
+                .v_flex()
+                .children(self.board_panes().and_then(|panes| panes.feed.clone()))
+                .children(self.board_panes().map(|panes| panes.sources.clone()))
+                .into_any_element(),
         };
         let loading = self.snapshot.is_none() && self.error.is_none();
         div()

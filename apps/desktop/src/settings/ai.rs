@@ -9,7 +9,7 @@
 //! notices go to the window ([`PaneEvent::Notice`]). A model download starts
 //! only from the 분류 모델 설치 button.
 
-use super::widgets::{disclosure, footnote, group_title, Group, Hint, Row};
+use super::widgets::{disclosure, error_line, footnote, group_title, Group, Hint, Row};
 use crate::{
     archive::count,
     backend::Backend,
@@ -929,22 +929,6 @@ fn actions() -> Div {
         .justify_end()
         .gap(px(14.))
         .mt(px(8.))
-}
-
-/// `.archive-error` (`role="alert"`).
-fn error_line(
-    id: &'static str,
-    error: impl Into<SharedString>,
-    palette: &Palette,
-) -> Stateful<Div> {
-    div()
-        .id(id)
-        .role(Role::Alert)
-        .py(px(10.))
-        .text_size(px(12.))
-        .line_height(relative(1.8))
-        .text_color(palette.danger)
-        .child(error.into())
 }
 
 impl Render for AiPane {

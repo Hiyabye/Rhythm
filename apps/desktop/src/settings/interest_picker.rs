@@ -14,7 +14,7 @@ use gpui_kit::{
     *,
 };
 use rhythm_core::storage::personalization::PersonalInterest;
-use std::collections::HashSet;
+use std::{borrow::Borrow, collections::HashSet, hash::Hash};
 
 /// One topic; `children` are narrower ones shown once it is chosen.
 pub(crate) struct Suggestion {
@@ -226,28 +226,40 @@ pub(crate) fn toggle(picks: &Picks, label: &'static str, busy: bool) -> Option<T
 
 /// The chips that fade in (`in:pop`): only those inserted after the
 /// picker first showed, such as the children of a chip just picked, not
-/// every chip each time the pane opens.
-#[derive(Default)]
-pub(crate) struct Entering {
+/// every chip each time the pane opens. The board chips of 게시판 key
+/// theirs by `String`.
+pub(crate) struct Entering<K = &'static str> {
     /// The chips shown last time; `None` before the first time.
-    seen: Option<HashSet<&'static str>>,
-    entering: HashSet<&'static str>,
+    seen: Option<HashSet<K>>,
+    entering: HashSet<K>,
 }
 
-impl Entering {
+impl<K> Default for Entering<K> {
+    fn default() -> Self {
+        Self {
+            seen: None,
+            entering: HashSet::new(),
+        }
+    }
+}
+
+impl<K: Eq + Hash + Clone> Entering<K> {
     /// Records the chips shown now. A chip keeps its entry (a finished
     /// animation) while it stays shown, and enters again if it comes back.
-    pub(crate) fn update(&mut self, shown: impl IntoIterator<Item = &'static str>) {
-        let now: HashSet<_> = shown.into_iter().collect();
+    pub(crate) fn update(&mut self, shown: impl IntoIterator<Item = K>) {
+        let now: HashSet<K> = shown.into_iter().collect();
         if let Some(seen) = &self.seen {
-            self.entering.extend(now.difference(seen).copied());
+            self.entering.extend(now.difference(seen).cloned());
         }
-        self.entering.retain(|label| now.contains(label));
+        self.entering.retain(|key| now.contains(key));
         self.seen = Some(now);
     }
 
-    pub(crate) fn animates(&self, label: &str) -> bool {
-        self.entering.contains(label)
+    pub(crate) fn animates<Q: Eq + Hash + ?Sized>(&self, key: &Q) -> bool
+    where
+        K: Borrow<Q>,
+    {
+        self.entering.contains(key)
     }
 }
 
