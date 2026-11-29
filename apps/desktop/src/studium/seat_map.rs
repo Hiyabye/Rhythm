@@ -686,7 +686,8 @@ impl Drawing {
             paint_text(
                 marker,
                 center,
-                (marker.ascent - marker.descent) / 2.,
+                // SVG `dominant-baseline: central`; GPUI's descent is positive.
+                (marker.ascent + marker.descent) / 2.,
                 window,
                 cx,
             );
