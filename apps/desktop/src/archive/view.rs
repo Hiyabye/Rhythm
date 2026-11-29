@@ -1,0 +1,1103 @@
+//! How a list page draws: the search field, filters and chips, the feed
+//! banner, the heading with its actions, the rows and the pagination, after
+//! the `ArchiveView.svelte` markup and its `app.css` rules.
+
+use super::{
+    format::{
+        self, count, deadline_label, fold_rows, group_scope, highlight_ranges, scope_group,
+        PAGE_SIZE,
+    },
+    ArchiveList, ListEvent, Sort,
+};
+use crate::{
+    icon::{icon, Name},
+    nav::{Page, Pane},
+    theme::{self, radius, text, Palette},
+};
+use chrono::{Days, Local, NaiveDate};
+use gpui_kit::{
+    base::Disableable as _,
+    component::{
+        button::{Button, ButtonVariants as _},
+        checkbox::Checkbox,
+        input::Input,
+        select::Select,
+        Selectable as _, Sizable as _, StyledExt as _,
+    },
+    prelude::FluentBuilder as _,
+    *,
+};
+use rhythm_core::{
+    archive::model::{DocumentItem, SourceInfo},
+    extensions,
+};
+use std::collections::HashMap;
+
+impl ArchiveList {
+    fn search_form(&self, cx: &mut Context<Self>) -> Div {
+        let palette = theme::palette(cx);
+        let semantic = self.result.semantic && self.sort == Sort::Relevance;
+        div()
+            .v_flex()
+            .child(
+                // `.search-form.archive-search`
+                div()
+                    .h_flex()
+                    .items_center()
+                    .gap(px(15.))
+                    .mt(px(8.))
+                    .px(px(20.))
+                    .py(px(10.))
+                    .border_1()
+                    .border_color(palette.line)
+                    .rounded(px(6.))
+                    .bg(palette.field)
+                    .text_color(palette.secondary)
+                    .child(icon(Name::Search).size(px(21.)))
+                    .child(
+                        div().flex_1().min_w_0().child(
+                            Input::new(&self.search)
+                                .appearance(false)
+                                .aria_label("보관된 공지 검색"),
+                        ),
+                    )
+                    .child(
+                        Button::new("search-submit")
+                            .link()
+                            .label("검색")
+                            .disabled(self.loading)
+                            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.submit(cx))),
+                    ),
+            )
+            .child(footnote(
+                palette,
+                format!(
+                    "한국어 일부 단어, 영문, 숫자를 검색할 수 있습니다. 띄어 쓴 검색어는 모두 포함된 공지를 찾습니다. 검색어는 외부로 보내지 않습니다.{}",
+                    if semantic {
+                        " 관련도순에서는 이 기기의 분류 모델로 뜻이 비슷한 공지도 함께 찾습니다."
+                    } else {
+                        ""
+                    }
+                ),
+            ))
+    }
+
+    fn toolbar(&self, cx: &mut Context<Self>) -> Div {
+        let palette = theme::palette(cx);
+        let label = |title: &'static str, select: AnyElement| {
+            div()
+                .v_flex()
+                .gap(px(7.))
+                .text_size(px(11.))
+                .text_color(palette.secondary)
+                .child(title)
+                .child(select)
+        };
+        let filters = div()
+            .h_flex()
+            .flex_wrap()
+            .items_end()
+            .gap(px(12.))
+            .child(label(
+                "정보원",
+                Select::new(&self.scope_filter.state)
+                    .small()
+                    .w(px(220.))
+                    .menu_width(px(300.))
+                    .placeholder("모든 정보원")
+                    .search_placeholder("정보원 찾기")
+                    .cleanable(true)
+                    .accessibility_label("정보원")
+                    .into_any_element(),
+            ))
+            .child(label(
+                "게시판 분류",
+                Select::new(&self.category_filter.state)
+                    .small()
+                    .w(px(160.))
+                    .menu_width(px(240.))
+                    .placeholder("모든 분류")
+                    .cleanable(true)
+                    .accessibility_label("게시판 분류")
+                    .into_any_element(),
+            ))
+            .when(self.page != Page::Opportunities, |this| {
+                this.child(label(
+                    "정렬",
+                    Select::new(&self.sort_filter.state)
+                        .small()
+                        .w(px(140.))
+                        .accessibility_label("정렬")
+                        .into_any_element(),
+                ))
+            });
+        div()
+            .v_flex()
+            .gap(px(12.))
+            .mt(px(4.))
+            .mb(px(12.))
+            .children(self.board_chips(cx))
+            .child(filters)
+            .children(self.ai_chips(cx))
+            .when(self.page == Page::Inbox, |this| {
+                this.child(
+                    Checkbox::new("unread-only")
+                        .label("읽지 않은 공지만")
+                        .checked(self.unread)
+                        .on_click(cx.listener(|this, checked: &bool, _, cx| {
+                            this.unread = *checked;
+                            this.offset = 0;
+                            this.fetch(cx);
+                        })),
+                )
+            })
+            .when(self.page == Page::Opportunities, |this| {
+                this.child(
+                    Checkbox::new("include-closed")
+                        .label("마감 지난 공지도 보기")
+                        .checked(self.include_closed)
+                        .on_click(cx.listener(|this, checked: &bool, _, cx| {
+                            this.include_closed = *checked;
+                            this.offset = 0;
+                            this.fetch(cx);
+                        })),
+                )
+            })
+    }
+
+    /// A group feed, or one of its boards, offers chips for the group's
+    /// subscribed boards (받은 소식 only).
+    fn board_chips(&self, cx: &mut Context<Self>) -> Option<Div> {
+        if self.page != Page::Inbox {
+            return None;
+        }
+        let group_id = scope_group(&self.source).map(str::to_owned).or_else(|| {
+            self.sources
+                .iter()
+                .find(|item| item.definition.id == self.source)
+                .and_then(|item| item.definition.group.clone())
+        })?;
+        let group = self.groups.iter().find(|group| group.id == group_id)?;
+        let boards: Vec<&SourceInfo> = self
+            .sources
+            .iter()
+            .filter(|item| {
+                item.definition.group.as_deref() == Some(group.id.as_str())
+                    && ((item.definition.supported && item.subscribed)
+                        || item.definition.id == self.source)
+            })
+            .collect();
+        if boards.len() < 2 {
+            return None;
+        }
+        let all = group_scope(&group.id);
+        let mut chips = vec![chip(
+            "board-chip-all",
+            "전체".into(),
+            self.source == all,
+            all.clone(),
+            cx,
+            |this, scope, cx| this.choose_scope(scope, cx),
+        )];
+        for (index, board) in boards.into_iter().enumerate() {
+            chips.push(chip(
+                ("board-chip", index),
+                board.definition.name.clone().into(),
+                self.source == board.definition.id,
+                board.definition.id.clone(),
+                cx,
+                |this, scope, cx| this.choose_scope(scope, cx),
+            ));
+        }
+        Some(div().h_flex().flex_wrap().gap(px(4.)).children(chips))
+    }
+
+    fn ai_chips(&self, cx: &mut Context<Self>) -> Option<Div> {
+        let counts = self
+            .result
+            .ai_categories
+            .as_ref()
+            .filter(|_| self.ai_on())?;
+        // Empty categories are left out, except the one chosen.
+        let rows: Vec<_> = counts
+            .counts
+            .iter()
+            .filter(|row| row.count > 0 || row.category == self.ai_category)
+            .collect();
+        if rows.is_empty() && self.ai_category.is_empty() {
+            return None;
+        }
+        let palette = theme::palette(cx);
+        let mut chips = vec![chip(
+            "ai-chip-all",
+            "전체".into(),
+            self.ai_category.is_empty(),
+            String::new(),
+            cx,
+            |this, value, cx| this.choose_ai_category(value, cx),
+        )];
+        for (index, row) in rows.into_iter().enumerate() {
+            chips.push(chip(
+                ("ai-chip", index),
+                format!("{} {}", row.category, count(row.count)).into(),
+                self.ai_category == row.category,
+                row.category.clone(),
+                cx,
+                |this, value, cx| this.choose_ai_category(value, cx),
+            ));
+        }
+        Some(
+            div()
+                .h_flex()
+                .flex_wrap()
+                .items_center()
+                .gap(px(4.))
+                .child(
+                    div()
+                        .mr(px(6.))
+                        .text_size(px(12.))
+                        .text_color(palette.secondary)
+                        .child("AI 분류"),
+                )
+                .children(chips),
+        )
+    }
+
+    fn feed_banner(&self, cx: &mut Context<Self>) -> Option<Div> {
+        if self.page != Page::Inbox || !self.enabled.contains(&extensions::NOTICES) {
+            return None;
+        }
+        let feed = self.feed.as_ref().filter(|feed| {
+            !feed.running && (feed.result.as_deref() == Some("update_required") || feed.stale)
+        })?;
+        let palette = theme::palette(cx);
+        let when = crate::clock::archive_date(feed.generated_at.as_deref(), Some(self.clock));
+        let (error, title, detail) = match feed.result.as_deref() {
+            Some("update_required") => (
+                true,
+                "공지 피드를 받으려면 앱을 업데이트하세요".to_owned(),
+                "공지 피드 형식이 바뀌어 이 버전에서는 새 공지를 받을 수 없습니다. 받은 공지는 그대로 볼 수 있습니다.",
+            ),
+            Some("offline") => (
+                false,
+                format!("{when} 기준 공지입니다"),
+                "인터넷에 연결되지 않아 새 공지를 받지 못했습니다. 연결되면 자동으로 받습니다.",
+            ),
+            _ => (
+                false,
+                format!("공지 피드가 {when} 이후 갱신되지 않았습니다"),
+                "서버에서 3시간 넘게 새 피드를 만들지 못했습니다. 받은 공지는 그대로 볼 수 있고, 갱신되면 자동으로 받습니다.",
+            ),
+        };
+        // `.banner`
+        Some(
+            div()
+                .h_flex()
+                .items_start()
+                .gap(px(10.))
+                .px(px(14.))
+                .py(px(11.))
+                .mb(px(14.))
+                .border_1()
+                .rounded(radius::PANEL)
+                .text_size(px(13.))
+                .line_height(relative(1.6))
+                .map(|this| match error {
+                    true => this.border_color(palette.danger).text_color(palette.danger),
+                    false => this.border_color(palette.line).bg(palette.pane),
+                })
+                .child(
+                    icon(Name::Info)
+                        .size(px(20.))
+                        .mt(px(2.))
+                        .flex_shrink_0()
+                        .text_color(if error {
+                            palette.danger
+                        } else {
+                            palette.accent
+                        }),
+                )
+                .child(
+                    div()
+                        .v_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .child(div().font_weight(crate::fonts::weight(600)).child(title))
+                        .child(
+                            div()
+                                .mt(px(1.))
+                                .text_color(if error {
+                                    palette.danger
+                                } else {
+                                    palette.secondary
+                                })
+                                .child(detail),
+                        ),
+                )
+                .child(
+                    Button::new("feed-status")
+                        .link()
+                        .label("상태 보기")
+                        .on_click(cx.listener(|_, _: &ClickEvent, _, cx| {
+                            cx.emit(ListEvent::Settings(Pane::Boards))
+                        })),
+                ),
+        )
+    }
+
+    fn list_heading(&self, cx: &mut Context<Self>) -> Div {
+        let palette = theme::palette(cx);
+        let has_rows = !self.result.items.is_empty();
+        let can_empty = self.page == Page::Trash && (self.trashed > 0 || self.result.total > 0);
+        // `.collection-heading.archive-list-heading`
+        div()
+            .h_flex()
+            .justify_between()
+            .items_center()
+            .pt(px(12.))
+            .pb(px(15.))
+            .border_b_1()
+            .border_color(palette.line)
+            .child(
+                div()
+                    .h_flex()
+                    .items_baseline()
+                    .gap(px(8.))
+                    .child(
+                        text::HEADLINE
+                            .apply(div())
+                            .child(format::heading(self.page, &self.query)),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(12.5))
+                            .text_color(palette.secondary)
+                            .child(count(self.result.total)),
+                    ),
+            )
+            .child(
+                div()
+                    .h_flex()
+                    .items_center()
+                    .gap(px(14.))
+                    .when(has_rows, |this| {
+                        this.child(
+                            Button::new("list-select")
+                                .link()
+                                .label(if self.selecting {
+                                    "선택 끝내기"
+                                } else {
+                                    "선택"
+                                })
+                                .toggled(self.selecting)
+                                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                                    if this.selecting {
+                                        this.stop_selecting();
+                                    } else {
+                                        this.selecting = true;
+                                    }
+                                    cx.notify();
+                                })),
+                        )
+                    })
+                    .when(can_empty, |this| {
+                        this.child(
+                            Button::new("trash-empty")
+                                .link()
+                                .when(!self.trash_busy, |this| this.text_color(palette.danger))
+                                .label("휴지통 비우기")
+                                .disabled(self.trash_busy)
+                                .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                                    this.delete_permanently(None, window, cx)
+                                })),
+                        )
+                    })
+                    .child(
+                        Button::new("list-refresh")
+                            .link()
+                            .label("목록 새로고침")
+                            .disabled(self.loading)
+                            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.refresh(cx))),
+                    ),
+            )
+    }
+
+    fn bulk_bar(&self, cx: &mut Context<Self>) -> Div {
+        let palette = theme::palette(cx);
+        let all = self
+            .result
+            .items
+            .iter()
+            .all(|item| self.chosen.contains(&item.id));
+        let none = self.chosen.is_empty();
+        let disabled = none || self.trash_busy;
+        let chosen = || self.chosen.iter().copied().collect::<Vec<_>>();
+        // `.bulk-bar`
+        div()
+            .h_flex()
+            .flex_wrap()
+            .items_center()
+            .gap_x(px(16.))
+            .gap_y(px(10.))
+            .py(px(10.))
+            .border_b_1()
+            .border_color(palette.line)
+            .text_size(px(12.))
+            .child(
+                Checkbox::new("choose-all")
+                    .label("이 페이지 전체 선택")
+                    .checked(all)
+                    .indeterminate(!none && !all)
+                    .on_click(cx.listener(move |this, _: &bool, _, cx| {
+                        if all {
+                            this.chosen.clear();
+                        } else {
+                            this.chosen = this.result.items.iter().map(|item| item.id).collect();
+                        }
+                        cx.notify();
+                    })),
+            )
+            .child(
+                div()
+                    .text_color(palette.secondary)
+                    .child(format!("{}개 선택", self.chosen.len())),
+            )
+            .map(|this| {
+                if self.page == Page::Trash {
+                    let ids = chosen();
+                    let purge = chosen();
+                    this.child(
+                        Button::new("bulk-restore")
+                            .small()
+                            .outline()
+                            .label("복원")
+                            .disabled(disabled)
+                            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                                this.move_to_trash(ids.clone(), false, cx)
+                            })),
+                    )
+                    .child(
+                        Button::new("bulk-purge")
+                            .small()
+                            .outline()
+                            .when(!disabled, |this| this.text_color(palette.danger))
+                            .label("영구 삭제")
+                            .disabled(disabled)
+                            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                                this.delete_permanently(Some(purge.clone()), window, cx)
+                            })),
+                    )
+                } else {
+                    let ids = chosen();
+                    this.child(
+                        Button::new("bulk-trash")
+                            .small()
+                            .outline()
+                            .icon(icon(Name::Trash))
+                            .label("휴지통으로 이동")
+                            .disabled(disabled)
+                            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                                this.move_to_trash(ids.clone(), true, cx)
+                            })),
+                    )
+                }
+            })
+    }
+
+    fn rows(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let ai = self.ai_on();
+        let ids: Vec<i64> = self.result.items.iter().map(|item| item.id).collect();
+        let duplicates: HashMap<i64, Vec<i64>> = if ai {
+            self.duplicates
+                .iter()
+                .map(|(id, copies)| (*id, copies.iter().map(|copy| copy.document_id).collect()))
+                .collect()
+        } else {
+            HashMap::new()
+        };
+        let items: HashMap<i64, &DocumentItem> = self
+            .result
+            .items
+            .iter()
+            .map(|item| (item.id, item))
+            .collect();
+        // Read when the list renders, so a page left open past midnight
+        // relabels on its next refresh.
+        let today = Local::now().date_naive();
+        fold_rows(&ids, &duplicates, &self.expanded)
+            .into_iter()
+            .filter_map(|row| {
+                let item = items.get(&row.id)?;
+                let folded: Vec<&DocumentItem> = row
+                    .folded
+                    .iter()
+                    .filter_map(|id| items.get(id).copied())
+                    .collect();
+                Some(
+                    self.row(item, &folded, row.member, today, cx)
+                        .into_any_element(),
+                )
+            })
+            .collect()
+    }
+
+    fn row(
+        &self,
+        item: &DocumentItem,
+        folded: &[&DocumentItem],
+        member: bool,
+        today: NaiveDate,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let palette = theme::palette(cx);
+        let id = item.id;
+        let expanded = self.expanded.contains(&id);
+        // A collapsed leader also carries the unread state of its copies.
+        let hidden_unread = if expanded {
+            0
+        } else {
+            folded.iter().filter(|copy| !copy.is_read).count()
+        };
+        let unread = !item.is_read || hidden_unread > 0;
+        let group: SharedString = format!("notice-row-{id}").into();
+        div()
+            .id(("notice-row", id as u64))
+            .group(group.clone())
+            .relative()
+            .h_flex()
+            .flex_wrap()
+            .items_start()
+            .border_b_1()
+            .border_color(palette.line)
+            .rounded(radius::PANEL)
+            .hover(|this| this.bg(palette.hover))
+            .when(self.selecting, |this| {
+                this.child(
+                    div().mt(px(15.)).ml(px(12.)).child(
+                        Checkbox::new(("notice-select", id as u64))
+                            .accessibility_label(format!("{} 선택", item.title))
+                            .checked(self.chosen.contains(&id))
+                            .on_click(cx.listener(move |this, _: &bool, _, cx| {
+                                if !this.chosen.remove(&id) {
+                                    this.chosen.insert(id);
+                                }
+                                cx.notify();
+                            })),
+                    ),
+                )
+            })
+            .child(self.row_body(item, unread, member, today, cx))
+            .child(self.row_actions(item, &group, cx))
+            .when(!folded.is_empty(), |this| {
+                let label = if expanded {
+                    format!("같은 공지 {}건 접기", folded.len())
+                } else if hidden_unread > 0 {
+                    format!(
+                        "같은 공지 {}건 펼치기 · 읽지 않음 {hidden_unread}건",
+                        folded.len()
+                    )
+                } else {
+                    format!("같은 공지 {}건 펼치기", folded.len())
+                };
+                this.child(
+                    div()
+                        .w_full()
+                        .h_flex()
+                        .ml(px(22.))
+                        .mt(px(-6.))
+                        .mb(px(8.))
+                        .child(
+                            Button::new(("notice-duplicates", id as u64))
+                                .link()
+                                .text_size(px(12.))
+                                .label(label)
+                                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                                    if !this.expanded.remove(&id) {
+                                        this.expanded.insert(id);
+                                    }
+                                    cx.notify();
+                                })),
+                        ),
+                )
+            })
+    }
+
+    fn row_body(
+        &self,
+        item: &DocumentItem,
+        unread: bool,
+        member: bool,
+        today: NaiveDate,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let palette = theme::palette(cx);
+        let id = item.id;
+        let label = self
+            .labels
+            .get(&id)
+            .filter(|_| self.ai_on() && self.page != Page::Search);
+        let copies = self
+            .duplicates
+            .get(&id)
+            .filter(|copies| self.ai_on() && !copies.is_empty());
+        let deadline = self
+            .result
+            .deadlines
+            .iter()
+            .find(|deadline| deadline.document_id == id);
+        let soon = today
+            .checked_add_days(Days::new(3))
+            .map(|day| day.format("%Y-%m-%d").to_string())
+            .unwrap_or_default();
+        let left = match (self.selecting, member) {
+            (true, _) => px(12.),
+            (false, true) => px(40.),
+            (false, false) => px(22.),
+        };
+        let right = if self.page == Page::Trash {
+            px(150.)
+        } else {
+            px(92.)
+        };
+        let small_note = |text: String| {
+            div()
+                .text_size(px(11.))
+                .text_color(palette.secondary)
+                .child(text)
+        };
+        // `.notice-open`
+        div()
+            .id(("notice-open", id as u64))
+            .v_flex()
+            .flex_1()
+            .min_w_0()
+            .gap(px(4.))
+            .pl(left)
+            .pr(right)
+            .py(px(11.))
+            .cursor_pointer()
+            .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| cx.emit(ListEvent::Open(id))))
+            .child(
+                // `.notice-title` with its read dot.
+                div()
+                    .relative()
+                    .text_size(px(14.))
+                    .line_height(relative(1.5))
+                    .font_weight(crate::fonts::weight(if unread { 650 } else { 500 }))
+                    .text_color(if unread { palette.text } else { palette.text_2 })
+                    .child(
+                        div()
+                            .absolute()
+                            .left(px(-14.))
+                            .top(px(8.))
+                            .size(px(7.))
+                            .rounded_full()
+                            .when(unread, |dot| dot.bg(palette.accent)),
+                    )
+                    .child(highlighted(&item.title, &self.query, palette)),
+            )
+            .child(
+                // `.notice-meta`
+                div()
+                    .h_flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap_x(px(10.))
+                    .gap_y(px(2.))
+                    .text_size(px(12.))
+                    .line_height(relative(1.5))
+                    .text_color(palette.secondary)
+                    .child(item.source_name.clone())
+                    .child(crate::clock::archive_date(Some(&item.published_at), None))
+                    .when_some(item.category.clone(), |this, category| this.child(category))
+                    .when_some(deadline, |this, deadline| {
+                        let label = deadline_label(deadline, today, self.clock);
+                        let near = !deadline.closed && deadline.day <= soon;
+                        this.child(
+                            div()
+                                .font_weight(crate::fonts::weight(if deadline.closed {
+                                    400
+                                } else {
+                                    600
+                                }))
+                                .text_color(if deadline.closed {
+                                    palette.muted
+                                } else if near {
+                                    palette.danger
+                                } else {
+                                    palette.text_2
+                                })
+                                .child(label),
+                        )
+                    }),
+            )
+            .when_some(label, |this, label| {
+                this.child(
+                    div()
+                        .text_size(px(11.))
+                        .text_color(palette.secondary)
+                        .child(format!(
+                            "분류 · {}{}",
+                            label.category,
+                            if label.low_confidence {
+                                " · 확신 낮음"
+                            } else {
+                                ""
+                            }
+                        )),
+                )
+            })
+            .when(self.result.meaning_only.contains(&id), |this| {
+                this.child(small_note("검색어는 없지만 뜻이 비슷한 공지".into()))
+            })
+            .when_some(copies, |this, copies| {
+                let mut boards: Vec<&str> = Vec::new();
+                for copy in copies {
+                    if !boards.contains(&copy.source_name.as_str()) {
+                        boards.push(&copy.source_name);
+                    }
+                }
+                this.child(small_note(format!(
+                    "같은 공지 {}건 · {}",
+                    copies.len(),
+                    boards.join(", ")
+                )))
+            })
+            .when(
+                self.page == Page::Search && !item.snippet.is_empty(),
+                |this| {
+                    this.child(
+                        div()
+                            .text_size(px(12.))
+                            .line_height(relative(1.85))
+                            .text_color(palette.secondary)
+                            .child(highlighted(&item.snippet, &self.query, palette)),
+                    )
+                },
+            )
+            .when(item.content_status == "missing_resources", |this| {
+                this.child(small_note("일부 첨부 자료 미저장".into()))
+            })
+    }
+
+    fn row_actions(
+        &self,
+        item: &DocumentItem,
+        group: &SharedString,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let palette = theme::palette(cx);
+        let id = item.id;
+        let title = item.title.clone();
+        if self.page == Page::Trash {
+            // `.notice-trash-actions`
+            return div()
+                .id(("notice-actions", id as u64))
+                // A click here must not also open the row underneath.
+                .occlude()
+                .absolute()
+                .top(px(12.))
+                .right(px(8.))
+                .h_flex()
+                .gap(px(12.))
+                .child(
+                    Button::new(("notice-restore", id as u64))
+                        .link()
+                        .label("복원")
+                        .accessibility_label(format!("{title} 복원"))
+                        .disabled(self.trash_busy)
+                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                            this.move_to_trash(vec![id], false, cx)
+                        })),
+                )
+                .child(
+                    Button::new(("notice-purge", id as u64))
+                        .link()
+                        .when(!self.trash_busy, |this| this.text_color(palette.danger))
+                        .label("영구 삭제")
+                        .accessibility_label(format!("{title} 영구 삭제"))
+                        .disabled(self.trash_busy)
+                        .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                            this.delete_permanently(Some(vec![id]), window, cx)
+                        })),
+                );
+        }
+        let saved = item.saved;
+        let item = item.clone();
+        div()
+            .id(("notice-actions", id as u64))
+            .occlude()
+            .absolute()
+            .top(px(10.))
+            .right(px(4.))
+            .h_flex()
+            .gap(px(8.))
+            .child(
+                // Out of the way until the row is pointed at, or while selecting.
+                div()
+                    .when(!self.selecting, |this| {
+                        this.opacity(0.)
+                            .group_hover(group.clone(), |this| this.opacity(1.))
+                    })
+                    .child(
+                        Button::new(("notice-trash", id as u64))
+                            .small()
+                            .outline()
+                            .icon(icon(Name::Trash))
+                            .accessibility_label(format!("{title} 휴지통으로 이동"))
+                            .disabled(self.trash_busy)
+                            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                                this.move_to_trash(vec![id], true, cx)
+                            })),
+                    ),
+            )
+            .child(
+                Button::new(("notice-save", id as u64))
+                    .small()
+                    .outline()
+                    .icon(icon(Name::Bookmark))
+                    .when(saved, |this| {
+                        this.text_color(palette.accent).bg(palette.soft)
+                    })
+                    .selected(saved)
+                    .accessibility_label(format!(
+                        "{title} {}",
+                        if saved {
+                            "저장 해제"
+                        } else {
+                            "보관함에 저장"
+                        }
+                    ))
+                    .disabled(self.saving.contains(&id))
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.save(&item, cx))),
+            )
+    }
+
+    fn pagination(&self, cx: &mut Context<Self>) -> Div {
+        let palette = theme::palette(cx);
+        let total = self.result.total;
+        let first = u64::from(self.offset) + 1;
+        let last = (u64::from(self.offset) + u64::from(PAGE_SIZE)).min(total);
+        // `.archive-pagination`
+        div()
+            .h_flex()
+            .justify_center()
+            .items_center()
+            .gap(px(22.))
+            .my(px(28.))
+            .text_size(px(12.))
+            .text_color(palette.secondary)
+            .child(
+                Button::new("page-previous")
+                    .small()
+                    .outline()
+                    .label("이전")
+                    .disabled(self.offset == 0 || self.loading)
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.paginate(-1, cx))),
+            )
+            .child(format!("{first}–{last} / {total}"))
+            .child(
+                Button::new("page-next")
+                    .small()
+                    .outline()
+                    .label("다음")
+                    .disabled(last >= total || self.loading)
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.paginate(1, cx))),
+            )
+    }
+
+    fn empty(&self, cx: &mut Context<Self>) -> Div {
+        let palette = theme::palette(cx);
+        let filtered = self.filtered();
+        let (title, detail) = format::empty_text(self.page, filtered, self.include_closed);
+        let glyph = match self.page {
+            Page::Trash => Name::Trash,
+            Page::Bookmark => Name::Bookmark,
+            Page::Search => Name::Search,
+            Page::Opportunities => Name::Opportunities,
+            _ => Name::Inbox,
+        };
+        let settings = !matches!(self.page, Page::Bookmark | Page::Trash) && self.query.is_empty();
+        // `.empty-state.archive-empty`
+        div()
+            .v_flex()
+            .items_center()
+            .justify_center()
+            .min_h(px(430.))
+            .px(px(24.))
+            .py(px(60.))
+            .child(
+                icon(glyph)
+                    .size(px(30.))
+                    .mb(px(16.))
+                    .text_color(palette.secondary),
+            )
+            .child(
+                div()
+                    .mb(px(8.))
+                    .text_size(px(17.))
+                    .font_weight(crate::fonts::weight(600))
+                    .child(title),
+            )
+            .child(
+                div()
+                    .max_w(px(360.))
+                    .text_center()
+                    .text_size(px(13.))
+                    .line_height(relative(1.7))
+                    .text_color(palette.secondary)
+                    .child(detail),
+            )
+            .when(settings, |this| {
+                this.child(
+                    div().mt(px(23.)).child(
+                        Button::new("empty-settings")
+                            .outline()
+                            .label("정보원 설정하기")
+                            .child(icon(Name::Arrow).size(px(16.)))
+                            .on_click(cx.listener(|_, _: &ClickEvent, _, cx| {
+                                cx.emit(ListEvent::Settings(Pane::Extensions))
+                            })),
+                    ),
+                )
+            })
+    }
+}
+
+impl Render for ArchiveList {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.sync_filters(window, cx);
+        let palette = theme::palette(cx);
+        let unclassified = self
+            .result
+            .ai_categories
+            .as_ref()
+            .filter(|counts| {
+                self.ai_on() && !self.ai_category.is_empty() && counts.unclassified > 0
+            })
+            .map(|counts| counts.unclassified);
+        let has_rows = !self.result.items.is_empty();
+        div()
+            .v_flex()
+            .w_full()
+            .when(self.page == Page::Search, |this| this.child(self.search_form(cx)))
+            .child(self.toolbar(cx))
+            .children(self.feed_banner(cx))
+            .child(self.list_heading(cx))
+            .when_some(unclassified, |this, unclassified| {
+                this.child(footnote(
+                    palette,
+                    format!("아직 분류되지 않은 공지 {}건은 이 목록에 없습니다.", count(unclassified)),
+                ))
+            })
+            .when(self.page == Page::Opportunities, |this| {
+                this.child(footnote(
+                    palette,
+                    "AI가 공모전·대회, 인턴·채용, 교육·프로그램, 행사·활동으로 분류한 공지를 마감이 가까운 순서로 보여 줍니다. 마감을 찾지 못한 공지는 그 뒤에 최신순으로 표시합니다. 마감은 본문에서 찾은 날짜라 틀릴 수 있으니 원문에서 확인하세요.".into(),
+                ))
+            })
+            .when(self.page == Page::Trash, |this| {
+                this.child(footnote(
+                    palette,
+                    "휴지통의 공지는 직접 비우기 전까지 이 기기에 보관됩니다. 목록, 검색, 추천, 알림에는 나타나지 않습니다. 영구 삭제한 공지는 학교 사이트에 남아 있어도 다시 가져오지 않습니다.".into(),
+                ))
+            })
+            .when(self.selecting && has_rows, |this| this.child(self.bulk_bar(cx)))
+            .when_some(self.error.clone(), |this, error| {
+                // `.archive-error`
+                this.child(
+                    div()
+                        .h_flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap(px(14.))
+                        .py(px(10.))
+                        .text_size(px(12.))
+                        .line_height(relative(1.8))
+                        .text_color(palette.danger)
+                        .child(error)
+                        .child(
+                            Button::new("list-retry")
+                                .link()
+                                .label("다시 시도")
+                                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.refresh(cx))),
+                        ),
+                )
+            })
+            .when_some(self.feedback.clone(), |this, feedback| {
+                this.child(
+                    div()
+                        .my(px(8.))
+                        .text_size(px(12.))
+                        .line_height(relative(1.6))
+                        .text_color(palette.secondary)
+                        .child(feedback),
+                )
+            })
+            .when(self.loading, |this| {
+                this.child(
+                    div()
+                        .pb(px(25.))
+                        .text_size(px(12.))
+                        .text_color(palette.secondary)
+                        .child("로컬 공지를 불러오는 중입니다…"),
+                )
+            })
+            .map(|this| {
+                if has_rows {
+                    this.child(div().v_flex().children(self.rows(cx)))
+                        .child(self.pagination(cx))
+                } else if !self.loading && self.error.is_none() {
+                    this.child(self.empty(cx))
+                } else {
+                    this
+                }
+            })
+    }
+}
+
+/// A board or AI-category chip (`.chip` with `aria-pressed`).
+fn chip(
+    id: impl Into<ElementId>,
+    label: SharedString,
+    pressed: bool,
+    value: String,
+    cx: &mut Context<ArchiveList>,
+    choose: impl Fn(&mut ArchiveList, String, &mut Context<ArchiveList>) + 'static,
+) -> Button {
+    Button::new(id)
+        .small()
+        .ghost()
+        .label(label)
+        .selected(pressed)
+        .toggled(pressed)
+        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| choose(this, value.clone(), cx)))
+}
+
+/// `text` with the search terms marked (`mark` in the WebView).
+fn highlighted(text: &str, query: &str, palette: &Palette) -> StyledText {
+    let style = HighlightStyle {
+        color: Some(palette.text.into()),
+        background_color: Some(palette.soft.into()),
+        underline: Some(UnderlineStyle {
+            thickness: px(1.),
+            color: Some(palette.text.into()),
+            wavy: false,
+        }),
+        ..Default::default()
+    };
+    StyledText::new(text.to_owned()).with_highlights(
+        highlight_ranges(text, query)
+            .into_iter()
+            .map(|range| (range, style)),
+    )
+}
+
+fn footnote(palette: &Palette, text: String) -> Div {
+    div()
+        .mt(px(12.))
+        .text_size(px(11.5))
+        .line_height(relative(1.7))
+        .text_color(palette.muted)
+        .child(text)
+}
