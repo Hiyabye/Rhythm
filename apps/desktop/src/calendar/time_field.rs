@@ -224,7 +224,7 @@ impl Render for TimeField {
         );
         div()
             .h_flex()
-            .flex_wrap()
+            .flex_none()
             .items_center()
             .gap(px(6.))
             .when(twelve, |row| {

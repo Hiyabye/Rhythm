@@ -774,11 +774,11 @@ fn render_form(
         .child(field("제목", Input::new(&form.title).small().aria_label("제목").disabled(busy), palette))
         .child(div().h_flex().flex_wrap().items_start().gap_2()
             .when_some(form.date.as_ref(), |row, date| {
-                row.child(field("날짜", DatePicker::new(date).small().w(px(124.)).disabled(busy), palette))
+                row.child(field("날짜", DatePicker::new(date).small().w(px(124.)).disabled(busy), palette).flex_none())
             })
-            .child(field("시간 (선택)", form.time.clone(), palette))
+            .child(field("시간 (선택)", form.time.clone(), palette).flex_none())
             .child(field("알림", Select::new(&form.reminder.state).small().w(px(138.))
-                .accessibility_label("알림").disabled(busy), palette)))
+                .accessibility_label("알림").disabled(busy), palette).flex_none()))
         .when(form.draft.reminder_minutes.is_some(), |form| {
             form.child(footnote(palette, "알림·백그라운드에서 알림을 켜 두고 Rhythm이 열려 있는 동안 보냅니다. 앱이 꺼져 있던 사이의 알림은 할 일 시간 전이면 다음 실행 때 보냅니다."))
         })
