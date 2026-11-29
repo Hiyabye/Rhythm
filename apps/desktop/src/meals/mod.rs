@@ -249,12 +249,16 @@ impl MealsPage {
                             .role(Role::TabPanel)
                             .aria_label(name)
                             .child(
-                                div().id("meal-rows").role(Role::List).v_flex().children(
-                                    rows(day, week)
-                                        .iter()
-                                        .enumerate()
-                                        .map(|(index, row)| self.row(index, row, narrow, palette)),
-                                ),
+                                div()
+                                    .id("meal-rows")
+                                    .role(Role::List)
+                                    .aria_label("식단")
+                                    .v_flex()
+                                    .children(
+                                        rows(day, week).iter().enumerate().map(|(index, row)| {
+                                            self.row(index, row, narrow, palette)
+                                        }),
+                                    ),
                             )
                             .into_any_element(),
                     );

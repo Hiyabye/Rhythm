@@ -251,6 +251,16 @@ mod tests {
         let (current, next) = weeks(&meals, date("2026-11-25"));
         assert!(current.is_none());
         assert_eq!(next.unwrap().week, "2026-11-30");
+
+        // This week and one two weeks out: there is no next week, so no
+        // week switch.
+        let meals = Meals {
+            today: "2026-11-25".into(),
+            weeks: vec![week("2026-11-23", true), week("2026-12-07", true)],
+        };
+        let (current, next) = weeks(&meals, date("2026-11-25"));
+        assert_eq!(current.unwrap().week, "2026-11-23");
+        assert!(next.is_none());
     }
 
     #[test]
