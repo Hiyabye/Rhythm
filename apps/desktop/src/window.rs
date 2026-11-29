@@ -339,6 +339,8 @@ impl MainWindow {
             return;
         }
         if let Route::Notice(activation) = &route {
+            // A page change clears the save notice (`openProactiveDocument`).
+            self.notice = None;
             // The notice opens even when 받은 소식 cannot (a Cybercampus
             // notice with the feed's extension off): the page under the
             // reader falls back to 오늘, as in the Tauri app.
@@ -353,6 +355,7 @@ impl MainWindow {
             return;
         }
         if let Some(page) = route.arrive(&self.enabled(), self.trashed()) {
+            self.notice = None;
             if let Route::Day(day) = &route {
                 self.navigate(page, String::new(), String::new(), cx);
                 self.calendar
