@@ -255,7 +255,8 @@ impl MainWindow {
     /// Saves the general settings with `change` applied to the stored ones
     /// (`{...snapshot.settings, ...patch}` in `App.svelte`).
     fn save(&mut self, change: impl FnOnce(&mut Settings), cx: &mut Context<Self>) {
-        let Some(snapshot) = self.snapshot.as_ref().filter(|_| !self.busy) else {
+        let locked = self.settings_locked(cx);
+        let Some(snapshot) = self.snapshot.as_ref().filter(|_| !locked) else {
             return;
         };
         let mut settings = snapshot.settings.clone();
@@ -315,7 +316,7 @@ impl MainWindow {
     /// with the setup flow.
     fn general(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let settings = self.snapshot.as_ref().map(|snapshot| &snapshot.settings);
-        let disabled = settings.is_none() || self.busy;
+        let disabled = settings.is_none() || self.settings_locked(cx);
         let current = |value: Option<&String>, segments: &[Segment<&'static str>]| {
             value.and_then(|value| {
                 segments

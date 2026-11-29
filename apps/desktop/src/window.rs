@@ -245,6 +245,9 @@ pub(crate) struct MainWindow {
     reveal_history: bool,
     /// 개인화 while its pane is open, read again at each opening.
     personalization: Option<(Entity<PersonalizationPane>, Subscription)>,
+    /// A personalization reset ended while a settings save ran: the
+    /// settings are read again once the save ends.
+    reread_after_save: bool,
     /// A settings change is running.
     pub(crate) busy: bool,
     /// 데이터 및 정보's 오래된 공지 정리 select, made when the pane first
@@ -308,6 +311,7 @@ impl MainWindow {
             proactive: None,
             reveal_history: false,
             personalization: None,
+            reread_after_save: false,
             busy: false,
             auto_trash: None,
             update_steps_open: false,
@@ -860,10 +864,49 @@ impl MainWindow {
                     }
                     Err(error) => this.error = Some(error.into()),
                 }
+                if std::mem::take(&mut this.reread_after_save) {
+                    this.reread_settings(cx);
+                }
                 cx.notify();
             });
         })
         .detach();
+    }
+
+    /// Reads the settings snapshot again without touching `busy`, the
+    /// notice or the error, for a change made elsewhere (a personalization
+    /// reset). A save that starts meanwhile brings its own snapshot, so
+    /// this one is then dropped.
+    fn reread_settings(&mut self, cx: &mut Context<Self>) {
+        let task = cx
+            .global::<Backend>()
+            .run(|app| async move { app.settings().snapshot().await });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            let _ = this.update(cx, |this, cx| {
+                if this.busy {
+                    this.reread_after_save = true;
+                    return;
+                }
+                match result {
+                    Ok(snapshot) => this.snapshot = Some(snapshot),
+                    Err(error) => this.error = Some(error.into()),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Whether whole-settings saves wait: one is running, or a
+    /// personalization reset is, which a save built from the snapshot held
+    /// now could undo by writing the old `settings.interests` back.
+    pub(crate) fn settings_locked(&self, cx: &App) -> bool {
+        self.busy
+            || self
+                .personalization
+                .as_ref()
+                .is_some_and(|(pane, _)| pane.read(cx).resetting())
     }
 
     /// One sidebar entry (`.source-item`): a page with its icon, or a board,
@@ -1253,6 +1296,23 @@ fn page_icon(page: Page) -> Name {
     }
 }
 
+/// When the window rereads its settings after a personalization reset.
+#[derive(Debug, PartialEq, Eq)]
+enum Reread {
+    Now,
+    /// A save is running: once it ends, so the reread sees what it wrote
+    /// and `busy` stays its own.
+    AfterSave,
+}
+
+fn reread_on_reset(busy: bool) -> Reread {
+    if busy {
+        Reread::AfterSave
+    } else {
+        Reread::Now
+    }
+}
+
 /// A settings change [`MainWindow::load`] makes before reading again.
 pub(crate) enum Change {
     /// The general settings, saved whole.
@@ -1336,7 +1396,7 @@ impl MainWindow {
             && self.snapshot.is_some();
         if !open {
             // A running reset keeps its pane until it ends, so the window
-            // still hears `PaneEvent::Reset` and rereads its settings.
+            // still hears `PaneEvent::ResetEnded` and rereads its settings.
             let resetting = self
                 .personalization
                 .as_ref()
@@ -1376,7 +1436,16 @@ impl MainWindow {
             // A reset also clears the legacy `settings.interests`, and 일반
             // and 데이터 및 정보 save the whole stored `Settings` they hold;
             // left stale, the next save would write the old interests back.
-            personalization::PaneEvent::Reset => self.load(None, cx),
+            // Those saves wait while a reset runs (`settings_locked`); one
+            // already running when it ends is followed by the reread.
+            personalization::PaneEvent::ResetEnded { reset } => {
+                if *reset {
+                    match reread_on_reset(self.busy) {
+                        Reread::Now => self.reread_settings(cx),
+                        Reread::AfterSave => self.reread_after_save = true,
+                    }
+                }
+            }
         }
         cx.notify();
     }
@@ -1487,5 +1556,16 @@ impl Render for MainWindow {
             .when_some(self.notice.clone(), |root, notice| {
                 root.child(settings::save_notice(notice, self.notice_key, cx))
             })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{reread_on_reset, Reread};
+
+    #[test]
+    fn a_reset_during_a_save_rereads_after_it() {
+        assert_eq!(reread_on_reset(false), Reread::Now);
+        assert_eq!(reread_on_reset(true), Reread::AfterSave);
     }
 }

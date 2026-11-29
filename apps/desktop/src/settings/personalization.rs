@@ -9,10 +9,10 @@
 //! Every write returns the whole snapshot; the save notice goes to the
 //! window ([`PaneEvent::Notice`]). A reset also clears the legacy
 //! `settings.interests`, so the window rereads its settings snapshot on
-//! [`PaneEvent::Reset`].
+//! [`PaneEvent::ResetEnded`].
 
 use super::{
-    interest_picker::{self, Picks, Toggle},
+    interest_picker::{self, Entering, Picks, Toggle},
     widgets::{group_title, segmented, Group, Hint, Row, Segment},
 };
 use crate::{
@@ -215,17 +215,32 @@ struct EnterGuard {
     edited: bool,
 }
 
+/// What a quick-add field's event asks of the pane.
+#[derive(Debug, PartialEq, Eq)]
+enum Step {
+    /// An edit: call [`EnterGuard::frame`] after the next frame.
+    AwaitFrame,
+    Submit,
+    /// Focus moved: the field's width changes.
+    Redraw,
+    Nothing,
+}
+
 impl EnterGuard {
-    fn edited(&mut self) {
-        self.edited = true;
+    fn event(&mut self, event: &InputEvent) -> Step {
+        match event {
+            InputEvent::Change => {
+                self.edited = true;
+                Step::AwaitFrame
+            }
+            InputEvent::PressEnter { .. } if self.edited => Step::Nothing,
+            InputEvent::PressEnter { .. } => Step::Submit,
+            InputEvent::Focus | InputEvent::Blur => Step::Redraw,
+        }
     }
 
     fn frame(&mut self) {
         self.edited = false;
-    }
-
-    fn submits(&self) -> bool {
-        !self.edited
     }
 }
 
@@ -233,8 +248,9 @@ pub(crate) enum PaneEvent {
     /// The window's save notice: a finished write, or `None` when a new one
     /// starts.
     Notice(Option<SharedString>),
-    /// A reset succeeded.
-    Reset,
+    /// A reset ended; `reset` says whether it succeeded. While one runs the
+    /// window holds its whole-settings saves ([`PersonalizationPane::resetting`]).
+    ResetEnded { reset: bool },
 }
 
 impl EventEmitter<PaneEvent> for PersonalizationPane {}
@@ -276,8 +292,13 @@ pub(crate) struct PersonalizationPane {
     /// One per [`DIRECTIONS`] row.
     quick: [QuickAdd; 2],
     editor: Option<Editor>,
+    /// The delete confirmation (or the delete it confirmed) is running: the
+    /// editor popover hides, keeping its draft, since a popover paints above
+    /// the dialog and a press in the dialog would dismiss it.
+    confirming: bool,
     /// Bumped by opening the editor and by every edit in it.
     revision: u64,
+    entering: Entering,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -305,22 +326,18 @@ impl PersonalizationPane {
                     input,
                     window,
                     move |this, _, event: &InputEvent, window, cx| {
-                        match event {
-                            InputEvent::Change => {
-                                this.quick[index].enter.edited();
+                        match this.quick[index].enter.event(event) {
+                            Step::AwaitFrame => {
                                 let pane = cx.entity().downgrade();
                                 window.on_next_frame(move |_, cx| {
                                     let _ =
                                         pane.update(cx, |this, _| this.quick[index].enter.frame());
                                 });
                             }
-                            InputEvent::PressEnter { .. } => {
-                                if this.quick[index].enter.submits() {
-                                    this.add_interest(index, window, cx);
-                                }
-                            }
+                            Step::Submit => this.add_interest(index, window, cx),
                             // The field widens while focused.
-                            InputEvent::Focus | InputEvent::Blur => cx.notify(),
+                            Step::Redraw => cx.notify(),
+                            Step::Nothing => {}
                         }
                     },
                 )
@@ -339,7 +356,9 @@ impl PersonalizationPane {
                 enter: EnterGuard::default(),
             }),
             editor: None,
+            confirming: false,
             revision: 0,
+            entering: Entering::default(),
             _subscriptions: subscriptions,
         };
         this.load(window, cx);
@@ -385,8 +404,15 @@ impl PersonalizationPane {
             &profile.department,
             &profile.study_level,
         ];
-        for (input, value) in self.profile.iter().zip(values) {
-            input.update(cx, |input, cx| input.set_value(value.clone(), window, cx));
+        for ((input, value), (_, _, max)) in self.profile.iter().zip(values).zip(PROFILE_FIELDS) {
+            // `set_value` checks the validator, which would refuse (and so
+            // later erase) a stored value longer than the typing limit;
+            // core allows more. The limit holds for typing only.
+            input.update(cx, |input, cx| {
+                input.set_validator(|_, _| true, cx);
+                input.set_value(value.clone(), window, cx);
+                input.set_validator(move |text, _| within(text, max), cx);
+            });
         }
     }
 
@@ -623,17 +649,28 @@ impl PersonalizationPane {
             return;
         };
         let answer = dialog::confirm_with_error(&delete_warning(interest), "삭제", window, cx);
+        self.confirming = true;
+        cx.notify();
         cx.spawn_in(window, async move |this, cx| {
             let answer = answer.await;
             let _ = this.update_in(cx, |this, window, cx| {
+                // 취소 or a failed dialog shows the editor again.
+                this.confirming = false;
                 match answer {
-                    // Only 삭제 answers yes.
+                    // Only 삭제 answers yes; the editor stays hidden until the
+                    // delete ends, then closes, or shows again if it failed.
                     Ok(true) => {
-                        this.write(Write::Remove(id), window, cx, move |this, removed, _, _| {
-                            if removed {
-                                this.close_editor(id);
-                            }
-                        });
+                        this.confirming = this.write(
+                            Write::Remove(id),
+                            window,
+                            cx,
+                            move |this, removed, _, _| {
+                                this.confirming = false;
+                                if removed {
+                                    this.close_editor(id);
+                                }
+                            },
+                        );
                     }
                     Ok(false) => {}
                     Err(error) => {
@@ -659,6 +696,7 @@ impl PersonalizationPane {
                         let started =
                             this.write(Write::Reset, window, cx, |this, reset, window, cx| {
                                 this.reset_pending = false;
+                                cx.emit(PaneEvent::ResetEnded { reset });
                                 if !reset {
                                     return;
                                 }
@@ -673,7 +711,6 @@ impl PersonalizationPane {
                                 {
                                     this.set_profile(&profile, window, cx);
                                 }
-                                cx.emit(PaneEvent::Reset);
                             });
                         if !started {
                             this.reset_pending = false;
@@ -744,7 +781,7 @@ impl PersonalizationPane {
         let learned = interest.origin == LEARNED;
         let editor = self.editor.as_ref().filter(|editor| editor.id == id);
         let trigger = Button::new(("interest", id as usize))
-            .ghost()
+            .custom(interest_picker::hover_accent(palette, cx))
             .small()
             .label(interest.name.clone())
             .accessibility_label(chip_name(interest, row))
@@ -780,7 +817,9 @@ impl PersonalizationPane {
             .text_size(px(12.))
             .line_height(relative(1.65))
             .text_color(palette.text_2)
-            .open(editor.is_some())
+            // Hiding it for the confirmation is no close: `on_open_change`
+            // reports only the user's own opening and closing.
+            .open(editor.is_some() && !self.confirming)
             .on_open_change(move |open, window, cx| {
                 let _ = pane.update(cx, |this, cx| {
                     if *open {
@@ -990,6 +1029,7 @@ impl PersonalizationPane {
     ) -> Group {
         let picker = interest_picker::picker(
             &data.interests,
+            &self.entering,
             cx.listener(|this, label: &&'static str, window, cx| {
                 this.toggle_pick(label, window, cx)
             }),
@@ -1110,6 +1150,11 @@ fn chip_list(label: &str) -> Stateful<Div> {
 impl Render for PersonalizationPane {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = *theme::palette(cx);
+        if let Some(data) = &self.data {
+            let rows = Picks::new(&data.interests).rows();
+            self.entering
+                .update(rows.into_iter().map(|row| row.node.label));
+        }
         let body = match self.data.clone() {
             Some(data) => div()
                 .v_flex()
@@ -1181,8 +1226,9 @@ mod tests {
     // Not `super::*`, which brings GPUI's `test` attribute.
     use super::{
         aliases_invalid, chip_name, clears_quick_add, closes_editor, confirm_failed,
-        delete_warning, parse_aliases, same_profile, within, EnterGuard, PersonalInterest,
-        PersonalizationProfile, DIRECTIONS, POLARITIES, PRIORITIES, PROFILE_FIELDS, RESET_WARNING,
+        delete_warning, parse_aliases, same_profile, within, EnterGuard, InputEvent,
+        PersonalInterest, PersonalizationProfile, Step, DIRECTIONS, POLARITIES, PRIORITIES,
+        PROFILE_FIELDS, RESET_WARNING,
     };
 
     fn interest(name: &str, origin: &str) -> PersonalInterest {
@@ -1293,15 +1339,26 @@ mod tests {
     }
 
     #[test]
-    fn an_enter_in_the_same_frame_as_an_edit_does_not_submit() {
+    fn an_enter_with_the_edit_it_commits_is_ignored_and_a_later_one_submits() {
+        let enter = InputEvent::PressEnter {
+            secondary: false,
+            shift: false,
+        };
         let mut guard = EnterGuard::default();
-        assert!(guard.submits());
-        // The IME commits a syllable, then the same key event's Enter.
-        guard.edited();
-        assert!(!guard.submits());
-        // A frame later, Enter submits.
+        // Enter on untouched text submits.
+        assert_eq!(guard.event(&enter), Step::Submit);
+        // A Hangul syllable: the input method commits it (one Change) and the
+        // same key event's Enter follows before any frame.
+        assert_eq!(guard.event(&InputEvent::Change), Step::AwaitFrame);
+        assert_eq!(guard.event(&enter), Step::Nothing);
+        // The next Enter, after a frame, submits.
         guard.frame();
-        assert!(guard.submits());
+        assert_eq!(guard.event(&enter), Step::Submit);
+        // Typing in ASCII: each letter is drawn before Enter is pressed.
+        assert_eq!(guard.event(&InputEvent::Change), Step::AwaitFrame);
+        guard.frame();
+        assert_eq!(guard.event(&enter), Step::Submit);
+        assert_eq!(guard.event(&InputEvent::Focus), Step::Redraw);
     }
 
     #[test]

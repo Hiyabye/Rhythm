@@ -7,13 +7,14 @@
 use crate::{motion, theme};
 use gpui_kit::{
     component::{
-        button::{Button, ButtonVariants as _},
+        button::{Button, ButtonCustomVariant, ButtonVariants as _},
         Selectable as _, Sizable as _, StyledExt as _,
     },
     prelude::FluentBuilder as _,
     *,
 };
 use rhythm_core::storage::personalization::PersonalInterest;
+use std::collections::HashSet;
 
 /// One topic; `children` are narrower ones shown once it is chosen.
 pub(crate) struct Suggestion {
@@ -223,6 +224,44 @@ pub(crate) fn toggle(picks: &Picks, label: &'static str, busy: bool) -> Option<T
     })
 }
 
+/// The chips that fade in (`in:pop`): only those inserted after the
+/// picker first showed, such as the children of a chip just picked, not
+/// every chip each time the pane opens.
+#[derive(Default)]
+pub(crate) struct Entering {
+    /// The chips shown last time; `None` before the first time.
+    seen: Option<HashSet<&'static str>>,
+    entering: HashSet<&'static str>,
+}
+
+impl Entering {
+    /// Records the chips shown now. A chip keeps its entry (a finished
+    /// animation) while it stays shown, and enters again if it comes back.
+    pub(crate) fn update(&mut self, shown: impl IntoIterator<Item = &'static str>) {
+        let now: HashSet<_> = shown.into_iter().collect();
+        if let Some(seen) = &self.seen {
+            self.entering.extend(now.difference(seen).copied());
+        }
+        self.entering.retain(|label| now.contains(label));
+        self.seen = Some(now);
+    }
+
+    pub(crate) fn animates(&self, label: &str) -> bool {
+        self.entering.contains(label)
+    }
+}
+
+/// A pill chip's colors that GPUI's button can take: the accent is what its
+/// hover paints (`.suggest-chip:hover`, `.interest-chip:hover`), while the
+/// chip's own border, text and background, set on it, hold at rest.
+pub(crate) fn hover_accent(palette: &theme::Palette, cx: &App) -> ButtonCustomVariant {
+    ButtonCustomVariant::new(cx)
+        .color(palette.accent.into())
+        .foreground(palette.accent.into())
+        .hover(palette.surface.into())
+        .active(palette.surface.into())
+}
+
 /// The picker (`.suggest-list`): a wrapping list named 추천 관심 주제 of pill
 /// toggles. Chips stay focusable while a write runs (`aria-disabled` in
 /// Svelte, so the pressed chip keeps focus) and a blocked chip only dims,
@@ -230,6 +269,7 @@ pub(crate) fn toggle(picks: &Picks, label: &'static str, busy: bool) -> Option<T
 /// announced as disabled.
 pub(crate) fn picker(
     interests: &[PersonalInterest],
+    entering: &Entering,
     on_toggle: impl Fn(&&'static str, &mut Window, &mut App) + 'static,
     cx: &App,
 ) -> impl IntoElement {
@@ -251,7 +291,7 @@ pub(crate) fn picker(
             let off = picks.blocked(label);
             let on_toggle = on_toggle.clone();
             let chip = Button::new(SharedString::from(format!("suggest-{label}")))
-                .ghost()
+                .custom(hover_accent(&palette, cx))
                 .small()
                 .label(label)
                 .toggled(picked)
@@ -280,23 +320,28 @@ pub(crate) fn picker(
                 })
                 .when(off, |chip| chip.opacity(0.6))
                 .on_click(move |_, window, cx| on_toggle(&label, window, cx));
-            div()
+            let item = div()
                 .id(SharedString::from(format!("suggest-item-{label}")))
                 .role(Role::ListItem)
-                .child(chip)
-                // `pop`: an inserted chip fades in; GPUI has no element
-                // scale, and reduced motion draws the end state.
-                .with_animation(
+                .child(chip);
+            if entering.animates(label) {
+                // `pop`: GPUI has no element scale, so it only fades;
+                // reduced motion draws the end state.
+                item.with_animation(
                     SharedString::from(format!("suggest-pop-{label}")),
                     motion::ease_out(motion::POP),
                     |chip, delta| chip.opacity(delta),
                 )
+                .into_any_element()
+            } else {
+                item.into_any_element()
+            }
         }))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{toggle, PersonalInterest, Picks, Suggestion, Toggle, SUGGESTIONS};
+    use super::{toggle, Entering, PersonalInterest, Picks, Suggestion, Toggle, SUGGESTIONS};
 
     fn interest(id: i64, name: &str, polarity: &str, origin: &str) -> PersonalInterest {
         PersonalInterest {
@@ -491,5 +536,37 @@ mod tests {
         ));
         assert!(toggle(&picks, "공모전", false).is_none());
         assert!(toggle(&picks, "장학금", true).is_none());
+    }
+
+    #[test]
+    fn an_alias_of_a_negative_interest_blocks_its_chip() {
+        let mut negative = interest(4, "Hackathon", "negative", "explicit");
+        negative.aliases = vec!["해커톤".into()];
+        let interests = [negative];
+        let picks = Picks::new(&interests);
+        assert!(picks.blocked("해커톤"));
+        assert!(picks.blocked("hackathon"));
+        assert!(!picks.blocked("공모전"));
+        assert!(toggle(&picks, "해커톤", false).is_none());
+    }
+
+    #[test]
+    fn only_chips_inserted_after_the_first_showing_fade_in() {
+        let mut entering = Entering::default();
+        entering.update(["장학금", "인턴십"]);
+        // The first showing (the pane opening) fades nothing.
+        assert!(!entering.animates("장학금"));
+        // Picking 인턴십 inserts its children; only they fade in.
+        entering.update(["장학금", "인턴십", "체험형 인턴"]);
+        assert!(entering.animates("체험형 인턴"));
+        assert!(!entering.animates("인턴십"));
+        // A chip that stays keeps its (finished) entry.
+        entering.update(["장학금", "인턴십", "체험형 인턴"]);
+        assert!(entering.animates("체험형 인턴"));
+        // Removed, then shown again: it enters again.
+        entering.update(["장학금", "인턴십"]);
+        assert!(!entering.animates("체험형 인턴"));
+        entering.update(["장학금", "인턴십", "체험형 인턴"]);
+        assert!(entering.animates("체험형 인턴"));
     }
 }
