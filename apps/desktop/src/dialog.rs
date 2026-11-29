@@ -119,6 +119,28 @@ pub(crate) fn open_path(
     }
 }
 
+/// The native open panel for one folder, its confirm button reading
+/// `button`. GPUI can neither title the panel nor choose the folder it
+/// starts in. `Ok(None)` when the user cancelled.
+pub(crate) fn pick_folder(
+    button: &str,
+    cx: &App,
+) -> impl Future<Output = Result<Option<PathBuf>, String>> + 'static {
+    let receiver = cx.prompt_for_paths(PathPromptOptions {
+        files: false,
+        directories: true,
+        multiple: false,
+        prompt: Some(button.to_owned().into()),
+    });
+    async move {
+        match receiver.await {
+            Ok(Ok(paths)) => Ok(paths.and_then(|paths| paths.into_iter().next())),
+            // The Tauri command's wording.
+            Ok(Err(_)) | Err(_) => Err("폴더 선택 창을 열지 못했습니다.".into()),
+        }
+    }
+}
+
 /// Opens a notice's original page in the OS browser. Call it only from the
 /// user's own click: core accepts only the links it allows
 /// (`original_link`), and the browser, never the app, loads the page.

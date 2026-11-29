@@ -15,6 +15,7 @@ use crate::{
     reader::{NoticeReader, ReaderEvent},
     settings::{
         self,
+        ai::{self, AiPane},
         personalization::{self, PersonalizationPane},
         proactive::{PaneEvent, Part, ProactivePane},
         TrashSelect,
@@ -245,6 +246,8 @@ pub(crate) struct MainWindow {
     reveal_history: bool,
     /// 개인화 while its pane is open, read again at each opening.
     personalization: Option<(Entity<PersonalizationPane>, Subscription)>,
+    /// AI while its pane is open; dropping it ends its snapshot poll.
+    ai: Option<(Entity<AiPane>, Subscription)>,
     /// A personalization reset ended while a settings save ran: the
     /// settings are read again once the save ends.
     reread_after_save: bool,
@@ -311,6 +314,7 @@ impl MainWindow {
             proactive: None,
             reveal_history: false,
             personalization: None,
+            ai: None,
             reread_after_save: false,
             busy: false,
             auto_trash: None,
@@ -1450,6 +1454,37 @@ impl MainWindow {
         cx.notify();
     }
 
+    /// Makes AI when its pane opens and drops it when it closes.
+    fn sync_ai(&mut self, cx: &mut Context<Self>) {
+        let open = self.page == Page::Settings(Pane::Ai)
+            && self.reader.is_none()
+            && self.snapshot.is_some();
+        if !open {
+            self.ai = None;
+            return;
+        }
+        if self.ai.is_none() {
+            let pane = cx.new(AiPane::new);
+            let subscription = cx.subscribe(&pane, |this, _, event, cx| this.ai_event(event, cx));
+            self.ai = Some((pane, subscription));
+        }
+    }
+
+    pub(crate) fn ai_pane(&self) -> Option<&Entity<AiPane>> {
+        self.ai.as_ref().map(|(pane, _)| pane)
+    }
+
+    fn ai_event(&mut self, event: &ai::PaneEvent, cx: &mut Context<Self>) {
+        let ai::PaneEvent::Notice(notice) = event;
+        if self.page == Page::Settings(Pane::Ai) && self.reader.is_none() {
+            self.notice = notice.clone();
+            if notice.is_some() {
+                self.notice_key += 1;
+            }
+        }
+        cx.notify();
+    }
+
     fn proactive_event(&mut self, event: &PaneEvent, cx: &mut Context<Self>) {
         match event {
             // Only while the pane shows: a snapshot's click may have just
@@ -1489,6 +1524,7 @@ impl Render for MainWindow {
         self.sync_today(cx);
         self.sync_proactive(cx);
         self.sync_personalization(window, cx);
+        self.sync_ai(cx);
         let calendar_visible = self.page == Page::Calendar && self.snapshot.is_some();
         let notices = self.enabled().contains(&extensions::NOTICES);
         let clock = self.clock();

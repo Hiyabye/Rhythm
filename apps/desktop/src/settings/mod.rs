@@ -2,9 +2,10 @@
 //! list, the pane frame (title, loading line, save notice) and the 확장 기능
 //! (`ExtensionSettings.svelte`) and 일반 panes. 데이터 및 정보 is in
 //! `data.rs`, 알림·백그라운드 in `proactive.rs`, 개인화 in `personalization.rs`
-//! (its picker in `interest_picker.rs`), the shared rows and controls in
-//! `widgets.rs`.
+//! (its picker in `interest_picker.rs`), AI in `ai.rs`, the shared rows and
+//! controls in `widgets.rs`.
 
+pub(crate) mod ai;
 mod data;
 mod interest_picker;
 pub(crate) mod personalization;
@@ -215,6 +216,7 @@ impl MainWindow {
             Pane::Personalization => div()
                 .children(self.personalization_pane().cloned())
                 .into_any_element(),
+            Pane::Ai => div().children(self.ai_pane().cloned()).into_any_element(),
             Pane::Data => self.data(window, cx).into_any_element(),
             _ => crate::window::placeholder(cx).into_any_element(),
         };

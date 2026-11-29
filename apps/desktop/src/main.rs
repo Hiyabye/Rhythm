@@ -21,6 +21,7 @@ mod lifecycle;
 mod menu;
 mod motion;
 mod nav;
+mod progress;
 mod reader;
 mod settings;
 mod shell;
