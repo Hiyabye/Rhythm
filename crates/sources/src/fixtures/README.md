@@ -126,6 +126,7 @@ Fixtures:
 - `k2web-liberalarts-list.html`, `k2web-liberalarts-page2.html`, `k2web-liberalarts-last.html` (pages 1, 2, 24), `k2web-liberalarts-detail-425315.html`: an `.albumWrap` gallery (12 cards, `No. N`) and a poster whose body images are under `/sites/liberalarts/atchmnfl/bbs/1722/`.
 - `k2web-innov-list.html`, `k2web-innov-detail-405464.html`: a `.thumnailWrap.webzine` gallery (`NO. N`) and a newsletter of third-party images with one attachment.
 - `k2web-outbound-list.html`, `k2web-outbound-detail-420716.html`: the CMS message page `접근 권한이 없습니다.` that a login-only post answers with.
+- `k2web-history-detail-426339.html` (2026-11-29): `/bbs/history/2480/426339/artclView.do` (사학과 공지사항, `history-notice`), one public GET after the feed had listed the notice: the CMS message page `게시물에 접근할 수 없습니다.` of a post deleted or hidden after listing. Untrimmed.
 - `k2web-gradsch-page3.html` (2026-11-23): page 3 of `/gradsch/1244/subview.do` (일반대학원 공지사항, a catalogued board). Ordinal 770 is a private post, `비공개된 게시물입니다.`, with a `span.clsdr` marker and no link.
 - `k2web-sori-detail-347556.html` (2026-11-24): 청년광장 공모전 (`sori-contests`), one public GET, trimmed the same way. The whole body is one inline `data:image/png;base64,` poster, and there is no attachment (`no-file`). Only that payload was cut to its first 64 base64 characters.
 
