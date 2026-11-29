@@ -5,23 +5,37 @@
 //! page, which keeps its filters and place until the reader closes.
 
 use crate::{
-    archive::{self, ArchiveList, ListEvent},
+    archive::{self, count, group_scope, organization_label, ArchiveList, ListEvent},
     backend::Backend,
     backup::BackupPane,
     calendar::CalendarExport,
     clock::ClockFormat,
+    icon::{icon, Name},
     motion,
     nav::{self, Page, Pane, Route},
     reader::{NoticeReader, ReaderEvent},
-    theme::{self, radius, spacing, text},
+    sidebar::{self, Scoped},
+    theme::{self, radius, spacing, text, Palette},
 };
+use chrono::{Local, Utc};
 use gpui_kit::{
     base::Disableable as _,
-    component::{switch::Switch, StyledExt as _},
+    component::{spinner::Spinner, switch::Switch, Sizable as _, StyledExt as _},
     prelude::FluentBuilder as _,
     *,
 };
-use rhythm_core::{app::Snapshot, shell::Event, storage::proactive::ProactiveSettings};
+use rhythm_core::{
+    app::Snapshot,
+    archive::model::{ArchiveSummary, SourceGroup, SourceInfo, SyncStatus},
+    extensions,
+    shell::Event,
+    storage::{
+        cybercampus::{CybercampusCourse, CybercampusTask},
+        feed::FeedStatus,
+        proactive::ProactiveSettings,
+    },
+};
+use std::time::Duration;
 
 /// The open main window, if any. GPUI keeps no per-window hide, so a closed
 /// window is gone and [`show_main`] opens a new one.
@@ -189,8 +203,25 @@ pub(crate) fn apply_event(event: Event, cx: &mut App) {
 pub(crate) struct MainWindow {
     page: Page,
     snapshot: Option<Snapshot>,
-    /// Notices in 휴지통, which keep its page reachable.
-    trashed: u64,
+    /// The archive counts: the sidebar's, and 휴지통's, which keeps its page
+    /// reachable.
+    summary: Option<ArchiveSummary>,
+    /// The sources and groups the sidebar lists, Cybercampus's courses and
+    /// tasks (its entries and 과제·마감 count), reread after writes, syncs
+    /// and page changes.
+    sources: Vec<SourceInfo>,
+    groups: Vec<SourceGroup>,
+    courses: Vec<CybercampusCourse>,
+    tasks: Vec<CybercampusTask>,
+    /// The last poll of the Cybercampus job and the notice feed.
+    sync: Option<SyncStatus>,
+    feed: Option<FeedStatus>,
+    /// What 받은 소식 is scoped to: "", a board or a `group:` scope, and a
+    /// category (a Cybercampus course), set by a sidebar entry or the list.
+    scope: String,
+    scope_category: String,
+    /// Drops sidebar reads that a newer one replaced.
+    context_generation: u64,
     error: Option<SharedString>,
     /// The stored background switches.
     lifecycle: ProactiveSettings,
@@ -216,6 +247,7 @@ pub(crate) struct MainWindow {
     scroll: ScrollHandle,
     _appearance: Subscription,
     _activation: Subscription,
+    _poll: Task<()>,
 }
 
 impl MainWindow {
@@ -230,7 +262,16 @@ impl MainWindow {
         let mut this = Self {
             page,
             snapshot: None,
-            trashed: 0,
+            summary: None,
+            sources: Vec::new(),
+            groups: Vec::new(),
+            courses: Vec::new(),
+            tasks: Vec::new(),
+            sync: None,
+            feed: None,
+            scope: String::new(),
+            scope_category: String::new(),
+            context_generation: 0,
             error: None,
             lifecycle: ProactiveSettings::default(),
             autostart: None,
@@ -247,6 +288,7 @@ impl MainWindow {
             scroll: ScrollHandle::new(),
             _appearance: appearance,
             _activation: activation,
+            _poll: cx.spawn(async move |this, cx| Self::poll(this, cx).await),
         };
         this.load(None, cx);
         if !cx.has_global::<ActivationsRead>() {
@@ -263,12 +305,23 @@ impl MainWindow {
             self.pending = Some(route);
             return;
         }
-        if let Some(page) = route.arrive(&self.enabled(), self.trashed) {
+        if let Route::Notice(activation) = &route {
+            // The notice opens even when 받은 소식 cannot (a Cybercampus
+            // notice with the feed's extension off): the page under the
+            // reader falls back to 오늘, as in the Tauri app.
+            self.page = if self.reachable(Page::Inbox) {
+                Page::Inbox
+            } else {
+                Page::Today
+            };
+            self.open_reader(activation.document_id, Some(activation.revision_id), cx);
+            self.route = Some(route);
+            cx.notify();
+            return;
+        }
+        if let Some(page) = route.arrive(&self.enabled(), self.trashed()) {
             self.page = page;
             self.reader = None;
-            if let Route::Notice(activation) = &route {
-                self.open_reader(activation.document_id, Some(activation.revision_id), cx);
-            }
             self.route = Some(route);
             cx.notify();
         }
@@ -287,13 +340,14 @@ impl MainWindow {
                 // without its list (a notification) starts at the top.
                 this.scroll
                     .set_offset(this.list_offset.take().unwrap_or_default());
+                this.refresh_context(cx);
                 this.refresh_list(cx);
                 cx.notify();
             }
-            // The 휴지통 count and the list follow trash, restore, purge,
-            // read and saved state.
+            // The sidebar and the list follow trash, restore, purge, read
+            // and saved state.
             ReaderEvent::Changed => {
-                this.refresh_trashed(cx);
+                this.refresh_context(cx);
                 this.refresh_list(cx);
             }
             ReaderEvent::Open(id) => {
@@ -327,17 +381,10 @@ impl MainWindow {
             return;
         }
         let (page, enabled, clock) = (self.page, self.enabled(), self.clock());
-        let list = cx.new(|cx| {
-            ArchiveList::new(
-                page,
-                String::new(),
-                String::new(),
-                enabled,
-                clock,
-                window,
-                cx,
-            )
-        });
+        let (scope, category) = (self.scope.clone(), self.scope_category.clone());
+        let list = cx.new(|cx| ArchiveList::new(page, scope, category, enabled, clock, window, cx));
+        let feed = self.feed.clone();
+        list.update(cx, |list, cx| list.set_feed(feed, cx));
         let subscription = cx.subscribe(&list, |this, _, event, cx| match event {
             ListEvent::Open(id) => {
                 this.list_offset = Some(this.scroll.offset());
@@ -345,38 +392,185 @@ impl MainWindow {
                 this.open_reader(*id, None, cx);
                 cx.notify();
             }
-            ListEvent::Changed => this.refresh_trashed(cx),
+            ListEvent::Changed => this.refresh_context(cx),
             ListEvent::Paged => this.scroll.set_offset(point(px(0.), px(0.))),
             ListEvent::Settings(pane) => {
-                this.page = Page::Settings(*pane);
-                this.route = None;
-                this.reader = None;
+                this.navigate(Page::Settings(*pane), String::new(), String::new(), cx)
+            }
+            ListEvent::Scope(scope, category) => {
+                this.scope = scope.clone();
+                this.scope_category = category.clone();
                 cx.notify();
             }
         });
         self.list = Some((list, subscription));
     }
 
-    /// Rereads the 휴지통 count after the reader changed a notice; an
-    /// emptied 휴지통 leaves its page as `load` does.
-    fn refresh_trashed(&mut self, cx: &mut Context<Self>) {
-        let task = cx
-            .global::<Backend>()
-            .run(|app| async move { Ok(app.archive().summary().await?.trashed) });
+    /// Opens a page from the sidebar, optionally scoped to a board, group or
+    /// course; it starts with no filters.
+    fn navigate(&mut self, page: Page, scope: String, category: String, cx: &mut Context<Self>) {
+        self.page = page;
+        self.scope = scope;
+        self.scope_category = category;
+        self.route = None;
+        self.reader = None;
+        self.list = None;
+        self.list_offset = None;
+        self.refresh_context(cx);
+        cx.notify();
+    }
+
+    fn trashed(&self) -> u64 {
+        self.summary.as_ref().map_or(0, |summary| summary.trashed)
+    }
+
+    /// Whether `page` can stay open: its extension is on (or 휴지통 still
+    /// holds notices), or 받은 소식 is scoped to a subscribed board, which
+    /// keeps it for Cybercampus alone.
+    fn reachable(&self, page: Page) -> bool {
+        nav::shown(page, &self.enabled(), self.trashed())
+            || (page == Page::Inbox && sidebar::keeps_inbox(&self.scope, &self.sources))
+    }
+
+    /// Leaves a page whose extension was turned off or an emptied 휴지통.
+    fn leave_unreachable(&mut self) {
+        if !self.reachable(self.page) {
+            self.page = Page::Today;
+            self.scope.clear();
+            self.scope_category.clear();
+            self.reader = None;
+        }
+    }
+
+    /// Rereads what the sidebar and the header show; an emptied 휴지통 or a
+    /// board no longer subscribed leaves its page.
+    fn refresh_context(&mut self, cx: &mut Context<Self>) {
+        self.context_generation += 1;
+        let generation = self.context_generation;
+        let enabled = self.enabled();
+        let cybercampus = enabled.contains(&extensions::CYBERCAMPUS);
+        let notices = enabled.contains(&extensions::NOTICES);
+        let task = cx.global::<Backend>().run(move |app| async move {
+            let summary = app.archive().summary().await?;
+            let sources = app.archive().sources().await?;
+            let groups = app.archive().source_groups().await?;
+            // Courses and tasks only add entries and a count; the 과제·마감
+            // page reports their failures.
+            let (courses, tasks) = if cybercampus {
+                (
+                    app.cybercampus().courses().await.unwrap_or_default(),
+                    app.cybercampus().tasks().await.unwrap_or_default(),
+                )
+            } else {
+                Default::default()
+            };
+            // Refused while the feed's extension is off.
+            let feed = match notices {
+                true => app.feed().status().await.ok(),
+                false => None,
+            };
+            Ok((summary, sources, groups, courses, tasks, feed))
+        });
         cx.spawn(async move |this, cx| {
-            let Ok(trashed) = task.await else {
+            let Ok((summary, sources, groups, courses, tasks, feed)) = task.await else {
                 return;
             };
             let _ = this.update(cx, |this, cx| {
-                this.trashed = trashed;
-                if !nav::shown(this.page, &this.enabled(), trashed) {
-                    this.page = Page::Today;
-                    this.reader = None;
+                if generation != this.context_generation {
+                    return;
                 }
+                this.summary = Some(summary);
+                this.sources = sources;
+                this.groups = groups;
+                this.courses = courses;
+                this.tasks = tasks;
+                this.set_feed(feed, cx);
+                this.leave_unreachable();
                 cx.notify();
             });
         })
         .detach();
+    }
+
+    fn set_feed(&mut self, feed: Option<FeedStatus>, cx: &mut Context<Self>) {
+        self.feed = feed;
+        if let Some((list, _)) = &self.list {
+            let feed = self.feed.clone();
+            list.update(cx, |list, cx| list.set_feed(feed, cx));
+        }
+    }
+
+    /// Every two seconds: the Cybercampus job and the notice feed. The sync
+    /// line follows them, and a finished job or sync rereads the sidebar and
+    /// the list.
+    async fn poll(this: WeakEntity<Self>, cx: &mut AsyncApp) {
+        loop {
+            cx.background_executor().timer(Duration::from_secs(2)).await;
+            let Ok(task) = this.update(cx, |this, cx| {
+                let notices = this.enabled().contains(&extensions::NOTICES);
+                cx.global::<Backend>().run(move |app| async move {
+                    let job = app.archive().status().await?;
+                    let feed = match notices {
+                        true => app.feed().status().await.ok(),
+                        false => None,
+                    };
+                    Ok((job, feed))
+                })
+            }) else {
+                return;
+            };
+            let Ok((job, feed)) = task.await else {
+                continue;
+            };
+            if this
+                .update(cx, |this, cx| this.polled(job, feed, cx))
+                .is_err()
+            {
+                return;
+            }
+        }
+    }
+
+    fn polled(&mut self, job: SyncStatus, feed: Option<FeedStatus>, cx: &mut Context<Self>) {
+        let finished = (self.sync.as_ref().is_some_and(|sync| sync.running) && !job.running)
+            || (self.feed.as_ref().is_some_and(|feed| feed.running)
+                && feed.as_ref().is_some_and(|feed| !feed.running));
+        let shown = self.sync_line();
+        self.sync = Some(job);
+        self.set_feed(feed, cx);
+        if finished {
+            self.refresh_context(cx);
+            self.refresh_list(cx);
+        }
+        // Each poll would otherwise redraw the whole window.
+        if self.sync_line() != shown {
+            cx.notify();
+        }
+    }
+
+    /// The sidebar's status line: what the job is doing, else the last
+    /// check of the subscribed boards (`true` while a job runs).
+    fn sync_line(&self) -> Option<(bool, String)> {
+        if let Some(sync) = self.sync.as_ref().filter(|sync| sync.running) {
+            let detail = match sync.active.as_slice() {
+                [one] if one.page > 0 => format!(" · {}쪽", one.page),
+                [_, _, ..] => format!(" · 게시판 {}개", sync.active.len()),
+                _ => String::new(),
+            };
+            return Some((true, format!("{}{detail}", sync.message)));
+        }
+        let feed_checked = self
+            .feed
+            .as_ref()
+            .filter(|_| self.enabled().contains(&extensions::NOTICES))
+            .and_then(|feed| feed.checked_at.as_deref());
+        if let Some(checked) = sidebar::last_checked(&self.sources, feed_checked) {
+            let label = sidebar::checked_label(checked, &Local::now(), self.clock());
+            return Some((false, format!("마지막 확인 {label}")));
+        }
+        sidebar::boards(&self.sources)
+            .next()
+            .map(|_| (false, "아직 가져온 적 없음".to_owned()))
     }
 
     fn clock(&self) -> ClockFormat {
@@ -453,7 +647,7 @@ impl MainWindow {
         })
     }
 
-    /// Reads the settings snapshot, the 휴지통 count and the background
+    /// Reads the settings snapshot, the archive counts and the background
     /// switch, after making `change`.
     fn load(&mut self, change: Option<Change>, cx: &mut Context<Self>) {
         self.busy = change.is_some();
@@ -476,27 +670,26 @@ impl MainWindow {
                 }
                 None => app.settings().snapshot().await?,
             };
-            let trashed = app.archive().summary().await?.trashed;
+            let summary = app.archive().summary().await?;
             let lifecycle = app.settings().proactive().await?;
             let autostart = crate::autostart::status().ok();
-            Ok((snapshot, trashed, lifecycle, autostart))
+            Ok((snapshot, summary, lifecycle, autostart))
         });
         cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |this, cx| {
                 this.busy = false;
                 match result {
-                    Ok((snapshot, trashed, lifecycle, autostart)) => {
+                    Ok((snapshot, summary, lifecycle, autostart)) => {
                         this.snapshot = Some(snapshot);
-                        this.trashed = trashed;
+                        this.summary = Some(summary);
                         this.lifecycle = lifecycle;
                         this.autostart = autostart;
                         this.error = None;
-                        if !nav::shown(this.page, &this.enabled(), trashed) {
-                            this.page = Page::Today;
-                            this.reader = None;
-                        }
+                        this.leave_unreachable();
                         this.sync_reader(cx);
+                        // The extensions decide the sidebar's sections.
+                        this.refresh_context(cx);
                         if let Some(route) = this.pending.take() {
                             this.follow(route, cx);
                         }
@@ -531,52 +724,371 @@ impl MainWindow {
             .when(!active, |item| item.hover(|item| item.bg(palette.hover)))
             .child(label)
             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                this.page = target;
-                this.route = None;
-                this.reader = None;
-                // A page opened from the sidebar starts with no filters.
-                this.list = None;
-                this.list_offset = None;
-                cx.notify();
+                this.navigate(target, String::new(), String::new(), cx)
+            }))
+    }
+
+    /// One sidebar entry (`.source-item`): a page with its icon, or a board,
+    /// group feed or course with its family swatch (`.board`), and its count.
+    #[allow(clippy::too_many_arguments)]
+    fn source_item(
+        &self,
+        id: impl Into<ElementId>,
+        label: impl Into<SharedString>,
+        lead: Lead,
+        badge: Option<u64>,
+        active: bool,
+        target: (Page, String, String),
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let palette = theme::palette(cx);
+        let board = matches!(lead, Lead::Swatch(_));
+        div()
+            .id(id)
+            .min_h(px(30.))
+            .h_flex()
+            .items_center()
+            .gap(px(9.))
+            .py(px(5.))
+            .pl(px(if board { 20. } else { 10. }))
+            .pr(px(10.))
+            .rounded(radius::ROW)
+            .cursor_pointer()
+            .text_size(px(13.))
+            .when(active, |item| {
+                item.bg(palette.soft).font_weight(crate::fonts::weight(600))
+            })
+            .when(!active, |item| item.hover(|item| item.bg(palette.hover)))
+            .map(|item| match lead {
+                Lead::Icon(name) => item.child(
+                    icon(name)
+                        .size(px(17.))
+                        .flex_shrink_0()
+                        .text_color(palette.accent),
+                ),
+                Lead::Swatch(color) => item.child(
+                    div()
+                        .mx(px(4.))
+                        .size(px(8.))
+                        .flex_shrink_0()
+                        .rounded(px(2.))
+                        .bg(color),
+                ),
+            })
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .text_ellipsis()
+                    .whitespace_nowrap()
+                    .child(label.into()),
+            )
+            .when_some(badge, |item, value| {
+                item.child(
+                    div()
+                        .text_size(px(12.))
+                        .text_color(palette.secondary)
+                        .child(count(value)),
+                )
+            })
+            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                let (page, scope, category) = target.clone();
+                this.navigate(page, scope, category, cx)
             }))
     }
 
     fn sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let enabled = self.enabled();
-        let items: Vec<_> = nav::primary(&enabled, self.trashed)
+        let palette = theme::palette(cx);
+        let open_tasks = {
+            let now = Utc::now();
+            self.tasks
+                .iter()
+                .filter(|task| sidebar::open_task(task, now))
+                .count() as u64
+        };
+        let mut entries: Vec<AnyElement> = nav::primary(&enabled, self.trashed())
             .into_iter()
             .enumerate()
             .map(|(index, item)| {
-                self.nav_item(
+                self.source_item(
                     ("nav", index),
                     item.label,
-                    item.id,
-                    self.page == item.id,
+                    Lead::Icon(page_icon(item.id)),
+                    sidebar::nav_count(item.id, self.summary.as_ref(), open_tasks),
+                    self.page == item.id && self.scope.is_empty(),
+                    (item.id, String::new(), String::new()),
                     cx,
                 )
+                .into_any_element()
             })
             .collect();
+        entries.extend(self.board_entries(&enabled, palette, cx));
         let settings = matches!(self.page, Page::Settings(_));
-        let palette = theme::palette(cx);
         div()
             .v_flex()
             .w(spacing::SIDEBAR)
             .h_full()
             .flex_shrink_0()
             .p_2()
-            .gap_0p5()
             .border_r_1()
             .border_color(palette.line)
             .bg(palette.sidebar)
-            .children(items)
-            .child(div().flex_1())
-            .child(self.nav_item(
-                "nav-settings",
-                "설정",
-                Page::Settings(Pane::Extensions),
-                settings,
-                cx,
+            .child(
+                div()
+                    .id("sidebar-entries")
+                    .v_flex()
+                    .flex_1()
+                    .min_h_0()
+                    .gap(px(1.))
+                    .overflow_y_scroll()
+                    .children(entries),
+            )
+            .child(
+                // `.sidebar-bottom`
+                div()
+                    .v_flex()
+                    .pt(px(14.))
+                    .gap(px(4.))
+                    .when_some(self.sync_line(), |this, (running, line)| {
+                        // `.sync-line`
+                        this.child(
+                            div()
+                                .h_flex()
+                                .items_center()
+                                .gap(px(6.))
+                                .min_h(px(18.))
+                                .px(px(10.))
+                                .text_size(px(11.))
+                                .text_color(palette.secondary)
+                                .when(running, |this| this.child(Spinner::new().xsmall()))
+                                .child(
+                                    div()
+                                        .min_w_0()
+                                        .overflow_hidden()
+                                        .text_ellipsis()
+                                        .whitespace_nowrap()
+                                        .child(line),
+                                ),
+                        )
+                    })
+                    .child(self.source_item(
+                        "nav-settings",
+                        "설정",
+                        Lead::Icon(Name::Settings),
+                        None,
+                        settings,
+                        (
+                            Page::Settings(Pane::Extensions),
+                            String::new(),
+                            String::new(),
+                        ),
+                        cx,
+                    )),
+            )
+    }
+
+    /// Each enabled source extension's section (`sidebarGroups` in
+    /// `App.svelte`): its group feeds, then the other boards under their
+    /// organization, Cybercampus as its courses once they are known.
+    fn board_entries(
+        &self,
+        enabled: &[&str],
+        palette: &Palette,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let courses: Vec<&str> = self
+            .courses
+            .iter()
+            .map(|course| course.name.as_str())
+            .collect();
+        let scoped = Scoped::of(
+            self.page,
+            &self.scope,
+            &self.scope_category,
+            &self.sources,
+            &self.groups,
+            &courses,
+        );
+        let mut entries = Vec::new();
+        for section in sidebar::sections(enabled, &self.sources, &self.groups) {
+            let name = self
+                .snapshot
+                .iter()
+                .flat_map(|snapshot| &snapshot.extensions)
+                .find(|extension| extension.id == section.extension)
+                .map_or(section.extension, |extension| extension.display_name);
+            // `.source-group-heading`
+            entries.push(
+                div()
+                    .mt(px(18.))
+                    .mb(px(4.))
+                    .mx(px(10.))
+                    .text_size(px(11.))
+                    .font_weight(crate::fonts::weight(600))
+                    .text_color(palette.secondary)
+                    .child(name)
+                    .into_any_element(),
+            );
+            for feed in &section.feeds {
+                entries.push(
+                    self.source_item(
+                        SharedString::from(format!("feed-{}", feed.group.id)),
+                        feed.group.name.clone(),
+                        Lead::Swatch(family_color(feed.family, palette)),
+                        (feed.unread > 0).then_some(feed.unread),
+                        scoped.feed() == Some(feed.group.id.as_str()),
+                        (Page::Inbox, group_scope(&feed.group.id), String::new()),
+                        cx,
+                    )
+                    .into_any_element(),
+                );
+            }
+            for (organization, boards) in &section.organizations {
+                // An organization named like its section (사이버캠퍼스) would
+                // only repeat the heading.
+                if *organization != name {
+                    // `.board-organization`
+                    entries.push(
+                        div()
+                            .pt(px(6.))
+                            .pb(px(1.))
+                            .pl(px(20.))
+                            .pr(px(10.))
+                            .text_size(px(11.))
+                            .text_color(palette.muted)
+                            .child(organization.to_string())
+                            .into_any_element(),
+                    );
+                }
+                for board in boards {
+                    let swatch = family_color(&board.definition.family, palette);
+                    if sidebar::is_cybercampus(board) && !self.courses.is_empty() {
+                        // Cybercampus is one board; each course is its own
+                        // feed (its notices' category).
+                        for course in &self.courses {
+                            entries.push(
+                                self.source_item(
+                                    SharedString::from(format!("course-{}", course.course_key)),
+                                    course.name.clone(),
+                                    Lead::Swatch(swatch),
+                                    (course.unread > 0).then_some(course.unread),
+                                    scoped.course == Some(course.name.as_str()),
+                                    (
+                                        Page::Inbox,
+                                        board.definition.id.clone(),
+                                        course.name.clone(),
+                                    ),
+                                    cx,
+                                )
+                                .into_any_element(),
+                            );
+                        }
+                        continue;
+                    }
+                    entries.push(
+                        self.source_item(
+                            SharedString::from(format!("board-{}", board.definition.id)),
+                            board.definition.name.clone(),
+                            Lead::Swatch(swatch),
+                            (board.unread > 0).then_some(board.unread),
+                            self.page == Page::Inbox && self.scope == board.definition.id,
+                            (Page::Inbox, board.definition.id.clone(), String::new()),
+                            cx,
+                        )
+                        .into_any_element(),
+                    );
+                }
+            }
+            if section.feeds.is_empty() && section.organizations.is_empty() {
+                let pane = section.pane;
+                entries.push(
+                    div()
+                        .id(SharedString::from(format!(
+                            "no-boards-{}",
+                            section.extension
+                        )))
+                        .min_h(px(30.))
+                        .h_flex()
+                        .items_center()
+                        .px(px(10.))
+                        .rounded(radius::ROW)
+                        .cursor_pointer()
+                        .text_size(px(12.))
+                        .text_color(palette.secondary)
+                        .hover(|item| item.bg(palette.hover))
+                        .child("구독한 게시판 없음 · 설정")
+                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                            this.navigate(Page::Settings(pane), String::new(), String::new(), cx)
+                        }))
+                        .into_any_element(),
+                );
+            }
+        }
+        entries
+    }
+
+    /// The page title, and below it the scope of 받은 소식 or 오늘's date and
+    /// counts (`.page-header`).
+    fn header(&self, cx: &mut Context<Self>) -> Div {
+        let palette = theme::palette(cx);
+        let courses: Vec<&str> = self
+            .courses
+            .iter()
+            .map(|course| course.name.as_str())
+            .collect();
+        let scoped = Scoped::of(
+            self.page,
+            &self.scope,
+            &self.scope_category,
+            &self.sources,
+            &self.groups,
+            &courses,
+        );
+        let title = scoped
+            .course
+            .or(scoped.group.map(|group| group.name.as_str()))
+            .or(scoped.board.map(|board| board.definition.name.as_str()))
+            .unwrap_or_else(|| nav::heading(self.page))
+            .to_owned();
+        let subtitle = if let Some(group) = scoped.group {
+            let boards = sidebar::boards(&self.sources)
+                .filter(|board| board.definition.group.as_deref() == Some(group.id.as_str()))
+                .count();
+            Some(format!("게시판 {boards}개 · 받은 소식"))
+        } else if let Some(board) = scoped.board {
+            Some(format!(
+                "{} · 받은 소식",
+                organization_label(&board.definition.organization)
             ))
+        } else if self.page == Page::Today {
+            let mut line = sidebar::header_date(Local::now().naive_local());
+            if let Some(summary) = &self.summary {
+                line.push_str(&format!(" · 읽지 않은 공지 {}", count(summary.unread)));
+                if summary.new_since_sync > 0 {
+                    line.push_str(&format!(
+                        " · 최근 동기화로 새 공지 {}",
+                        count(summary.new_since_sync)
+                    ));
+                }
+            }
+            Some(line)
+        } else {
+            None
+        };
+        div()
+            .v_flex()
+            .child(text::DISPLAY.apply(div()).child(title))
+            .when_some(subtitle, |this, subtitle| {
+                this.child(
+                    div()
+                        .mt(px(3.))
+                        .text_size(px(13.))
+                        .text_color(palette.secondary)
+                        .child(subtitle),
+                )
+            })
     }
 
     fn settings(&self, current: Pane, cx: &mut Context<Self>) -> impl IntoElement {
@@ -711,6 +1223,39 @@ impl MainWindow {
     }
 }
 
+/// What leads a sidebar entry: a page's icon or a board's family swatch.
+#[derive(Clone, Copy)]
+enum Lead {
+    Icon(Name),
+    Swatch(Rgba),
+}
+
+fn page_icon(page: Page) -> Name {
+    match page {
+        Page::Today => Name::Today,
+        Page::Inbox => Name::Inbox,
+        Page::Search => Name::Search,
+        Page::Bookmark => Name::Bookmark,
+        Page::Opportunities => Name::Opportunities,
+        Page::Tasks => Name::Tasks,
+        Page::Calendar => Name::Calendar,
+        Page::Studium => Name::Boards,
+        Page::Meals => Name::Meals,
+        Page::Trash => Name::Trash,
+        Page::Settings(_) => Name::Settings,
+    }
+}
+
+/// The board swatch's color (`.family-*` in `app.css`).
+fn family_color(family: &str, palette: &Palette) -> Rgba {
+    match family {
+        "main" => palette.family_main,
+        "computing" => palette.family_computing,
+        "engineering" => palette.family_engineering,
+        _ => palette.family_other,
+    }
+}
+
 /// A settings change [`MainWindow::load`] makes before reading again.
 #[derive(Clone, Copy)]
 enum Change {
@@ -794,9 +1339,7 @@ impl Render for MainWindow {
                     .py_6()
                     .gap_4()
                     // The reader shows the notice's own title instead.
-                    .when(reader.is_none(), |page| {
-                        page.child(text::DISPLAY.apply(div()).child(nav::heading(self.page)))
-                    })
+                    .when(reader.is_none(), |page| page.child(self.header(cx)))
                     .when_some(self.error.clone(), |page, error| {
                         page.child(div().text_color(palette.danger).child(error))
                     })
