@@ -61,10 +61,11 @@ impl Render for StudiumPage {
 impl StudiumPage {
     fn sync_controls(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         for field in Field::ALL {
-            let input = &self.inputs[field as usize];
+            let index = field as usize;
             let draft = field.draft(&self.drafts);
-            if input.read(cx).value().as_ref() != draft {
-                input.update(cx, |input, cx| {
+            if self.input_values[index] != draft {
+                self.input_values[index] = draft.to_owned();
+                self.inputs[index].update(cx, |input, cx| {
                     input.set_value(draft.to_owned(), window, cx)
                 });
             }

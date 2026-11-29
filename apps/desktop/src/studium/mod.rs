@@ -36,11 +36,35 @@ pub(crate) enum StudiumEvent {
     Activation(NotificationActivation),
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Read {
     Load { reset_editors: bool },
     Poll,
     Changed,
+}
+
+#[derive(Default)]
+struct PendingReads {
+    alert_reloads: usize,
+    changed: bool,
+}
+
+impl PendingReads {
+    fn next(&mut self, busy: bool, loading: bool, polling: bool) -> Option<Read> {
+        if busy || loading {
+            return None;
+        }
+        if self.alert_reloads > 0 {
+            self.alert_reloads -= 1;
+            return Some(Read::Load {
+                reset_editors: true,
+            });
+        }
+        if !polling && std::mem::take(&mut self.changed) {
+            return Some(Read::Changed);
+        }
+        None
+    }
 }
 
 enum Action {
@@ -180,7 +204,7 @@ pub(crate) struct StudiumPage {
     loading: bool,
     busy: bool,
     polling: bool,
-    refresh_pending: bool,
+    pending_reads: PendingReads,
     generation: u64,
     error: Option<String>,
     poll_error: Option<String>,
@@ -190,6 +214,9 @@ pub(crate) struct StudiumPage {
     clock: ClockFormat,
     now: DateTime<Utc>,
     inputs: [Entity<InputState>; 4],
+    /// Last committed or programmatically assigned values. The live buffers
+    /// can contain IME marked text that has yet to emit a Change.
+    input_values: [String; 4],
     enter: [EnterGuard; 4],
     room_choices: Vec<&'static str>,
     room_select: Select<&'static str>,
@@ -273,7 +300,7 @@ impl StudiumPage {
             loading: false,
             busy: false,
             polling: false,
-            refresh_pending: false,
+            pending_reads: PendingReads::default(),
             generation: 0,
             error: None,
             poll_error: None,
@@ -283,6 +310,7 @@ impl StudiumPage {
             clock,
             now: Utc::now(),
             inputs,
+            input_values: Default::default(),
             enter: Default::default(),
             room_choices: Vec::new(),
             room_select,
@@ -372,7 +400,7 @@ impl StudiumPage {
         cx.notify();
     }
 
-    pub(crate) fn load(&mut self, reset_editors: bool, cx: &mut Context<Self>) {
+    fn load(&mut self, reset_editors: bool, cx: &mut Context<Self>) {
         self.generation = self.generation.wrapping_add(1);
         self.loading = true;
         self.error = None;
@@ -380,9 +408,14 @@ impl StudiumPage {
         self.read(Read::Load { reset_editors }, cx);
     }
 
+    pub(crate) fn reload_for_alert(&mut self, cx: &mut Context<Self>) {
+        self.pending_reads.alert_reloads += 1;
+        self.read_pending(cx);
+    }
+
     pub(crate) fn request_changed_state(&mut self, cx: &mut Context<Self>) {
-        self.refresh_pending = true;
-        self.refresh_changed_state(cx);
+        self.pending_reads.changed = true;
+        self.read_pending(cx);
     }
 
     pub(crate) fn updates_closed(&mut self, cx: &mut Context<Self>) {
@@ -391,10 +424,14 @@ impl StudiumPage {
         cx.notify();
     }
 
-    fn refresh_changed_state(&mut self, cx: &mut Context<Self>) {
-        if self.refresh_pending && !self.loading && !self.busy && !self.polling {
-            self.refresh_pending = false;
-            self.read(Read::Changed, cx);
+    fn read_pending(&mut self, cx: &mut Context<Self>) {
+        match self
+            .pending_reads
+            .next(self.busy, self.loading, self.polling)
+        {
+            Some(Read::Load { reset_editors }) => self.load(reset_editors, cx),
+            Some(read) => self.read(read, cx),
+            None => {}
         }
     }
 
@@ -452,7 +489,7 @@ impl StudiumPage {
                 if !matches!(kind, Read::Load { .. }) {
                     this.polling = false;
                 }
-                this.refresh_changed_state(cx);
+                this.read_pending(cx);
             });
         })
         .detach();
@@ -485,7 +522,6 @@ impl StudiumPage {
             return;
         }
         self.generation = self.generation.wrapping_add(1);
-        let generation = self.generation;
         self.busy = true;
         self.error = None;
         self.poll_error = None;
@@ -497,19 +533,16 @@ impl StudiumPage {
         cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |this, cx| {
-                this.busy = false;
-                if generation == this.generation {
-                    match result {
-                        Ok(value) => {
-                            this.apply(value, reset, cx);
-                            this.notice = notice;
-                        }
-                        Err(error) => this.error = Some(archive_error(&error)),
+                match result {
+                    Ok(value) => {
+                        this.apply(value, reset, cx);
+                        this.notice = notice;
                     }
+                    Err(error) => this.error = Some(archive_error(&error)),
                 }
-                // A click may have superseded this action. Release the busy
-                // flag and consume a worker refresh even in that generation.
-                this.refresh_changed_state(cx);
+                // Apply the save before a seat alert can reset its drafts.
+                this.busy = false;
+                this.read_pending(cx);
                 cx.notify();
             });
         })
@@ -528,8 +561,10 @@ impl StudiumPage {
         let index = field as usize;
         match self.enter[index].event(event) {
             Step::AwaitFrame => {
+                let value = input.read(cx).text().to_string();
+                self.input_values[index].clone_from(&value);
                 if !self.busy && !self.loading {
-                    self.drafts_edit(field, input.read(cx).text().to_string());
+                    self.drafts_edit(field, value);
                 }
                 let view = cx.entity().downgrade();
                 window.on_next_frame(move |_, cx| {
@@ -608,5 +643,29 @@ impl StudiumPage {
                 .focus(window, cx);
         }
         cx.notify();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{PendingReads, Read};
+
+    #[test]
+    fn each_queued_alert_reloads_after_the_action_and_before_worker_refresh() {
+        let mut pending = PendingReads {
+            alert_reloads: 2,
+            changed: true,
+        };
+        let reload = Some(Read::Load {
+            reset_editors: true,
+        });
+        assert_eq!(pending.next(true, false, false), None);
+        // The first alert can supersede an older in-flight status poll.
+        assert_eq!(pending.next(false, false, true), reload);
+        assert_eq!(pending.next(false, true, false), None);
+        assert_eq!(pending.next(false, false, false), reload);
+        assert_eq!(pending.next(false, true, false), None);
+        assert_eq!(pending.next(false, false, false), Some(Read::Changed));
+        assert_eq!(pending.next(false, false, false), None);
     }
 }

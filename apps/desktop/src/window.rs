@@ -438,11 +438,12 @@ impl MainWindow {
                 if self.page == Page::Studium && self.reader.is_none() {
                     if let Some((studium, _)) = &self.studium {
                         // The click already persisted the room, even for a repeated click.
-                        studium.update(cx, |studium, cx| studium.load(true, cx));
+                        studium.update(cx, |studium, cx| studium.reload_for_alert(cx));
                     }
                 } else {
                     self.navigate(page, String::new(), String::new(), cx);
                 }
+                self.scroll.set_offset(Point::default());
             } else {
                 if matches!(route, Route::History) {
                     // Read the panes again, with the digest's notices in
@@ -667,6 +668,7 @@ impl MainWindow {
                         Pane::Extensions
                     };
                     this.navigate(Page::Settings(pane), String::new(), String::new(), cx);
+                    this.scroll.set_offset(Point::default());
                 }
                 StudiumEvent::Activation(activation) => {
                     if cx.default_global::<RoutedClicks>().first(activation) {
