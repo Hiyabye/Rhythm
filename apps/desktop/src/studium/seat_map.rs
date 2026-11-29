@@ -343,9 +343,9 @@ impl SeatMap {
                 || (!usable && self.toggle_focus.is_focused(window)))
         {
             if usable {
-                self.toggle_focus.focus(window, cx);
+                a11y::focus(&self.toggle_focus, window, cx);
             } else {
-                self.room_heading.focus(window, cx);
+                a11y::focus(&self.room_heading, window, cx);
             }
         }
         if reset_scroll || appearance_changed || text_changed {

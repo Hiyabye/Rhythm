@@ -4,8 +4,13 @@ mod format;
 mod view;
 
 use crate::{
-    archive::PAGE_SIZE, backend::Backend, calendar::format::DeadlineState, clock::ClockFormat,
-    nav::Pane, reader::archive_error,
+    a11y::{self, AfterRemoval, Opener, Removal},
+    archive::PAGE_SIZE,
+    backend::Backend,
+    calendar::format::DeadlineState,
+    clock::ClockFormat,
+    nav::Pane,
+    reader::archive_error,
 };
 use chrono::{Days, Local, NaiveDate};
 use format::{WeekData, WeekLoad};
@@ -27,7 +32,6 @@ pub(crate) enum TodayEvent {
     Setup,
 }
 
-#[derive(Default)]
 pub(crate) struct Today {
     recommendations: bool,
     week: bool,
@@ -47,11 +51,83 @@ pub(crate) struct Today {
     error: Option<String>,
     generation: u64,
     pending: HashSet<i64>,
+    /// 나를 위한 소식 (or the blank page's heading), where focus falls back
+    /// to on this page (`listHeading`).
+    heading_focus: FocusHandle,
+    /// The picks' and the week entries' buttons, kept while the reader
+    /// covers the page so focus returns to the one that opened it.
+    pick_focus: a11y::Handles<i64>,
+    entry_focus: a11y::Handles<SharedString>,
+    /// A 관심 없어요 that may drop its pick, then where focus goes.
+    removal: Option<Removal<i64>>,
+    focus_after: Option<(Opener, AfterRemoval<i64>)>,
 }
 
 impl EventEmitter<TodayEvent> for Today {}
 
 impl Today {
+    pub(crate) fn new(cx: &App) -> Self {
+        Self {
+            recommendations: false,
+            week: false,
+            calendar: false,
+            clock: None,
+            tasks: None,
+            week_day: None,
+            week_generation: 0,
+            week_load: None,
+            week_all_deadlines: false,
+            week_deadlines: Vec::new(),
+            week_scroll: ScrollHandle::default(),
+            sources_on: false,
+            archive_empty: false,
+            sources: Arc::default(),
+            picks: None,
+            error: None,
+            generation: 0,
+            pending: HashSet::new(),
+            heading_focus: cx.focus_handle(),
+            pick_focus: a11y::Handles::default(),
+            entry_focus: a11y::Handles::default(),
+            removal: None,
+            focus_after: None,
+        }
+    }
+
+    pub(crate) fn heading_focus(&self) -> FocusHandle {
+        self.heading_focus.clone()
+    }
+
+    /// The open button of notice `id`'s pick, while 오늘 recommends it.
+    pub(crate) fn pick_focus(&self, id: i64, cx: &App) -> Option<FocusHandle> {
+        self.picked()
+            .contains(&id)
+            .then(|| self.pick_focus.get(id, cx))
+    }
+
+    fn picked(&self) -> Vec<i64> {
+        self.picks.as_ref().map_or_else(Vec::new, |picks| {
+            picks.items.iter().map(|pick| pick.item.id).collect()
+        })
+    }
+
+    /// Moves focus once a 관심 없어요 has dropped its pick, unless the user
+    /// has moved focus meanwhile.
+    fn apply_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((from, after)) = self.focus_after.take() else {
+            return;
+        };
+        if !from.unmoved(window, cx) {
+            return;
+        }
+        let target = match after {
+            AfterRemoval::Stay => return,
+            AfterRemoval::Row(id) => self.pick_focus.get(id, cx),
+            AfterRemoval::Heading => self.heading_focus.clone(),
+        };
+        a11y::focus(&target, window, cx);
+    }
+
     pub(crate) fn update_context(
         &mut self,
         enabled: &[&str],
@@ -195,9 +271,17 @@ impl Today {
                     return;
                 }
                 match result {
-                    Ok(picks) => this.picks = Some(picks),
+                    Ok(picks) => {
+                        this.picks = Some(picks);
+                        let listed = this.picked();
+                        if let Some(after) = Removal::settle(&mut this.removal, generation, &listed)
+                        {
+                            this.focus_after = Some(after);
+                        }
+                    }
                     Err(error) => {
                         this.picks = None;
+                        this.removal = None;
                         this.error = Some(archive_error(&error));
                     }
                 }
@@ -207,10 +291,18 @@ impl Today {
         .detach();
     }
 
-    fn set_feedback(&mut self, id: i64, value: Option<String>, cx: &mut Context<Self>) {
+    fn set_feedback(
+        &mut self,
+        id: i64,
+        value: Option<String>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
         if !self.pending.insert(id) {
             return;
         }
+        // 관심 없어요 can take the pick off the list.
+        self.removal = Some(Removal::new(self.picked(), vec![id], window, cx));
         self.error = None;
         let task = cx
             .global::<Backend>()
@@ -226,8 +318,13 @@ impl Today {
                             pick.feedback = feedback;
                         }
                         this.load(Some(id), cx);
+                        let read = this.generation;
+                        if let Some(removal) = &mut this.removal {
+                            removal.read_by(read);
+                        }
                     }
                     Err(error) => {
+                        this.removal = None;
                         this.pending.remove(&id);
                         this.error = Some(archive_error(&error));
                     }

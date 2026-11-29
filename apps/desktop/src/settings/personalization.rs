@@ -14,7 +14,7 @@
 use super::{
     enter_guard::{EnterGuard, Step},
     interest_picker::{self, Entering, Picks, Toggle},
-    widgets::{group_title, segmented, Group, Hint, Row, Segment},
+    widgets::{group_heading, group_title, segmented, Group, Hint, Row, Segment},
 };
 use crate::{
     a11y,
@@ -256,6 +256,13 @@ pub(crate) struct PersonalizationPane {
     /// Bumped by opening the editor and by every edit in it.
     revision: u64,
     entering: Entering,
+    /// The chips (their editor's trigger), 관심 분야's heading and
+    /// 초기화: focus goes back to the chip whose editor saved, to the
+    /// heading when the chip was deleted, and stays on 초기화 after a
+    /// reset, never in a 「+ 추가」 field.
+    chip_focus: a11y::Handles<i64>,
+    interests_heading: FocusHandle,
+    reset_focus: FocusHandle,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -316,6 +323,9 @@ impl PersonalizationPane {
             confirming: false,
             revision: 0,
             entering: Entering::default(),
+            chip_focus: a11y::Handles::default(),
+            interests_heading: cx.focus_handle(),
+            reset_focus: cx.focus_handle(),
             _subscriptions: subscriptions,
         };
         this.load(window, cx);
@@ -592,9 +602,12 @@ impl PersonalizationPane {
             Write::Interest(interest),
             window,
             cx,
-            move |this, saved, _, _| {
+            move |this, saved, window, cx| {
                 if saved && closes_editor(revision, this.revision) {
                     this.close_editor(id);
+                    // As the WebView's popover hands focus back to its chip.
+                    let chip = this.chip_focus.get(id, cx);
+                    a11y::focus(&chip, window, cx);
                 }
             },
         );
@@ -621,10 +634,13 @@ impl PersonalizationPane {
                             Write::Remove(id),
                             window,
                             cx,
-                            move |this, removed, _, _| {
+                            move |this, removed, window, cx| {
                                 this.confirming = false;
                                 if removed {
                                     this.close_editor(id);
+                                    // The chip is gone: its section's heading.
+                                    let heading = this.interests_heading.clone();
+                                    a11y::focus(&heading, window, cx);
                                 }
                             },
                         );
@@ -668,6 +684,8 @@ impl PersonalizationPane {
                                 {
                                     this.set_profile(&profile, window, cx);
                                 }
+                                let reset = this.reset_focus.clone();
+                                a11y::focus(&reset, window, cx);
                             });
                         if !started {
                             this.reset_pending = false;
@@ -738,6 +756,7 @@ impl PersonalizationPane {
         let learned = interest.origin == LEARNED;
         let editor = self.editor.as_ref().filter(|editor| editor.id == id);
         let trigger = Button::new(("interest", id as usize))
+            .track_focus(&self.chip_focus.get(id, cx))
             .custom(interest_picker::hover_accent(palette, cx))
             .small()
             .label(interest.name.clone())
@@ -1050,6 +1069,7 @@ impl PersonalizationPane {
             .row(
                 Row::new("개인화 초기화").control(
                     Button::new("personalization-reset")
+                        .track_focus(&self.reset_focus)
                         .outline()
                         .small()
                         .label("초기화")
@@ -1102,6 +1122,7 @@ fn chip_list(label: &str) -> Stateful<Div> {
 
 impl Render for PersonalizationPane {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.chip_focus.prune(window);
         let palette = *theme::palette(cx);
         if let Some(data) = &self.data {
             let rows = Picks::new(&data.interests).rows();
@@ -1113,9 +1134,10 @@ impl Render for PersonalizationPane {
                 .v_flex()
                 .child(group_title("프로필", None))
                 .child(self.profile_group(&palette, cx))
-                .child(group_title(
+                .child(group_heading(
                     "관심 분야",
                     Some(Hint::new("관심 분야", INTERESTS_HINT)),
+                    Some(&self.interests_heading),
                 ))
                 .child(self.interests_group(&data, &palette, window, cx))
                 .when(!self.compact, |body| {

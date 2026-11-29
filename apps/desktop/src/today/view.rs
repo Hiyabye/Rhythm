@@ -36,6 +36,11 @@ const WEEK_LOADING: &str = "오늘 공지를 불러오는 중입니다…";
 
 impl Render for Today {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // The wide week pane draws its entries before this, in the same
+        // frame, so their handles count as drawn.
+        self.pick_focus.prune(window);
+        self.entry_focus.prune(window);
+        self.apply_focus(window, cx);
         let palette = theme::palette(cx);
         if !self.recommendations && !self.week {
             return self.blank(cx).into_any_element();
@@ -128,6 +133,7 @@ impl Today {
             .child(
                 text::HEADLINE
                     .apply(a11y::heading("today-blank-heading", 2, "오늘을 채울 확장 기능을 켜 보세요"))
+                    .track_focus(&self.heading_focus)
                     .mb_2(),
             )
             .child(a11y::text_node(
@@ -152,7 +158,11 @@ impl Today {
             .v_flex()
             .items_start()
             .gap_2()
-            .child(text::HEADLINE.apply(a11y::heading("picks-heading", 2, "나를 위한 소식")))
+            .child(
+                text::HEADLINE
+                    .apply(a11y::heading("picks-heading", 2, "나를 위한 소식"))
+                    .track_focus(&self.heading_focus),
+            )
             .child(a11y::text_node(
                 div().text_color(palette.secondary),
                 format::empty_message(self.sources_on, has_preferences),
@@ -182,11 +192,11 @@ impl Today {
                     .pb_2()
                     .border_b_1()
                     .border_color(palette.line)
-                    .child(text::HEADLINE.apply(a11y::heading(
-                        "picks-heading",
-                        2,
-                        "나를 위한 소식",
-                    )))
+                    .child(
+                        text::HEADLINE
+                            .apply(a11y::heading("picks-heading", 2, "나를 위한 소식"))
+                            .track_focus(&self.heading_focus),
+                    )
                     .child(a11y::text_node(
                         text::META
                             .apply(div())
@@ -271,7 +281,7 @@ impl Today {
                     .pl_2()
                     .py_1()
                     .rounded(radius::ROW)
-                    .tab_index(0)
+                    .track_focus(&self.pick_focus.get(id, cx))
                     .role(accesskit::Role::Button)
                     .aria_label(format!("{} {read_status}", item.title))
                     .aria_description(about)
@@ -370,9 +380,14 @@ impl Today {
                                 .selected(pressed)
                                 .toggled(pressed)
                                 .disabled(self.pending.contains(&id))
-                                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                                     cx.stop_propagation();
-                                    this.set_feedback(id, (!pressed).then(|| value.into()), cx);
+                                    this.set_feedback(
+                                        id,
+                                        (!pressed).then(|| value.into()),
+                                        window,
+                                        cx,
+                                    );
                                 }))
                         }),
                     ),
@@ -551,7 +566,7 @@ impl Today {
                         .gap(px(2.))
                         .children(later_dates.map(|date| {
                             let prefix = date.day.parse().ok().map(format::short_day);
-                            week_notice_date(date, prefix.as_deref(), clock, cx)
+                            week_notice_date(self, date, prefix.as_deref(), clock, cx)
                         })),
                 )
             })
@@ -629,24 +644,28 @@ impl Today {
                 .into_any_element();
             }
             DayEntry::Date(date) => {
-                return week_notice_date(date, None, clock, cx).into_any_element()
+                return week_notice_date(self, date, None, clock, cx).into_any_element()
             }
         };
-        entry_button(id, row, event, cx).into_any_element()
+        entry_button(self, id, row, event, cx).into_any_element()
     }
 }
 
 fn entry_button(
+    today: &Today,
     id: String,
     row: EntryRow<'_>,
     event: TodayEvent,
     cx: &mut Context<Today>,
 ) -> Stateful<Div> {
-    row.render(SharedString::from(id), theme::palette(cx), true)
+    let id = SharedString::from(id);
+    let focus = today.entry_focus.get(id.clone(), cx);
+    row.render(id, theme::palette(cx), Some(&focus))
         .on_press(cx.listener(move |_, _, _, cx| cx.emit(event.clone())))
 }
 
 fn week_notice_date(
+    today: &Today,
     date: &NoticeDate,
     prefix: Option<&str>,
     clock: ClockFormat,
@@ -658,6 +677,7 @@ fn week_notice_date(
         None => mark,
     };
     entry_button(
+        today,
         format!("week-notice-{}-{}", date.document_id, date.ordinal),
         EntryRow {
             kind: EntryKind::Notice,

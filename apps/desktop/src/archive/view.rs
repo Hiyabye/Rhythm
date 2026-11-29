@@ -379,6 +379,7 @@ impl ArchiveList {
                         text::HEADLINE
                             .apply(div())
                             .id("list-heading")
+                            .track_focus(&self.heading_focus)
                             .role(Role::Heading)
                             .aria_level(2)
                             .aria_label(format!(
@@ -495,8 +496,8 @@ impl ArchiveList {
                             .outline()
                             .label("복원")
                             .disabled(disabled)
-                            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                                this.move_to_trash(ids.clone(), false, cx)
+                            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                                this.move_to_trash(ids.clone(), false, window, cx)
                             })),
                     )
                     .child(
@@ -519,8 +520,8 @@ impl ArchiveList {
                             .icon(icon(Name::Trash))
                             .label("휴지통으로 이동")
                             .disabled(disabled)
-                            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                                this.move_to_trash(ids.clone(), true, cx)
+                            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                                this.move_to_trash(ids.clone(), true, window, cx)
                             })),
                     )
                 }
@@ -744,7 +745,7 @@ impl ArchiveList {
         about.extend(missing.map(str::to_owned));
         div()
             .id(("notice-open", id as u64))
-            .tab_index(0)
+            .track_focus(&self.row_focus.get(id, cx))
             .role(Role::Button)
             .aria_label(format!(
                 "{} {}",
@@ -869,8 +870,8 @@ impl ArchiveList {
                         .label("복원")
                         .accessibility_label(format!("{title} 복원"))
                         .disabled(self.trash_busy)
-                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                            this.move_to_trash(vec![id], false, cx)
+                        .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                            this.move_to_trash(vec![id], false, window, cx)
                         })),
                 )
                 .child(
@@ -911,8 +912,8 @@ impl ArchiveList {
                             .icon(icon(Name::Trash))
                             .accessibility_label(format!("{title} 휴지통으로 이동"))
                             .disabled(self.trash_busy)
-                            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                                this.move_to_trash(vec![id], true, cx)
+                            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                                this.move_to_trash(vec![id], true, window, cx)
                             })),
                     ),
             )
@@ -958,7 +959,9 @@ impl ArchiveList {
                     .outline()
                     .label("이전")
                     .disabled(self.offset == 0 || self.loading)
-                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.paginate(-1, cx))),
+                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                        this.paginate(-1, window, cx)
+                    })),
             )
             .child(a11y::label(
                 "page-range",
@@ -970,7 +973,11 @@ impl ArchiveList {
                     .outline()
                     .label("다음")
                     .disabled(last >= total || self.loading)
-                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.paginate(1, cx))),
+                    .on_click(
+                        cx.listener(|this, _: &ClickEvent, window, cx| {
+                            this.paginate(1, window, cx)
+                        }),
+                    ),
             )
     }
 
@@ -1034,6 +1041,8 @@ impl ArchiveList {
 impl Render for ArchiveList {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.sync_filters(window, cx);
+        self.row_focus.prune(window);
+        self.apply_focus(window, cx);
         let palette = theme::palette(cx);
         let unclassified = self
             .result

@@ -167,6 +167,11 @@ pub(crate) struct NoticeReader {
     focus: FocusHandle,
     /// Takes focus on its first frame, so Escape reaches it.
     focused: bool,
+    /// The notice's title (`h2 tabindex="-1"` in the WebView), which takes
+    /// focus once a version has loaded, and keeps it while a refresh
+    /// rereads the open one.
+    title_focus: FocusHandle,
+    focus_title: bool,
 }
 
 impl NoticeReader {
@@ -206,6 +211,8 @@ impl NoticeReader {
             generation: 0,
             focus,
             focused: false,
+            title_focus: cx.focus_handle(),
+            focus_title: true,
         };
         this.load(revision, true, false, cx);
         this.load_dates(cx);
@@ -276,6 +283,7 @@ impl NoticeReader {
         let generation = self.generation;
         if !refresh {
             self.loading = true;
+            self.focus_title = true;
             self.detail = None;
             self.document = Rc::default();
             self.classification = None;
@@ -1038,6 +1046,7 @@ impl NoticeReader {
             )
             .child(
                 a11y::heading("reader-title", 1, detail.item.title.clone())
+                    .track_focus(&self.title_focus)
                     .my(px(12.))
                     .text_size(px(25.))
                     .font_weight(crate::fonts::weight(600))
@@ -1799,6 +1808,10 @@ impl Render for NoticeReader {
         if !self.focused {
             self.focused = true;
             window.focus(&self.focus, cx);
+        }
+        // Drawn in this frame along with the version just loaded.
+        if self.detail.is_some() && std::mem::take(&mut self.focus_title) {
+            a11y::focus(&self.title_focus, window, cx);
         }
         self.sync_revision_select(window, cx);
         let palette = theme::palette(cx);

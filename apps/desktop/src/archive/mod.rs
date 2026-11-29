@@ -10,6 +10,7 @@ mod format;
 mod view;
 
 use crate::{
+    a11y::{self, AfterRemoval, Opener, Removal},
     backend::Backend,
     clock::ClockFormat,
     dialog,
@@ -141,6 +142,15 @@ pub(crate) struct ArchiveList {
     generation: u64,
     context_generation: u64,
     search: Entity<InputState>,
+    /// The list's heading (`h2 tabindex="-1"`): focus lands on it when the
+    /// rows change under it (a page change, a row gone).
+    heading_focus: FocusHandle,
+    /// The rows' open buttons, kept while the reader covers the list so
+    /// focus returns to the row that opened it.
+    row_focus: a11y::Handles<i64>,
+    /// A removal waiting for the read that shows it, then where focus goes.
+    removal: Option<Removal<i64>>,
+    focus_after: Option<(Opener, AfterRemoval<i64>)>,
     scope_filter: Filter<Grouped>,
     category_filter: Filter<Vec<Choice>>,
     sort_filter: Filter<Vec<Choice>>,
@@ -233,6 +243,10 @@ impl ArchiveList {
             generation: 0,
             context_generation: 0,
             search,
+            heading_focus: cx.focus_handle(),
+            row_focus: a11y::Handles::default(),
+            removal: None,
+            focus_after: None,
             scope_filter: Filter {
                 state: scope,
                 shown: Vec::new(),
@@ -254,6 +268,41 @@ impl ArchiveList {
 
     pub(crate) fn page(&self) -> Page {
         self.page
+    }
+
+    /// The heading focus falls back to on this page.
+    pub(crate) fn heading_focus(&self) -> FocusHandle {
+        self.heading_focus.clone()
+    }
+
+    /// The open button of notice `id`'s row, while the page lists it.
+    pub(crate) fn row_focus(&self, id: i64, cx: &App) -> Option<FocusHandle> {
+        self.result
+            .items
+            .iter()
+            .any(|item| item.id == id)
+            .then(|| self.row_focus.get(id, cx))
+    }
+
+    fn listed(&self) -> Vec<i64> {
+        self.result.items.iter().map(|item| item.id).collect()
+    }
+
+    /// Moves focus after a removal once its read has drawn the rows, unless
+    /// the user has moved focus meanwhile.
+    fn apply_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((from, after)) = self.focus_after.take() else {
+            return;
+        };
+        if !from.unmoved(window, cx) {
+            return;
+        }
+        let target = match after {
+            AfterRemoval::Stay => return,
+            AfterRemoval::Row(id) => self.row_focus.get(id, cx),
+            AfterRemoval::Heading => self.heading_focus.clone(),
+        };
+        a11y::focus(&target, window, cx);
     }
 
     /// Follows the extension switches and the clock setting.
@@ -372,6 +421,9 @@ impl ArchiveList {
                         if requested > last {
                             this.offset = last;
                             this.fetch(cx);
+                            if let Some(removal) = &mut this.removal {
+                                removal.reread(generation, this.generation);
+                            }
                             return;
                         }
                         this.loading = false;
@@ -400,10 +452,17 @@ impl ArchiveList {
                             .map(|row| (row.document_id, row.duplicates))
                             .collect();
                         this.result = page;
+                        let listed = this.listed();
+                        if let Some(after) = Removal::settle(&mut this.removal, generation, &listed)
+                        {
+                            this.focus_after = Some(after);
+                        }
                     }
                     Err(error) => {
                         this.loading = false;
                         this.error = Some(archive_error(&error));
+                        // The rows stay as they were.
+                        this.removal = None;
                     }
                 }
                 cx.notify();
@@ -478,11 +537,14 @@ impl ArchiveList {
         self.fetch(cx);
     }
 
-    fn paginate(&mut self, delta: i64, cx: &mut Context<Self>) {
+    /// 이전 or 다음: the rows change under the buttons, so focus moves to
+    /// the list's heading (`ArchiveView.svelte` `paginate`).
+    fn paginate(&mut self, delta: i64, window: &mut Window, cx: &mut Context<Self>) {
         let next = i64::from(self.offset) + delta * i64::from(PAGE_SIZE);
         self.offset = u32::try_from(next.max(0)).unwrap_or(0);
         self.fetch(cx);
         cx.emit(ListEvent::Paged);
+        a11y::focus(&self.heading_focus, window, cx);
     }
 
     fn save(&mut self, item: &DocumentItem, cx: &mut Context<Self>) {
@@ -528,10 +590,17 @@ impl ArchiveList {
     }
 
     /// 휴지통 keeps the content, so moving there or back asks nothing.
-    fn move_to_trash(&mut self, ids: Vec<i64>, trash: bool, cx: &mut Context<Self>) {
+    fn move_to_trash(
+        &mut self,
+        ids: Vec<i64>,
+        trash: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.trash_busy || ids.is_empty() {
             return;
         }
+        self.removal = Some(Removal::new(self.listed(), ids.clone(), window, cx));
         let count = ids.len();
         let task = cx.global::<Backend>().run(move |app| async move {
             if trash {
@@ -563,6 +632,8 @@ impl ArchiveList {
         if self.trash_busy || ids.as_ref().is_some_and(Vec::is_empty) {
             return;
         }
+        let removed = ids.clone().unwrap_or_else(|| self.listed());
+        self.removal = Some(Removal::new(self.listed(), removed, window, cx));
         // Emptying removes everything in 휴지통, whatever the list shows.
         let count = ids
             .as_ref()
@@ -582,10 +653,12 @@ impl ArchiveList {
         );
         cx.spawn(async move |this, cx| {
             // Only 영구 삭제 answers yes.
-            if !confirmed.await {
-                return;
-            }
+            let confirmed = confirmed.await;
             let _ = this.update(cx, |this, cx| {
+                if !confirmed {
+                    this.removal = None;
+                    return;
+                }
                 if this.trash_busy {
                     return;
                 }
@@ -620,9 +693,16 @@ impl ArchiveList {
                         this.feedback = Some(done);
                         this.stop_selecting();
                         this.refresh(cx);
+                        let read = this.generation;
+                        if let Some(removal) = &mut this.removal {
+                            removal.read_by(read);
+                        }
                         cx.emit(ListEvent::Changed);
                     }
-                    Err(error) => this.error = Some(archive_error(&error)),
+                    Err(error) => {
+                        this.removal = None;
+                        this.error = Some(archive_error(&error));
+                    }
                 }
                 cx.notify();
             });
