@@ -12,6 +12,7 @@ use crate::{
     calendar::{Calendar, CalendarEvent, TodoPrefill},
     clock::ClockFormat,
     icon::{icon, Name},
+    meals::{MealsEvent, MealsPage},
     motion,
     nav::{self, Arrival, Deferred, Page, Pane, Replay, Route, RoutedClicks},
     reader::{NoticeReader, ReaderEvent},
@@ -323,6 +324,8 @@ pub(crate) struct MainWindow {
     tasks_page: Option<(Entity<TasksPage>, Subscription)>,
     /// 열람실 keeps its own drafts and observation timers only while shown.
     studium: Option<(Entity<StudiumPage>, Subscription)>,
+    /// 식단 reads the stored menu weeks on entry, only while shown.
+    meals: Option<(Entity<MealsPage>, Subscription)>,
     /// Where the page was scrolled when a row opened the reader.
     page_offset: Option<Point<Pixels>>,
     scroll: ScrollHandle,
@@ -394,6 +397,7 @@ impl MainWindow {
             today: None,
             tasks_page: None,
             studium: None,
+            meals: None,
             page_offset: None,
             scroll,
             _appearance: appearance,
@@ -688,6 +692,31 @@ impl MainWindow {
         page.update(cx, |page, cx| page.set_context(proactive, clock, cx));
     }
 
+    fn sync_meals(&mut self, cx: &mut Context<Self>) {
+        if self.page != Page::Meals || self.snapshot.is_none() || self.reader.is_some() {
+            self.meals = None;
+            return;
+        }
+        let notices = self.enabled().contains(&extensions::NOTICES);
+        let clock = self.clock();
+        let (page, _) = self.meals.get_or_insert_with(|| {
+            let page = cx.new(|cx| MealsPage::new(notices, clock, cx));
+            let subscription = cx.subscribe(&page, |this, _, event, cx| match event {
+                MealsEvent::Settings => {
+                    this.navigate(
+                        Page::Settings(Pane::Extensions),
+                        String::new(),
+                        String::new(),
+                        cx,
+                    );
+                    this.scroll.set_offset(Point::default());
+                }
+            });
+            (page, subscription)
+        });
+        page.update(cx, |page, cx| page.set_context(notices, clock, cx));
+    }
+
     /// Opens a page from the sidebar, optionally scoped to a board, group or
     /// course; it starts with no filters.
     pub(crate) fn navigate(
@@ -702,6 +731,9 @@ impl MainWindow {
         }
         if page != Page::Studium {
             self.studium = None;
+        }
+        if page != Page::Meals {
+            self.meals = None;
         }
         self.page = page;
         self.notice = None;
@@ -1791,6 +1823,7 @@ impl Render for MainWindow {
         self.sync_today(cx);
         self.sync_tasks_page(cx);
         self.sync_studium(window, cx);
+        self.sync_meals(cx);
         self.sync_proactive(cx);
         self.sync_personalization(window, cx);
         self.sync_ai(cx);
@@ -1823,6 +1856,9 @@ impl Render for MainWindow {
                 .into_any_element(),
             (Page::Studium, None, None) => div()
                 .children(self.studium.as_ref().map(|(page, _)| page.clone()))
+                .into_any_element(),
+            (Page::Meals, None, None) => div()
+                .children(self.meals.as_ref().map(|(page, _)| page.clone()))
                 .into_any_element(),
             _ => placeholder(cx).into_any_element(),
         };
@@ -1881,6 +1917,7 @@ impl MainWindow {
         self.today = None;
         self.tasks_page = None;
         self.studium = None;
+        self.meals = None;
         self.proactive = None;
         self.ai = None;
         self.boards = None;

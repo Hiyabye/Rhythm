@@ -18,6 +18,7 @@ mod fonts;
 mod icon;
 mod instance;
 mod lifecycle;
+mod meals;
 mod menu;
 mod motion;
 mod nav;
