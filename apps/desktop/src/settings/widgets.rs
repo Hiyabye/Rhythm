@@ -304,6 +304,89 @@ pub(crate) fn error_line(
         .child(error.into())
 }
 
+/// An element whose accessibility node is marked disabled while `disabled`
+/// holds, as a disabled `<button>` or `aria-disabled` is announced. GPUI's
+/// `div` has no such setter (gpui-base keeps its own wrapper private), so
+/// this wraps the finished element without adding a layout, focus or
+/// accessibility node.
+pub(crate) struct A11yDisabled<E> {
+    inner: E,
+    disabled: bool,
+}
+
+pub(crate) fn a11y_disabled<E: Element>(inner: E, disabled: bool) -> A11yDisabled<E> {
+    A11yDisabled { inner, disabled }
+}
+
+impl<E: Element> Element for A11yDisabled<E> {
+    type RequestLayoutState = E::RequestLayoutState;
+    type PrepaintState = E::PrepaintState;
+
+    fn id(&self) -> Option<ElementId> {
+        self.inner.id()
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        self.inner.source_location()
+    }
+
+    fn request_layout(
+        &mut self,
+        id: Option<&GlobalElementId>,
+        inspector: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, Self::RequestLayoutState) {
+        self.inner.request_layout(id, inspector, window, cx)
+    }
+
+    fn prepaint(
+        &mut self,
+        id: Option<&GlobalElementId>,
+        inspector: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        layout: &mut Self::RequestLayoutState,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Self::PrepaintState {
+        self.inner
+            .prepaint(id, inspector, bounds, layout, window, cx)
+    }
+
+    fn paint(
+        &mut self,
+        id: Option<&GlobalElementId>,
+        inspector: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        layout: &mut Self::RequestLayoutState,
+        prepaint: &mut Self::PrepaintState,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        self.inner
+            .paint(id, inspector, bounds, layout, prepaint, window, cx)
+    }
+
+    fn a11y_role(&self) -> Option<Role> {
+        self.inner.a11y_role()
+    }
+
+    fn write_a11y_info(&self, node: &mut accesskit::Node) {
+        self.inner.write_a11y_info(node);
+        if self.disabled {
+            node.set_disabled();
+        }
+    }
+
+    fn a11y_synthetic_children(
+        &mut self,
+        prepaint: &mut Self::PrepaintState,
+        builder: &mut A11ySubtreeBuilder,
+    ) {
+        self.inner.a11y_synthetic_children(prepaint, builder);
+    }
+}
+
 /// The footnote under a pane or a step list (`.footnote`).
 pub(crate) fn footnote(text: impl Into<SharedString>, cx: &App) -> Div {
     div()

@@ -16,10 +16,10 @@
 
 use super::{
     interest_picker::Entering,
-    widgets::{disclosure, error_line, footnote, group_title, popover, Hint},
+    widgets::{a11y_disabled, disclosure, error_line, footnote, group_title, popover, Hint},
 };
 use crate::{
-    archive::{count, organization_label},
+    archive::organization_label,
     backend::Backend,
     clock::{self, ClockFormat},
     dialog, fonts,
@@ -438,6 +438,100 @@ fn category_colors(depth: usize, palette: &Palette) -> Category {
     }
 }
 
+/// Counts reads and changes, so a read that a newer read or a change
+/// overtook is dropped (`refreshGeneration`).
+#[derive(Default)]
+struct Generation(u64);
+
+impl Generation {
+    /// A read or a change starts; a read keeps what this returns.
+    fn next(&mut self) -> u64 {
+        self.0 += 1;
+        self.0
+    }
+
+    /// Whether the read that started at `request` may still be shown.
+    fn fresh(&self, request: u64) -> bool {
+        request == self.0
+    }
+}
+
+/// What a status poll's result does.
+#[derive(Debug, PartialEq, Eq)]
+enum Polled {
+    /// The read failed: its error shows, even while a change runs.
+    Error(String),
+    /// A change or the first read runs, which reads the status itself.
+    Ignore,
+    /// The status is taken; the sources are read again while a job runs
+    /// or when one starts or ends.
+    Adopt { refresh: bool },
+}
+
+fn polled(
+    current: Option<&SyncStatus>,
+    busy: bool,
+    loading: bool,
+    next: &Result<SyncStatus, String>,
+) -> Polled {
+    match next {
+        Err(error) => Polled::Error(archive_error(error)),
+        Ok(_) if busy || loading => Polled::Ignore,
+        Ok(next) => {
+            let changed = current.map(|status| status.running) != Some(next.running);
+            Polled::Adopt {
+                refresh: next.running || changed,
+            }
+        }
+    }
+}
+
+/// The chips that fade in (`in:pop`): only those inserted into a card
+/// already shown. A card's chips appear at once the first time it shows,
+/// when the pane opens or its group is switched on, as Svelte's local
+/// transition plays only for items added to an existing list.
+#[derive(Default)]
+struct CardChips(HashMap<String, Entering<String>>);
+
+impl CardChips {
+    /// Records the chips each enabled card shows now, by card id.
+    fn update(&mut self, cards: Vec<(String, Vec<String>)>) {
+        self.0
+            .retain(|id, _| cards.iter().any(|(card, _)| card == id));
+        for (card, keys) in cards {
+            self.0.entry(card).or_default().update(keys);
+        }
+    }
+
+    fn animates(&self, card: &str, key: &str) -> bool {
+        self.0
+            .get(card)
+            .is_some_and(|entering| entering.animates(key))
+    }
+}
+
+/// `filter: brightness(1.08)`, the hover of a lit tile or chip.
+fn brighten(color: Rgba) -> Rgba {
+    let channel = |value: f32| (value * 1.08).min(1.);
+    Rgba {
+        r: channel(color.r),
+        g: channel(color.g),
+        b: channel(color.b),
+        a: color.a,
+    }
+}
+
+/// The group node with `id` anywhere in `tree`.
+fn find<'t, 'a>(tree: &'t [GroupNode<'a>], id: &str) -> Option<&'t GroupNode<'a>> {
+    tree.iter().find_map(|node| {
+        if node.group.id == id {
+            Some(node)
+        } else {
+            find(&node.children, id)
+        }
+    })
+}
+
 pub(crate) enum BoardsEvent {
     /// The window's save notice: a finished change, or `None` when a job
     /// starts (`feedback = ''`).
@@ -473,9 +567,8 @@ pub(crate) struct SourcesPane {
     /// The person's own opening and closing of categories.
     open: HashMap<String, bool>,
     unsupported_open: bool,
-    /// Drops a read that a newer read or a change overtook.
-    generation: u64,
-    entering: Entering<String>,
+    generation: Generation,
+    entering: CardChips,
     _poll: Task<()>,
 }
 
@@ -498,8 +591,8 @@ impl SourcesPane {
             error: None,
             open: HashMap::new(),
             unsupported_open: false,
-            generation: 0,
-            entering: Entering::default(),
+            generation: Generation::default(),
+            entering: CardChips::default(),
             // Ends when the pane is dropped, which drops the task.
             _poll: cx.spawn(async move |this, cx| Self::poll(this, cx).await),
         };
@@ -538,8 +631,7 @@ impl SourcesPane {
     /// Reads the sources, groups and job status; `show_loading` shows the
     /// loading line and clears the error.
     fn refresh(&mut self, show_loading: bool, cx: &mut Context<Self>) -> Task<()> {
-        self.generation += 1;
-        let request = self.generation;
+        let request = self.generation.next();
         if show_loading {
             self.loading = true;
             self.error = None;
@@ -555,7 +647,7 @@ impl SourcesPane {
         cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |this, cx| {
-                if request != this.generation {
+                if !this.generation.fresh(request) {
                     return;
                 }
                 match result {
@@ -605,24 +697,21 @@ impl SourcesPane {
         result: Result<SyncStatus, String>,
         cx: &mut Context<Self>,
     ) -> Option<Task<()>> {
-        let next = match result {
-            Ok(next) => next,
-            Err(error) => {
-                self.error = Some(archive_error(&error).into());
+        match polled(self.status.as_ref(), self.busy, self.loading, &result) {
+            Polled::Error(error) => {
+                self.error = Some(error.into());
                 cx.notify();
-                return None;
+                None
             }
-        };
-        if self.busy || self.loading {
-            return None;
+            Polled::Ignore => None,
+            Polled::Adopt { refresh } => {
+                self.status = result.ok();
+                refresh.then(|| {
+                    cx.notify();
+                    self.refresh(false, cx)
+                })
+            }
         }
-        let changed = self.status.as_ref().map(|status| status.running) != Some(next.running);
-        let running = next.running;
-        if changed {
-            cx.notify();
-        }
-        self.status = Some(next);
-        (running || changed).then(|| self.refresh(false, cx))
     }
 
     /// Starts a subscription or group change; none may run.
@@ -631,21 +720,30 @@ impl SourcesPane {
             return false;
         }
         self.busy = true;
-        self.generation += 1;
+        self.generation.next();
         self.error = None;
         cx.notify();
         true
     }
 
-    /// A board's switch or chip: its own pick flips.
-    fn subscribe(&mut self, source: &SourceInfo, cx: &mut Context<Self>) {
+    /// A board's switch or chip: its own pick, read at the click, flips.
+    fn subscribe(&mut self, id: &str, cx: &mut Context<Self>) {
+        let running = self.status.as_ref().is_some_and(|status| status.running);
+        let Some((subscribed, feedback)) = self
+            .catalog
+            .iter()
+            .find(|source| source.definition.id == id)
+            .map(|source| {
+                let subscribed = !source.selected;
+                (subscribed, subscribe_feedback(source, subscribed, running))
+            })
+        else {
+            return;
+        };
         if !self.begin(cx) {
             return;
         }
-        let id = source.definition.id.clone();
-        let subscribed = !source.selected;
-        let running = self.status.as_ref().is_some_and(|status| status.running);
-        let feedback = subscribe_feedback(source, subscribed, running);
+        let id = id.to_owned();
         let task = cx
             .global::<Backend>()
             .run(move |app| async move { app.archive().subscribe(&id, subscribed).await });
@@ -670,13 +768,19 @@ impl SourcesPane {
 
     /// A group switch, or a category press that switches it: `opening`
     /// is what the chip becomes once the change is saved.
-    fn set_group(&mut self, group: &SourceGroup, opening: Option<bool>, cx: &mut Context<Self>) {
+    fn set_group(&mut self, id: &str, opening: Option<bool>, cx: &mut Context<Self>) {
+        let Some((on, feedback)) = self
+            .groups
+            .iter()
+            .find(|group| group.id == id)
+            .map(|group| (!group.enabled, group_feedback(&group.name, !group.enabled)))
+        else {
+            return;
+        };
         if !self.begin(cx) {
             return;
         }
-        let id = group.id.clone();
-        let on = !group.enabled;
-        let feedback = group_feedback(&group.name, on);
+        let id = id.to_owned();
         let task = cx.global::<Backend>().run({
             let id = id.clone();
             move |app| async move { app.archive().set_group(&id, on).await }
@@ -703,18 +807,32 @@ impl SourcesPane {
         .detach();
     }
 
-    /// `toggleCategory`.
-    fn press_category(&mut self, press: Press, group: &SourceGroup, cx: &mut Context<Self>) {
+    /// `toggleCategory`, with the category's state read at the click.
+    fn press_category(&mut self, id: &str, cx: &mut Context<Self>) {
         if self.switches_locked() {
             return;
         }
+        let sources = self.sources();
+        let tree = nodes(&self.groups, &sources, None);
+        let Some(press) = find(&tree, id).map(|node| press(node, &self.open)) else {
+            return;
+        };
         match press {
             Press::Open => {
-                self.open.insert(group.id.clone(), true);
+                self.open.insert(id.to_owned(), true);
                 cx.notify();
             }
-            Press::Switch { opening } => self.set_group(group, Some(opening), cx),
+            Press::Switch { opening } => self.set_group(id, Some(opening), cx),
         }
+    }
+
+    /// 새로고침 or 자료 모두 내려받기: the subscribed boards at the click.
+    fn start_subscribed(&mut self, mode: SyncMode, cx: &mut Context<Self>) {
+        let ids = subscribed(&self.sources())
+            .iter()
+            .map(|source| source.definition.id.clone())
+            .collect();
+        self.start(mode, ids, cx);
     }
 
     /// Starts a collect job for `ids`, only from a button's click.
@@ -795,18 +913,14 @@ impl SourcesPane {
     /// The collect bar of the Cybercampus pane.
     fn collect_bar(&self, sources: &[&SourceInfo], look: Look, cx: &mut Context<Self>) -> Div {
         let palette = look.palette;
-        let ids: Vec<String> = subscribed(sources)
-            .iter()
-            .map(|source| source.definition.id.clone())
-            .collect();
-        let none = ids.is_empty();
+        let count = subscribed(sources).len();
+        let none = count == 0;
         let running = self.status.as_ref().filter(|status| status.running);
         let line = match running {
             Some(status) => Some(running_label(status, sources)),
-            None if !self.loading => Some(format!("구독 {}개", ids.len())),
+            None if !self.loading => Some(format!("구독 {count}개")),
             None => None,
         };
-        let (refresh, resources) = (ids.clone(), ids);
         div()
             .h_flex()
             .flex_wrap()
@@ -820,7 +934,7 @@ impl SourcesPane {
                     .label("새로고침")
                     .disabled(look.locked || none)
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                        this.start(SyncMode::Refresh, refresh.clone(), cx)
+                        this.start_subscribed(SyncMode::Refresh, cx)
                     })),
             )
             .child(
@@ -830,7 +944,7 @@ impl SourcesPane {
                     .label("자료 모두 내려받기")
                     .disabled(look.locked || none)
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                        this.start(SyncMode::Resources, resources.clone(), cx)
+                        this.start_subscribed(SyncMode::Resources, cx)
                     })),
             )
             .child(Hint::new("가져오기", COLLECT_HINT))
@@ -943,7 +1057,7 @@ impl SourcesPane {
         } else {
             warning.map(|_| icon(Name::Warning).size(px(14.)).into_any_element())
         };
-        let clicked = source.clone();
+        let clicked = id.clone();
         let switch =
             div()
                 .id(SharedString::from(format!("board-switch-{id}")))
@@ -998,8 +1112,16 @@ impl SourcesPane {
                     switch
                         .tab_index(0)
                         .cursor_pointer()
-                        .when(!on, |switch| {
-                            switch.hover(|switch| switch.border_color(palette.secondary))
+                        .map(|switch| {
+                            if on {
+                                switch.hover(|switch| {
+                                    switch
+                                        .bg(brighten(palette.accent_fill))
+                                        .border_color(brighten(palette.accent_fill))
+                                })
+                            } else {
+                                switch.hover(|switch| switch.border_color(palette.secondary))
+                            }
                         })
                         .focus_visible(|switch| switch.border_color(palette.accent))
                         .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
@@ -1014,7 +1136,7 @@ impl SourcesPane {
                             .items_center()
                             .justify_center()
                             .size(px(18.))
-                            .border_1()
+                            .border(px(1.5))
                             .rounded_full()
                             .map(|mark| {
                                 if on {
@@ -1042,7 +1164,7 @@ impl SourcesPane {
                         .text_color(if on {
                             palette.accent_text
                         } else if running {
-                            palette.secondary
+                            palette.text_2
                         } else {
                             palette.danger
                         })
@@ -1055,7 +1177,7 @@ impl SourcesPane {
             .flex_grow(1.)
             .flex_basis(px(148.))
             .min_w(px(148.))
-            .child(switch)
+            .child(a11y_disabled(switch, disabled))
             .children(self.info(catalog, index, organization, false, look, cx))
             .into_any_element()
     }
@@ -1068,6 +1190,7 @@ impl SourcesPane {
         catalog: &Arc<[SourceInfo]>,
         members: &[&SourceInfo],
         organization: &str,
+        prefix: &str,
         look: Look,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
@@ -1079,7 +1202,7 @@ impl SourcesPane {
             })
             .collect();
         div()
-            .id(SharedString::from(format!("board-grid-{organization}")))
+            .id(SharedString::from(format!("{prefix}-{organization}")))
             .role(Role::List)
             .aria_label(organization.to_owned())
             .h_flex()
@@ -1110,67 +1233,72 @@ impl SourcesPane {
             ChipKind::Group(node) => {
                 let expanded = is_open(node, &self.open);
                 let colors = expanded.then(|| category_colors(chip.depth.min(3), &palette));
-                let group = node.group.clone();
-                let press = press(node, &self.open);
-                div()
-                    .id(SharedString::from(format!("chip-g-{}", node.group.id)))
-                    .tab_index(0)
-                    .role(Role::Button)
-                    .aria_expanded(expanded)
-                    .aria_label(category_label(node))
-                    .h_flex()
-                    .items_center()
-                    .gap(px(6.))
-                    .min_h(px(34.))
-                    .px(px(14.))
-                    .py(px(6.))
-                    .border_1()
-                    .rounded_full()
-                    .text_size(px(13.))
-                    .font_weight(fonts::weight(550))
-                    .map(|button| match &colors {
-                        Some(colors) => button
-                            .bg(colors.bg)
-                            .border_color(colors.border)
-                            .text_color(colors.text),
-                        None => button
-                            .bg(palette.surface)
-                            .border_color(palette.line_strong)
-                            .text_color(palette.text_2)
-                            .hover(|button| button.border_color(palette.secondary)),
-                    })
-                    .focus_visible(|button| button.border_color(palette.accent))
-                    // Stays focusable while a change saves (`aria-disabled`),
-                    // so the pressed chip keeps focus; the press is ignored.
-                    .when(!look.switches_locked, |button| button.cursor_pointer())
-                    .child(node.group.name.clone())
-                    .child(
-                        div()
-                            .text_size(px(11.5))
-                            .text_color(
-                                colors
-                                    .as_ref()
-                                    .map_or(palette.secondary, |colors| colors.count),
-                            )
-                            .font_features(FontFeatures(Arc::new(vec![("tnum".into(), 1)])))
-                            .child(format!("{}/{}", node.on(), node.total.len())),
-                    )
-                    .child(
-                        icon(Name::Plus)
-                            .size(px(13.))
-                            .when(expanded, |plus| plus.rotate(radians(FRAC_PI_4))),
-                    )
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                        this.press_category(press, &group, cx)
-                    }))
-                    .into_any_element()
+                let id = node.group.id.clone();
+                let locked = look.switches_locked;
+                let button =
+                    div()
+                        .id(SharedString::from(format!("chip-g-{}", node.group.id)))
+                        .tab_index(0)
+                        .role(Role::Button)
+                        .aria_expanded(expanded)
+                        .aria_label(category_label(node))
+                        .h_flex()
+                        .items_center()
+                        .gap(px(6.))
+                        .min_h(px(34.))
+                        .px(px(14.))
+                        .py(px(6.))
+                        .border_1()
+                        .rounded_full()
+                        .text_size(px(13.))
+                        .font_weight(fonts::weight(550))
+                        .map(|button| match &colors {
+                            Some(colors) => button
+                                .bg(colors.bg)
+                                .border_color(colors.border)
+                                .text_color(colors.text),
+                            None => button
+                                .bg(palette.surface)
+                                .border_color(palette.line_strong)
+                                .text_color(palette.text_2)
+                                // Not while locked (`:not([aria-disabled])`); an
+                                // open category keeps its depth colours.
+                                .when(!locked, |button| {
+                                    button.hover(|button| button.border_color(palette.secondary))
+                                }),
+                        })
+                        .focus_visible(|button| button.border_color(palette.accent))
+                        // Stays focusable while a change saves (`aria-disabled`),
+                        // so the pressed chip keeps focus; the press is ignored.
+                        .when(!locked, |button| button.cursor_pointer())
+                        .child(node.group.name.clone())
+                        .child(
+                            div()
+                                .text_size(px(11.5))
+                                .text_color(
+                                    colors
+                                        .as_ref()
+                                        .map_or(palette.secondary, |colors| colors.count),
+                                )
+                                .font_features(FontFeatures(Arc::new(vec![("tnum".into(), 1)])))
+                                .child(format!("{}/{}", node.on(), node.total.len())),
+                        )
+                        .child(
+                            icon(Name::Plus)
+                                .size(px(13.))
+                                .when(expanded, |plus| plus.rotate(radians(FRAC_PI_4))),
+                        )
+                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                            this.press_category(&id, cx)
+                        }));
+                a11y_disabled(button, locked).into_any_element()
             }
             ChipKind::Board(source) => {
                 let on = source.selected;
                 let supported = source.definition.supported;
                 let index = position(catalog, source);
                 let warning = alert(source);
-                let clicked = source.clone();
+                let clicked = source.definition.id.clone();
                 let locked = look.switches_locked;
                 let toggle = div()
                     .id(SharedString::from(format!(
@@ -1229,6 +1357,10 @@ impl SourcesPane {
                             pill.bg(palette.accent_fill)
                                 .border_color(palette.accent_fill)
                                 .text_color(palette.accent_text)
+                                .hover(|pill| {
+                                    pill.bg(brighten(palette.accent_fill))
+                                        .border_color(brighten(palette.accent_fill))
+                                })
                         } else {
                             pill.bg(palette.surface)
                                 .border_color(palette.line_strong)
@@ -1239,7 +1371,9 @@ impl SourcesPane {
                         }
                     })
                     .when(!supported, |pill| pill.opacity(0.6))
-                    .child(toggle)
+                    // `disabled` while unsupported, `aria-disabled` while a
+                    // change saves: both are announced as disabled.
+                    .child(a11y_disabled(toggle, !supported || locked))
                     .children(self.info(catalog, index, chip.parent, true, look, cx))
                     .into_any_element()
             }
@@ -1257,7 +1391,7 @@ impl SourcesPane {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let palette = look.palette;
-        let group = node.group.clone();
+        let id = node.group.id.clone();
         let enabled = node.group.enabled;
         let items: Vec<AnyElement> = if enabled {
             chips(node, &self.open, 1)
@@ -1271,7 +1405,7 @@ impl SourcesPane {
                         .flex()
                         .items_center()
                         .child(element);
-                    if self.entering.animates(key.as_str()) {
+                    if self.entering.animates(&node.group.id, &key) {
                         // `pop`: GPUI has no element scale, so it only
                         // fades; reduced motion draws the end state.
                         item.with_animation(
@@ -1341,9 +1475,9 @@ impl SourcesPane {
                         .checked(enabled)
                         .disabled(look.switches_locked)
                         .accessibility_label(format!("{} 전체", node.group.name))
-                        .on_click(cx.listener(
-                            move |this, _: &bool, _, cx| this.set_group(&group, None, cx),
-                        )),
+                        .on_click(
+                            cx.listener(move |this, _: &bool, _, cx| this.set_group(&id, None, cx)),
+                        ),
                     ),
             )
             .when(enabled, |card| {
@@ -1411,15 +1545,18 @@ fn status_body(source: &SourceInfo, look: Look, pane: &WeakEntity<SourcesPane>) 
             history_label(source)
         ))
         .child(facts(rows, &palette))
-        .when_some(source.last_error.clone(), |body, error| {
-            body.child(
-                div()
-                    .py(px(10.))
-                    .line_height(relative(1.8))
-                    .text_color(palette.danger)
-                    .child(archive_error(&error)),
-            )
-        })
+        .when_some(
+            source.last_error.clone().filter(|error| !error.is_empty()),
+            |body, error| {
+                body.child(
+                    div()
+                        .py(px(10.))
+                        .line_height(relative(1.8))
+                        .text_color(palette.danger)
+                        .child(archive_error(&error)),
+                )
+            },
+        )
         .when(source.skipped_count > 0, |body| {
             skipped(body, source, look, pane)
         })
@@ -1507,10 +1644,7 @@ fn skipped(body: Div, source: &SourceInfo, look: Look, pane: &WeakEntity<Sources
             .mt(px(10.))
             .font_weight(fonts::weight(650))
             .text_color(palette.text)
-            .child(format!(
-                "가져오지 못한 공지 {}건",
-                count(source.skipped_count)
-            )),
+            .child(format!("가져오지 못한 공지 {}건", source.skipped_count)),
     )
     .child(SKIPPED_NOTE)
     .child(
@@ -1579,13 +1713,19 @@ impl Render for SourcesPane {
             .filter(|source| source.extension.as_deref() == Some(self.extension))
             .collect();
         let tree = nodes(&groups, &sources, None);
-        self.entering.update(
-            tree.iter()
-                .filter(|node| node.group.enabled)
-                .flat_map(|node| chips(node, &self.open, 1))
-                .map(|chip| chip.key())
-                .collect::<Vec<_>>(),
-        );
+        // Not before the first read lands, which would count every chip of
+        // the loaded cards as inserted.
+        if !(self.loading && self.catalog.is_empty()) {
+            self.entering.update(
+                tree.iter()
+                    .filter(|node| node.group.enabled)
+                    .map(|node| {
+                        let keys = chips(node, &self.open, 1).iter().map(Chip::key).collect();
+                        (node.group.id.clone(), keys)
+                    })
+                    .collect(),
+            );
+        }
         let (supported, unsupported) = ungrouped(&sources);
         let unsupported_count: usize = unsupported.iter().map(|(_, members)| members.len()).sum();
         let cards: Vec<AnyElement> = tree
@@ -1604,7 +1744,7 @@ impl Render for SourcesPane {
                         // `.board-group + .settings-group-title`
                         .when(index == 0 && !cards.is_empty(), |title| title.mt(px(22.)))
                         .into_any_element(),
-                    self.grid(&catalog, members, organization, look, cx)
+                    self.grid(&catalog, members, organization, "board-grid", look, cx)
                         .into_any_element(),
                 ]
             })
@@ -1616,8 +1756,15 @@ impl Render for SourcesPane {
                     [
                         group_title(organization_label(organization).to_owned(), None)
                             .into_any_element(),
-                        self.grid(&catalog, members, organization, look, cx)
-                            .into_any_element(),
+                        self.grid(
+                            &catalog,
+                            members,
+                            organization,
+                            "unsupported-grid",
+                            look,
+                            cx,
+                        )
+                        .into_any_element(),
                     ]
                 })
                 .collect()
@@ -1686,11 +1833,12 @@ impl Render for SourcesPane {
 #[cfg(test)]
 mod tests {
     use super::{
-        alert, category_colors, category_label, chips, collected, feed_label, group_count,
-        group_feedback, history_label, is_open, mode_label, nodes, press, recent_attempt,
-        running_label, source_status, subscribe_feedback, subscribed, theme, ungrouped, Chip,
-        FeedBoardHealth, HashMap, Press, SourceGroup, SourceInfo, SourceStatus, SyncMode,
-        SyncStatus, CANCELLED, COLLECT_ALERT, FEED_ALERT,
+        alert, brighten, category_colors, category_label, chips, collected, feed_label, find,
+        group_count, group_feedback, history_label, is_open, mode_label, nodes, polled, press,
+        recent_attempt, running_label, source_status, subscribe_feedback, subscribed, theme,
+        ungrouped, CardChips, Chip, FeedBoardHealth, Generation, HashMap, Polled, Press, Rgba,
+        SourceGroup, SourceInfo, SourceStatus, SyncMode, SyncStatus, CANCELLED, COLLECT_ALERT,
+        FEED_ALERT,
     };
     use gpui_kit::rgb;
     use rhythm_core::archive::model::{ActiveSource, SourceDefinition};
@@ -2160,22 +2308,138 @@ mod tests {
         assert_eq!(alert(&own), Some(COLLECT_ALERT));
     }
 
+    fn bytes(color: Rgba) -> [u8; 3] {
+        let byte = |channel: f32| (channel * 255.).round() as u8;
+        [byte(color.r), byte(color.g), byte(color.b)]
+    }
+
     #[test]
     fn open_categories_darken_with_breadth() {
-        let palette = theme::LIGHT;
-        let first = category_colors(1, &palette);
+        // color-mix(in srgb, …) worked out by hand from the CSS tokens.
+        for (palette, first, second) in [
+            (theme::LIGHT, [6, 63, 137], [157, 192, 236]),
+            (theme::DARK, [19, 66, 140], [35, 63, 108]),
+        ] {
+            let depth1 = category_colors(1, &palette);
+            assert_eq!(bytes(depth1.bg), first);
+            assert_eq!(bytes(depth1.text), [255, 255, 255]);
+            assert_eq!(depth1.border.a, 0.);
+            let depth2 = category_colors(2, &palette);
+            assert_eq!(bytes(depth2.bg), second);
+            assert_eq!(depth2.border, palette.accent);
+            assert_eq!(depth2.text, palette.text);
+            for depth in [3, 4] {
+                let deeper = category_colors(depth, &palette);
+                assert_eq!((deeper.bg, deeper.text), (palette.soft, palette.accent));
+            }
+        }
+    }
+
+    #[test]
+    fn chips_enter_only_into_a_card_already_shown() {
+        let mut chips = CardChips::default();
+        let card = |id: &str, keys: &[&str]| {
+            (
+                id.to_owned(),
+                keys.iter().map(|key| (*key).to_owned()).collect::<Vec<_>>(),
+            )
+        };
+        // The first read: every chip of every card appears at once.
+        chips.update(vec![card("a", &["g-x", "b-1"])]);
+        assert!(!chips.animates("a", "g-x"));
+        assert!(!chips.animates("a", "b-1"));
+        // Opening a category inserts its chips: those fade in.
+        chips.update(vec![card("a", &["g-x", "b-2", "b-1"])]);
+        assert!(chips.animates("a", "b-2"));
+        assert!(!chips.animates("a", "b-1"));
+        // A card switched on shows its chips at once.
+        chips.update(vec![card("a", &["g-x", "b-2", "b-1"]), card("b", &["b-3"])]);
+        assert!(!chips.animates("b", "b-3"));
+        // Off and on again: still at once.
+        chips.update(vec![card("a", &["g-x", "b-2", "b-1"])]);
+        chips.update(vec![card("a", &["g-x", "b-2", "b-1"]), card("b", &["b-3"])]);
+        assert!(!chips.animates("b", "b-3"));
+        assert!(!chips.animates("missing", "b-3"));
+    }
+
+    fn sync(running: bool) -> SyncStatus {
+        SyncStatus {
+            running,
+            mode: None,
+            message: String::new(),
+            active: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn a_poll_is_ignored_while_a_change_or_the_first_read_runs() {
+        let next = Ok(sync(true));
+        assert_eq!(polled(None, true, false, &next), Polled::Ignore);
+        assert_eq!(polled(None, false, true, &next), Polled::Ignore);
+    }
+
+    #[test]
+    fn a_poll_rereads_the_sources_while_a_job_runs_or_when_it_starts_or_ends() {
+        let (idle, running) = (sync(false), sync(true));
+        // Running: every poll.
         assert_eq!(
-            first.bg,
-            theme::mix(palette.accent_fill, theme::CATEGORY_NAVY, 0.55)
+            polled(Some(&running), false, false, &Ok(sync(true))),
+            Polled::Adopt { refresh: true }
         );
-        assert_eq!(first.text, rgb(0xffffff));
-        let second = category_colors(2, &palette);
+        // Ended.
         assert_eq!(
-            second.bg,
-            theme::mix(palette.accent_fill, palette.surface, 0.4)
+            polled(Some(&running), false, false, &Ok(sync(false))),
+            Polled::Adopt { refresh: true }
         );
-        assert_eq!(second.border, palette.accent);
-        let third = category_colors(3, &palette);
-        assert_eq!((third.bg, third.text), (palette.soft, palette.accent));
+        // Still idle.
+        assert_eq!(
+            polled(Some(&idle), false, false, &Ok(sync(false))),
+            Polled::Adopt { refresh: false }
+        );
+        // No status yet counts as a change.
+        assert_eq!(
+            polled(None, false, false, &Ok(sync(false))),
+            Polled::Adopt { refresh: true }
+        );
+    }
+
+    #[test]
+    fn a_failed_poll_shows_its_error_even_during_a_change() {
+        assert_eq!(
+            polled(None, true, true, &Err("저장소를 열 수 없습니다.".into())),
+            Polled::Error("저장소를 열 수 없습니다.".into())
+        );
+    }
+
+    #[test]
+    fn a_read_overtaken_by_a_newer_read_or_a_change_is_dropped() {
+        let mut generation = Generation::default();
+        let first = generation.next();
+        assert!(generation.fresh(first));
+        // A change starts (`begin`).
+        generation.next();
+        assert!(!generation.fresh(first));
+        let second = generation.next();
+        let third = generation.next();
+        assert!(!generation.fresh(second));
+        assert!(generation.fresh(third));
+    }
+
+    #[test]
+    fn categories_are_found_at_any_depth() {
+        let (groups, sources) = catalog();
+        let refs: Vec<&SourceInfo> = sources.iter().collect();
+        let tree = nodes(&groups, &refs, None);
+        assert_eq!(
+            find(&tree, "mechanical").map(|node| node.group.id.as_str()),
+            Some("mechanical")
+        );
+        assert!(find(&tree, "lab").is_none());
+    }
+
+    #[test]
+    fn lit_hover_brightens_by_eight_percent() {
+        assert_eq!(bytes(brighten(theme::LIGHT.accent_fill)), [11, 106, 225]);
+        assert_eq!(bytes(brighten(rgb(0xffffff))), [255, 255, 255]);
     }
 }
