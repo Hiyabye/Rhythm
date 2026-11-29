@@ -208,14 +208,19 @@ impl Today {
                         this.child(personalization_link(cx))
                     }),
             )
-            .children(a11y::reveal_each(
-                "pick-unit",
+            // Keyed by notice, so a dropped pick does not shift the units.
+            .children(
                 picks
                     .items
                     .iter()
-                    .map(|pick| self.row(pick, &now, window, cx))
+                    .map(|pick| {
+                        a11y::reveal(
+                            ("pick-unit", pick.item.id as u64),
+                            self.row(pick, &now, window, cx),
+                        )
+                    })
                     .collect::<Vec<_>>(),
-            ))
+            )
     }
 
     fn row(

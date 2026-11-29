@@ -151,6 +151,8 @@ pub(crate) struct ArchiveList {
     /// A removal waiting for the read that shows it, then where focus goes.
     removal: Option<Removal<i64>>,
     focus_after: Option<(Opener, AfterRemoval<i64>)>,
+    /// A removal succeeded and selecting ends when it settles.
+    bulk_ending: bool,
     scope_filter: Filter<Grouped>,
     category_filter: Filter<Vec<Choice>>,
     sort_filter: Filter<Vec<Choice>>,
@@ -247,6 +249,7 @@ impl ArchiveList {
             row_focus: a11y::Handles::default(),
             removal: None,
             focus_after: None,
+            bulk_ending: false,
             scope_filter: Filter {
                 state: scope,
                 shown: Vec::new(),
@@ -421,9 +424,6 @@ impl ArchiveList {
                         if requested > last {
                             this.offset = last;
                             this.fetch(cx);
-                            if let Some(removal) = &mut this.removal {
-                                removal.reread(generation, this.generation);
-                            }
                             return;
                         }
                         this.loading = false;
@@ -456,6 +456,7 @@ impl ArchiveList {
                         if let Some(after) = Removal::settle(&mut this.removal, generation, &listed)
                         {
                             this.focus_after = Some(after);
+                            this.end_bulk();
                         }
                     }
                     Err(error) => {
@@ -463,6 +464,7 @@ impl ArchiveList {
                         this.error = Some(archive_error(&error));
                         // The rows stay as they were.
                         this.removal = None;
+                        this.end_bulk();
                     }
                 }
                 cx.notify();
@@ -587,6 +589,14 @@ impl ArchiveList {
     fn stop_selecting(&mut self) {
         self.selecting = false;
         self.chosen.clear();
+        self.bulk_ending = false;
+    }
+
+    /// Ends the selection a finished removal left open (`bulk_ending`).
+    fn end_bulk(&mut self) {
+        if self.bulk_ending {
+            self.stop_selecting();
+        }
     }
 
     /// 휴지통 keeps the content, so moving there or back asks nothing.
@@ -691,11 +701,18 @@ impl ArchiveList {
                 match result {
                     Ok(()) => {
                         this.feedback = Some(done);
-                        this.stop_selecting();
                         this.refresh(cx);
                         let read = this.generation;
-                        if let Some(removal) = &mut this.removal {
-                            removal.read_by(read);
+                        match &mut this.removal {
+                            // Selecting ends once the rows are read: focus
+                            // stays on the bulk bar until it moves to the
+                            // next row, rather than falling to the heading
+                            // as the bar goes.
+                            Some(removal) => {
+                                removal.read_by(read);
+                                this.bulk_ending = true;
+                            }
+                            None => this.stop_selecting(),
                         }
                         cx.emit(ListEvent::Changed);
                     }

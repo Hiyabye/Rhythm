@@ -454,7 +454,8 @@ impl ArchiveList {
             .iter()
             .all(|item| self.chosen.contains(&item.id));
         let none = self.chosen.is_empty();
-        let disabled = none || self.trash_busy;
+        // Also while a finished removal waits for its rows to be read.
+        let disabled = none || self.trash_busy || self.bulk_ending;
         let chosen = || self.chosen.iter().copied().collect::<Vec<_>>();
         // `.bulk-bar`
         div()
@@ -557,9 +558,15 @@ impl ArchiveList {
                     .iter()
                     .filter_map(|id| items.get(id).copied())
                     .collect();
+                // Keyed by notice, not position: after a removal the
+                // focused row's unit is still its own (`a11y::reveal`
+                // reads containment from the last frame).
                 Some(
-                    self.row(item, &folded, row.member, today, window, cx)
-                        .into_any_element(),
+                    a11y::reveal(
+                        ("notice-unit", row.id as u64),
+                        self.row(item, &folded, row.member, today, window, cx),
+                    )
+                    .into_any_element(),
                 )
             })
             .collect()
@@ -1132,7 +1139,7 @@ impl Render for ArchiveList {
                     this.child(
                         div()
                             .v_flex()
-                            .children(a11y::reveal_each("notice-unit", self.rows(window, cx))),
+                            .children(self.rows(window, cx)),
                     )
                     .child(a11y::reveal("pagination-unit", self.pagination(cx)))
                 } else if !self.loading && self.error.is_none() {

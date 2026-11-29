@@ -337,6 +337,17 @@ impl PersonalizationPane {
         self.reset_pending
     }
 
+    /// Whether focus may move after a write the user started at `from`:
+    /// it has stayed put, or it went into a 「+ 추가」 field, which is where
+    /// a closing chip editor hands it (the next tab stop after the chips).
+    fn may_refocus(&self, from: &a11y::Opener, window: &Window, cx: &App) -> bool {
+        from.unmoved(window, cx)
+            || self
+                .quick
+                .iter()
+                .any(|quick| quick.input.read(cx).focus_handle(cx).is_focused(window))
+    }
+
     fn load(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.loading = true;
         self.error = None;
@@ -598,6 +609,7 @@ impl PersonalizationPane {
         }
         let (id, revision) = (editor.id, self.revision);
         let interest = interest_input(Some(id), name, aliases, editor.priority, editor.polarity);
+        let from = a11y::Opener::record(window, cx);
         self.write(
             Write::Interest(interest),
             window,
@@ -605,9 +617,12 @@ impl PersonalizationPane {
             move |this, saved, window, cx| {
                 if saved && closes_editor(revision, this.revision) {
                     this.close_editor(id);
-                    // As the WebView's popover hands focus back to its chip.
-                    let chip = this.chip_focus.get(id, cx);
-                    a11y::focus(&chip, window, cx);
+                    // As the WebView's popover hands focus back to its chip,
+                    // unless the user has moved on.
+                    if this.may_refocus(&from, window, cx) {
+                        let chip = this.chip_focus.get(id, cx);
+                        a11y::focus(&chip, window, cx);
+                    }
                 }
             },
         );
@@ -630,6 +645,7 @@ impl PersonalizationPane {
                     // Only 삭제 answers yes; the editor stays hidden until the
                     // delete ends, then closes, or shows again if it failed.
                     Ok(true) => {
+                        let from = a11y::Opener::record(window, cx);
                         this.confirming = this.write(
                             Write::Remove(id),
                             window,
@@ -639,8 +655,10 @@ impl PersonalizationPane {
                                 if removed {
                                     this.close_editor(id);
                                     // The chip is gone: its section's heading.
-                                    let heading = this.interests_heading.clone();
-                                    a11y::focus(&heading, window, cx);
+                                    if this.may_refocus(&from, window, cx) {
+                                        let heading = this.interests_heading.clone();
+                                        a11y::focus(&heading, window, cx);
+                                    }
                                 }
                             },
                         );
@@ -666,8 +684,9 @@ impl PersonalizationPane {
                 match answer {
                     Ok(true) if !this.reset_pending => {
                         this.reset_pending = true;
+                        let from = a11y::Opener::record(window, cx);
                         let started =
-                            this.write(Write::Reset, window, cx, |this, reset, window, cx| {
+                            this.write(Write::Reset, window, cx, move |this, reset, window, cx| {
                                 this.reset_pending = false;
                                 cx.emit(PaneEvent::ResetEnded { reset });
                                 if !reset {
@@ -684,8 +703,10 @@ impl PersonalizationPane {
                                 {
                                     this.set_profile(&profile, window, cx);
                                 }
-                                let reset = this.reset_focus.clone();
-                                a11y::focus(&reset, window, cx);
+                                if this.may_refocus(&from, window, cx) {
+                                    let reset = this.reset_focus.clone();
+                                    a11y::focus(&reset, window, cx);
+                                }
                             });
                         if !started {
                             this.reset_pending = false;

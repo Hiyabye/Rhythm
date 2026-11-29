@@ -9,7 +9,10 @@ use crate::{
 };
 use gpui_kit::{
     accesskit,
-    component::{dialog::DialogButtonProps, WindowExt as _},
+    component::{
+        dialog::{DialogButtonProps, ANIMATION_DURATION},
+        WindowExt as _,
+    },
     App, FocusHandle, KeyBinding, NoAction, PathPromptOptions, Window,
 };
 use std::{
@@ -17,6 +20,7 @@ use std::{
     future::Future,
     path::PathBuf,
     rc::Rc,
+    time::Duration,
 };
 use tokio::sync::oneshot;
 
@@ -78,10 +82,29 @@ pub(crate) fn confirm_with_error(
                 true
             })
             // Runs after OK, 취소 and Escape alike.
-            .on_close(move |_, _, _| {
-                if let Some(sender) = sender.borrow_mut().take() {
-                    let _ = sender.send(confirmed_on_close.get());
+            .on_close(move |_, _, cx| {
+                let Some(sender) = sender.borrow_mut().take() else {
+                    return;
+                };
+                let confirmed = confirmed_on_close.get();
+                if !confirmed {
+                    // 취소 and Escape close at once, focus already back.
+                    let _ = sender.send(false);
+                    return;
                 }
+                // OK closes with the exit animation, and gpui-component
+                // then puts focus back on the element that opened the
+                // dialog, whether or not it is still drawn. The action runs
+                // after that, so the focus it moves (the next row after a
+                // removal, a heading) is not undone, and it starts from its
+                // own button as `a11y::Opener::unmoved` expects.
+                cx.spawn(async move |cx| {
+                    cx.background_executor()
+                        .timer(*ANIMATION_DURATION + RESTORE_MARGIN)
+                        .await;
+                    let _ = sender.send(true);
+                })
+                .detach();
             })
     });
     // Opening focuses the dialog itself, synchronously.
@@ -90,6 +113,10 @@ pub(crate) fn confirm_with_error(
     }
     receiver
 }
+
+/// How long after gpui-component's own restore (its exit animation) a
+/// confirmed action starts: a frame or two, so the restore has run.
+const RESTORE_MARGIN: Duration = Duration::from_millis(50);
 
 /// Frames' worth of attempts to move focus onto 취소; the first normally
 /// succeeds.

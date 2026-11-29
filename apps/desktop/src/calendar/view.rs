@@ -794,7 +794,7 @@ fn render_form(
         .when(form.draft.reminder_minutes.is_some(), |form| {
             form.child(a11y::text_node(footnote_style(palette), "알림·백그라운드에서 알림을 켜 두고 Rhythm이 열려 있는 동안 보냅니다. 앱이 꺼져 있던 사이의 알림은 할 일 시간 전이면 다음 실행 때 보냅니다."))
         })
-        .child(field("메모 (선택)", Textarea::new(&form.memo).aria_label("메모 (선택)").disabled(busy), palette))
+        .child(field("메모 (선택)", a11y::multi_line(Textarea::new(&form.memo).aria_label("메모 (선택)").disabled(busy)), palette))
         .child(div().h_flex().justify_end().gap(px(6.))
             .child(Button::new("calendar-cancel").small().outline().label("취소").disabled(busy)
                 .on_click(cx.listener(|this, _, window, cx| {

@@ -114,6 +114,7 @@ fn main() {
     application.run(move |cx: &mut App| {
         gpui_kit::init(cx);
         dialog::init(cx);
+        a11y::init(cx);
         reader::init(cx);
         fonts::register(cx);
         theme::set(saved_theme.unwrap_or_else(|| "system".into()), cx);
