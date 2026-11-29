@@ -1,5 +1,9 @@
-//! The reader's counterparts of `archiveError`, `archiveSize` and
-//! `resourceStatus` in `src/lib/archive-format.ts`.
+//! The reader's counterparts of `archiveError`, `archiveSize`,
+//! `resourceStatus`, `noticeDateMark` and `noticeDateSpan` in
+//! `src/lib/archive-format.ts`.
+
+use crate::clock::{self, ClockFormat};
+use rhythm_core::storage::notice_dates::NoticeDate;
 
 /// Core's message when it is Korean; storage failures and anything else
 /// become a plain Korean sentence.
@@ -47,6 +51,64 @@ pub(crate) fn resource_status(status: &str) -> &'static str {
     }
 }
 
+/// A notice date's time; `24:00` is the end of the day, which `wall_time`
+/// would read as noon in 12-hour form.
+fn date_time(time: &str, format: ClockFormat) -> String {
+    if time == "24:00" && format == ClockFormat::Twelve {
+        "밤 12:00".into()
+    } else {
+        clock::wall_time(time, format)
+    }
+}
+
+/// The mark before a notice date, such as `마감 오후 6:00`. A multi-day date
+/// shows its times in its span instead.
+pub(crate) fn notice_date_mark(date: &NoticeDate, format: ClockFormat) -> String {
+    let kind = match date.kind.as_str() {
+        "deadline" => "마감",
+        "start" => "시작",
+        _ => "일정",
+    };
+    match &date.time {
+        Some(time) if date.end_day.is_none() => format!("{kind} {}", date_time(time, format)),
+        _ => kind.into(),
+    }
+}
+
+/// `11월 15일 ~ 16일` for a multi-day notice date, with times when the notice
+/// gives them; empty for one day.
+pub(crate) fn notice_date_span(date: &NoticeDate, format: ClockFormat) -> String {
+    let Some(end_day) = &date.end_day else {
+        return String::new();
+    };
+    let parts = |day: &str| -> Option<(u32, u32, u32)> {
+        let mut parts = day.split('-').map(|part| part.parse::<u32>().ok());
+        Some((parts.next()??, parts.next()??, parts.next()??))
+    };
+    let (Some((start_year, start_month, start_day)), Some((end_year, end_month, end_day))) =
+        (parts(&date.day), parts(end_day))
+    else {
+        return String::new();
+    };
+    let at = |time: &Option<String>| {
+        time.as_deref()
+            .map(|time| format!(" {}", date_time(time, format)))
+            .unwrap_or_default()
+    };
+    let end = if end_year != start_year {
+        format!("{end_year}년 {end_month}월 {end_day}일")
+    } else if end_month != start_month {
+        format!("{end_month}월 {end_day}일")
+    } else {
+        format!("{end_day}일")
+    };
+    format!(
+        "{start_month}월 {start_day}일{} ~ {end}{}",
+        at(&date.time),
+        at(&date.end_time)
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -77,5 +139,78 @@ mod tests {
         assert_eq!(resource_status("downloaded"), "로컬 저장됨");
         assert_eq!(resource_status("too_large"), "용량 제한 초과");
         assert_eq!(resource_status("other"), "확인 필요");
+    }
+
+    fn date(
+        kind: &str,
+        time: Option<&str>,
+        end_day: Option<&str>,
+        end_time: Option<&str>,
+    ) -> NoticeDate {
+        NoticeDate {
+            document_id: 7,
+            ordinal: 0,
+            title: "학술대회".into(),
+            day: "2026-12-30".into(),
+            time: time.map(Into::into),
+            end_day: end_day.map(Into::into),
+            end_time: end_time.map(Into::into),
+            label: "행사".into(),
+            kind: kind.into(),
+        }
+    }
+
+    #[test]
+    fn notice_dates_read_as_in_the_webview() {
+        use ClockFormat::{Twelve, TwentyFour};
+        // The cases of `tests/ui/format.spec.ts`.
+        let span = date("date", None, Some("2027-01-02"), Some("24:00"));
+        assert_eq!(
+            notice_date_span(&span, Twelve),
+            "12월 30일 ~ 2027년 1월 2일 밤 12:00"
+        );
+        assert_eq!(
+            notice_date_span(
+                &date("date", Some("09:00"), Some("2026-12-31"), None),
+                TwentyFour
+            ),
+            "12월 30일 09:00 ~ 31일"
+        );
+        assert_eq!(
+            notice_date_span(&date("date", None, None, Some("24:00")), Twelve),
+            ""
+        );
+        assert_eq!(
+            notice_date_mark(
+                &date("date", Some("09:00"), Some("2027-01-02"), None),
+                TwentyFour
+            ),
+            "일정"
+        );
+        // One day: the kind, then its time.
+        assert_eq!(
+            notice_date_mark(&date("deadline", Some("18:00"), None, None), Twelve),
+            "마감 오후 6:00"
+        );
+        assert_eq!(
+            notice_date_mark(&date("deadline", Some("24:00"), None, None), Twelve),
+            "마감 밤 12:00"
+        );
+        assert_eq!(
+            notice_date_mark(&date("deadline", Some("24:00"), None, None), TwentyFour),
+            "마감 24:00"
+        );
+        assert_eq!(
+            notice_date_mark(&date("start", None, None, None), Twelve),
+            "시작"
+        );
+        assert_eq!(
+            notice_date_span(&date("date", None, Some("2027-02-03"), None), Twelve),
+            "12월 30일 ~ 2027년 2월 3일"
+        );
+        let mut month = date("date", None, Some("2027-01-05"), None);
+        month.day = "2026-11-28".into();
+        month.end_day = Some("2026-12-02".into());
+        assert_eq!(notice_date_span(&month, Twelve), "11월 28일 ~ 12월 2일");
     }
 }
