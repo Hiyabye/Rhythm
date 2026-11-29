@@ -168,7 +168,10 @@ impl Calendar {
                             .child(weekday)
                     })),
             )
-            .children(
+            // Each week row is scrolled into view as the grid's roving
+            // focus reaches it.
+            .children(a11y::reveal_each(
+                "calendar-week-unit",
                 month_weeks(self.selected)
                     .into_iter()
                     .enumerate()
@@ -185,8 +188,9 @@ impl Calendar {
                                     .enumerate()
                                     .map(|(j, day)| self.cell(day, j > 0, narrow, palette, cx)),
                             )
-                    }),
-            )
+                    })
+                    .collect::<Vec<_>>(),
+            ))
     }
 
     fn cell(
@@ -247,6 +251,7 @@ impl Calendar {
                         cx.stop_propagation();
                         window.prevent_default();
                         this.select(next, cx);
+                        a11y::recheck_reveal(window);
                     }))
             })
             .min_w_0()
@@ -322,7 +327,7 @@ impl Calendar {
             )
     }
 
-    fn day_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
+    fn day_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) -> a11y::Sections {
         let palette = theme::palette(cx);
         let busy = self.busy();
         let form = self
@@ -333,7 +338,8 @@ impl Calendar {
         let adding = self.form.is_some() && editing.is_none();
         let items = self.items(self.selected);
         let disabled = busy || self.form.is_some();
-        let mut panel = div()
+        // Every part is scrolled into view as keyboard focus reaches it.
+        let mut panel = a11y::sections()
             .v_flex()
             .gap_2()
             .child(
@@ -405,7 +411,7 @@ impl Calendar {
             );
         let mut form = form;
         if adding {
-            panel = panel.children(form.take());
+            panel = panel.children(form.take().map(|form| a11y::reveal("day-form-unit", form)));
         }
         let tasks = items
             .tasks
@@ -498,10 +504,10 @@ impl Calendar {
             div()
                 .v_flex()
                 .gap(px(2.))
-                .children(tasks)
-                .children(todos)
-                .children(academic)
-                .children(notices)
+                .children(a11y::reveal_each("day-task-unit", tasks))
+                .children(a11y::reveal_each("day-todo-unit", todos))
+                .children(a11y::reveal_each("day-academic-unit", academic))
+                .children(a11y::reveal_each("day-notice-unit", notices))
                 .when(items.len() == 0 && !adding && !self.loading, |list| {
                     list.child(
                         a11y::text_node(footnote_style(palette), "일정 없음")
@@ -656,13 +662,16 @@ impl Render for Calendar {
             // The anchor changes the offset after prepaint, so draw that offset as well.
             window.on_next_frame(|window, _| window.refresh());
         }
-        let month = div()
+        let month = a11y::sections()
             .v_flex()
             .min_w_0()
             .gap(px(10.))
             .when(!narrow, |month| month.flex_1())
-            .child(self.toolbar(cx))
-            .children(self.layer_options(cx))
+            .child(a11y::reveal("calendar-toolbar-unit", self.toolbar(cx)))
+            .children(a11y::reveal_each(
+                "calendar-layer-unit",
+                self.layer_options(cx),
+            ))
             .child(self.grid(narrow, cx));
         let panel = self
             .day_panel(window, cx)
@@ -725,7 +734,7 @@ fn render_form(
     busy: bool,
     window: &mut Window,
     cx: &mut Context<Calendar>,
-) -> Div {
+) -> a11y::Sections {
     let palette = theme::palette(cx);
     let timed = form.draft.time.is_some();
     let reminder_choices = std::iter::once(Choice::new(None, "알림 없음"))
@@ -740,7 +749,8 @@ fn render_form(
     form.time
         .update(cx, |time, cx| time.configure(clock, busy, cx));
     let title_blank = form.title.read(cx).value().trim().is_empty();
-    div().v_flex().gap_2().p(px(10.)).border_1().border_color(palette.line)
+    // Every field is scrolled into view as keyboard focus reaches it.
+    a11y::sections().v_flex().gap_2().p(px(10.)).border_1().border_color(palette.line)
         .rounded(radius::PANEL).bg(palette.surface)
         .when_some(form.caution, |form, caution| {
             form.child(a11y::text_node(footnote_style(palette), caution).p_2().rounded(radius::ROW).bg(palette.soft))

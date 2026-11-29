@@ -10,7 +10,7 @@ use crate::{
 use gpui_kit::{
     accesskit,
     component::{dialog::DialogButtonProps, WindowExt as _},
-    App, KeyBinding, NoAction, PathPromptOptions, Window,
+    App, FocusHandle, KeyBinding, NoAction, PathPromptOptions, Window,
 };
 use std::{
     cell::{Cell, RefCell},
@@ -32,7 +32,7 @@ pub(crate) fn init(cx: &mut App) {
 /// Asks before a consequential action, as `confirmAction` does in the Tauri
 /// app. Only `ok_label` answers yes; 취소, Escape and a window closed under
 /// the modal all answer no, so a caller must never act on anything but
-/// `true`.
+/// `true`. Keyboard focus starts on 취소.
 pub(crate) fn confirm(
     message: &str,
     ok_label: &str,
@@ -84,7 +84,45 @@ pub(crate) fn confirm_with_error(
                 }
             })
     });
+    // Opening focuses the dialog itself, synchronously.
+    if let Some(dialog) = window.focused(cx) {
+        focus_cancel(dialog, window, CANCEL_FOCUS_TRIES);
+    }
     receiver
+}
+
+/// Frames' worth of attempts to move focus onto 취소; the first normally
+/// succeeds.
+const CANCEL_FOCUS_TRIES: u8 = 3;
+
+/// Moves keyboard focus from the opened dialog to 취소 (user decision,
+/// 2026-11-30), so Return and Space cancel and Tab reaches the action.
+/// gpui-base gives no handle on its footer buttons, so focus steps to the
+/// dialog's first tab stop, which is 취소: the footer renders it before the
+/// action, and the dialog draws after the page, so its stops follow the
+/// dialog's own node. Tab stops are known only after the dialog has drawn,
+/// and next-frame callbacks run before their frame draws, so this waits two
+/// frames, and if focus did not land inside the dialog it hands focus back
+/// and tries again.
+fn focus_cancel(dialog: FocusHandle, window: &Window, tries: u8) {
+    window.on_next_frame(move |window, _| {
+        window.on_next_frame(move |window, cx| {
+            // Focus already moved on (the user, or the dialog closed).
+            if !dialog.is_focused(window) {
+                return;
+            }
+            window.focus_next(cx);
+            let inside = window
+                .focused(cx)
+                .is_some_and(|focused| focused != dialog && dialog.contains(&focused, window));
+            if !inside {
+                window.focus(&dialog, cx);
+                if tries > 1 {
+                    focus_cancel(dialog, window, tries - 1);
+                }
+            }
+        });
+    });
 }
 
 /// The native save panel, starting with `suggested_name`. `Ok(None)` when

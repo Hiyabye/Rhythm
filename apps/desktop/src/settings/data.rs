@@ -167,10 +167,11 @@ impl MainWindow {
         };
         let open = self.update_steps_open;
         let (steps, steps_footnote) = update_steps();
-        div()
+        // Every part is scrolled into view as keyboard focus reaches it.
+        a11y::sections()
             .v_flex()
             .child(
-                Group::default().row(
+                Group::new("data-trash").row(
                     Row::new("오래된 공지 정리")
                         .hint(Hint::new("오래된 공지 정리", AUTO_TRASH_HINT))
                         .control(trailing_select(
@@ -183,7 +184,7 @@ impl MainWindow {
             )
             .child(
                 div().mt(px(14.)).child(
-                    Group::default().row(
+                    Group::new("data-local").row(
                         Row::new("로컬 데이터").hint(local_hint).control(
                             // `.value`
                             a11y::label(
@@ -203,7 +204,7 @@ impl MainWindow {
             .child(self.backup.clone())
             .child(group_title("정보", None))
             .child(
-                Group::default()
+                Group::new("data-about")
                     .row(
                         Row::new("Rhythm")
                             .lead(beat(palette.accent))

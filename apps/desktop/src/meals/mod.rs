@@ -8,7 +8,7 @@
 mod format;
 
 use crate::{
-    a11y::Press as _,
+    a11y::{self, Press as _},
     backend::Backend,
     clock::{wall_time, ClockFormat},
     dialog, fonts,
@@ -452,7 +452,8 @@ impl Render for MealsPage {
             Some(Err(error)) => Some(error.clone()),
             _ => self.open_error.clone(),
         };
-        let mut page = div()
+        // Every part is scrolled into view as keyboard focus reaches it.
+        let mut page = a11y::sections()
             .v_flex()
             .max_w(px(820.))
             .gap(px(14.))

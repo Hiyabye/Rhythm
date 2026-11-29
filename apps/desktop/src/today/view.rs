@@ -38,9 +38,10 @@ impl Render for Today {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = theme::palette(cx);
         if !self.recommendations && !self.week {
-            return self.blank(cx);
+            return self.blank(cx).into_any_element();
         }
-        div()
+        // Every part is scrolled into view as keyboard focus reaches it.
+        a11y::sections()
             .v_flex()
             .min_w_0()
             .gap(spacing::BLOCK_GAP)
@@ -64,6 +65,7 @@ impl Render for Today {
             .when(self.week && week_width(window).is_none(), |page| {
                 page.child(self.week_pane(cx))
             })
+            .into_any_element()
     }
 }
 
@@ -77,10 +79,12 @@ impl Today {
         &self,
         window: &Window,
         cx: &mut Context<Self>,
-    ) -> Option<Stateful<Div>> {
+    ) -> Option<a11y::RevealScope> {
         let width = week_width(window).filter(|_| self.week)?;
         let palette = theme::palette(cx);
-        Some(
+        Some(a11y::reveal_scope(
+            "week-scope",
+            &self.week_scroll,
             div()
                 .id("week-pane")
                 .track_scroll(&self.week_scroll)
@@ -96,7 +100,7 @@ impl Today {
                 .pt(px(30.))
                 .pb_6()
                 .child(self.week_pane(cx).flex_none()),
-        )
+        ))
     }
 
     fn family(&self, id: &str) -> &str {
@@ -106,9 +110,9 @@ impl Today {
             .map_or("other", |source| source.definition.family.as_str())
     }
 
-    fn blank(&self, cx: &mut Context<Self>) -> Div {
+    fn blank(&self, cx: &mut Context<Self>) -> a11y::Sections {
         let palette = theme::palette(cx);
-        div()
+        a11y::sections()
             .v_flex()
             .items_center()
             .justify_center()
@@ -163,10 +167,10 @@ impl Today {
         picks: &PersonalizationRecommendations,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Div {
+    ) -> a11y::Sections {
         let palette = theme::palette(cx);
         let now = Local::now();
-        div()
+        a11y::sections()
             .v_flex()
             .child(
                 div()
@@ -194,12 +198,14 @@ impl Today {
                         this.child(personalization_link(cx))
                     }),
             )
-            .children(
+            .children(a11y::reveal_each(
+                "pick-unit",
                 picks
                     .items
                     .iter()
-                    .map(|pick| self.row(pick, &now, window, cx)),
-            )
+                    .map(|pick| self.row(pick, &now, window, cx))
+                    .collect::<Vec<_>>(),
+            ))
     }
 
     fn row(
@@ -216,8 +222,8 @@ impl Today {
         let group = SharedString::from(format!("today-pick-{id}"));
         let focus =
             window.use_keyed_state(("today-pick-focus", key), cx, |_, cx| cx.focus_handle());
-        let focus = focus.read(cx);
-        let focused = focus.contains_focused(window, cx);
+        let focus = focus.read(cx).clone();
+        let focused = a11y::keyboard_focus_within(("today-pick-reveal", key), &focus, window, cx);
         let family = self.family(&item.source_id);
         let read_status = if item.is_read {
             "읽음"
@@ -240,7 +246,7 @@ impl Today {
             .join(" · ");
         div()
             .id(("today-pick", key))
-            .track_focus(focus)
+            .track_focus(&focus)
             .group(group.clone())
             .h_flex()
             .relative()
@@ -269,7 +275,7 @@ impl Today {
                     .role(accesskit::Role::Button)
                     .aria_label(format!("{} {read_status}", item.title))
                     .aria_description(about)
-                    .focus_visible(|this| this.bg(palette.soft))
+                    .focus_visible(|this| a11y::focus_ring(this, palette.accent))
                     .on_press(cx.listener(move |_, _: &ClickEvent, _, cx| {
                         cx.stop_propagation();
                         cx.emit(TodayEvent::Open(id));
@@ -437,7 +443,7 @@ fn first_run(palette: &Palette, cx: &mut Context<Today>) -> Div {
 }
 
 impl Today {
-    fn week_pane(&self, cx: &mut Context<Self>) -> Div {
+    fn week_pane(&self, cx: &mut Context<Self>) -> a11y::Sections {
         let palette = theme::palette(cx);
         let now = Local::now();
         let today = now.date_naive();
@@ -450,7 +456,7 @@ impl Today {
         let tasks = self.tasks.as_deref().unwrap_or_default();
         let mut later_dates = data.later_dates(last).peekable();
 
-        div()
+        a11y::sections()
             .v_flex()
             .min_w_0()
             .child(
@@ -509,9 +515,12 @@ impl Today {
                                         .child("일정 없음"),
                                 )
                             })
-                            .children(items.into_iter().map(|entry| {
-                                self.week_entry(entry, day, clock, cx)
-                            })),
+                            .children(a11y::reveal_each(
+                                "week-entry-unit",
+                                items
+                                    .into_iter()
+                                    .map(|entry| self.week_entry(entry, day, clock, cx)),
+                            )),
                     )
             }))
             .when(data.truncated(&now), |pane| {

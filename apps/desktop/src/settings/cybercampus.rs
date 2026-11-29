@@ -5,7 +5,7 @@ use super::{
     enter_guard::{EnterGuard, Step},
     widgets::{detail, error_line, Group, Hint, Row},
 };
-use crate::{backend::Backend, reader::archive_error, theme};
+use crate::{a11y, backend::Backend, reader::archive_error, theme};
 use gpui_kit::{
     base::Disableable as _,
     component::{
@@ -394,11 +394,11 @@ impl Render for LoginForm {
                     row.control(detail(names.into(), false, &palette))
                 },
             );
-        div()
+        a11y::sections()
             .id("cybercampus-login")
             .role(Role::Group)
             .aria_label(TITLE)
-            .child(Group::default().row(row).when_some(
+            .child(Group::new("cybercampus-login").row(row).when_some(
                 self.mutation_error.as_ref().or(self.read_error.as_ref()),
                 |group, error| {
                     group.row(error_line("cybercampus-error", error.clone(), &palette).px(px(14.)))

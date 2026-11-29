@@ -166,10 +166,15 @@ pub(crate) struct MiniView {
     room_choices: Vec<&'static str>,
     room_select: RoomSelect,
     start_focus: FocusHandle,
+    /// The window's scrolling column, scrolled to what keyboard focus reaches.
+    scroll: ScrollHandle,
     cancel_focus: FocusHandle,
     keep_action_focus: bool,
     _select: Subscription,
     _activation: Subscription,
+    /// Clears focus left on an element that stopped rendering
+    /// (`a11y::keep_focus_drawn`).
+    _focus_lost: Subscription,
     _appearance: Subscription,
     _clock: Task<()>,
     _poll: Task<()>,
@@ -242,10 +247,12 @@ impl MiniView {
             room_choices: Vec::new(),
             room_select,
             start_focus: cx.focus_handle(),
+            scroll: ScrollHandle::new(),
             cancel_focus: cx.focus_handle(),
             keep_action_focus: false,
             _select: select,
             _activation: activation,
+            _focus_lost: a11y::keep_focus_drawn(window, cx, |_: &Self| None),
             _appearance: appearance,
             _clock: clock,
             _poll: poll,
@@ -481,7 +488,12 @@ impl MiniView {
         }
     }
 
-    fn content(&self, value: &Snapshot, palette: &Palette, cx: &mut Context<Self>) -> Div {
+    fn content(
+        &self,
+        value: &Snapshot,
+        palette: &Palette,
+        cx: &mut Context<Self>,
+    ) -> a11y::Sections {
         let room = value.rooms.iter().find(|room| room.id == self.view_room);
         let result = value
             .results
@@ -606,10 +618,11 @@ impl MiniView {
                         })),
                 )
             });
-        div()
+        a11y::sections()
             .v_flex()
             .gap(px(12.))
-            .child(
+            .child(a11y::reveal(
+                "mini-room-unit",
                 div()
                     .v_flex()
                     .gap(px(6.))
@@ -622,10 +635,10 @@ impl MiniView {
                             .accessibility_label("표시할 열람실")
                             .disabled(self.busy),
                     ),
-            )
-            .child(detail)
+            ))
+            .child(a11y::reveal("mini-detail-unit", detail))
             .child(summary)
-            .child(action_row)
+            .child(a11y::reveal("mini-start-unit", action_row))
             .child(status(
                 "mini-automatic",
                 automatic_line(value, self.clock),
@@ -665,17 +678,18 @@ impl Render for MiniView {
                 self.content(value, palette, cx).into_any_element()
             }
         };
-        text::BODY
+        let main = text::BODY
             .apply(div())
             .id("mini-main")
             .role(Role::Main)
             .aria_label("Studium 미니 창")
+            .track_scroll(&self.scroll)
             .size_full()
             .overflow_y_scroll()
             .bg(palette.bg)
             .text_color(palette.text)
             .child(
-                div()
+                a11y::sections()
                     .v_flex()
                     .gap(px(12.))
                     .p(px(16.))
@@ -698,7 +712,8 @@ impl Render for MiniView {
                         self.error.clone().or_else(|| self.event_error.clone()),
                         |main, error| main.child(error_line("mini-error", error, palette)),
                     )
-                    .child(
+                    .child(a11y::reveal(
+                        "mini-actions-unit",
                         actions()
                             .child(
                                 button("mini-show-main", "기본 창 열기")
@@ -714,8 +729,9 @@ impl Render for MiniView {
                                         cx.listener(|this, _, _, cx| this.window_action(true, cx)),
                                     ),
                             ),
-                    )
-                    .child(
+                    ))
+                    .child(a11y::reveal(
+                        "mini-on-top-unit",
                         Checkbox::new("mini-on-top")
                             .label("항상 위에 표시")
                             .checked(self.on_top)
@@ -723,14 +739,15 @@ impl Render for MiniView {
                             .on_click(cx.listener(|this, checked, window, cx| {
                                 this.set_on_top(*checked, window, cx)
                             })),
-                    )
+                    ))
                     .child(body)
                     .with_animation(
                         "mini-entry",
                         motion::ease_out(motion::ENTRY_FADE),
                         |main, delta| main.opacity(delta),
                     ),
-            )
+            );
+        a11y::reveal_scope("mini-scope", &self.scroll, main)
     }
 }
 

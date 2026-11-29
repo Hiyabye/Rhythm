@@ -22,7 +22,8 @@ use rhythm_core::studium::model::{Room, SeatData, Snapshot};
 impl Render for StudiumPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = *theme::palette(cx);
-        let mut page = div()
+        // Every part is scrolled into view as keyboard focus reaches it.
+        let mut page = a11y::sections()
             .w_full()
             .max_w(px(860.))
             .v_flex()
@@ -72,9 +73,18 @@ impl Render for StudiumPage {
         self.sync_controls(window, cx);
         self.keep_focus(window, cx);
         let value = self.snapshot.as_ref().unwrap();
-        page.child(self.targets(value, &palette, cx))
-            .child(self.automatic(value, &palette, cx))
-            .child(self.results(value, &palette, window, cx))
+        page.child(a11y::reveal(
+            "studium-targets-unit",
+            self.targets(value, &palette, cx),
+        ))
+        .child(a11y::reveal(
+            "studium-automatic-unit",
+            self.automatic(value, &palette, cx),
+        ))
+        .child(a11y::reveal(
+            "studium-results-unit",
+            self.results(value, &palette, window, cx),
+        ))
     }
 }
 
@@ -151,7 +161,12 @@ impl StudiumPage {
         }
     }
 
-    fn targets(&self, value: &Snapshot, palette: &Palette, cx: &mut Context<Self>) -> Div {
+    fn targets(
+        &self,
+        value: &Snapshot,
+        palette: &Palette,
+        cx: &mut Context<Self>,
+    ) -> a11y::Sections {
         let disabled = self.busy || value.running;
         let dirty = self.drafts.targets_dirty(value);
         let empty = self.drafts.targets.is_empty();
@@ -217,7 +232,12 @@ impl StudiumPage {
                 .when(dirty && !empty, |row| row.child(help("아직 저장하지 않은 선택입니다.", palette))))
     }
 
-    fn automatic(&self, value: &Snapshot, palette: &Palette, cx: &mut Context<Self>) -> Div {
+    fn automatic(
+        &self,
+        value: &Snapshot,
+        palette: &Palette,
+        cx: &mut Context<Self>,
+    ) -> a11y::Sections {
         let active = value.automatic.active;
         let invalid = self.drafts.interval_value().is_none();
         section()
@@ -247,7 +267,7 @@ impl StudiumPage {
         palette: &Palette,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Div {
+    ) -> a11y::Sections {
         let room = value
             .rooms
             .iter()
@@ -311,24 +331,28 @@ impl StudiumPage {
                     )
             }));
         section()
-            .child(
+            .child(a11y::reveal(
+                "studium-actions-unit",
                 actions()
                     .justify_between()
                     .child(header("studium-results-title", "좌석 현황", None))
                     .child(action_row),
-            )
+            ))
             .child(status(
                 "studium-cycle-status",
                 cycle_status(value, self.notice),
                 palette,
             ))
             .child(summaries)
-            .child(actions().child("표시할 열람실").child(trailing_select(
-                &self.room_select,
-                px(230.),
-                "표시할 열람실",
-                self.busy,
-            )))
+            .child(a11y::reveal(
+                "studium-room-unit",
+                actions().child("표시할 열람실").child(trailing_select(
+                    &self.room_select,
+                    px(230.),
+                    "표시할 열람실",
+                    self.busy,
+                )),
+            ))
             .child(self.room_detail(value, room, palette, window, cx))
     }
 
@@ -339,7 +363,7 @@ impl StudiumPage {
         palette: &Palette,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
+    ) -> Stateful<a11y::Sections> {
         let label = room.map_or("열람실", |room| room.label);
         let capacity = room.map_or(0, |room| room.capacity);
         let result = value
@@ -368,7 +392,9 @@ impl StudiumPage {
                 cx,
             );
         });
-        let detail = div()
+        // Every line (the search field and 검색 해제 among them) is scrolled
+        // into view as keyboard focus reaches it.
+        let detail = a11y::sections()
             .id("studium-room-detail")
             .role(Role::Group)
             .aria_label(format!("{label} 좌석 정보"))
@@ -383,8 +409,14 @@ impl StudiumPage {
                 heading("studium-room-title", label, 14.)
                     .track_focus(&self.map.read(cx).room_heading),
             )
-            .child(self.favorites_editor(room, favorites, data, palette, cx))
-            .child(self.alert_editor(value, capacity, favorites, palette, cx))
+            .child(a11y::reveal(
+                "studium-favorites-unit",
+                self.favorites_editor(room, favorites, data, palette, cx),
+            ))
+            .child(a11y::reveal(
+                "studium-alert-unit",
+                self.alert_editor(value, capacity, favorites, palette, cx),
+            ))
             .child(
                 actions()
                     .child("빈 좌석 번호 검색")
@@ -426,7 +458,7 @@ impl StudiumPage {
                     .v_flex().gap(px(6.)).child(help_style(palette).child("빈 좌석 번호"))
                     .child(div().line_height(relative(1.8)).font_weight(fonts::weight(500)).child(preferred_numbers(line, palette))))
                 .when(search != Search::Empty && data.seat_numbers.is_none(), |detail| detail.child(help("좌석 번호를 확인하지 못해 검색할 수 없습니다.", palette)))
-                .child(self.map.clone())
+                .child(a11y::reveal("studium-map-unit", self.map.clone()))
                 .children(error.map(|error| error_line("studium-result-error", error.clone(), palette)))
                 .child(div().v_flex().gap(px(7.))
                     .child(help(format!("원본 기준 시각 · 한국시간  {}", seoul_time(Some(&data.source_time), self.clock)), palette))
@@ -595,8 +627,11 @@ fn preferred_numbers(line: String, palette: &Palette) -> StyledText {
     StyledText::new(line).with_highlights(ranges)
 }
 
-fn section() -> Div {
-    div().v_flex().gap(px(10.))
+/// A section whose every line is scrolled into view as keyboard focus
+/// reaches it. `track_caller`, so each caller keys its units apart.
+#[track_caller]
+fn section() -> a11y::Sections {
+    a11y::sections().v_flex().gap(px(10.))
 }
 
 fn editor(palette: &Palette) -> Div {

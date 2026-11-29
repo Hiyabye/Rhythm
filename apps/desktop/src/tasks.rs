@@ -109,11 +109,13 @@ impl TasksPage {
             .aria_label(label)
             .v_flex()
             .w_full()
-            .children(
+            .children(a11y::reveal_each(
+                "task-unit",
                 tasks
                     .into_iter()
-                    .map(|task| self.row(task, open, palette, cx)),
-            )
+                    .map(|task| self.row(task, open, palette, cx))
+                    .collect::<Vec<_>>(),
+            ))
     }
 
     fn row(
@@ -224,7 +226,8 @@ impl TasksPage {
 impl Render for TasksPage {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = theme::palette(cx);
-        let page = div()
+        // Every part is scrolled into view as keyboard focus reaches it.
+        let page = a11y::sections()
             .v_flex()
             .max_w(px(820.))
             .gap(px(12.))

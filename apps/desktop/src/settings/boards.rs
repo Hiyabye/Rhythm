@@ -1224,7 +1224,7 @@ impl SourcesPane {
             .flex_wrap()
             .items_stretch()
             .gap(px(8.))
-            .children(tiles)
+            .children(a11y::reveal_each("tile-unit", tiles))
             .children((0..3).map(|_| {
                 div()
                     .flex_grow(1.)
@@ -1349,6 +1349,7 @@ impl SourcesPane {
                     .when(supported, |toggle| {
                         toggle
                             .tab_index(0)
+                            .focus_visible(|toggle| a11y::focus_ring(toggle, palette.accent))
                             .when(!locked, |toggle| toggle.cursor_pointer())
                             .on_press(cx.listener(move |this, _: &ClickEvent, _, cx| {
                                 this.subscribe(&clicked, cx)
@@ -1419,7 +1420,7 @@ impl SourcesPane {
                         .role(Role::ListItem)
                         .flex()
                         .items_center()
-                        .child(element);
+                        .child(a11y::reveal("chip-unit", element));
                     if self.entering.animates(&node.group.id, &key) {
                         // `pop`: GPUI has no element scale, so it only
                         // fades; reduced motion draws the end state.
@@ -1449,7 +1450,8 @@ impl SourcesPane {
             .border_color(palette.line)
             .rounded(px(12.))
             .bg(palette.surface)
-            .child(
+            .child(a11y::reveal(
+                "board-group-head-unit",
                 div()
                     .h_flex()
                     .items_center()
@@ -1497,7 +1499,7 @@ impl SourcesPane {
                             cx.listener(move |this, _: &bool, _, cx| this.set_group(&id, None, cx)),
                         ),
                     ),
-            )
+            ))
             .when(enabled, |card| {
                 card.child(
                     div()
@@ -1826,7 +1828,7 @@ impl Render for SourcesPane {
         };
         let collect_bar = collected(&sources).then(|| self.collect_bar(&sources, look, cx));
         let unsupported_open = self.unsupported_open;
-        div()
+        a11y::sections()
             .id(SharedString::from(format!(
                 "source-manager-{}",
                 self.extension
