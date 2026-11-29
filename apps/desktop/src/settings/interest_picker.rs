@@ -4,7 +4,7 @@
 //! open right after it. Openness comes from the interests, so nothing else
 //! is stored.
 
-use crate::{motion, theme};
+use crate::{a11y, motion, theme};
 use gpui_kit::{
     component::{
         button::{Button, ButtonCustomVariant, ButtonVariants as _},
@@ -335,7 +335,7 @@ pub(crate) fn picker(
             let item = div()
                 .id(SharedString::from(format!("suggest-item-{label}")))
                 .role(Role::ListItem)
-                .child(chip);
+                .child(a11y::reveal("suggest-unit", chip));
             if entering.animates(label) {
                 // `pop`: GPUI has no element scale, so it only fades;
                 // reduced motion draws the end state.

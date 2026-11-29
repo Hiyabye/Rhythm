@@ -578,10 +578,14 @@ impl ArchiveList {
         let expanded = self.expanded.contains(&id);
         // Not a tab stop: it only tells whether keyboard focus is in the
         // row (`li:focus-within`), which shows the trash button.
-        let focus = window.use_keyed_state(("notice-row-focus", id as u64), cx, |_, cx| {
-            cx.focus_handle()
-        });
-        let focused = focus.read(cx).contains_focused(window, cx);
+        let focus = window
+            .use_keyed_state(("notice-row-focus", id as u64), cx, |_, cx| {
+                cx.focus_handle()
+            })
+            .read(cx)
+            .clone();
+        let focused =
+            a11y::keyboard_focus_within(("notice-row-reveal", id as u64), &focus, window, cx);
         // A collapsed leader also carries the unread state of its copies.
         let hidden_unread = if expanded {
             0
@@ -591,7 +595,7 @@ impl ArchiveList {
         let group: SharedString = format!("notice-row-{id}").into();
         div()
             .id(("notice-row", id as u64))
-            .track_focus(focus.read(cx))
+            .track_focus(&focus)
             .group(group.clone())
             .relative()
             .h_flex()
@@ -1043,8 +1047,10 @@ impl Render for ArchiveList {
         div()
             .v_flex()
             .w_full()
-            .when(self.page == Page::Search, |this| this.child(self.search_form(cx)))
-            .child(self.toolbar(cx))
+            .when(self.page == Page::Search, |this| {
+                this.child(a11y::reveal("search-unit", self.search_form(cx)))
+            })
+            .child(a11y::reveal("toolbar-unit", self.toolbar(cx)))
             .children(self.feed_banner(cx))
             .child(self.list_heading(cx))
             .when_some(unclassified, |this, unclassified| {
@@ -1065,7 +1071,9 @@ impl Render for ArchiveList {
                     "휴지통의 공지는 직접 비우기 전까지 이 기기에 보관됩니다. 목록, 검색, 추천, 알림에는 나타나지 않습니다. 영구 삭제한 공지는 학교 사이트에 남아 있어도 다시 가져오지 않습니다.".into(),
                 ))
             })
-            .when(self.selecting && has_rows, |this| this.child(self.bulk_bar(cx)))
+            .when(self.selecting && has_rows, |this| {
+                this.child(a11y::reveal("bulk-unit", self.bulk_bar(cx)))
+            })
             .when_some(self.error.clone(), |this, error| {
                 // `.archive-error` (`role="alert"`)
                 this.child(
@@ -1111,8 +1119,12 @@ impl Render for ArchiveList {
             })
             .map(|this| {
                 if has_rows {
-                    this.child(div().v_flex().children(self.rows(window, cx)))
-                        .child(self.pagination(cx))
+                    this.child(
+                        div()
+                            .v_flex()
+                            .children(a11y::reveal_each("notice-unit", self.rows(window, cx))),
+                    )
+                    .child(a11y::reveal("pagination-unit", self.pagination(cx)))
                 } else if !self.loading && self.error.is_none() {
                     this.child(self.empty(cx))
                 } else {

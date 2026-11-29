@@ -733,7 +733,7 @@ impl MainWindow {
             12. * setup.direction,
         );
         let last = index + 1 == steps.len();
-        text::BODY
+        let flow = text::BODY
             .apply(div())
             .id("setup-flow")
             .track_scroll(&scroll)
@@ -806,9 +806,12 @@ impl MainWindow {
                                 },
                             )),
                     )
-                    .child(self.setup_footer(index, last, &palette, cx)),
-            )
-            .into_any_element()
+                    .child(a11y::reveal(
+                        "setup-footer-unit",
+                        self.setup_footer(index, last, &palette, cx),
+                    )),
+            );
+        a11y::reveal_scope("setup-scope", &scroll, flow).into_any_element()
     }
 
     fn setup_footer(

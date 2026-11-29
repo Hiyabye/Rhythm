@@ -112,11 +112,15 @@ impl RenderOnce for Group {
             .border_color(palette.line)
             .rounded(radius::CARD)
             .children(self.rows.into_iter().enumerate().map(move |(index, row)| {
-                div()
-                    .id(("row", index))
-                    .when(listed, |row| row.role(Role::ListItem))
-                    .when(index > 0, |row| row.border_t_1().border_color(palette.line))
-                    .child(row)
+                // Each row is scrolled into view as keyboard focus reaches it.
+                a11y::reveal(
+                    ("row-unit", index),
+                    div()
+                        .id(("row", index))
+                        .when(listed, |row| row.role(Role::ListItem))
+                        .when(index > 0, |row| row.border_t_1().border_color(palette.line))
+                        .child(row),
+                )
             }))
     }
 }

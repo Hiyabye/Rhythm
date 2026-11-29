@@ -1224,7 +1224,7 @@ impl SourcesPane {
             .flex_wrap()
             .items_stretch()
             .gap(px(8.))
-            .children(tiles)
+            .children(a11y::reveal_each("tile-unit", tiles))
             .children((0..3).map(|_| {
                 div()
                     .flex_grow(1.)
@@ -1420,7 +1420,7 @@ impl SourcesPane {
                         .role(Role::ListItem)
                         .flex()
                         .items_center()
-                        .child(element);
+                        .child(a11y::reveal("chip-unit", element));
                     if self.entering.animates(&node.group.id, &key) {
                         // `pop`: GPUI has no element scale, so it only
                         // fades; reduced motion draws the end state.
@@ -1450,7 +1450,8 @@ impl SourcesPane {
             .border_color(palette.line)
             .rounded(px(12.))
             .bg(palette.surface)
-            .child(
+            .child(a11y::reveal(
+                "board-group-head-unit",
                 div()
                     .h_flex()
                     .items_center()
@@ -1498,7 +1499,7 @@ impl SourcesPane {
                             cx.listener(move |this, _: &bool, _, cx| this.set_group(&id, None, cx)),
                         ),
                     ),
-            )
+            ))
             .when(enabled, |card| {
                 card.child(
                     div()

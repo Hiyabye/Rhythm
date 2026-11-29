@@ -77,10 +77,12 @@ impl Today {
         &self,
         window: &Window,
         cx: &mut Context<Self>,
-    ) -> Option<Stateful<Div>> {
+    ) -> Option<a11y::RevealScope> {
         let width = week_width(window).filter(|_| self.week)?;
         let palette = theme::palette(cx);
-        Some(
+        Some(a11y::reveal_scope(
+            "week-scope",
+            &self.week_scroll,
             div()
                 .id("week-pane")
                 .track_scroll(&self.week_scroll)
@@ -96,7 +98,7 @@ impl Today {
                 .pt(px(30.))
                 .pb_6()
                 .child(self.week_pane(cx).flex_none()),
-        )
+        ))
     }
 
     fn family(&self, id: &str) -> &str {
@@ -194,12 +196,14 @@ impl Today {
                         this.child(personalization_link(cx))
                     }),
             )
-            .children(
+            .children(a11y::reveal_each(
+                "pick-unit",
                 picks
                     .items
                     .iter()
-                    .map(|pick| self.row(pick, &now, window, cx)),
-            )
+                    .map(|pick| self.row(pick, &now, window, cx))
+                    .collect::<Vec<_>>(),
+            ))
     }
 
     fn row(
@@ -216,8 +220,8 @@ impl Today {
         let group = SharedString::from(format!("today-pick-{id}"));
         let focus =
             window.use_keyed_state(("today-pick-focus", key), cx, |_, cx| cx.focus_handle());
-        let focus = focus.read(cx);
-        let focused = focus.contains_focused(window, cx);
+        let focus = focus.read(cx).clone();
+        let focused = a11y::keyboard_focus_within(("today-pick-reveal", key), &focus, window, cx);
         let family = self.family(&item.source_id);
         let read_status = if item.is_read {
             "읽음"
@@ -240,7 +244,7 @@ impl Today {
             .join(" · ");
         div()
             .id(("today-pick", key))
-            .track_focus(focus)
+            .track_focus(&focus)
             .group(group.clone())
             .h_flex()
             .relative()
@@ -509,9 +513,12 @@ impl Today {
                                         .child("일정 없음"),
                                 )
                             })
-                            .children(items.into_iter().map(|entry| {
-                                self.week_entry(entry, day, clock, cx)
-                            })),
+                            .children(a11y::reveal_each(
+                                "week-entry-unit",
+                                items
+                                    .into_iter()
+                                    .map(|entry| self.week_entry(entry, day, clock, cx)),
+                            )),
                     )
             }))
             .when(data.truncated(&now), |pane| {

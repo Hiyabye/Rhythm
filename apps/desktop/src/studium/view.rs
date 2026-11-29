@@ -72,9 +72,18 @@ impl Render for StudiumPage {
         self.sync_controls(window, cx);
         self.keep_focus(window, cx);
         let value = self.snapshot.as_ref().unwrap();
-        page.child(self.targets(value, &palette, cx))
-            .child(self.automatic(value, &palette, cx))
-            .child(self.results(value, &palette, window, cx))
+        page.child(a11y::reveal(
+            "studium-targets-unit",
+            self.targets(value, &palette, cx),
+        ))
+        .child(a11y::reveal(
+            "studium-automatic-unit",
+            self.automatic(value, &palette, cx),
+        ))
+        .child(a11y::reveal(
+            "studium-results-unit",
+            self.results(value, &palette, window, cx),
+        ))
     }
 }
 
@@ -311,24 +320,28 @@ impl StudiumPage {
                     )
             }));
         section()
-            .child(
+            .child(a11y::reveal(
+                "studium-actions-unit",
                 actions()
                     .justify_between()
                     .child(header("studium-results-title", "좌석 현황", None))
                     .child(action_row),
-            )
+            ))
             .child(status(
                 "studium-cycle-status",
                 cycle_status(value, self.notice),
                 palette,
             ))
             .child(summaries)
-            .child(actions().child("표시할 열람실").child(trailing_select(
-                &self.room_select,
-                px(230.),
-                "표시할 열람실",
-                self.busy,
-            )))
+            .child(a11y::reveal(
+                "studium-room-unit",
+                actions().child("표시할 열람실").child(trailing_select(
+                    &self.room_select,
+                    px(230.),
+                    "표시할 열람실",
+                    self.busy,
+                )),
+            ))
             .child(self.room_detail(value, room, palette, window, cx))
     }
 
@@ -383,8 +396,14 @@ impl StudiumPage {
                 heading("studium-room-title", label, 14.)
                     .track_focus(&self.map.read(cx).room_heading),
             )
-            .child(self.favorites_editor(room, favorites, data, palette, cx))
-            .child(self.alert_editor(value, capacity, favorites, palette, cx))
+            .child(a11y::reveal(
+                "studium-favorites-unit",
+                self.favorites_editor(room, favorites, data, palette, cx),
+            ))
+            .child(a11y::reveal(
+                "studium-alert-unit",
+                self.alert_editor(value, capacity, favorites, palette, cx),
+            ))
             .child(
                 actions()
                     .child("빈 좌석 번호 검색")
@@ -426,7 +445,7 @@ impl StudiumPage {
                     .v_flex().gap(px(6.)).child(help_style(palette).child("빈 좌석 번호"))
                     .child(div().line_height(relative(1.8)).font_weight(fonts::weight(500)).child(preferred_numbers(line, palette))))
                 .when(search != Search::Empty && data.seat_numbers.is_none(), |detail| detail.child(help("좌석 번호를 확인하지 못해 검색할 수 없습니다.", palette)))
-                .child(self.map.clone())
+                .child(a11y::reveal("studium-map-unit", self.map.clone()))
                 .children(error.map(|error| error_line("studium-result-error", error.clone(), palette)))
                 .child(div().v_flex().gap(px(7.))
                     .child(help(format!("원본 기준 시각 · 한국시간  {}", seoul_time(Some(&data.source_time), self.clock)), palette))

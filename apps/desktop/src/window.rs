@@ -16,7 +16,7 @@ use crate::{
     meals::{MealsEvent, MealsPage},
     motion,
     nav::{self, Arrival, Deferred, Page, Pane, Replay, Route, RoutedClicks},
-    reader::{NoticeReader, ReaderEvent},
+    reader::{self, CloseReader, NoticeReader, ReaderEvent},
     settings::{
         self,
         ai::{self, AiPane},
@@ -332,6 +332,8 @@ pub(crate) struct MainWindow {
     /// Where the page was scrolled when a row opened the reader.
     page_offset: Option<Point<Pixels>>,
     scroll: ScrollHandle,
+    /// The sidebar's entry list, scrolled to the entry keyboard focus reaches.
+    sidebar_scroll: ScrollHandle,
     /// The page column (`<main tabindex="-1">`): focusable, never a tab
     /// stop; the skip link moves keyboard focus here.
     main_focus: FocusHandle,
@@ -406,6 +408,7 @@ impl MainWindow {
             meals: None,
             page_offset: None,
             scroll,
+            sidebar_scroll: ScrollHandle::new(),
             main_focus: cx.focus_handle(),
             _appearance: appearance,
             _activation: activation,
@@ -1252,16 +1255,19 @@ impl MainWindow {
             .border_r_1()
             .border_color(palette.line)
             .bg(palette.sidebar)
-            .child(
+            .child(a11y::reveal_scope(
+                "sidebar-scope",
+                &self.sidebar_scroll,
                 div()
                     .id("sidebar-entries")
+                    .track_scroll(&self.sidebar_scroll)
                     .v_flex()
                     .flex_1()
                     .min_h_0()
                     .gap(px(1.))
                     .overflow_y_scroll()
-                    .children(entries),
-            )
+                    .children(a11y::reveal_each("sidebar-unit", entries)),
+            ))
             .child(
                 // `.sidebar-bottom`
                 div()
@@ -1925,7 +1931,9 @@ impl Render for MainWindow {
             .bg(palette.bg)
             .text_color(palette.text)
             .child(self.sidebar(cx))
-            .child(
+            .child(a11y::reveal_scope(
+                "page-scope",
+                &self.scroll,
                 div()
                     .id("page")
                     .role(Role::Main)
@@ -1941,7 +1949,9 @@ impl Render for MainWindow {
                     .py_6()
                     .gap_4()
                     // The reader shows the notice's own title instead.
-                    .when(reader.is_none(), |page| page.child(self.header(cx)))
+                    .when(reader.is_none(), |page| {
+                        page.child(a11y::reveal("header-unit", self.header(cx)))
+                    })
                     .when_some(self.error.clone(), |page, error| {
                         page.child(a11y::alert("shell-error", error).text_color(palette.danger))
                     })
@@ -1951,12 +1961,23 @@ impl Render for MainWindow {
                         motion::ease_out(motion::ENTRY_FADE),
                         |page, delta| page.opacity(delta),
                     )),
-            )
+            ))
             .children(week)
             .when_some(self.notice.clone(), |root, notice| {
                 root.child(settings::save_notice(notice, self.notice_key, cx))
             })
             .child(self.skip_link(palette, cx))
+            // Escape closes the reader from anywhere in the window, as the
+            // WebView's window-wide key listener does; popovers, selects and
+            // dialogs bind Escape in deeper contexts (or outside this tree),
+            // so they still take it first, and the reader handles it itself
+            // while it has focus.
+            .when_some(reader, |root, reader| {
+                root.key_context(reader::CONTEXT)
+                    .on_action(move |_: &CloseReader, _, cx| {
+                        reader.update(cx, |_, cx| cx.emit(ReaderEvent::Close));
+                    })
+            })
             .into_any_element()
     }
 }
@@ -1982,6 +2003,9 @@ impl MainWindow {
             .text_color(palette.accent_text)
             .text_size(px(13.))
             .focus(|link| link.top(px(12.)))
+            // Svelte's `a:focus-visible` outline; an accent ring would vanish
+            // on the accent fill, so it takes the fill's text colour.
+            .focus_visible(|link| a11y::focus_ring(link, palette.accent_text))
             .child(SKIP_LINK)
             .on_press(cx.listener(|this, _: &ClickEvent, window, cx| {
                 window.focus(&this.main_focus, cx);

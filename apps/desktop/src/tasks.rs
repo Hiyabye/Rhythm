@@ -109,11 +109,13 @@ impl TasksPage {
             .aria_label(label)
             .v_flex()
             .w_full()
-            .children(
+            .children(a11y::reveal_each(
+                "task-unit",
                 tasks
                     .into_iter()
-                    .map(|task| self.row(task, open, palette, cx)),
-            )
+                    .map(|task| self.row(task, open, palette, cx))
+                    .collect::<Vec<_>>(),
+            ))
     }
 
     fn row(

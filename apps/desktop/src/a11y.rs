@@ -242,10 +242,301 @@ impl Element for Live {
     }
 }
 
+/// Whether keyboard focus is inside `handle`'s element, for controls shown
+/// only on hover or focus (Svelte's `:focus-within` reveal, which WebKit
+/// gives only to keyboard focus). Focus that arrives by mouse does not count;
+/// focus that arrives by keyboard keeps counting until it leaves, even after
+/// the mouse moves (GPUI counts a mouse move as mouse input). `key` must be
+/// unique to the element in the window.
+pub(crate) fn keyboard_focus_within(
+    key: impl Into<ElementId>,
+    handle: &FocusHandle,
+    window: &mut Window,
+    cx: &mut App,
+) -> bool {
+    let latch = window.use_keyed_state(key, cx, |_, _| false);
+    let inside = handle.contains_focused(window, cx);
+    let revealed = inside && (*latch.read(cx) || window.last_input_was_keyboard());
+    if *latch.read(cx) != revealed {
+        latch.write(cx, revealed);
+    }
+    revealed
+}
+
+// Keyboard focus scrolling. GPUI scrolls nothing into view when focus
+// moves (only `List` consumes `request_autoscroll`), and it exposes no
+// bounds for the focused element. So the parts of a scrolling container
+// that hold tab stops are wrapped in `reveal`, which records its bounds
+// and puts a focus id on its own dispatch node (never a tab stop, and with
+// no mouse-down focusing, unlike `track_focus`), so containment can be
+// asked; `reveal_scope` wraps the scrolling div and, when keyboard focus
+// moves onto a new element, scrolls its `ScrollHandle` until the smallest
+// unit holding that focus is in view.
+
+/// Units recorded during the prepaint of each open `reveal_scope`,
+/// innermost last.
+#[derive(Default)]
+struct RevealScopes(Vec<Vec<RevealUnit>>);
+
+impl Global for RevealScopes {}
+
+struct RevealUnit {
+    handle: FocusHandle,
+    bounds: Bounds<Pixels>,
+}
+
+/// Space kept between a revealed unit and the container's edge.
+const REVEAL_MARGIN: f32 = 12.;
+
+/// Marks `child` as a part of a scrolling container that keyboard focus
+/// scrolls into view. `id` must be unique among its siblings.
+pub(crate) fn reveal(id: impl Into<ElementId>, child: impl IntoElement) -> Reveal {
+    Reveal {
+        id: id.into(),
+        child: Some(child.into_any_element()),
+    }
+}
+
+/// For a roving group, whose one focus handle moves between elements: the
+/// scope finds the newly focused element's unit only in the frame after it
+/// is drawn, so a key handler that moves the handle asks for that frame.
+pub(crate) fn recheck_reveal(window: &Window) {
+    window.on_next_frame(|window, _| window.refresh());
+}
+
+/// Each of `children` as a [`reveal`] unit, keyed by `prefix` and position.
+pub(crate) fn reveal_each(
+    prefix: &'static str,
+    children: impl IntoIterator<Item = impl IntoElement>,
+) -> impl Iterator<Item = Reveal> {
+    children
+        .into_iter()
+        .enumerate()
+        .map(move |(index, child)| reveal((prefix, index), child))
+}
+
+/// See [`reveal`].
+pub(crate) struct Reveal {
+    id: ElementId,
+    child: Option<AnyElement>,
+}
+
+impl Element for Reveal {
+    type RequestLayoutState = AnyElement;
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        Some(self.id.clone())
+    }
+
+    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, Self::RequestLayoutState) {
+        let mut child = self.child.take().expect("laid out once");
+        (child.request_layout(window, cx), child)
+    }
+
+    fn prepaint(
+        &mut self,
+        id: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        child: &mut Self::RequestLayoutState,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let handle = window.with_element_state(id.expect("an id"), |handle, _| {
+            let handle: FocusHandle = handle.unwrap_or_else(|| cx.focus_handle());
+            (handle.clone(), handle)
+        });
+        window.set_focus_handle(&handle, cx);
+        if let Some(scope) = cx.default_global::<RevealScopes>().0.last_mut() {
+            scope.push(RevealUnit { handle, bounds });
+        }
+        child.prepaint(window, cx);
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        child: &mut Self::RequestLayoutState,
+        _: &mut Self::PrepaintState,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        child.paint(window, cx);
+    }
+}
+
+/// Wraps a scrolling div that tracks `scroll`, scrolling the `reveal`
+/// units inside it into view as keyboard focus reaches them.
+pub(crate) fn reveal_scope(
+    id: impl Into<ElementId>,
+    scroll: &ScrollHandle,
+    child: impl IntoElement,
+) -> RevealScope {
+    RevealScope {
+        id: id.into(),
+        scroll: scroll.clone(),
+        child: Some(child.into_any_element()),
+    }
+}
+
+/// See [`reveal_scope`].
+pub(crate) struct RevealScope {
+    id: ElementId,
+    scroll: ScrollHandle,
+    child: Option<AnyElement>,
+}
+
+/// What a scope last saw focused (the element and its smallest unit), so it
+/// scrolls only when keyboard focus moves, not while the user scrolls away.
+#[derive(Default)]
+struct ScopeState {
+    seen: Option<(FocusHandle, Option<FocusHandle>)>,
+}
+
+impl Element for RevealScope {
+    type RequestLayoutState = AnyElement;
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        Some(self.id.clone())
+    }
+
+    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, Self::RequestLayoutState) {
+        let mut child = self.child.take().expect("laid out once");
+        (child.request_layout(window, cx), child)
+    }
+
+    fn prepaint(
+        &mut self,
+        id: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        child: &mut Self::RequestLayoutState,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        cx.default_global::<RevealScopes>().0.push(Vec::new());
+        child.prepaint(window, cx);
+        let units = cx
+            .default_global::<RevealScopes>()
+            .0
+            .pop()
+            .unwrap_or_default();
+        let Some(focused) = window.focused(cx) else {
+            return;
+        };
+        // Containment is read from the last drawn frame; a unit drawn for
+        // the first time is found on the next frame, which then reveals.
+        let unit = units
+            .iter()
+            .filter(|unit| unit.handle.contains(&focused, window))
+            .min_by(|a, b| {
+                let size = |unit: &RevealUnit| (unit.bounds.size.height, unit.bounds.size.width);
+                size(a)
+                    .partial_cmp(&size(b))
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            });
+        let seen = (focused, unit.map(|unit| unit.handle.clone()));
+        let moved = window.with_element_state(id.expect("an id"), |state, _| {
+            let mut state: ScopeState = state.unwrap_or_default();
+            let moved = state.seen.as_ref() != Some(&seen);
+            state.seen = Some(seen);
+            (moved, state)
+        });
+        // Only keyboard moves (Tab, arrow keys, the skip link) scroll; a
+        // click already lands on something in view.
+        if !moved || !window.last_input_was_keyboard() {
+            return;
+        }
+        let Some(unit) = unit else {
+            return;
+        };
+        let viewport = self.scroll.bounds();
+        let delta = reveal_delta(
+            (viewport.top(), viewport.bottom()),
+            (unit.bounds.top(), unit.bounds.bottom()),
+            px(REVEAL_MARGIN),
+        );
+        if delta == px(0.) {
+            return;
+        }
+        let mut offset = self.scroll.offset();
+        offset.y = (offset.y + delta).clamp(-self.scroll.max_offset().y, px(0.));
+        let scroll = self.scroll.clone();
+        // Drawing ignores invalidation, so the new offset lands next frame.
+        window.on_next_frame(move |window, _| {
+            scroll.set_offset(offset);
+            window.refresh();
+        });
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        child: &mut Self::RequestLayoutState,
+        _: &mut Self::PrepaintState,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        child.paint(window, cx);
+    }
+}
+
+/// How far to move content (positive: down) so that `unit` (top, bottom)
+/// shows inside `viewport` (top, bottom) with `margin` to spare, moving as
+/// little as possible: nothing when it is already in view, and for a unit
+/// taller than the view, nothing while any of it shows (the focused part
+/// may be the visible one), else its nearer edge is brought in.
+fn reveal_delta(viewport: (Pixels, Pixels), unit: (Pixels, Pixels), margin: Pixels) -> Pixels {
+    let (top, bottom) = (viewport.0 + margin, viewport.1 - margin);
+    let (unit_top, unit_bottom) = unit;
+    if unit_bottom - unit_top > bottom - top {
+        if unit_bottom <= viewport.0 {
+            return bottom - unit_bottom;
+        }
+        if unit_top >= viewport.1 {
+            return top - unit_top;
+        }
+        return px(0.);
+    }
+    if unit_top < top {
+        top - unit_top
+    } else if unit_bottom > bottom {
+        bottom - unit_bottom
+    } else {
+        px(0.)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
-        alert, current_description, focus_ring, heading, label, live_status, status,
+        alert, current_description, focus_ring, heading, label, live_status, reveal_delta, status,
         LiveRegion as _,
     };
     use gpui_kit::{
@@ -345,5 +636,38 @@ mod tests {
         assert_eq!(shadows[0].spread_radius, px(2.));
         assert_eq!(shadows[0].blur_radius, px(0.));
         assert_eq!(shadows[0].color, Hsla::from(accent));
+    }
+
+    /// A 400 px view from y 100 to 500, kept 12 px clear of its edges.
+    fn delta(top: f32, bottom: f32) -> f32 {
+        let delta = reveal_delta((px(100.), px(500.)), (px(top), px(bottom)), px(12.));
+        f32::from(delta)
+    }
+
+    #[test]
+    fn a_unit_in_view_does_not_scroll() {
+        assert_eq!(delta(112., 488.), 0.);
+        assert_eq!(delta(200., 240.), 0.);
+    }
+
+    #[test]
+    fn a_unit_below_or_above_scrolls_just_enough() {
+        // Below: content moves up until its bottom sits 12 px over the edge.
+        assert_eq!(delta(520., 560.), 488. - 560.);
+        // Partly below.
+        assert_eq!(delta(480., 520.), 488. - 520.);
+        // Above: content moves down until its top sits 12 px under the edge.
+        assert_eq!(delta(40., 80.), 112. - 40.);
+        assert_eq!(delta(90., 130.), 112. - 90.);
+    }
+
+    #[test]
+    fn a_unit_taller_than_the_view_scrolls_only_when_out_of_sight() {
+        // Any part showing: the focused part may be the one in view.
+        assert_eq!(delta(50., 900.), 0.);
+        assert_eq!(delta(300., 900.), 0.);
+        // Wholly below: its top comes in; wholly above: its bottom.
+        assert_eq!(delta(600., 1200.), 112. - 600.);
+        assert_eq!(delta(-800., 90.), 488. - 90.);
     }
 }

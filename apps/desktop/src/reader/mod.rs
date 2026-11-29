@@ -59,7 +59,9 @@ use text::Colors;
 
 actions!(reader, [CloseReader]);
 
-const CONTEXT: &str = "NoticeReader";
+/// The reader's key context. The main window takes it too while a reader is
+/// open, so Escape closes the reader wherever focus is in the window.
+pub(crate) const CONTEXT: &str = "NoticeReader";
 
 /// Escape leaves the reader, as in the WebView.
 pub(crate) fn init(cx: &mut App) {
@@ -1809,7 +1811,8 @@ impl Render for NoticeReader {
             .on_action(cx.listener(|_, _: &CloseReader, _, cx| cx.emit(ReaderEvent::Close)))
             .v_flex()
             .w_full()
-            .child(
+            .child(a11y::reveal(
+                "reader-back-unit",
                 div()
                     .h_flex()
                     .mb(px(10.))
@@ -1829,7 +1832,7 @@ impl Render for NoticeReader {
                             .text_color(palette.muted)
                             .child("Esc"),
                     ),
-            )
+            ))
             .when_some(self.error.clone(), |this, error| {
                 this.child(danger("reader-error", palette, error))
             })
@@ -1849,14 +1852,23 @@ impl Render for NoticeReader {
                 ))
             })
             .when_some(detail, |this, detail| {
-                this.child(self.header(&detail, cx))
+                // The sections with controls are scrolled into view as
+                // keyboard focus reaches them; the body's links are #352 PR 4.
+                this.child(a11y::reveal("reader-header-unit", self.header(&detail, cx)))
                     .child(self.body(&detail, cx))
                     .when(!detail.resources.is_empty(), |this| {
-                        this.child(self.resources(&detail, cx))
+                        this.child(a11y::reveal(
+                            "reader-resources-unit",
+                            self.resources(&detail, cx),
+                        ))
                     })
-                    .when(show_dates, |this| this.child(self.dates(cx)))
-                    .when(show_similar, |this| this.child(self.similar(cx)))
-                    .child(self.footer(&detail, cx))
+                    .when(show_dates, |this| {
+                        this.child(a11y::reveal("reader-dates-unit", self.dates(cx)))
+                    })
+                    .when(show_similar, |this| {
+                        this.child(a11y::reveal("reader-similar-unit", self.similar(cx)))
+                    })
+                    .child(a11y::reveal("reader-footer-unit", self.footer(&detail, cx)))
             })
     }
 }
