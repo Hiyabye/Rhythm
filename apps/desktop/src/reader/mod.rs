@@ -1131,6 +1131,7 @@ impl NoticeReader {
                         this.child(
                             Button::new("reader-trash")
                                 .link()
+                                .role(Role::Button)
                                 .label("휴지통으로 이동")
                                 .disabled(busy)
                                 .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
@@ -1197,6 +1198,7 @@ impl NoticeReader {
                 this.child(
                     Button::new("reader-interest-clear")
                         .link()
+                        .role(Role::Button)
                         .label("피드백 취소")
                         .disabled(busy)
                         .on_click(
@@ -1319,6 +1321,7 @@ impl NoticeReader {
                 .child(
                     Button::new(("reader-similar", id as usize))
                         .link()
+                        .role(Role::Button)
                         .flex_shrink_0()
                         .label("읽기")
                         .accessibility_label(format!("{} 읽기", notice.title))
@@ -1582,6 +1585,7 @@ impl NoticeReader {
                             this.child(
                                 Button::new(("reader-reveal", id as usize))
                                     .link()
+                                    .role(Role::Button)
                                     .label(if local_error.is_some() {
                                         "로컬 파일 다시 확인"
                                     } else {
@@ -1595,6 +1599,7 @@ impl NoticeReader {
                         .child(
                             Button::new(("reader-retry", id as usize))
                                 .link()
+                                .role(Role::Button)
                                 .label(if self.retrying {
                                     "자료 다운로드 중…"
                                 } else {
@@ -1760,6 +1765,7 @@ impl Render for NoticeReader {
                     .child(
                         Button::new("reader-back")
                             .link()
+                            .role(Role::Button)
                             .label("← 목록으로 돌아가기")
                             .on_click(
                                 cx.listener(|_, _: &ClickEvent, _, cx| cx.emit(ReaderEvent::Close)),

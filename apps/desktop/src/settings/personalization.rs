@@ -1136,6 +1136,7 @@ impl Render for PersonalizationPane {
             None => div().child(
                 Button::new("personalization-retry")
                     .link()
+                    .role(Role::Button)
                     .label("다시 시도")
                     .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                         this.load(window, cx);

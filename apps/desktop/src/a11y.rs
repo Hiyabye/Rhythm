@@ -12,6 +12,7 @@
 //! a name but stays silent, so VoiceOver is not flooded.
 
 use gpui_kit::{accesskit, *};
+use std::rc::Rc;
 
 /// A heading at `level`, named by its text.
 pub(crate) fn heading(
@@ -22,9 +23,16 @@ pub(crate) fn heading(
     named(id, Role::Heading, text).aria_level(level)
 }
 
-/// A text label, named by its text.
+/// A text label. accesskit reads a `Label`'s text from its value
+/// (`label_comes_from_value`: VoiceOver's static text, Narrator's name), so
+/// the text goes there and nowhere else, or it would be read twice.
 pub(crate) fn label(id: impl Into<ElementId>, text: impl Into<SharedString>) -> Stateful<Div> {
-    named(id, Role::Label, text)
+    let text = text.into();
+    div()
+        .id(id)
+        .role(Role::Label)
+        .aria_value(text.clone())
+        .child(text)
 }
 
 /// A status line that is read but never announced on its own (periodic or
@@ -48,6 +56,37 @@ fn named(id: impl Into<ElementId>, role: Role, text: impl Into<SharedString>) ->
     div().id(id).role(role).aria_label(text.clone()).child(text)
 }
 
+/// Said for the open page or pane: GPUI has no `aria-current`, and macOS
+/// does not read a button's selected state.
+pub(crate) const CURRENT: &str = "현재 페이지";
+
+/// A navigation entry's description: 현재 페이지 when it is open, then
+/// `rest` (a count, say).
+pub(crate) fn current_description(active: bool, rest: Option<String>) -> Option<String> {
+    match (active, rest) {
+        (true, Some(rest)) => Some(format!("{CURRENT}, {rest}")),
+        (true, None) => Some(CURRENT.to_owned()),
+        (false, rest) => rest,
+    }
+}
+
+/// A click handler that also answers VoiceOver's press. Without it GPUI
+/// turns the press into a synthetic mouse click at the node's centre, which
+/// can miss; every custom div with a role and a click handler uses this
+/// instead of `on_click`.
+pub(crate) trait Press: StatefulInteractiveElement {
+    fn on_press(self, listener: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
+        let listener = Rc::new(listener);
+        let press = listener.clone();
+        self.on_click(move |event, window, cx| listener(event, window, cx))
+            .on_a11y_action(accesskit::Action::Click, move |_, window, cx| {
+                press(&ClickEvent::default(), window, cx)
+            })
+    }
+}
+
+impl<E: StatefulInteractiveElement> Press for E {}
+
 /// Marks a node as a live region, for nodes whose role and label the caller
 /// sets itself (a banner with an icon, say).
 pub(crate) trait LiveRegion {
@@ -68,8 +107,10 @@ impl LiveRegion for Stateful<Div> {
 ///
 /// VoiceOver speaks a live node's value (accesskit_macos announces when a
 /// live node with a value appears or its value changes), Narrator its name;
-/// so the label is copied to the value. Keep the id stable while the text
-/// changes: an unchanged label on a re-render announces nothing.
+/// so a status or alert keeps its label (its name, which a group needs)
+/// and gets the same text as its value. A `Label` already holds its text
+/// as the value. Keep the id stable while the text changes: an unchanged
+/// value on a re-render announces nothing.
 pub(crate) struct Live {
     element: Stateful<Div>,
     mode: accesskit::Live,
@@ -113,8 +154,10 @@ impl Element for Live {
 
     fn write_a11y_info(&self, node: &mut accesskit::Node) {
         Element::write_a11y_info(&self.element, node);
-        if let Some(label) = node.label().map(str::to_owned) {
-            node.set_value(label);
+        if node.value().is_none() {
+            if let Some(label) = node.label().map(str::to_owned) {
+                node.set_value(label);
+            }
         }
         node.set_live(self.mode);
     }
@@ -175,7 +218,7 @@ impl Element for Live {
 
 #[cfg(test)]
 mod tests {
-    use super::{alert, heading, live_status, status, LiveRegion as _};
+    use super::{alert, current_description, heading, label, live_status, status, LiveRegion as _};
     use gpui_kit::{
         accesskit, div, px, Element, InteractiveElement as _, ParentElement as _, Role,
         StatefulInteractiveElement as _, Styled as _,
@@ -188,12 +231,42 @@ mod tests {
     }
 
     #[test]
+    fn the_open_entry_says_so_before_its_count() {
+        assert_eq!(
+            current_description(true, Some("읽지 않은 공지 3개".into())).as_deref(),
+            Some("현재 페이지, 읽지 않은 공지 3개")
+        );
+        assert_eq!(
+            current_description(true, None).as_deref(),
+            Some("현재 페이지")
+        );
+        assert_eq!(
+            current_description(false, Some("남은 과제 2개".into())).as_deref(),
+            Some("남은 과제 2개")
+        );
+        assert_eq!(current_description(false, None), None);
+    }
+
+    #[test]
     fn a_heading_is_named_by_its_text_at_its_level() {
         let node = node_of(&heading("title", 1, "받은 소식"));
         assert_eq!(node.role(), Role::Heading);
         assert_eq!(node.label(), Some("받은 소식"));
         assert_eq!(node.level(), Some(1));
         assert_eq!(node.live(), None);
+    }
+
+    #[test]
+    fn a_label_holds_its_text_once_as_its_value() {
+        let node = node_of(&label("note", "정보원이 꺼져 있습니다"));
+        assert_eq!(node.role(), Role::Label);
+        assert_eq!(node.value(), Some("정보원이 꺼져 있습니다"));
+        assert_eq!(node.label(), None);
+
+        let node = node_of(&label("message", "삭제할까요?").live(accesskit::Live::Assertive));
+        assert_eq!(node.value(), Some("삭제할까요?"));
+        assert_eq!(node.label(), None);
+        assert_eq!(node.live(), Some(accesskit::Live::Assertive));
     }
 
     #[test]

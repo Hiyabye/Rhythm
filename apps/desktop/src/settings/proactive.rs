@@ -1168,6 +1168,7 @@ impl ProactivePane {
             row.control(
                 Button::new(("history-open", item.event.id as usize))
                     .link()
+                    .role(Role::Button)
                     .label("열기")
                     .accessibility_label(format!("{} 공지 열기", item.title))
                     .disabled(history_busy)
@@ -1190,6 +1191,7 @@ impl ProactivePane {
                     footer.child(
                         Button::new("history-all")
                             .link()
+                            .role(Role::Button)
                             .label(if all {
                                 "최근 기록만 보기".to_owned()
                             } else {
@@ -1205,6 +1207,7 @@ impl ProactivePane {
                 .child(
                     Button::new("history-clear")
                         .link()
+                        .role(Role::Button)
                         .loading(history_busy)
                         .label(if history_busy {
                             "기록을 비우는 중…"
@@ -1298,6 +1301,7 @@ impl Render for ProactivePane {
             div().child(
                 Button::new(("proactive-retry", self.part as usize))
                     .link()
+                    .role(Role::Button)
                     .label("다시 시도")
                     .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                         this.load(cx);

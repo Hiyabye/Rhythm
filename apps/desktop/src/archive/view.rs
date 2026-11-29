@@ -10,7 +10,7 @@ use super::{
     ArchiveList, ListEvent, Sort,
 };
 use crate::{
-    a11y::{self, LiveRegion as _},
+    a11y::{self, LiveRegion as _, Press as _},
     icon::{icon, Name},
     nav::{Page, Pane},
     theme::{self, radius, text, Palette},
@@ -65,6 +65,7 @@ impl ArchiveList {
                     .child(
                         Button::new("search-submit")
                             .link()
+                            .role(Role::Button)
                             .label("검색")
                             .disabled(self.loading)
                             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.submit(cx))),
@@ -264,7 +265,7 @@ impl ArchiveList {
         )
     }
 
-    fn feed_banner(&self, cx: &mut Context<Self>) -> Option<a11y::Live> {
+    fn feed_banner(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
         if self.page != Page::Inbox || !self.enabled.contains(&extensions::NOTICES) {
             return None;
         }
@@ -290,13 +291,14 @@ impl ArchiveList {
                 "서버에서 3시간 넘게 새 피드를 만들지 못했습니다. 받은 공지는 그대로 볼 수 있고, 갱신되면 자동으로 받습니다.",
             ),
         };
-        // `.banner` (`role="status"`): it appears when a feed check ends.
+        // `.banner` (`role="status"`): named but silent. It is the feed's
+        // standing state, and accesskit_macos announces a live node each
+        // time the list mounts again (after the reader, on every visit).
         Some(
             div()
                 .id("feed-banner")
                 .role(Role::Status)
                 .aria_label(format!("{title}. {detail}"))
-                .live(accesskit::Live::Polite)
                 .h_flex()
                 .items_start()
                 .gap(px(10.))
@@ -342,6 +344,7 @@ impl ArchiveList {
                 .child(
                     Button::new("feed-status")
                         .link()
+                        .role(Role::Button)
                         .label("상태 보기")
                         .on_click(cx.listener(|_, _: &ClickEvent, _, cx| {
                             cx.emit(ListEvent::Settings(Pane::Boards))
@@ -398,6 +401,7 @@ impl ArchiveList {
                         this.child(
                             Button::new("list-select")
                                 .link()
+                                .role(Role::Button)
                                 .label(if self.selecting {
                                     "선택 끝내기"
                                 } else {
@@ -418,6 +422,7 @@ impl ArchiveList {
                         this.child(
                             Button::new("trash-empty")
                                 .link()
+                                .role(Role::Button)
                                 .when(!self.trash_busy, |this| this.text_color(palette.danger))
                                 .label("휴지통 비우기")
                                 .disabled(self.trash_busy)
@@ -429,6 +434,7 @@ impl ArchiveList {
                     .child(
                         Button::new("list-refresh")
                             .link()
+                            .role(Role::Button)
                             .label("목록 새로고침")
                             .disabled(self.loading)
                             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.refresh(cx))),
@@ -622,6 +628,7 @@ impl ArchiveList {
                         .child(
                             Button::new(("notice-duplicates", id as u64))
                                 .link()
+                                .role(Role::Button)
                                 .text_size(px(12.))
                                 .label(label)
                                 .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
@@ -679,20 +686,55 @@ impl ArchiveList {
                 .text_color(palette.secondary)
                 .child(text)
         };
-        // `.notice-open`: named by the title, with the read state the dot
-        // shows and the meta line. Keyboard reach is #352 PR 2.
         let published = crate::clock::archive_date(Some(&item.published_at), None);
-        let mut about = vec![
-            read_state(item.is_read, hidden_unread),
-            item.source_name.clone(),
-            published.clone(),
-        ];
+        let label = label.map(|label| {
+            format!(
+                "분류 · {}{}",
+                label.category,
+                if label.low_confidence {
+                    " · 확신 낮음"
+                } else {
+                    ""
+                }
+            )
+        });
+        let meaning_only = self
+            .result
+            .meaning_only
+            .contains(&id)
+            .then_some("검색어는 없지만 뜻이 비슷한 공지");
+        let copies = copies.map(|copies| {
+            let mut boards: Vec<&str> = Vec::new();
+            for copy in copies {
+                if !boards.contains(&copy.source_name.as_str()) {
+                    boards.push(&copy.source_name);
+                }
+            }
+            format!("같은 공지 {}건 · {}", copies.len(), boards.join(", "))
+        });
+        let snippet = (self.page == Page::Search && !item.snippet.is_empty())
+            .then_some(item.snippet.as_str());
+        let missing =
+            (item.content_status == "missing_resources").then_some("일부 첨부 자료 미저장");
+        // `.notice-open`: named by the title and the read state the dot
+        // shows (Svelte's `sr-only` text), with the other lines as its
+        // description. Keyboard reach is #352 PR 2.
+        let mut about = vec![item.source_name.clone(), published.clone()];
         about.extend(item.category.clone());
         about.extend(deadline.map(|deadline| deadline_label(deadline, today, self.clock)));
+        about.extend(label.clone());
+        about.extend(meaning_only.map(str::to_owned));
+        about.extend(copies.clone());
+        about.extend(snippet.map(str::to_owned));
+        about.extend(missing.map(str::to_owned));
         div()
             .id(("notice-open", id as u64))
             .role(Role::Button)
-            .aria_label(item.title.clone())
+            .aria_label(format!(
+                "{} {}",
+                item.title,
+                read_state(item.is_read, hidden_unread)
+            ))
             .aria_description(about.join(" · "))
             .v_flex()
             .flex_1()
@@ -702,7 +744,7 @@ impl ArchiveList {
             .pr(right)
             .py(px(11.))
             .cursor_pointer()
-            .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| cx.emit(ListEvent::Open(id))))
+            .on_press(cx.listener(move |_, _: &ClickEvent, _, cx| cx.emit(ListEvent::Open(id))))
             .child(
                 // `.notice-title` with its read dot.
                 div()
@@ -762,48 +804,23 @@ impl ArchiveList {
                     div()
                         .text_size(px(11.))
                         .text_color(palette.secondary)
-                        .child(format!(
-                            "분류 · {}{}",
-                            label.category,
-                            if label.low_confidence {
-                                " · 확신 낮음"
-                            } else {
-                                ""
-                            }
-                        )),
+                        .child(label),
                 )
             })
-            .when(self.result.meaning_only.contains(&id), |this| {
-                this.child(small_note("검색어는 없지만 뜻이 비슷한 공지".into()))
+            .when_some(meaning_only, |this, note| {
+                this.child(small_note(note.into()))
             })
-            .when_some(copies, |this, copies| {
-                let mut boards: Vec<&str> = Vec::new();
-                for copy in copies {
-                    if !boards.contains(&copy.source_name.as_str()) {
-                        boards.push(&copy.source_name);
-                    }
-                }
-                this.child(small_note(format!(
-                    "같은 공지 {}건 · {}",
-                    copies.len(),
-                    boards.join(", ")
-                )))
+            .when_some(copies, |this, copies| this.child(small_note(copies)))
+            .when_some(snippet, |this, snippet| {
+                this.child(
+                    div()
+                        .text_size(px(12.))
+                        .line_height(relative(1.85))
+                        .text_color(palette.secondary)
+                        .child(highlighted(snippet, &self.query, palette)),
+                )
             })
-            .when(
-                self.page == Page::Search && !item.snippet.is_empty(),
-                |this| {
-                    this.child(
-                        div()
-                            .text_size(px(12.))
-                            .line_height(relative(1.85))
-                            .text_color(palette.secondary)
-                            .child(highlighted(&item.snippet, &self.query, palette)),
-                    )
-                },
-            )
-            .when(item.content_status == "missing_resources", |this| {
-                this.child(small_note("일부 첨부 자료 미저장".into()))
-            })
+            .when_some(missing, |this, note| this.child(small_note(note.into())))
     }
 
     fn row_actions(
@@ -829,6 +846,7 @@ impl ArchiveList {
                 .child(
                     Button::new(("notice-restore", id as u64))
                         .link()
+                        .role(Role::Button)
                         .label("복원")
                         .accessibility_label(format!("{title} 복원"))
                         .disabled(self.trash_busy)
@@ -839,6 +857,7 @@ impl ArchiveList {
                 .child(
                     Button::new(("notice-purge", id as u64))
                         .link()
+                        .role(Role::Button)
                         .when(!self.trash_busy, |this| this.text_color(palette.danger))
                         .label("영구 삭제")
                         .accessibility_label(format!("{title} 영구 삭제"))
@@ -1049,6 +1068,7 @@ impl Render for ArchiveList {
                         .child(
                             Button::new("list-retry")
                                 .link()
+                                .role(Role::Button)
                                 .label("다시 시도")
                                 .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.refresh(cx))),
                         ),

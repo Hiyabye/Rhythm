@@ -8,7 +8,7 @@ use super::{
     notice_date_todo, Calendar, CalendarEvent, Form, Layer, TodoPrefill,
 };
 use crate::{
-    a11y::{self, LiveRegion as _},
+    a11y::{self, LiveRegion as _, Press as _},
     clock,
     icon::{icon, Name},
     reader::notice_date_mark,
@@ -262,7 +262,7 @@ impl Calendar {
                 })
             })
             .cursor_pointer()
-            .on_click(cx.listener(move |this, _, window, cx| {
+            .on_press(cx.listener(move |this, _, window, cx| {
                 this.select(day, cx);
                 this.grid_focus.focus(window, cx);
             }))
@@ -674,7 +674,7 @@ fn source_row(
             row.entry
                 .render("calendar-source", palette, row.open.is_some())
                 .when_some(row.open, |button, event| {
-                    button.on_click(cx.listener(move |_, _, _, cx| match event {
+                    button.on_press(cx.listener(move |_, _, _, cx| match event {
                         CalendarEvent::Open(id) => cx.emit(CalendarEvent::Open(id)),
                         CalendarEvent::Tasks => cx.emit(CalendarEvent::Tasks),
                     }))

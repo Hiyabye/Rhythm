@@ -5,7 +5,7 @@ use super::{
     Today, TodayEvent,
 };
 use crate::{
-    a11y::{self, LiveRegion as _},
+    a11y::{self, LiveRegion as _, Press as _},
     archive::PAGE_SIZE,
     calendar::{
         entry::{EntryKind, EntryRow},
@@ -255,7 +255,7 @@ impl Today {
                     .aria_label(item.title.clone())
                     .aria_description(read_status)
                     .focus_visible(|this| this.bg(palette.soft))
-                    .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
+                    .on_press(cx.listener(move |_, _: &ClickEvent, _, cx| {
                         cx.stop_propagation();
                         cx.emit(TodayEvent::Open(id));
                     }))
@@ -367,6 +367,7 @@ fn personalization_link(cx: &mut Context<Today>) -> Button {
     Button::new("today-personalization")
         .small()
         .link()
+        .role(Role::Button)
         .label("관심 분야 설정")
         .on_click(cx.listener(|_, _: &ClickEvent, _, cx| {
             cx.emit(TodayEvent::Settings(Pane::Personalization));
@@ -615,7 +616,7 @@ fn entry_button(
     cx: &mut Context<Today>,
 ) -> Stateful<Div> {
     row.render(SharedString::from(id), theme::palette(cx), true)
-        .on_click(cx.listener(move |_, _, _, cx| cx.emit(event.clone())))
+        .on_press(cx.listener(move |_, _, _, cx| cx.emit(event.clone())))
 }
 
 fn week_notice_date(
@@ -648,7 +649,7 @@ fn day_label(day: NaiveDate, today: NaiveDate, palette: &Palette) -> Stateful<Di
     div()
         .id("day-label")
         .role(Role::Label)
-        .aria_label(format::week_day_name(day, today))
+        .aria_value(format::week_day_name(day, today))
         .h_flex()
         .w(px(58.))
         .h(px(30.))

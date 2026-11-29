@@ -5,7 +5,8 @@
 //! segmented control (`.segmented`) and the switch row.
 
 use crate::{
-    a11y, fonts,
+    a11y::{self, Press as _},
+    fonts,
     icon::{icon, Name},
     theme::{self, radius, Palette},
 };
@@ -209,7 +210,7 @@ impl RenderOnce for Row {
                         detail(line.clone(), error, palette)
                             .id(("row-detail", index))
                             .role(Role::Label)
-                            .aria_label(line)
+                            .aria_value(line)
                     }),
             );
         let controls = self.controls;
@@ -294,7 +295,7 @@ pub(crate) fn disclosure(
             .size(px(10.)),
         )
         .child(label)
-        .on_click(on_toggle)
+        .on_press(on_toggle)
 }
 
 /// `.archive-error` (`role="alert"`), announced at once.

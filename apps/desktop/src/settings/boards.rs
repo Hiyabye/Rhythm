@@ -20,7 +20,7 @@ use super::{
     widgets::{a11y_disabled, disclosure, error_line, footnote, group_title, popover, Hint},
 };
 use crate::{
-    a11y,
+    a11y::{self, Press as _},
     archive::organization_label,
     backend::Backend,
     clock::{self, ClockFormat},
@@ -985,6 +985,7 @@ impl SourcesPane {
                 bar.child(
                     Button::new("collect-cancel")
                         .link()
+                        .role(Role::Button)
                         .label("중단")
                         .accessibility_label("가져오기 중단")
                         .disabled(self.busy)
@@ -1138,7 +1139,7 @@ impl SourcesPane {
                             }
                         })
                         .focus_visible(|switch| switch.border_color(palette.accent))
-                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        .on_press(cx.listener(move |this, _: &ClickEvent, _, cx| {
                             this.subscribe(&clicked, cx)
                         }))
                 })
@@ -1302,7 +1303,7 @@ impl SourcesPane {
                                 .size(px(13.))
                                 .when(expanded, |plus| plus.rotate(radians(FRAC_PI_4))),
                         )
-                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        .on_press(cx.listener(move |this, _: &ClickEvent, _, cx| {
                             this.press_category(&id, cx)
                         }));
                 a11y_disabled(button, locked).into_any_element()
@@ -1349,7 +1350,7 @@ impl SourcesPane {
                         toggle
                             .tab_index(0)
                             .when(!locked, |toggle| toggle.cursor_pointer())
-                            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                            .on_press(cx.listener(move |this, _: &ClickEvent, _, cx| {
                                 this.subscribe(&clicked, cx)
                             }))
                     });

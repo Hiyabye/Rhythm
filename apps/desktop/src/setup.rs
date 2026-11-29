@@ -833,6 +833,7 @@ impl MainWindow {
                 footer.child(
                     Button::new("setup-skip")
                         .link()
+                        .role(Role::Button)
                         .label("건너뛰기")
                         .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.finish_setup(cx))),
                 )

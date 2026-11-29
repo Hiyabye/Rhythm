@@ -517,7 +517,7 @@ impl MiniView {
                             div()
                                 .id("mini-remaining")
                                 .role(Role::Label)
-                                .aria_label(format!(
+                                .aria_value(format!(
                                     "빈 좌석 {}석 / 전체 {}석",
                                     data.remaining, data.total
                                 ))

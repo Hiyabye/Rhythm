@@ -416,7 +416,7 @@ impl StudiumPage {
                 .child(actions().child("빈 좌석")
                     .child(div().text_size(px(20.)).font_weight(fonts::weight(650)).child(format!("{}석", count(u64::from(data.remaining)))))
                     .child(help(format!("/ 전체 {}석", count(u64::from(data.total))), palette)))
-                .when(old, |detail| detail.child(validation("studium-stale", "오래되었거나 PC 시계와 맞지 않는 정보입니다. 지금 확인을 눌러 다시 확인해 주세요.", palette)))
+                .when(old, |detail| detail.child(warning("studium-stale", "오래되었거나 PC 시계와 맞지 않는 정보입니다. 지금 확인을 눌러 다시 확인해 주세요.", palette)))
                 .when_some(search_count, |detail, matches| detail.child(status("studium-search-count",
                     format!("전체 빈 좌석 {}석 · 검색 결과 {matches}개{}", data.remaining, if old { " · 이전 조회 기준" } else { "" }), palette)))
                 .child(div().v_flex().gap(px(6.)).child(help("빈 좌석 번호", palette))
@@ -648,6 +648,16 @@ pub(super) fn status(
         .id(id)
         .role(Role::Status)
         .aria_label(line)
+}
+
+/// A warning in the danger color that the clock brings (old seat data),
+/// so it stays silent (`a11y` live rule).
+pub(super) fn warning(
+    id: &'static str,
+    line: impl Into<SharedString>,
+    palette: &Palette,
+) -> Stateful<Div> {
+    status(id, line, palette).text_color(palette.danger)
 }
 
 /// A message about what the user entered, announced when it appears.

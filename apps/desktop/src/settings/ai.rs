@@ -606,6 +606,7 @@ impl AiPane {
                     leading(
                         Button::new("ai-remove-embedding")
                             .link()
+                            .role(Role::Button)
                             .label("분류 모델 삭제")
                             .disabled(busy)
                             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
@@ -619,6 +620,7 @@ impl AiPane {
                     row = row.control(leading(
                         Button::new("ai-classification-retry")
                             .link()
+                            .role(Role::Button)
                             .label("분류 다시 시도")
                             .disabled(busy)
                             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
@@ -776,6 +778,7 @@ impl AiPane {
                         actions.child(
                             Button::new(SharedString::from(format!("ai-confirm-keep-{id}")))
                                 .link()
+                                .role(Role::Button)
                                 .label("파일을 남기고 목록에서 제거")
                                 .disabled(busy)
                                 .on_click(cx.listener(keep)),
@@ -784,6 +787,7 @@ impl AiPane {
                     .child(
                         Button::new(SharedString::from(format!("ai-confirm-cancel-{id}")))
                             .link()
+                            .role(Role::Button)
                             .label("취소")
                             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                                 this.removal = None;
@@ -811,6 +815,7 @@ impl AiPane {
             actions().child(
                 Button::new(SharedString::from(format!("ai-retired-remove-{id}")))
                     .link()
+                    .role(Role::Button)
                     .label(retired_remove_label(model))
                     .disabled(self.controls_busy())
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
@@ -861,6 +866,7 @@ impl AiPane {
                 .child(
                     Button::new("ai-reset-folder")
                         .link()
+                        .role(Role::Button)
                         .label("기본 위치로 되돌리기")
                         .disabled(busy || !storage.custom)
                         .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
@@ -974,6 +980,7 @@ impl Render for AiPane {
                         div().h_flex().child(
                             Button::new("ai-refetch")
                                 .link()
+                                .role(Role::Button)
                                 .label("모델 정보 다시 확인")
                                 .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                                     this.refresh(cx);

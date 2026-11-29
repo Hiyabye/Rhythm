@@ -139,7 +139,7 @@ impl TasksPage {
                 task.course_key, task.category, task.item_id
             )))
             .role(Role::ListItem)
-            .aria_label(row_name(task))
+            .aria_label(meta.name(task))
             .aria_description(meta.description())
             .v_flex()
             .items_start()
@@ -328,17 +328,9 @@ fn split(
     (open, rest)
 }
 
-/// A row's name: its kind and title, as its title line shows them.
-fn row_name(task: &CybercampusTask) -> String {
-    if task.label.is_empty() {
-        task.title.clone()
-    } else {
-        format!("{} {}", task.label, task.title)
-    }
-}
-
-/// A row's meta line, shown as separate items and read as the row's
-/// description.
+/// A row's meta line, shown as separate items. The deadline and time left
+/// are read with the title as the row's name, as Svelte's row reads them
+/// inline; the rest is its description.
 struct Meta {
     course: String,
     week: Option<String>,
@@ -374,14 +366,32 @@ impl Meta {
         }
     }
 
+    /// Its kind and title, as the title line shows them, then the deadline.
+    fn name(&self, task: &CybercampusTask) -> String {
+        let mut name = if task.label.is_empty() {
+            task.title.clone()
+        } else {
+            format!("{} {}", task.label, task.title)
+        };
+        name.push_str(&format!(", {}", self.due));
+        if let Some(left) = &self.left {
+            name.push_str(&format!(", {left}"));
+        }
+        name
+    }
+
     fn description(&self) -> String {
-        [Some(&self.course), self.week.as_ref(), Some(&self.due)]
-            .into_iter()
-            .chain([self.left.as_ref(), self.late.as_ref(), Some(&self.progress)])
-            .flatten()
-            .map(String::as_str)
-            .collect::<Vec<_>>()
-            .join(" · ")
+        [
+            Some(&self.course),
+            self.week.as_ref(),
+            self.late.as_ref(),
+            Some(&self.progress),
+        ]
+        .into_iter()
+        .flatten()
+        .map(String::as_str)
+        .collect::<Vec<_>>()
+        .join(" · ")
     }
 }
 
@@ -443,7 +453,7 @@ fn progress(task: &CybercampusTask, clock: ClockFormat) -> String {
 #[cfg(test)]
 mod tests {
     use super::{
-        heading, progress, remaining, row_name, split, time_left, urgent, when, Meta, HISTORY, OPEN,
+        heading, progress, remaining, split, time_left, urgent, when, Meta, HISTORY, OPEN,
     };
     use crate::clock::ClockFormat::{Twelve, TwentyFour};
     use chrono::{DateTime, Utc};
@@ -478,18 +488,20 @@ mod tests {
         let mut open = task("open", Some("2026-11-29T20:00"));
         open.week = Some(13);
         open.pending = true;
-        assert_eq!(row_name(&open), "과제 보고서 제출");
+        let meta = Meta::of(&open, true, now, Twelve);
         assert_eq!(
-            Meta::of(&open, true, now, Twelve).description(),
-            "자료구조 · 13주차 · 마감 11월 29일 (일) 오후 8:00 · 8시간 남음 · 미완료"
+            meta.name(&open),
+            "과제 보고서 제출, 마감 11월 29일 (일) 오후 8:00, 8시간 남음"
         );
+        assert_eq!(meta.description(), "자료구조 · 13주차 · 미완료");
         let mut done = task("done", None);
         done.label = String::new();
         done.late_due_at = Some("2026-12-01T18:00".into());
-        assert_eq!(row_name(&done), "보고서 제출");
+        let meta = Meta::of(&done, false, now, TwentyFour);
+        assert_eq!(meta.name(&done), "보고서 제출, 마감 정보 없음");
         assert_eq!(
-            Meta::of(&done, false, now, TwentyFour).description(),
-            "자료구조 · 마감 정보 없음 · 지각 제출 12월 1일 (화) 18:00까지 · 제출 기록 없음"
+            meta.description(),
+            "자료구조 · 지각 제출 12월 1일 (화) 18:00까지 · 제출 기록 없음"
         );
     }
 

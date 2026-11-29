@@ -6,7 +6,7 @@
 //! position.
 
 use crate::{
-    a11y,
+    a11y::{self, Press as _},
     archive::{self, count, group_scope, organization_label, ArchiveList, ListEvent},
     backend::Backend,
     backup::BackupPane,
@@ -1144,9 +1144,13 @@ impl MainWindow {
             .role(Role::Button)
             .aria_label(label.clone())
             .aria_selected(active)
-            .when_some(badge, |item, (value, counted)| {
-                item.aria_description(sidebar::count_description(counted, value))
-            })
+            .when_some(
+                a11y::current_description(
+                    active,
+                    badge.map(|(value, counted)| sidebar::count_description(counted, value)),
+                ),
+                |item, description| item.aria_description(description),
+            )
             .min_h(px(30.))
             .h_flex()
             .items_center()
@@ -1194,7 +1198,7 @@ impl MainWindow {
                         .child(count(value)),
                 )
             })
-            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+            .on_press(cx.listener(move |this, _: &ClickEvent, _, cx| {
                 let (page, scope, category) = target.clone();
                 this.navigate(page, scope, category, cx)
             }))
@@ -1443,7 +1447,7 @@ impl MainWindow {
                         .text_color(palette.secondary)
                         .hover(|item| item.bg(palette.hover))
                         .child("구독한 게시판 없음 · 설정")
-                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        .on_press(cx.listener(move |this, _: &ClickEvent, _, cx| {
                             this.navigate(Page::Settings(pane), String::new(), String::new(), cx)
                         }))
                         .into_any_element(),
