@@ -548,7 +548,8 @@ impl MainWindow {
     ) {
         let enabled = self.enabled();
         let clock = self.clock();
-        let reader = cx.new(|cx| NoticeReader::new(id, revision, enabled, clock, cx));
+        let scroll = self.scroll.clone();
+        let reader = cx.new(|cx| NoticeReader::new(id, revision, enabled, clock, scroll, cx));
         let subscription = cx.subscribe(&reader, |this, _, event, cx| match event {
             ReaderEvent::Close => {
                 this.reader = None;

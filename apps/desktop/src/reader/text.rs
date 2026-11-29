@@ -3,14 +3,28 @@
 //! across paragraphs and Cmd-C (Ctrl-C) copies it. Plain text drawing,
 //! selection and copy come from GPUI and gpui-base; this adds the links,
 //! which gpui-base's `SelectableText` lacks.
+//!
+//! For keyboards and screen readers (#352) a run is a `Label` (or a
+//! `Heading`) node holding its text, and each link is a child element laid
+//! over the link's text: a `Link` node and a tab stop in reading order that
+//! Enter or a VoiceOver press opens through the same `OnLink` as a click.
+//! The run draws the link's focus ring around its text line by line, and
+//! the child's bounds are a `reveal` unit, so a link inside a paragraph
+//! taller than the view still scrolls into view.
 
+use crate::a11y;
 use gpui_kit::{
+    accesskit,
     base::{TextSelection, TextSelectionHandle, TextSelectionRegistration, TextSelectionRun},
-    px, transparent_black, App, BorderStyle, Bounds, Corners, CursorStyle, DispatchPhase, Edges,
-    Element, ElementId, FontStyle, FontWeight, GlobalElementId, HighlightStyle, Hitbox,
-    HitboxBehavior, Hsla, InspectorElementId, LayoutId, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, PaintQuad, Pixels, Point, SharedString, StrikethroughStyle, StyledText,
-    Subscription, TextLayout, UnderlineStyle, Window,
+    div,
+    prelude::FluentBuilder as _,
+    px, transparent_black, AnyElement, App, BorderStyle, Bounds, Corners, CursorStyle,
+    DispatchPhase, Div, Edges, Element, ElementId, FocusHandle, FontStyle, FontWeight,
+    GlobalElementId, HighlightStyle, Hitbox, HitboxBehavior, Hsla, InspectorElementId,
+    InteractiveElement as _, IntoElement as _, KeyDownEvent, LayoutId, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point, Role, SharedString, Size, Stateful,
+    StatefulInteractiveElement as _, StrikethroughStyle, Styled as _, StyledText, Subscription,
+    TextLayout, UnderlineStyle, Window,
 };
 use rhythm_core::archive::reader::Inline;
 use std::{cell::Cell, ops::Range, rc::Rc};
@@ -29,13 +43,25 @@ pub(crate) struct Mark {
     pub link: bool,
 }
 
+/// A link as drawn: its range of the drawn text (with the arrow), its
+/// address and the name a screen reader reads (its text without the arrow,
+/// or its host when it has no text).
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Link {
+    pub range: Range<usize>,
+    pub url: SharedString,
+    pub name: SharedString,
+}
+
 /// An [`Inline`] as drawn: the text with an arrow after each link, its marks
-/// and its links, all as UTF-8 byte ranges of `text`.
+/// and its links, all as UTF-8 byte ranges of `text`; `spoken` is the text
+/// without the arrows, for screen readers.
 #[derive(Debug, Default, PartialEq)]
 pub(crate) struct Display {
     pub text: String,
+    pub spoken: String,
     pub marks: Vec<(Range<usize>, Mark)>,
-    pub links: Vec<(Range<usize>, SharedString)>,
+    pub links: Vec<Link>,
 }
 
 impl Display {
@@ -96,22 +122,43 @@ impl Display {
         let links = links
             .into_iter()
             .map(|(range, url)| {
-                (
-                    start(range.start)..end(range.end) + ARROW.len(),
-                    SharedString::from(url.to_owned()),
-                )
+                let words = inline.text[range.clone()].split_whitespace();
+                let name = match words.collect::<Vec<_>>().join(" ") {
+                    name if name.is_empty() => host(url).unwrap_or(url).to_owned(),
+                    name => name,
+                };
+                Link {
+                    range: start(range.start)..end(range.end) + ARROW.len(),
+                    url: SharedString::from(url.to_owned()),
+                    name: name.into(),
+                }
             })
             .collect();
-        Display { text, marks, links }
+        Display {
+            text,
+            spoken: inline.text.clone(),
+            marks,
+            links,
+        }
     }
 }
 
-/// The colors marks are drawn with.
+/// The host of an HTTP(S) address (with its port, if any), which a link
+/// node gives as its description.
+pub(crate) fn host(url: &str) -> Option<&str> {
+    let (_, rest) = url.split_once("://")?;
+    let authority = rest.split(['/', '?', '#']).next()?;
+    let host = authority.rsplit('@').next()?;
+    (!host.is_empty()).then_some(host)
+}
+
+/// The colors marks are drawn with; `focus` is the keyboard focus ring.
 #[derive(Clone, Copy)]
 pub(crate) struct Colors {
     pub link: Hsla,
     pub code_bg: Hsla,
     pub selection: Hsla,
+    pub focus: Hsla,
 }
 
 fn highlight(mark: Mark, colors: Colors) -> HighlightStyle {
@@ -142,11 +189,15 @@ pub(crate) type OnLink = Rc<dyn Fn(&str, &mut Window, &mut App)>;
 pub(crate) struct RichText {
     id: ElementId,
     text: SharedString,
+    spoken: SharedString,
+    /// A heading's level; `None` is a text label.
+    level: Option<usize>,
     styled: StyledText,
-    links: Rc<[(Range<usize>, SharedString)]>,
+    links: Rc<[Link]>,
     on_link: OnLink,
     order: u64,
     selection: Hsla,
+    focus: Hsla,
 }
 
 impl RichText {
@@ -167,34 +218,93 @@ impl RichText {
         Self {
             id: id.into(),
             text,
+            spoken: display.spoken.into(),
+            level: None,
             styled,
             links: display.links.into(),
             on_link,
             order,
             selection: colors.selection,
+            focus: colors.focus,
         }
+    }
+
+    /// Makes the run a heading at `level` for screen readers.
+    pub(crate) fn heading(mut self, level: usize) -> Self {
+        self.level = Some(level);
+        self
     }
 
     fn link_at(&self, layout: &TextLayout, position: Point<Pixels>) -> Option<usize> {
         let index = layout.index_for_position(position).ok()?;
         self.links
             .iter()
-            .position(|(range, _)| range.contains(&index))
+            .position(|link| link.range.contains(&index))
+    }
+
+    /// The element over link `index`'s text (`size` its bounding box): the
+    /// link's node and tab stop. It has no click handler, so a mouse press
+    /// still reaches the run, which opens a link only on a click that
+    /// selected nothing.
+    fn link_target(
+        &self,
+        index: usize,
+        link: &Link,
+        focus: &FocusHandle,
+        size: Size<Pixels>,
+    ) -> Stateful<Div> {
+        let open = |on_link: OnLink, url: SharedString| {
+            move |window: &mut Window, cx: &mut App| on_link(&url, window, cx)
+        };
+        let key = open(self.on_link.clone(), link.url.clone());
+        let press = open(self.on_link.clone(), link.url.clone());
+        div()
+            .id(("reader-link", index))
+            .role(Role::Link)
+            .aria_label(link.name.clone())
+            .when_some(host(&link.url), |target, host| {
+                target.aria_description(host.to_owned())
+            })
+            .track_focus(focus)
+            .w(size.width)
+            .h(size.height)
+            // Enter opens, as in a browser; Space does not.
+            .on_key_down(move |event: &KeyDownEvent, window, cx| {
+                let stroke = &event.keystroke;
+                if stroke.key == "enter" && !stroke.modifiers.modified() {
+                    cx.stop_propagation();
+                    if !event.is_held {
+                        key(window, cx);
+                    }
+                }
+            })
+            .on_a11y_action(accesskit::Action::Click, move |_, window, cx| {
+                press(window, cx)
+            })
     }
 }
 
-/// What a run keeps between frames: its selection participant and the link
-/// a press started on.
+/// What a run keeps between frames: its selection participant, the link a
+/// press started on and its links' focus handles (which live as long as the
+/// run is drawn).
 struct State {
     handle: TextSelectionHandle,
     pressed: Rc<Cell<Option<usize>>>,
+    focus: Rc<[FocusHandle]>,
     // A drag changes the selection without a frame of its own.
     _refresh: Subscription,
 }
 
+/// [`State`]'s parts a frame uses.
+pub(crate) struct Frame {
+    handle: TextSelectionHandle,
+    pressed: Rc<Cell<Option<usize>>>,
+    focus: Rc<[FocusHandle]>,
+}
+
 impl Element for RichText {
-    type RequestLayoutState = (TextSelectionHandle, Rc<Cell<Option<usize>>>);
-    type PrepaintState = Hitbox;
+    type RequestLayoutState = Frame;
+    type PrepaintState = (Hitbox, Vec<AnyElement>);
 
     fn id(&self) -> Option<ElementId> {
         Some(self.id.clone())
@@ -202,6 +312,27 @@ impl Element for RichText {
 
     fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
         None
+    }
+
+    fn a11y_role(&self) -> Option<Role> {
+        if self.spoken.trim().is_empty() {
+            return None;
+        }
+        Some(match self.level {
+            Some(_) => Role::Heading,
+            None => Role::Label,
+        })
+    }
+
+    // A label's text is its value (see `a11y::label`); a heading's, its name.
+    fn write_a11y_info(&self, node: &mut accesskit::Node) {
+        match self.level {
+            Some(level) => {
+                node.set_label(self.spoken.to_string());
+                node.set_level(level);
+            }
+            None => node.set_value(self.spoken.to_string()),
+        }
     }
 
     fn request_layout(
@@ -214,16 +345,29 @@ impl Element for RichText {
         let state = window.with_element_state(
             global_id.expect("RichText has an id"),
             |state: Option<State>, window| {
-                let state = state.unwrap_or_else(|| {
+                let mut state = state.unwrap_or_else(|| {
                     let handle = TextSelectionHandle::new(self.text.clone(), cx);
                     let refresh = handle.refresh_window_on_change(window, cx);
                     State {
                         handle,
                         pressed: Rc::default(),
+                        focus: Rc::default(),
                         _refresh: refresh,
                     }
                 });
-                ((state.handle.clone(), state.pressed.clone()), state)
+                if state.focus.len() != self.links.len() {
+                    state.focus = self
+                        .links
+                        .iter()
+                        .map(|_| cx.focus_handle().tab_stop(true))
+                        .collect();
+                }
+                let frame = Frame {
+                    handle: state.handle.clone(),
+                    pressed: state.pressed.clone(),
+                    focus: state.focus.clone(),
+                };
+                (frame, state)
             },
         );
         let (layout, ()) = self
@@ -237,19 +381,35 @@ impl Element for RichText {
         global_id: Option<&GlobalElementId>,
         inspector_id: Option<&InspectorElementId>,
         bounds: Bounds<Pixels>,
-        (handle, _): &mut Self::RequestLayoutState,
+        frame: &mut Self::RequestLayoutState,
         window: &mut Window,
         cx: &mut App,
-    ) -> Hitbox {
+    ) -> Self::PrepaintState {
         self.styled
             .prepaint(global_id, inspector_id, bounds, &mut (), window, cx);
         let hitbox = window.insert_hitbox(bounds, HitboxBehavior::Normal);
         let registration = TextSelectionRegistration::new(hitbox.clone(), bounds)
             .with_document_order(self.order)
             .with_text_bounds(vec![bounds])
-            .with_rendered_element(handle, window, cx);
-        handle.register(registration, window, cx);
-        hitbox
+            .with_rendered_element(&frame.handle, window, cx);
+        frame.handle.register(registration, window, cx);
+        // Prepainted here, under this run's id, so the link nodes are its
+        // children in the accessibility tree.
+        let layout = self.styled.layout().clone();
+        let mut targets = Vec::with_capacity(self.links.len());
+        for (index, (link, focus)) in self.links.iter().zip(frame.focus.iter()).enumerate() {
+            let Some(area) = line_rects(&layout, link.range.clone())
+                .into_iter()
+                .reduce(|a, b| a.union(&b))
+            else {
+                continue;
+            };
+            let target = self.link_target(index, link, focus, area.size);
+            let mut target = a11y::reveal(("reader-link-unit", index), target).into_any_element();
+            target.prepaint_as_root(area.origin, area.size.into(), window, cx);
+            targets.push(target);
+        }
+        (hitbox, targets)
     }
 
     fn paint(
@@ -257,11 +417,12 @@ impl Element for RichText {
         global_id: Option<&GlobalElementId>,
         inspector_id: Option<&InspectorElementId>,
         bounds: Bounds<Pixels>,
-        (handle, pressed): &mut Self::RequestLayoutState,
-        hitbox: &mut Hitbox,
+        frame: &mut Self::RequestLayoutState,
+        (hitbox, targets): &mut Self::PrepaintState,
         window: &mut Window,
         cx: &mut App,
     ) {
+        let (handle, pressed) = (&frame.handle, &frame.pressed);
         let layout = self.styled.layout().clone();
         let projection = handle.update_runs(
             &[
@@ -282,6 +443,19 @@ impl Element for RichText {
             window,
             cx,
         );
+        // `:focus-visible`: only focus that came by keyboard shows it.
+        for (link, focus) in self.links.iter().zip(frame.focus.iter()) {
+            if focus.is_focused(window) && window.last_input_was_keyboard() {
+                for line in line_rects(&layout, link.range.clone()) {
+                    paint_ring(line, self.focus, window);
+                }
+            }
+        }
+        // Painted after the text, so the links are tab stops in reading
+        // order after the region that holds them.
+        for target in targets.iter_mut() {
+            target.paint(window, cx);
+        }
         if self.links.is_empty() {
             return;
         }
@@ -295,7 +469,7 @@ impl Element for RichText {
             let layout = layout.clone();
             move |position: Point<Pixels>| {
                 let index = layout.index_for_position(position).ok()?;
-                links.iter().position(|(range, _)| range.contains(&index))
+                links.iter().position(|link| link.range.contains(&index))
             }
         };
         let link_at = Rc::new(link_at);
@@ -321,7 +495,7 @@ impl Element for RichText {
                     && link_at(event.position) == Some(down)
                     && !TextSelection::has_selection(window, cx)
                 {
-                    on_link(&links[down].1, window, cx);
+                    on_link(&links[down].url, window, cx);
                 }
             });
         }
@@ -336,7 +510,7 @@ impl Element for RichText {
             let now = hitbox.is_hovered(window)
                 && layout
                     .index_for_position(event.position)
-                    .is_ok_and(|index| links.iter().any(|(range, _)| range.contains(&index)));
+                    .is_ok_and(|index| links.iter().any(|link| link.range.contains(&index)));
             if now != over {
                 over = now;
                 window.refresh();
@@ -345,36 +519,43 @@ impl Element for RichText {
     }
 }
 
-/// Paints the selected `range` line by line.
-fn paint_selection(layout: &TextLayout, range: Range<usize>, color: Hsla, window: &mut Window) {
+/// The rectangles `range` covers, one per line (the middle lines as one),
+/// each a full line high; empty ones are left out.
+fn line_rects(layout: &TextLayout, range: Range<usize>) -> Vec<Bounds<Pixels>> {
     let (Some(start), Some(end)) = (
         layout.position_for_index(range.start),
         layout.position_for_index(range.end),
     ) else {
-        return;
+        return Vec::new();
     };
     let bounds = layout.bounds();
     let line = layout.line_height();
-    let mut quads = Vec::with_capacity(3);
+    let mut rects = Vec::with_capacity(3);
     if start.y == end.y {
-        quads.push(Bounds::from_corners(start, Point::new(end.x, end.y + line)));
+        rects.push(Bounds::from_corners(start, Point::new(end.x, end.y + line)));
     } else {
-        quads.push(Bounds::from_corners(
+        rects.push(Bounds::from_corners(
             start,
             Point::new(bounds.right(), start.y + line),
         ));
         if end.y > start.y + line {
-            quads.push(Bounds::from_corners(
+            rects.push(Bounds::from_corners(
                 Point::new(bounds.left(), start.y + line),
                 Point::new(bounds.right(), end.y),
             ));
         }
-        quads.push(Bounds::from_corners(
+        rects.push(Bounds::from_corners(
             Point::new(bounds.left(), end.y),
             Point::new(end.x, end.y + line),
         ));
     }
-    for bounds in quads {
+    rects.retain(|rect| rect.size.width > px(0.) && rect.size.height > px(0.));
+    rects
+}
+
+/// Paints the selected `range` line by line.
+fn paint_selection(layout: &TextLayout, range: Range<usize>, color: Hsla, window: &mut Window) {
+    for bounds in line_rects(layout, range) {
         window.paint_quad(PaintQuad {
             bounds,
             background: color.into(),
@@ -384,6 +565,20 @@ fn paint_selection(layout: &TextLayout, range: Range<usize>, color: Hsla, window
             border_style: BorderStyle::default(),
         });
     }
+}
+
+/// A 2px focus ring just outside `line` (Svelte's `outline: 2px solid
+/// var(--accent); outline-offset: 2px`, drawn closer so it stays clear of
+/// the neighbouring lines).
+fn paint_ring(line: Bounds<Pixels>, color: Hsla, window: &mut Window) {
+    window.paint_quad(PaintQuad {
+        bounds: line.dilate(px(2.)),
+        background: transparent_black().into(),
+        corner_radii: Corners::all(px(3.)),
+        border_widths: Edges::all(px(2.)),
+        border_color: color,
+        border_style: BorderStyle::Solid,
+    });
 }
 
 #[cfg(test)]
@@ -415,6 +610,7 @@ mod tests {
             Display::of(&inline),
             Display {
                 text: "가나다".into(),
+                spoken: "가나다".into(),
                 ..Display::default()
             }
         );
@@ -445,9 +641,15 @@ mod tests {
         let shown = Display::of(&inline);
         let drawn = "앞 학교 누리집 ↗ 그리고 굵게 끝";
         assert_eq!(shown.text, drawn);
+        // Screen readers get the text without the arrows.
+        assert_eq!(shown.spoken, text);
         assert_eq!(
             shown.links,
-            [(at(drawn, "학교 누리집 ↗"), "https://a.example/".into())]
+            [Link {
+                range: at(drawn, "학교 누리집 ↗"),
+                url: "https://a.example/".into(),
+                name: "학교 누리집".into(),
+            }]
         );
         let link_mark = Mark {
             link: true,
@@ -489,13 +691,10 @@ mod tests {
         let shown = Display::of(&inline);
         let drawn = "하나 ↗둘 ↗";
         assert_eq!(shown.text, drawn);
-        assert_eq!(
-            shown.links,
-            [
-                (0.."하나 ↗".len(), "https://a.example/".into()),
-                ("하나 ↗".len()..drawn.len(), "https://b.example/".into()),
-            ]
-        );
+        let ranges: Vec<_> = shown.links.iter().map(|link| link.range.clone()).collect();
+        assert_eq!(ranges, [0.."하나 ↗".len(), "하나 ↗".len()..drawn.len()]);
+        let urls: Vec<&str> = shown.links.iter().map(|link| link.url.as_ref()).collect();
+        assert_eq!(urls, ["https://a.example/", "https://b.example/"]);
         // Marks stay in order and never overlap.
         let mut end = 0;
         for (range, _) in &shown.marks {
@@ -503,5 +702,94 @@ mod tests {
             end = range.end;
         }
         assert_eq!(end, drawn.len());
+    }
+
+    #[test]
+    fn a_link_without_text_is_named_by_its_host() {
+        let text = "보기:  ";
+        let inline = Inline {
+            text: text.into(),
+            runs: vec![run(
+                at(text, "  "),
+                link("https://user@www.sogang.ac.kr:8443/front/index.do?x=1#top"),
+            )],
+        };
+        let shown = Display::of(&inline);
+        assert_eq!(shown.links[0].name, "www.sogang.ac.kr:8443");
+        // Line breaks and runs of spaces inside a link read as one space.
+        let text = "학사\n  공지";
+        let inline = Inline {
+            text: text.into(),
+            runs: vec![run(0..text.len(), link("https://a.example"))],
+        };
+        assert_eq!(Display::of(&inline).links[0].name, "학사 공지");
+    }
+
+    #[test]
+    fn hosts_come_from_the_authority_only() {
+        assert_eq!(
+            host("https://scc.sogang.ac.kr/x/y"),
+            Some("scc.sogang.ac.kr")
+        );
+        assert_eq!(host("http://a.example?q=1"), Some("a.example"));
+        assert_eq!(host("https://a.example#frag"), Some("a.example"));
+        assert_eq!(host("https:///path"), None);
+        assert_eq!(host("not a url"), None);
+    }
+
+    fn colors() -> Colors {
+        let color: Hsla = gpui_kit::rgb(0x336699).into();
+        Colors {
+            link: color,
+            code_bg: color,
+            selection: color,
+            focus: color,
+        }
+    }
+
+    fn node_of(text: &RichText) -> Option<accesskit::Node> {
+        let mut node = accesskit::Node::new(text.a11y_role()?);
+        text.write_a11y_info(&mut node);
+        Some(node)
+    }
+
+    fn rich(text: &str, runs: Vec<Run>) -> RichText {
+        let inline = Inline {
+            text: text.into(),
+            runs,
+        };
+        RichText::new(
+            "t",
+            Display::of(&inline),
+            0,
+            colors(),
+            Rc::new(|_, _, _| {}),
+        )
+    }
+
+    #[test]
+    fn a_run_is_a_label_holding_its_text_without_link_arrows() {
+        let text = "자세한 내용은 누리집을 보세요.";
+        let node = node_of(&rich(
+            text,
+            vec![run(at(text, "누리집"), link("https://a.example/"))],
+        ))
+        .unwrap();
+        assert_eq!(node.role(), Role::Label);
+        assert_eq!(node.value(), Some(text));
+        assert_eq!(node.label(), None);
+    }
+
+    #[test]
+    fn a_heading_run_is_named_by_its_text_at_its_level() {
+        let node = node_of(&rich("모집 요강", Vec::new()).heading(3)).unwrap();
+        assert_eq!(node.role(), Role::Heading);
+        assert_eq!(node.label(), Some("모집 요강"));
+        assert_eq!(node.level(), Some(3));
+    }
+
+    #[test]
+    fn blank_text_adds_no_node() {
+        assert!(node_of(&rich(" \n ", Vec::new())).is_none());
     }
 }
