@@ -341,6 +341,7 @@ fn first_run(palette: &Palette) -> Div {
                 .children(steps.into_iter().enumerate().map(|(index, step)| {
                     div()
                         .h_flex()
+                        .items_start()
                         .gap_2()
                         .child(div().flex_shrink_0().child(format!("{}.", index + 1)))
                         .child(div().flex_1().min_w_0().child(step))
