@@ -146,8 +146,21 @@ pub(crate) fn placement(saved: Option<&MiniGeometry>, screens: &[Screen]) -> Pla
     }
 }
 
-/// The geometry to save from the window's (restore) bounds: position and
-/// size in logical pixels, held to the bounds the store accepts.
+/// What to save of a window: the position of its bounds and, while it is
+/// windowed, its content size. A new window takes the saved size as its
+/// content size (`WindowBounds::Windowed`), while macOS reports windowed
+/// bounds as the frame, title bar included; saving that would grow the
+/// window by one title bar at each reopen. A maximized or full-screen window
+/// keeps its restore bounds, since the content then fills the screen.
+pub(crate) fn content_bounds(bounds: WindowBounds, content: Size<Pixels>) -> Bounds<Pixels> {
+    match bounds {
+        WindowBounds::Windowed(bounds) => Bounds::new(bounds.origin, content),
+        WindowBounds::Maximized(bounds) | WindowBounds::Fullscreen(bounds) => bounds,
+    }
+}
+
+/// The geometry to save: the position and the content size in logical
+/// pixels, held to the bounds the store accepts.
 pub(crate) fn geometry(x: f32, y: f32, width: f32, height: f32) -> Option<MiniGeometry> {
     if ![x, y, width, height].iter().all(|value| value.is_finite()) {
         return None;
@@ -386,7 +399,7 @@ pub(crate) fn save_on_exit(cx: &mut App) {
 /// generation. A short Store write on the UI thread, as the Tauri app does on
 /// its main thread; skipped while the operation gate is closed.
 fn save_geometry(views: &Views, ticket: Ticket, window: &Window) {
-    let bounds = window.window_bounds().get_bounds();
+    let bounds = content_bounds(window.window_bounds(), window.viewport_size());
     let Some(geometry) = geometry(
         f32::from(bounds.origin.x),
         f32::from(bounds.origin.y),

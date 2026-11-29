@@ -1,6 +1,7 @@
 //! Placement, geometry and close-generation rules with the Tauri app's
 //! expected values, in logical pixels. No window or display exists here.
-use super::{geometry, placement, MiniGeometry, Placement, Screen, WindowState};
+use super::{content_bounds, geometry, placement, MiniGeometry, Placement, Screen, WindowState};
+use gpui_kit::{point, px, size, Bounds, WindowBounds};
 
 fn screen(x: f32, y: f32, width: f32, height: f32) -> Screen {
     Screen {
@@ -130,6 +131,36 @@ fn saved_geometry_is_rounded_and_held_to_the_schema_bounds() {
     assert_eq!(geometry(0., 0., 2000., 10.), Some(saved(0, 0, 1200, 260)));
     assert_eq!(geometry(f32::NAN, 0., 380., 480.), None);
     assert_eq!(geometry(0., 0., f32::INFINITY, 480.), None);
+}
+
+#[test]
+fn a_windowed_window_saves_its_content_size_at_its_frame_origin() {
+    // macOS reports the frame (a 28-point title bar) as windowed bounds.
+    let frame = Bounds::new(point(px(100.), px(50.)), size(px(380.), px(508.)));
+    let content = size(px(380.), px(480.));
+    let kept = content_bounds(WindowBounds::Windowed(frame), content);
+    assert_eq!(kept, Bounds::new(point(px(100.), px(50.)), content));
+    // Saved and reopened, it keeps 380×480 instead of gaining a title bar.
+    assert_eq!(
+        geometry(
+            f32::from(kept.origin.x),
+            f32::from(kept.origin.y),
+            f32::from(kept.size.width),
+            f32::from(kept.size.height),
+        ),
+        Some(saved(100, 50, 380, 480))
+    );
+    // Maximized or full screen: the restore bounds, not the screen-sized content.
+    let restore = Bounds::new(point(px(10.), px(20.)), size(px(400.), px(500.)));
+    let screen = size(px(1440.), px(875.));
+    assert_eq!(
+        content_bounds(WindowBounds::Maximized(restore), screen),
+        restore
+    );
+    assert_eq!(
+        content_bounds(WindowBounds::Fullscreen(restore), screen),
+        restore
+    );
 }
 
 #[test]
