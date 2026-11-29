@@ -8,7 +8,9 @@
 
 pub(crate) mod ai;
 pub(crate) mod boards;
+mod cybercampus;
 mod data;
+mod enter_guard;
 pub(crate) mod feed;
 mod interest_picker;
 pub(crate) mod personalization;

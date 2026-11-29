@@ -15,6 +15,7 @@
 //! read its sidebar again ([`BoardsEvent::Changed`]).
 
 use super::{
+    cybercampus::{LoginEvent, LoginForm, LoginMutation},
     interest_picker::Entering,
     widgets::{a11y_disabled, disclosure, error_line, footnote, group_title, popover, Hint},
 };
@@ -40,8 +41,11 @@ use gpui_kit::{
     prelude::FluentBuilder as _,
     *,
 };
-use rhythm_core::archive::model::{
-    FeedBoardHealth, SourceGroup, SourceInfo, SourceStatus, SyncMode, SyncStatus,
+use rhythm_core::{
+    archive::model::{
+        FeedBoardHealth, SourceGroup, SourceInfo, SourceStatus, SyncMode, SyncStatus,
+    },
+    extensions::CYBERCAMPUS,
 };
 use std::{collections::HashMap, f32::consts::FRAC_PI_4, sync::Arc, time::Duration};
 
@@ -569,6 +573,8 @@ pub(crate) struct SourcesPane {
     unsupported_open: bool,
     generation: Generation,
     entering: CardChips,
+    login: Option<Entity<LoginForm>>,
+    _login_mutation: Option<Subscription>,
     _poll: Task<()>,
 }
 
@@ -593,6 +599,9 @@ impl SourcesPane {
             unsupported_open: false,
             generation: Generation::default(),
             entering: CardChips::default(),
+            login: None,
+            _login_mutation: (extension == CYBERCAMPUS)
+                .then(|| cx.observe_global::<LoginMutation>(|_, cx| cx.notify())),
             // Ends when the pane is dropped, which drops the task.
             _poll: cx.spawn(async move |this, cx| Self::poll(this, cx).await),
         };
@@ -624,8 +633,10 @@ impl SourcesPane {
         !self.enabled || self.busy || self.loading
     }
 
-    fn locked(&self) -> bool {
-        self.switches_locked() || self.status.as_ref().is_some_and(|status| status.running)
+    pub(super) fn locked(&self, cx: &App) -> bool {
+        self.switches_locked()
+            || self.status.as_ref().is_some_and(|status| status.running)
+            || (self.extension == CYBERCAMPUS && LoginMutation::pending(cx))
     }
 
     /// Reads the sources, groups and job status; `show_loading` shows the
@@ -837,7 +848,7 @@ impl SourcesPane {
 
     /// Starts a collect job for `ids`, only from a button's click.
     fn start(&mut self, mode: SyncMode, ids: Vec<String>, cx: &mut Context<Self>) {
-        if self.locked() || ids.is_empty() {
+        if self.locked(cx) || ids.is_empty() {
             return;
         }
         self.busy = true;
@@ -1698,13 +1709,13 @@ fn skipped(body: Div, source: &SourceInfo, look: Look, pane: &WeakEntity<Sources
 }
 
 impl Render for SourcesPane {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = *theme::palette(cx);
         let look = Look {
             palette,
             clock: self.clock,
             switches_locked: self.switches_locked(),
-            locked: self.locked(),
+            locked: self.locked(cx),
         };
         let catalog = self.catalog.clone();
         let groups = self.groups.clone();
@@ -1737,16 +1748,29 @@ impl Render for SourcesPane {
             .iter()
             .enumerate()
             .flat_map(|(index, (organization, members))| {
-                // #350 puts the Cybercampus login form (`CybercampusSettings`)
-                // under its organization's tiles; nothing renders there yet.
-                [
+                let tiles = [
                     group_title(organization_label(organization).to_owned(), None)
                         // `.board-group + .settings-group-title`
                         .when(index == 0 && !cards.is_empty(), |title| title.mt(px(22.)))
                         .into_any_element(),
                     self.grid(&catalog, members, organization, "board-grid", look, cx)
                         .into_any_element(),
-                ]
+                ];
+                let login = collected(members).then(|| {
+                    self.login
+                        .get_or_insert_with(|| {
+                            let sources = cx.entity();
+                            let login = cx.new(|cx| LoginForm::new(&sources, window, cx));
+                            cx.subscribe(&login, |_, _, event: &LoginEvent, cx| {
+                                cx.emit(BoardsEvent::Notice(event.0.clone()));
+                            })
+                            .detach();
+                            login
+                        })
+                        .clone()
+                        .into_any_element()
+                });
+                tiles.into_iter().chain(login)
             })
             .collect();
         let unsupported_body: Vec<AnyElement> = if self.unsupported_open {
