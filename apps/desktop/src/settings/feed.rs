@@ -305,6 +305,11 @@ impl FeedPane {
                                 div()
                                     .id(("feed-failing-board", index))
                                     .role(Role::ListItem)
+                                    .aria_label(format!(
+                                        "{} {}",
+                                        board.name,
+                                        failing_line(board, clock)
+                                    ))
                                     .h_flex()
                                     .flex_wrap()
                                     .items_center()
@@ -363,6 +368,8 @@ impl Render for FeedPane {
                         div()
                             .id("feed-settings-title")
                             .role(Role::Heading)
+                            .aria_level(3)
+                            .aria_label("공지 피드")
                             .text_size(px(13.))
                             .font_weight(fonts::weight(650))
                             .child("공지 피드"),
@@ -381,7 +388,11 @@ impl Render for FeedPane {
                         // `.feed-state`
                         div()
                             .id("feed-state")
+                            // Named, not live: it ages with the clock.
                             .role(Role::Status)
+                            .when_some(state.as_ref(), |line, state| {
+                                line.aria_label(state.text.clone())
+                            })
                             .flex_1()
                             .min_w_0()
                             .h_flex()

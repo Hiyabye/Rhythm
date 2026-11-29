@@ -3,8 +3,12 @@
 //! the two ways a notice reaches outside the app (its original page in the
 //! browser and a downloaded file shown in the file manager).
 
-use crate::backend::Backend;
+use crate::{
+    a11y::{self, LiveRegion as _},
+    backend::Backend,
+};
 use gpui_kit::{
+    accesskit,
     component::{dialog::DialogButtonProps, WindowExt as _},
     App, KeyBinding, NoAction, PathPromptOptions, Window,
 };
@@ -55,10 +59,15 @@ pub(crate) fn confirm_with_error(
         let confirmed_on_ok = confirmed.clone();
         let confirmed_on_close = confirmed.clone();
         let sender = sender.clone();
+        // gpui-component's AlertDialog does not pass a name to its
+        // `AlertDialog` node, so the title and message are our own named
+        // nodes, the message announced as the dialog opens.
         alert
             .confirm()
-            .title("Rhythm")
-            .description(message.clone())
+            .title(a11y::heading("confirm-title", 2, "Rhythm"))
+            .description(
+                a11y::label("confirm-message", message.clone()).live(accesskit::Live::Assertive),
+            )
             .button_props(
                 DialogButtonProps::default()
                     .ok_text(ok_label.clone())

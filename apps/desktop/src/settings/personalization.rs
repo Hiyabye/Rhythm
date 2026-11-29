@@ -17,6 +17,7 @@ use super::{
     widgets::{group_title, segmented, Group, Hint, Row, Segment},
 };
 use crate::{
+    a11y,
     backend::Backend,
     dialog, fonts,
     reader::archive_error,
@@ -855,12 +856,9 @@ impl PersonalizationPane {
             ))
             .when(invalid, |body| {
                 body.child(
-                    div()
-                        .id("aliases-invalid")
-                        .role(Role::Alert)
+                    a11y::alert("aliases-invalid", ALIASES_INVALID)
                         .pt(px(6.))
-                        .text_color(palette.danger)
-                        .child(ALIASES_INVALID),
+                        .text_color(palette.danger),
                 )
             })
             .child(field(
@@ -1130,13 +1128,10 @@ impl Render for PersonalizationPane {
                 }),
             // `.loading`
             None if self.loading => div().child(
-                div()
-                    .id("personalization-loading")
-                    .role(Role::Status)
+                a11y::live_status("personalization-loading", LOADING)
                     .pb(px(25.))
                     .text_size(px(12.))
-                    .text_color(palette.secondary)
-                    .child(LOADING),
+                    .text_color(palette.secondary),
             ),
             None => div().child(
                 Button::new("personalization-retry")
@@ -1153,24 +1148,18 @@ impl Render for PersonalizationPane {
             // `.archive-error` (`role="alert"`)
             .when_some(self.error.clone(), |pane, error| {
                 pane.child(
-                    div()
-                        .id("personalization-error")
-                        .role(Role::Alert)
+                    a11y::alert("personalization-error", error)
                         .py(px(10.))
                         .text_size(px(12.))
                         .line_height(relative(1.8))
-                        .text_color(palette.danger)
-                        .child(error),
+                        .text_color(palette.danger),
                 )
             })
             .when(self.reset_pending, |pane| {
                 pane.child(
-                    div()
-                        .id("personalization-status")
-                        .role(Role::Status)
+                    a11y::live_status("personalization-status", RESETTING)
                         .text_size(px(12.))
-                        .text_color(palette.secondary)
-                        .child(RESETTING),
+                        .text_color(palette.secondary),
                 )
             })
             .child(body)

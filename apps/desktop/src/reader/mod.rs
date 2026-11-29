@@ -13,6 +13,7 @@ mod format;
 mod text;
 
 use crate::{
+    a11y,
     backend::Backend,
     calendar::{notice_date_todo, TodoPrefill},
     clock::{self, ClockFormat},
@@ -1023,12 +1024,11 @@ impl NoticeReader {
                     .child(detail.item.source_name.clone()),
             )
             .child(
-                div()
+                a11y::heading("reader-title", 1, detail.item.title.clone())
                     .my(px(12.))
                     .text_size(px(25.))
                     .font_weight(crate::fonts::weight(600))
-                    .line_height(relative(1.6))
-                    .child(detail.item.title.clone()),
+                    .line_height(relative(1.6)),
             )
             .when(trashed, |this| {
                 this.child(
@@ -1341,13 +1341,19 @@ impl NoticeReader {
         if detail.summary_only {
             let enabled = self.source_on();
             let state: AnyElement = if self.body.busy {
-                status(palette, "학교 사이트에서 본문을 가져오는 중입니다…").into_any_element()
+                status(
+                    "reader-body-loading",
+                    palette,
+                    "학교 사이트에서 본문을 가져오는 중입니다…",
+                )
+                .into_any_element()
             } else if let Some(error) = &self.body.error {
                 div()
                     .v_flex()
                     .items_start()
                     .gap_2()
                     .child(danger(
+                        "reader-body-error",
                         palette,
                         format!("본문을 가져오지 못했습니다. {error}"),
                     ))
@@ -1395,7 +1401,8 @@ impl NoticeReader {
             return self.plain(&detail.body_text, cx).into_any_element();
         }
         let resources = &detail.resources;
-        let image = |url: &str, alt: &str| self.image(url, alt, resources, palette);
+        let image =
+            |order: u64, url: &str, alt: &str| self.image(order, url, alt, resources, palette);
         let body = Body {
             palette,
             colors: colors(palette),
@@ -1442,15 +1449,29 @@ impl NoticeReader {
 
     fn image(
         &self,
+        order: u64,
         url: &str,
         alt: &str,
         resources: &[ResourceRecord],
         palette: &Palette,
     ) -> AnyElement {
         let resource = image_resource(url, resources);
-        // GPUI's image takes no text alternative yet (#352).
+        let file = resource
+            .map(|r| r.filename.as_str())
+            .filter(|name| !name.is_empty());
+        // GPUI's `img` takes no text alternative, so the wrapper is the
+        // image node, named by the alt text (or the file name).
+        let wrapper = div().id(("reader-image", order as usize)).role(Role::Image);
         if let Some(picture) = resource.and_then(|r| self.pictures.get(&r.id)) {
-            return div()
+            return wrapper
+                .aria_label(
+                    if alt.is_empty() {
+                        file.unwrap_or("본문 이미지")
+                    } else {
+                        alt
+                    }
+                    .to_owned(),
+                )
                 .w(px(picture.width))
                 .max_w_full()
                 .aspect_ratio(picture.width / picture.height)
@@ -1461,12 +1482,11 @@ impl NoticeReader {
         let name = if !alt.is_empty() {
             alt
         } else {
-            resource
-                .map(|r| r.filename.as_str())
-                .filter(|name| !name.is_empty())
-                .unwrap_or("로컬 파일 없음")
+            file.unwrap_or("로컬 파일 없음")
         };
-        div()
+        let placeholder = format!("[이미지: {name} · 첨부 자료에서 상태 확인]");
+        wrapper
+            .aria_label(placeholder.clone())
             .p(px(14.))
             .border_1()
             .border_dashed()
@@ -1474,7 +1494,7 @@ impl NoticeReader {
             .text_color(palette.secondary)
             .text_size(px(12.))
             .line_height(relative(1.6))
-            .child(format!("[이미지: {name} · 첨부 자료에서 상태 확인]"))
+            .child(placeholder)
             .into_any_element()
     }
 
@@ -1596,6 +1616,7 @@ impl NoticeReader {
         )
         .when(self.files.busy, |this| {
             this.child(status(
+                "reader-files-loading",
                 palette,
                 "학교 사이트에서 이미지와 첨부 파일을 내려받는 중입니다…",
             ))
@@ -1604,6 +1625,7 @@ impl NoticeReader {
             self.files.error.clone().filter(|_| !self.files.busy),
             |this, error| {
                 this.child(danger(
+                    "reader-files-error",
                     palette,
                     format!("자료를 내려받지 못했습니다. {error}"),
                 ))
@@ -1688,21 +1710,21 @@ fn mark(palette: &Palette, text: String) -> Div {
         .child(text)
 }
 
-fn status(palette: &Palette, text: &'static str) -> Div {
-    div()
+/// A loading line, announced when it appears.
+fn status(id: &'static str, palette: &Palette, text: &'static str) -> a11y::Live {
+    a11y::live_status(id, text)
         .pb(px(25.))
         .text_size(px(12.))
         .text_color(palette.secondary)
-        .child(text)
 }
 
-fn danger(palette: &Palette, text: String) -> Div {
-    div()
+/// An error, announced at once.
+fn danger(id: &'static str, palette: &Palette, text: String) -> a11y::Live {
+    a11y::alert(id, text)
         .py(px(10.))
         .text_size(px(12.))
         .line_height(relative(1.8))
         .text_color(palette.danger)
-        .child(text)
 }
 
 fn footnote(palette: &Palette, text: &'static str) -> Div {
@@ -1752,19 +1774,22 @@ impl Render for NoticeReader {
                     ),
             )
             .when_some(self.error.clone(), |this, error| {
-                this.child(danger(palette, error))
+                this.child(danger("reader-error", palette, error))
             })
             .when_some(self.feedback.clone(), |this, feedback| {
                 this.child(
-                    div()
+                    a11y::live_status("reader-feedback", feedback)
                         .my(px(8.))
                         .text_size(px(12.))
-                        .text_color(palette.secondary)
-                        .child(feedback),
+                        .text_color(palette.secondary),
                 )
             })
             .when(self.loading, |this| {
-                this.child(status(palette, "로컬 공지를 불러오는 중입니다…"))
+                this.child(status(
+                    "reader-loading",
+                    palette,
+                    "로컬 공지를 불러오는 중입니다…",
+                ))
             })
             .when_some(detail, |this, detail| {
                 this.child(self.header(&detail, cx))

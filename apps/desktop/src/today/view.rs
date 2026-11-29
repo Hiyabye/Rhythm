@@ -5,6 +5,7 @@ use super::{
     Today, TodayEvent,
 };
 use crate::{
+    a11y::{self, LiveRegion as _},
     archive::PAGE_SIZE,
     calendar::{
         entry::{EntryKind, EntryRow},
@@ -30,6 +31,8 @@ use rhythm_core::storage::{
     notice_dates::NoticeDate,
     personalization::{PersonalizationRecommendations, PersonalizedRecommendation},
 };
+
+const WEEK_LOADING: &str = "오늘 공지를 불러오는 중입니다…";
 
 impl Render for Today {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -118,7 +121,11 @@ impl Today {
                     .text_color(palette.secondary)
                     .child(icon(Name::Extensions).size(px(30.))),
             )
-            .child(text::HEADLINE.apply(div()).mb_2().child("오늘을 채울 확장 기능을 켜 보세요"))
+            .child(
+                text::HEADLINE
+                    .apply(a11y::heading("today-blank-heading", 2, "오늘을 채울 확장 기능을 켜 보세요"))
+                    .mb_2(),
+            )
             .child(
                 div()
                     .max_w(px(360.))
@@ -383,7 +390,11 @@ fn first_run(palette: &Palette, cx: &mut Context<Today>) -> Div {
         .rounded(radius::CARD)
         .bg(palette.pane)
         .text_color(palette.text_2)
-        .child(text::HEADLINE.apply(div()).text_color(palette.text).child("Rhythm 시작하기"))
+        .child(
+            text::HEADLINE
+                .apply(a11y::heading("first-run-heading", 2, "Rhythm 시작하기"))
+                .text_color(palette.text),
+        )
         .child("Rhythm은 공지를 이 기기에 보관하므로 인터넷 없이도 읽고 검색할 수 있습니다. 계정과 클라우드 없이 자료와 설정을 모두 이 기기에만 저장합니다.")
         .child(
             div()
@@ -435,7 +446,7 @@ impl Today {
                     .pb_2()
                     .border_b_1()
                     .border_color(palette.line)
-                    .child(text::HEADLINE.apply(div()).child("앞으로 7일"))
+                    .child(text::HEADLINE.apply(a11y::heading("week-heading", 2, "앞으로 7일")))
                     .child(
                         text::META
                             .apply(div())
@@ -445,9 +456,11 @@ impl Today {
             )
             .when(current.is_none(), |pane| {
                 pane.child(
-                    week_note(palette, "오늘 공지를 불러오는 중입니다…")
+                    week_note(palette, WEEK_LOADING)
                         .id("week-loading")
                         .role(Role::Status)
+                        .aria_label(WEEK_LOADING)
+                        .live(accesskit::Live::Polite)
                         .mt_2(),
                 )
             })
@@ -630,9 +643,12 @@ fn week_notice_date(
     )
 }
 
-fn day_label(day: NaiveDate, today: NaiveDate, palette: &Palette) -> Div {
+fn day_label(day: NaiveDate, today: NaiveDate, palette: &Palette) -> Stateful<Div> {
     let is_today = day == today;
     div()
+        .id("day-label")
+        .role(Role::Label)
+        .aria_label(format::week_day_name(day, today))
         .h_flex()
         .w(px(58.))
         .h(px(30.))

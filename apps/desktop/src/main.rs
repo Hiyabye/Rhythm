@@ -6,6 +6,7 @@
 // A release build is a GUI app on Windows, with no console window.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod a11y;
 mod activation;
 mod archive;
 mod autostart;

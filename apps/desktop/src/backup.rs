@@ -4,6 +4,7 @@
 //! quits without relaunching and the next launch finishes it.
 
 use crate::{
+    a11y::LiveRegion as _,
     archive::count,
     backend::Backend,
     clock::{self, ClockFormat},
@@ -360,6 +361,11 @@ impl Render for BackupPane {
         );
         let busy_row = busy.then(|| {
             // `.busy-line`
+            let message = if self.cancelling {
+                "취소하고 임시 파일을 정리하는 중…"
+            } else {
+                "작업 중…"
+            };
             let line = div()
                 .h_flex()
                 .items_center()
@@ -368,14 +374,12 @@ impl Render for BackupPane {
                 .text_size(px(12.))
                 .text_color(palette.secondary)
                 .child(Spinner::new().xsmall())
-                .child(if self.cancelling {
-                    "취소하고 임시 파일을 정리하는 중…"
-                } else {
-                    "작업 중…"
-                });
+                .child(message);
             div()
                 .id("backup-busy")
                 .role(Role::Status)
+                .aria_label(message)
+                .live(accesskit::Live::Polite)
                 .h_flex()
                 .items_center()
                 .gap(px(10.))

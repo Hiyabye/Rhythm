@@ -1,5 +1,6 @@
 use super::{model::*, seat_map::MapInput, Action, Field, StudiumEvent, StudiumPage};
 use crate::{
+    a11y::{self, LiveRegion as _},
     archive::count,
     clock, fonts,
     settings::widgets::{error_line, sync_select, trailing_select, Choice, Hint},
@@ -46,23 +47,21 @@ impl Render for StudiumPage {
                         .on_click(cx.listener(|this, _, _, cx| this.open_mini(cx))),
                 )
                 .when(!self.mini_notice.is_empty(), |row| {
-                    row.child(
-                        div()
-                            .id("studium-mini-notice")
-                            .role(Role::Status)
-                            .child(self.mini_notice),
-                    )
+                    row.child(a11y::live_status("studium-mini-notice", self.mini_notice))
                 }),
         );
         if let Some(error) = &self.mini_error {
             page = page.child(error_line("studium-mini-error", error.clone(), &palette));
         }
         if self.loading {
-            return page.child(status(
-                "studium-loading",
-                "열람실 설정을 불러오는 중입니다…",
-                &palette,
-            ));
+            return page.child(
+                status(
+                    "studium-loading",
+                    "열람실 설정을 불러오는 중입니다…",
+                    &palette,
+                )
+                .live(accesskit::Live::Polite),
+            );
         }
         if self.snapshot.is_none() {
             return page.child(
@@ -295,6 +294,7 @@ impl StudiumPage {
                 div()
                     .id(("studium-summary", index))
                     .role(Role::ListItem)
+                    .aria_label(format!("{} · {}", room.label, studium_state_label(state)))
                     .h_flex()
                     .flex_wrap()
                     .justify_between()
@@ -622,6 +622,7 @@ pub(super) fn heading(id: &'static str, label: &'static str, size: f32) -> State
     div()
         .id(id)
         .role(Role::Heading)
+        .aria_label(label)
         .text_size(px(size))
         .font_weight(fonts::weight(650))
         .child(label)
@@ -635,18 +636,27 @@ pub(super) fn help(line: impl Into<SharedString>, palette: &Palette) -> Div {
         .child(line.into())
 }
 
+/// A named status line, silent: most of the page's lines change with the
+/// automatic checks or the clock (`a11y` live rule).
 pub(super) fn status(
     id: &'static str,
     line: impl Into<SharedString>,
     palette: &Palette,
 ) -> Stateful<Div> {
-    help(line, palette).id(id).role(Role::Status)
+    let line = line.into();
+    help(line.clone(), palette)
+        .id(id)
+        .role(Role::Status)
+        .aria_label(line)
 }
 
+/// A message about what the user entered, announced when it appears.
 pub(super) fn validation(
     id: &'static str,
     line: impl Into<SharedString>,
     palette: &Palette,
-) -> Stateful<Div> {
-    status(id, line, palette).text_color(palette.danger)
+) -> a11y::Live {
+    status(id, line, palette)
+        .text_color(palette.danger)
+        .live(accesskit::Live::Polite)
 }

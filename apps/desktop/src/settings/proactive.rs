@@ -13,6 +13,7 @@ use super::widgets::{
     group_heading, group_title, sync_select, trailing_select, Choice, Group, Hint, Row,
 };
 use crate::{
+    a11y,
     backend::Backend,
     calendar::time_field::{TimeChanged, TimeField},
     clock::{self, ClockFormat},
@@ -1279,11 +1280,15 @@ impl Render for ProactivePane {
         let loaded = self.data.is_some() && self.lifecycle.is_some();
         let body = if self.loading {
             // `.loading`
-            div()
+            div().child(
+                a11y::live_status(
+                    ("proactive-loading", self.part as usize),
+                    "설정을 불러오는 중입니다…",
+                )
                 .pb(px(25.))
                 .text_size(px(12.))
-                .text_color(palette.secondary)
-                .child("설정을 불러오는 중입니다…")
+                .text_color(palette.secondary),
+            )
         } else if loaded {
             match self.part {
                 Part::Background => self.background(window, cx),
@@ -1305,14 +1310,11 @@ impl Render for ProactivePane {
             // `.archive-error` (`role="alert"`)
             .when_some(self.error.clone(), |part, error| {
                 part.child(
-                    div()
-                        .id(("proactive-error", self.part as usize))
-                        .role(Role::Alert)
+                    a11y::alert(("proactive-error", self.part as usize), error)
                         .py(px(10.))
                         .text_size(px(12.))
                         .line_height(relative(1.8))
-                        .text_color(palette.danger)
-                        .child(error),
+                        .text_color(palette.danger),
                 )
             })
             .child(body)

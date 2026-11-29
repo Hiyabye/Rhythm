@@ -6,6 +6,7 @@
 //! position.
 
 use crate::{
+    a11y,
     archive::{self, count, group_scope, organization_label, ArchiveList, ListEvent},
     backend::Backend,
     backup::BackupPane,
@@ -1127,15 +1128,25 @@ impl MainWindow {
         id: impl Into<ElementId>,
         label: impl Into<SharedString>,
         lead: Lead,
-        badge: Option<u64>,
+        badge: Option<(u64, &'static str)>,
         active: bool,
         target: (Page, String, String),
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let palette = theme::palette(cx);
         let board = matches!(lead, Lead::Swatch(_));
+        let label = label.into();
+        // Named like Svelte's buttons (`aria-label`, the count read with
+        // what it counts); a board's caller replaces the name. Keyboard
+        // reach is #352 PR 2.
         div()
             .id(id)
+            .role(Role::Button)
+            .aria_label(label.clone())
+            .aria_selected(active)
+            .when_some(badge, |item, (value, counted)| {
+                item.aria_description(sidebar::count_description(counted, value))
+            })
             .min_h(px(30.))
             .h_flex()
             .items_center()
@@ -1173,9 +1184,9 @@ impl MainWindow {
                     .overflow_hidden()
                     .text_ellipsis()
                     .whitespace_nowrap()
-                    .child(label.into()),
+                    .child(label),
             )
-            .when_some(badge, |item, value| {
+            .when_some(badge, |item, (value, _)| {
                 item.child(
                     div()
                         .text_size(px(12.))
@@ -1207,7 +1218,8 @@ impl MainWindow {
                     ("nav", index),
                     item.label,
                     Lead::Icon(page_icon(item.id)),
-                    sidebar::nav_count(item.id, self.summary.as_ref(), open_tasks),
+                    sidebar::nav_count(item.id, self.summary.as_ref(), open_tasks)
+                        .map(|value| (value, sidebar::count_label(item.id))),
                     self.page == item.id && self.scope.is_empty(),
                     (item.id, String::new(), String::new()),
                     cx,
@@ -1218,6 +1230,9 @@ impl MainWindow {
         entries.extend(self.board_entries(&enabled, palette, cx));
         let settings = matches!(self.page, Page::Settings(_));
         div()
+            .id("sidebar")
+            .role(Role::Navigation)
+            .aria_label("주 메뉴")
             .v_flex()
             .w(spacing::SIDEBAR)
             .h_full()
@@ -1243,9 +1258,13 @@ impl MainWindow {
                     .pt(px(14.))
                     .gap(px(4.))
                     .when_some(self.sync_line(), |this, (running, line)| {
-                        // `.sync-line`
+                        // `.sync-line`: named, but not live; it changes
+                        // on its own and would flood VoiceOver.
                         this.child(
                             div()
+                                .id("sync-line")
+                                .role(Role::Status)
+                                .aria_label(line.clone())
                                 .h_flex()
                                 .items_center()
                                 .gap(px(6.))
@@ -1310,17 +1329,21 @@ impl MainWindow {
                 .flat_map(|snapshot| &snapshot.extensions)
                 .find(|extension| extension.id == section.extension)
                 .map_or(section.extension, |extension| extension.display_name);
-            // `.source-group-heading`
+            // `.source-group-heading`, a heading so VoiceOver can jump
+            // between sections.
             entries.push(
-                div()
-                    .mt(px(18.))
-                    .mb(px(4.))
-                    .mx(px(10.))
-                    .text_size(px(11.))
-                    .font_weight(crate::fonts::weight(600))
-                    .text_color(palette.secondary)
-                    .child(name)
-                    .into_any_element(),
+                a11y::heading(
+                    SharedString::from(format!("group-{}", section.extension)),
+                    2,
+                    name.to_owned(),
+                )
+                .mt(px(18.))
+                .mb(px(4.))
+                .mx(px(10.))
+                .text_size(px(11.))
+                .font_weight(crate::fonts::weight(600))
+                .text_color(palette.secondary)
+                .into_any_element(),
             );
             for feed in &section.feeds {
                 entries.push(
@@ -1328,7 +1351,7 @@ impl MainWindow {
                         SharedString::from(format!("feed-{}", feed.group.id)),
                         feed.group.name.clone(),
                         Lead::Swatch(palette.family_color(feed.family)),
-                        (feed.unread > 0).then_some(feed.unread),
+                        (feed.unread > 0).then_some((feed.unread, sidebar::UNREAD)),
                         scoped.feed() == Some(feed.group.id.as_str()),
                         (Page::Inbox, group_scope(&feed.group.id), String::new()),
                         cx,
@@ -1340,7 +1363,8 @@ impl MainWindow {
                 // An organization named like its section (사이버캠퍼스) would
                 // only repeat the heading.
                 if *organization != name {
-                    // `.board-organization`
+                    // `.board-organization`, not read (`aria-hidden`): each
+                    // board's name carries it.
                     entries.push(
                         div()
                             .pt(px(6.))
@@ -1364,7 +1388,7 @@ impl MainWindow {
                                     SharedString::from(format!("course-{}", course.course_key)),
                                     course.name.clone(),
                                     Lead::Swatch(swatch),
-                                    (course.unread > 0).then_some(course.unread),
+                                    (course.unread > 0).then_some((course.unread, sidebar::UNREAD)),
                                     scoped.course == Some(course.name.as_str()),
                                     (
                                         Page::Inbox,
@@ -1383,11 +1407,18 @@ impl MainWindow {
                             SharedString::from(format!("board-{}", board.definition.id)),
                             board.definition.name.clone(),
                             Lead::Swatch(swatch),
-                            (board.unread > 0).then_some(board.unread),
+                            (board.unread > 0).then_some((board.unread, sidebar::UNREAD)),
                             self.page == Page::Inbox && self.scope == board.definition.id,
                             (Page::Inbox, board.definition.id.clone(), String::new()),
                             cx,
                         )
+                        // The organization label is not read (`aria-hidden`
+                        // in Svelte); the name carries it.
+                        .aria_label(format!(
+                            "{} {}",
+                            organization_label(&board.definition.organization),
+                            board.definition.name
+                        ))
                         .into_any_element(),
                     );
                 }
@@ -1400,6 +1431,8 @@ impl MainWindow {
                             "no-boards-{}",
                             section.extension
                         )))
+                        .role(Role::Button)
+                        .aria_label("구독한 게시판 없음 · 설정")
                         .min_h(px(30.))
                         .h_flex()
                         .items_center()
@@ -1470,7 +1503,7 @@ impl MainWindow {
         };
         div()
             .v_flex()
-            .child(text::DISPLAY.apply(div()).child(title))
+            .child(text::DISPLAY.apply(a11y::heading("page-title", 1, title)))
             .when_some(subtitle, |this, subtitle| {
                 this.child(
                     div()
@@ -1878,6 +1911,7 @@ impl Render for MainWindow {
             .child(
                 div()
                     .id("page")
+                    .role(Role::Main)
                     .track_scroll(&self.scroll)
                     .v_flex()
                     .flex_1()
@@ -1891,7 +1925,7 @@ impl Render for MainWindow {
                     // The reader shows the notice's own title instead.
                     .when(reader.is_none(), |page| page.child(self.header(cx)))
                     .when_some(self.error.clone(), |page, error| {
-                        page.child(div().text_color(palette.danger).child(error))
+                        page.child(a11y::alert("shell-error", error).text_color(palette.danger))
                     })
                     // Page swaps animate entry only, so two pages never coexist.
                     .child(div().child(body).with_animation(

@@ -139,6 +139,26 @@ pub(crate) fn nav_count(
     (count > 0).then_some(count)
 }
 
+/// What a page's count counts, read with it (`navCount`'s labels).
+pub(crate) fn count_label(page: Page) -> &'static str {
+    match page {
+        Page::Today => "최근 동기화로 새 공지",
+        Page::Opportunities => "오늘 마감",
+        Page::Bookmark => "저장한 공지",
+        Page::Tasks => "남은 과제",
+        Page::Trash => "휴지통의 공지",
+        _ => UNREAD,
+    }
+}
+
+/// What a board's, group feed's or course's count counts.
+pub(crate) const UNREAD: &str = "읽지 않은 공지";
+
+/// The spoken form of a sidebar count, which is shown alone.
+pub(crate) fn count_description(label: &str, count: u64) -> String {
+    format!("{label} {count}개")
+}
+
 /// eClass shows Korean local time without an offset (`YYYY-MM-DDTHH:MM` or
 /// `YYYY-MM-DD`, the end of that day); read it as KST on any device
 /// (`kstInstant`).
@@ -445,6 +465,23 @@ mod tests {
         assert_eq!(count(Page::Calendar), None);
         assert_eq!(nav_count(Page::Inbox, None, 0), None);
         assert_eq!(nav_count(Page::Tasks, None, 0), None);
+    }
+
+    #[test]
+    fn counts_are_read_with_what_they_count() {
+        assert_eq!(
+            count_description(count_label(Page::Today), 2),
+            "최근 동기화로 새 공지 2개"
+        );
+        assert_eq!(
+            count_description(count_label(Page::Search), 7),
+            "읽지 않은 공지 7개"
+        );
+        assert_eq!(
+            count_description(count_label(Page::Tasks), 5),
+            "남은 과제 5개"
+        );
+        assert_eq!(count_description(UNREAD, 1200), "읽지 않은 공지 1200개");
     }
 
     fn task(

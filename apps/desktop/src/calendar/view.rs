@@ -8,6 +8,7 @@ use super::{
     notice_date_todo, Calendar, CalendarEvent, Form, Layer, TodoPrefill,
 };
 use crate::{
+    a11y::{self, LiveRegion as _},
     clock,
     icon::{icon, Name},
     reader::notice_date_mark,
@@ -40,14 +41,13 @@ impl Calendar {
             .flex_wrap()
             .gap_2()
             .child(
-                div()
-                    .text_size(px(17.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(format!(
-                        "{}년 {}월",
-                        self.selected.year(),
-                        self.selected.month()
-                    )),
+                a11y::heading(
+                    "calendar-month-heading",
+                    2,
+                    format!("{}년 {}월", self.selected.year(), self.selected.month()),
+                )
+                .text_size(px(17.))
+                .font_weight(FontWeight::SEMIBOLD),
             )
             .child(
                 div()
@@ -158,6 +158,7 @@ impl Calendar {
                         div()
                             .id(weekday)
                             .role(Role::ColumnHeader)
+                            .aria_label(format!("{weekday}요일"))
                             .flex_1()
                             .px_2()
                             .py_1()
@@ -343,6 +344,14 @@ impl Calendar {
                     .gap_2()
                     .child(
                         div()
+                            .id("calendar-day-heading")
+                            .role(Role::Heading)
+                            .aria_level(2)
+                            .aria_label(if self.selected == self.today {
+                                format!("{} · 오늘", day_label(self.selected))
+                            } else {
+                                day_label(self.selected)
+                            })
                             .h_flex()
                             .flex_wrap()
                             .text_size(px(15.))
@@ -370,7 +379,13 @@ impl Calendar {
                     }),
             )
             .when_some(self.feedback.clone(), |panel, message| {
-                panel.child(footnote(palette, message))
+                panel.child(
+                    footnote(palette, message.clone())
+                        .id("calendar-feedback")
+                        .role(Role::Status)
+                        .aria_label(message)
+                        .live(accesskit::Live::Polite),
+                )
             })
             .when_some(
                 self.error
@@ -379,13 +394,12 @@ impl Calendar {
                     .or_else(|| self.tasks_error.clone()),
                 |panel, error| {
                     panel.child(
-                        div()
+                        a11y::alert("calendar-error", error)
                             .min_w_0()
                             .max_w_full()
                             .whitespace_normal()
                             .text_size(px(12.))
-                            .text_color(palette.danger)
-                            .child(error),
+                            .text_color(palette.danger),
                     )
                 },
             );
@@ -704,7 +718,11 @@ fn render_form(
         .child(field("제목", Input::new(&form.title).small().aria_label("제목").disabled(busy), palette))
         .child(div().h_flex().flex_wrap().items_start().gap_2()
             .when_some(form.date.as_ref(), |row, date| {
-                row.child(field("날짜", DatePicker::new(date).small().w(px(124.)).disabled(busy), palette).flex_none())
+                // gpui-component's DatePicker takes no accessible name, so a
+                // labelled group carries it.
+                let picker = div().id("calendar-date").role(Role::Group).aria_label("날짜")
+                    .child(DatePicker::new(date).small().w(px(124.)).disabled(busy));
+                row.child(field("날짜", picker, palette).flex_none())
             })
             .child(field("시간 (선택)", form.time.clone(), palette).flex_none())
             .child(field("알림", Select::new(&form.reminder.state).small().w(px(138.))

@@ -11,6 +11,7 @@
 //! window's usual paths.
 
 use crate::{
+    a11y,
     archive::count,
     backend::Backend,
     fonts,
@@ -783,6 +784,7 @@ impl MainWindow {
                                             .track_focus(&heading)
                                             .role(Role::Heading)
                                             .aria_level(1)
+                                            .aria_label(step.title)
                                             .child(step.title),
                                     )
                                     .child(
@@ -918,12 +920,9 @@ impl MainWindow {
                     .child(self.model_tile(entry, model, ai.busy, &palette, cx))
                     .child(footnote(AI_FOOTNOTE, cx).mx(px(4.))),
                 None if setup.ai_error.is_none() => step.child(
-                    div()
-                        .id("setup-ai-loading")
-                        .role(Role::Status)
+                    a11y::live_status("setup-ai-loading", AI_LOADING)
                         .text_size(px(12.))
-                        .text_color(palette.secondary)
-                        .child(AI_LOADING),
+                        .text_color(palette.secondary),
                 ),
                 None => step,
             })
@@ -951,6 +950,11 @@ impl MainWindow {
                 div()
                     .id("setup-model-tile")
                     .role(Role::ListItem)
+                    .aria_label(if view.installed {
+                        format!("{name} · 설치됨")
+                    } else {
+                        name.to_string()
+                    })
                     .v_flex()
                     .gap(px(3.))
                     .w(px(280.))
@@ -971,13 +975,9 @@ impl MainWindow {
                             .justify_between()
                             .gap(px(8.))
                             .child(
-                                div()
-                                    .id("setup-model-name")
-                                    .role(Role::Heading)
-                                    .aria_level(4)
+                                a11y::heading("setup-model-name", 4, name.clone())
                                     .text_size(px(14.))
-                                    .font_weight(fonts::weight(650))
-                                    .child(name.clone()),
+                                    .font_weight(fonts::weight(650)),
                             )
                             .when(view.installed, |heading| {
                                 heading.child(
@@ -1034,12 +1034,9 @@ impl MainWindow {
                                 ),
                         ),
                         (TileBody::Verifying, _) => tile.child(
-                            div()
-                                .id("setup-ai-verifying")
-                                .role(Role::Status)
+                            a11y::live_status("setup-ai-verifying", "파일 확인 중")
                                 .text_size(px(12.))
-                                .text_color(palette.secondary)
-                                .child("파일 확인 중"),
+                                .text_color(palette.secondary),
                         ),
                         _ => tile,
                     })

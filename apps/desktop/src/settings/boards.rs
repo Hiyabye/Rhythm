@@ -20,6 +20,7 @@ use super::{
     widgets::{a11y_disabled, disclosure, error_line, footnote, group_title, popover, Hint},
 };
 use crate::{
+    a11y,
     archive::organization_label,
     backend::Backend,
     clock::{self, ClockFormat},
@@ -960,10 +961,12 @@ impl SourcesPane {
             )
             .child(Hint::new("가져오기", COLLECT_HINT))
             .child(
-                // `.collect-status`
+                // `.collect-status`: named, not live (it counts pages while
+                // a run goes on).
                 div()
                     .id("collect-status")
                     .role(Role::Status)
+                    .when_some(line.clone(), |status, line| status.aria_label(line))
                     .flex_1()
                     .min_w_0()
                     .h_flex()
@@ -1459,6 +1462,7 @@ impl SourcesPane {
                             )))
                             .role(Role::Heading)
                             .aria_level(3)
+                            .aria_label(node.group.name.clone())
                             .min_w_0()
                             .text_size(px(15.))
                             .font_weight(fonts::weight(650))
@@ -1675,6 +1679,15 @@ fn skipped(body: Div, source: &SourceInfo, look: Look, pane: &WeakEntity<Sources
                 div()
                     .id(("skipped-item", index))
                     .role(Role::ListItem)
+                    .aria_label(format!(
+                        "공지 {} · {}",
+                        item.external_id,
+                        if item.archived {
+                            ARCHIVED_SKIP.to_owned()
+                        } else {
+                            archive_error(&item.reason)
+                        }
+                    ))
                     .v_flex()
                     .gap(px(1.))
                     .child(
@@ -1812,13 +1825,10 @@ impl Render for SourcesPane {
             .when(self.loading && sources.is_empty(), |pane| {
                 // `.loading`
                 pane.child(
-                    div()
-                        .id("source-loading")
-                        .role(Role::Status)
+                    a11y::live_status("source-loading", LOADING)
                         .pb(px(25.))
                         .text_size(px(12.))
-                        .text_color(palette.secondary)
-                        .child(LOADING),
+                        .text_color(palette.secondary),
                 )
             })
             .children(cards)

@@ -4,12 +4,13 @@
 
 use super::{
     format::{
-        self, count, deadline_label, fold_rows, group_scope, highlight_ranges, scope_group,
-        PAGE_SIZE,
+        self, count, deadline_label, fold_rows, group_scope, highlight_ranges, read_state,
+        scope_group, PAGE_SIZE,
     },
     ArchiveList, ListEvent, Sort,
 };
 use crate::{
+    a11y::{self, LiveRegion as _},
     icon::{icon, Name},
     nav::{Page, Pane},
     theme::{self, radius, text, Palette},
@@ -263,7 +264,7 @@ impl ArchiveList {
         )
     }
 
-    fn feed_banner(&self, cx: &mut Context<Self>) -> Option<Div> {
+    fn feed_banner(&self, cx: &mut Context<Self>) -> Option<a11y::Live> {
         if self.page != Page::Inbox || !self.enabled.contains(&extensions::NOTICES) {
             return None;
         }
@@ -289,9 +290,13 @@ impl ArchiveList {
                 "서버에서 3시간 넘게 새 피드를 만들지 못했습니다. 받은 공지는 그대로 볼 수 있고, 갱신되면 자동으로 받습니다.",
             ),
         };
-        // `.banner`
+        // `.banner` (`role="status"`): it appears when a feed check ends.
         Some(
             div()
+                .id("feed-banner")
+                .role(Role::Status)
+                .aria_label(format!("{title}. {detail}"))
+                .live(accesskit::Live::Polite)
                 .h_flex()
                 .items_start()
                 .gap(px(10.))
@@ -364,8 +369,17 @@ impl ArchiveList {
                     .items_baseline()
                     .gap(px(8.))
                     .child(
+                        // Svelte's `h2` holds the count too.
                         text::HEADLINE
                             .apply(div())
+                            .id("list-heading")
+                            .role(Role::Heading)
+                            .aria_level(2)
+                            .aria_label(format!(
+                                "{} {}",
+                                format::heading(self.page, &self.query),
+                                count(self.result.total)
+                            ))
                             .child(format::heading(self.page, &self.query)),
                     )
                     .child(
@@ -558,7 +572,6 @@ impl ArchiveList {
         } else {
             folded.iter().filter(|copy| !copy.is_read).count()
         };
-        let unread = !item.is_read || hidden_unread > 0;
         let group: SharedString = format!("notice-row-{id}").into();
         div()
             .id(("notice-row", id as u64))
@@ -586,7 +599,7 @@ impl ArchiveList {
                     ),
                 )
             })
-            .child(self.row_body(item, unread, member, today, cx))
+            .child(self.row_body(item, hidden_unread, member, today, cx))
             .child(self.row_actions(item, &group, cx))
             .when(!folded.is_empty(), |this| {
                 let label = if expanded {
@@ -625,13 +638,14 @@ impl ArchiveList {
     fn row_body(
         &self,
         item: &DocumentItem,
-        unread: bool,
+        hidden_unread: usize,
         member: bool,
         today: NaiveDate,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let palette = theme::palette(cx);
         let id = item.id;
+        let unread = !item.is_read || hidden_unread > 0;
         let label = self
             .labels
             .get(&id)
@@ -665,9 +679,21 @@ impl ArchiveList {
                 .text_color(palette.secondary)
                 .child(text)
         };
-        // `.notice-open`
+        // `.notice-open`: named by the title, with the read state the dot
+        // shows and the meta line. Keyboard reach is #352 PR 2.
+        let published = crate::clock::archive_date(Some(&item.published_at), None);
+        let mut about = vec![
+            read_state(item.is_read, hidden_unread),
+            item.source_name.clone(),
+            published.clone(),
+        ];
+        about.extend(item.category.clone());
+        about.extend(deadline.map(|deadline| deadline_label(deadline, today, self.clock)));
         div()
             .id(("notice-open", id as u64))
+            .role(Role::Button)
+            .aria_label(item.title.clone())
+            .aria_description(about.join(" · "))
             .v_flex()
             .flex_1()
             .min_w_0()
@@ -708,7 +734,7 @@ impl ArchiveList {
                     .line_height(relative(1.5))
                     .text_color(palette.secondary)
                     .child(item.source_name.clone())
-                    .child(crate::clock::archive_date(Some(&item.published_at), None))
+                    .child(published)
                     .when_some(item.category.clone(), |this, category| this.child(category))
                     .when_some(deadline, |this, deadline| {
                         let label = deadline_label(deadline, today, self.clock);
@@ -1004,9 +1030,13 @@ impl Render for ArchiveList {
             })
             .when(self.selecting && has_rows, |this| this.child(self.bulk_bar(cx)))
             .when_some(self.error.clone(), |this, error| {
-                // `.archive-error`
+                // `.archive-error` (`role="alert"`)
                 this.child(
                     div()
+                        .id("list-error")
+                        .role(Role::Alert)
+                        .aria_label(error.clone())
+                        .live(accesskit::Live::Assertive)
                         .h_flex()
                         .flex_wrap()
                         .items_center()
@@ -1026,21 +1056,19 @@ impl Render for ArchiveList {
             })
             .when_some(self.feedback.clone(), |this, feedback| {
                 this.child(
-                    div()
+                    a11y::live_status("list-feedback", feedback)
                         .my(px(8.))
                         .text_size(px(12.))
                         .line_height(relative(1.6))
-                        .text_color(palette.secondary)
-                        .child(feedback),
+                        .text_color(palette.secondary),
                 )
             })
             .when(self.loading, |this| {
                 this.child(
-                    div()
+                    a11y::live_status("list-loading", "로컬 공지를 불러오는 중입니다…")
                         .pb(px(25.))
                         .text_size(px(12.))
-                        .text_color(palette.secondary)
-                        .child("로컬 공지를 불러오는 중입니다…"),
+                        .text_color(palette.secondary),
                 )
             })
             .map(|this| {

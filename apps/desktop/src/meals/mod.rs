@@ -457,7 +457,7 @@ impl Render for MealsPage {
             .gap(px(14.))
             .when(!self.notices, |page| page.child(self.note(palette, cx)))
             .when_some(error, |page, error| {
-                page.child(error_line("meals-error", error.clone(), palette).aria_label(error))
+                page.child(error_line("meals-error", error, palette))
             });
         match &self.result {
             None => {

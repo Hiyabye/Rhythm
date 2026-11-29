@@ -22,9 +22,11 @@ pub(crate) struct Body<'a> {
     pub palette: &'a Palette,
     pub colors: Colors,
     pub on_link: OnLink,
-    /// The element for an image block, from its resource URL and alt text.
-    pub image: &'a dyn Fn(&str, &str) -> AnyElement,
-    /// Numbers text runs in reading order, for their IDs and the selection.
+    /// The element for an image block, from its number (for its ID), its
+    /// resource URL and alt text.
+    pub image: &'a dyn Fn(u64, &str, &str) -> AnyElement,
+    /// Numbers text runs and images in reading order, for their IDs and
+    /// the selection.
     pub order: Counter<u64>,
 }
 
@@ -119,7 +121,11 @@ impl Body<'_> {
                 .pl(px(40.))
                 .child(self.blocks(blocks, depth + 1))
                 .into_any_element(),
-            Block::Image { url, alt } => (self.image)(url, alt),
+            Block::Image { url, alt } => {
+                let order = self.order.get();
+                self.order.set(order + 1);
+                (self.image)(order, url, alt)
+            }
             Block::Rule => div()
                 .w_full()
                 .h(px(1.))

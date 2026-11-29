@@ -18,6 +18,7 @@ pub(crate) mod proactive;
 pub(crate) mod widgets;
 
 use crate::{
+    a11y::{self, LiveRegion as _},
     clock::ClockFormat,
     icon::{icon, Name},
     motion,
@@ -254,11 +255,13 @@ impl MainWindow {
                     .when(loading, |pane| {
                         // `.loading`
                         pane.child(
-                            div()
-                                .pb(px(25.))
-                                .text_size(px(12.))
-                                .text_color(palette.secondary)
-                                .child("저장된 설정을 불러오는 중입니다…"),
+                            a11y::live_status(
+                                "settings-loading",
+                                "저장된 설정을 불러오는 중입니다…",
+                            )
+                            .pb(px(25.))
+                            .text_size(px(12.))
+                            .text_color(palette.secondary),
                         )
                     })
                     .child(body),
@@ -421,9 +424,13 @@ impl MainWindow {
 /// as it appears. `key` changes with every notice so each one animates.
 pub(crate) fn save_notice(notice: SharedString, key: u64, cx: &App) -> impl IntoElement {
     let palette = theme::palette(cx);
+    // A new notice is a new node (the key is in its ID), so each one is
+    // announced (`aria-live="polite"`).
     div()
         .id("save-notice")
         .role(Role::Status)
+        .aria_label(notice.clone())
+        .live(accesskit::Live::Polite)
         .absolute()
         .right(px(28.))
         .bottom(px(24.))

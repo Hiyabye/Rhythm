@@ -11,6 +11,7 @@
 
 use super::widgets::{disclosure, error_line, footnote, group_title, Group, Hint, Row};
 use crate::{
+    a11y,
     archive::count,
     backend::Backend,
     dialog, fonts, motion,
@@ -663,13 +664,10 @@ impl AiPane {
             }
             (Variant::Verifying, _) => {
                 row = row.control(
-                    div()
-                        .id("ai-verifying")
-                        .role(Role::Status)
+                    a11y::live_status("ai-verifying", "파일 확인 중")
                         .text_size(px(12.))
                         .line_height(relative(1.5))
-                        .text_color(palette.secondary)
-                        .child("파일 확인 중"),
+                        .text_color(palette.secondary),
                 );
             }
             (Variant::Offer { reinstall }, _) => {
@@ -961,13 +959,10 @@ impl Render for AiPane {
             .when(loading, |pane| {
                 // `.loading`
                 pane.child(
-                    div()
-                        .id("ai-loading")
-                        .role(Role::Status)
+                    a11y::live_status("ai-loading", LOADING)
                         .pb(px(25.))
                         .text_size(px(12.))
-                        .text_color(palette.secondary)
-                        .child(LOADING),
+                        .text_color(palette.secondary),
                 )
             })
             .when_some(self.error.clone(), |pane, error| {
