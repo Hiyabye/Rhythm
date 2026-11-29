@@ -12,13 +12,13 @@ use gpui_kit::component::input::InputEvent;
 /// Enter both handled before one frame would also be held back, and the
 /// next Enter submits.
 #[derive(Default)]
-pub(super) struct EnterGuard {
+pub(crate) struct EnterGuard {
     edited: bool,
 }
 
 /// What an input field's event asks of the pane.
 #[derive(Debug, PartialEq, Eq)]
-pub(super) enum Step {
+pub(crate) enum Step {
     /// An edit: call [`EnterGuard::frame`] after the next frame.
     AwaitFrame,
     Submit,
@@ -28,7 +28,7 @@ pub(super) enum Step {
 }
 
 impl EnterGuard {
-    pub(super) fn event(&mut self, event: &InputEvent) -> Step {
+    pub(crate) fn event(&mut self, event: &InputEvent) -> Step {
         match event {
             InputEvent::Change => {
                 self.edited = true;
@@ -40,7 +40,7 @@ impl EnterGuard {
         }
     }
 
-    pub(super) fn frame(&mut self) {
+    pub(crate) fn frame(&mut self) {
         self.edited = false;
     }
 }
