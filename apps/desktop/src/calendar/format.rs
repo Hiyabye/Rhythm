@@ -10,7 +10,7 @@ use rhythm_core::storage::{
     notice_dates::{CalendarEvent, NoticeDate},
 };
 
-pub(super) const WEEKDAYS: [&str; 7] = ["일", "월", "화", "수", "목", "금", "토"];
+pub(crate) const WEEKDAYS: [&str; 7] = ["일", "월", "화", "수", "목", "금", "토"];
 
 pub(super) fn month_weeks(day: NaiveDate) -> Vec<[NaiveDate; 7]> {
     let first = day.with_day(1).unwrap();
@@ -76,15 +76,15 @@ impl DayItems<'_> {
     }
 }
 
-pub(super) fn notice_date_on(date: &NoticeDate, day: &str) -> bool {
+pub(crate) fn notice_date_on(date: &NoticeDate, day: &str) -> bool {
     date.day.as_str() <= day && day <= date.end_day.as_deref().unwrap_or(&date.day)
 }
 
-pub(super) fn calendar_event_on(event: &CalendarEvent, day: &str) -> bool {
+pub(crate) fn calendar_event_on(event: &CalendarEvent, day: &str) -> bool {
     event.start_day.as_str() <= day && day <= event.end_day.as_str()
 }
 
-pub(super) fn notice_date_meta(date: &NoticeDate, clock: ClockFormat) -> String {
+pub(crate) fn notice_date_meta(date: &NoticeDate, clock: ClockFormat) -> String {
     let span = notice_date_span(date, clock);
     [date.label.as_str(), &span, "원문 확인"]
         .into_iter()
@@ -93,7 +93,7 @@ pub(super) fn notice_date_meta(date: &NoticeDate, clock: ClockFormat) -> String 
         .join(" · ")
 }
 
-pub(super) fn calendar_event_meta(event: &CalendarEvent) -> String {
+pub(crate) fn calendar_event_meta(event: &CalendarEvent) -> String {
     let parse = |day| NaiveDate::parse_from_str(day, "%Y-%m-%d").ok();
     let (Some(start), Some(end)) = (parse(&event.start_day), parse(&event.end_day)) else {
         return "학교 학사 일정".into();
@@ -185,15 +185,22 @@ pub(super) fn calendar_event_todo(event: &CalendarEvent) -> TodoPrefill {
     }
 }
 
-pub(super) fn task_day(task: &CybercampusTask) -> Option<&str> {
+pub(crate) fn task_day(task: &CybercampusTask) -> Option<&str> {
     task.due_at.as_deref()?.get(..10)
 }
 
-pub(super) fn task_time(task: &CybercampusTask) -> Option<&str> {
+pub(crate) fn task_time(task: &CybercampusTask) -> Option<&str> {
     task.due_at.as_deref()?.get(11..16)
 }
 
-pub(super) fn open_deadline(task: &CybercampusTask, now: DateTime<Utc>) -> bool {
+pub(crate) fn timed_mark(label: &str, time: Option<&str>, format: ClockFormat) -> String {
+    time.map_or_else(
+        || label.to_owned(),
+        |time| format!("{label} {}", clock::wall_time(time, format)),
+    )
+}
+
+pub(crate) fn open_deadline(task: &CybercampusTask, now: DateTime<Utc>) -> bool {
     task.submitted_at.is_none()
         && task.due_at.as_deref().is_some_and(|due| {
             kst_instant(due).is_some()
@@ -413,6 +420,24 @@ mod tests {
         assert_eq!(timed.todo.time.as_deref(), Some("14:05"));
         assert_eq!(timed.todo.memo, "자료구조");
         assert_eq!(task_todo(&task("2026-11-28")).unwrap().todo.time, None);
+    }
+
+    #[test]
+    fn agenda_marks_follow_the_clock_and_keep_untimed_labels() {
+        let assignment = task("2026-11-28T14:05");
+        assert_eq!(
+            timed_mark("마감", task_time(&assignment), Twelve),
+            "마감 오후 2:05"
+        );
+        assert_eq!(
+            timed_mark("마감", task_time(&assignment), TwentyFour),
+            "마감 14:05"
+        );
+        assert_eq!(
+            timed_mark("할 일", Some("09:20"), Twelve),
+            "할 일 오전 9:20"
+        );
+        assert_eq!(timed_mark("할 일", None, TwentyFour), "할 일");
     }
 
     #[test]

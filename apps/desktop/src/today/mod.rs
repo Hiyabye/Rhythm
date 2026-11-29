@@ -1,18 +1,26 @@
-//! The 오늘 page: first-run guidance and the ranked notices from core.
+//! The 오늘 page: first-run guidance, ranked notices and the rolling agenda.
 
 mod format;
 mod view;
 
-use crate::{backend::Backend, nav::Pane, reader::archive_error};
+use crate::{
+    archive::PAGE_SIZE, backend::Backend, clock::ClockFormat, nav::Pane, reader::archive_error,
+};
+use chrono::{Days, Local, NaiveDate};
+use format::WeekData;
 use gpui_kit::*;
 use rhythm_core::{
-    archive::model::SourceInfo, extensions,
-    storage::personalization::PersonalizationRecommendations,
+    archive::model::{ArchiveQuery, SourceInfo},
+    extensions,
+    storage::{cybercampus::CybercampusTask, personalization::PersonalizationRecommendations},
 };
 use std::{collections::HashSet, sync::Arc};
 
+#[derive(Clone)]
 pub(crate) enum TodayEvent {
     Open(i64),
+    Tasks,
+    CalendarDay(String),
     Settings(Pane),
 }
 
@@ -20,6 +28,13 @@ pub(crate) enum TodayEvent {
 pub(crate) struct Today {
     recommendations: bool,
     week: bool,
+    calendar: bool,
+    clock: Option<ClockFormat>,
+    tasks: Option<Arc<[CybercampusTask]>>,
+    week_day: Option<NaiveDate>,
+    week_generation: u64,
+    week_data: Option<WeekData>,
+    week_scroll: ScrollHandle,
     sources_on: bool,
     archive_empty: bool,
     sources: Arc<[SourceInfo]>,
@@ -37,9 +52,25 @@ impl Today {
         enabled: &[&str],
         archive_empty: bool,
         sources: &Arc<[SourceInfo]>,
+        tasks: Option<Arc<[CybercampusTask]>>,
+        clock: ClockFormat,
         cx: &mut Context<Self>,
     ) {
-        self.week = enabled.contains(&extensions::WEEK);
+        let week = enabled.contains(&extensions::WEEK);
+        let calendar = enabled.contains(&extensions::CALENDAR);
+        self.tasks = tasks;
+        self.clock = Some(clock);
+        if self.week != week || self.calendar != calendar {
+            self.week = week;
+            self.calendar = calendar;
+            self.week_data = None;
+            if week {
+                self.load_week(cx);
+            } else {
+                self.week_generation += 1;
+                self.week_day = None;
+            }
+        }
         self.sources_on =
             enabled.contains(&extensions::NOTICES) || enabled.contains(&extensions::CYBERCAMPUS);
         self.archive_empty = archive_empty;
@@ -48,7 +79,7 @@ impl Today {
         if self.recommendations != recommendations {
             self.recommendations = recommendations;
             if recommendations {
-                self.refresh(cx);
+                self.load(None, cx);
             } else {
                 self.generation += 1;
                 self.picks = None;
@@ -59,6 +90,62 @@ impl Today {
 
     pub(crate) fn refresh(&mut self, cx: &mut Context<Self>) {
         self.load(None, cx);
+        if self.week {
+            self.load_week(cx);
+        }
+    }
+
+    pub(crate) fn tick(&mut self, cx: &mut Context<Self>) {
+        if self.week && self.week_day != Some(Local::now().date_naive()) {
+            self.load_week(cx);
+            cx.notify();
+        }
+    }
+
+    fn load_week(&mut self, cx: &mut Context<Self>) {
+        let today = Local::now().date_naive();
+        self.week_day = Some(today);
+        self.week_generation += 1;
+        let generation = self.week_generation;
+        let calendar_on = self.calendar;
+        let task = cx.global::<Backend>().run(move |app| async move {
+            let from = today.to_string();
+            let last = format::week_days(today)[6].to_string();
+            let later = (today + Days::new(62)).to_string();
+            let calendar = app.calendar();
+            let query = ArchiveQuery {
+                subscribed_only: true,
+                limit: Some(PAGE_SIZE),
+                ..ArchiveQuery::default()
+            };
+            let (notices, todos, dates) = tokio::join!(
+                async { app.archive().query(query).await },
+                async {
+                    if calendar_on {
+                        calendar.todos(&from, &last).await.unwrap_or_default()
+                    } else {
+                        Vec::new()
+                    }
+                },
+                calendar.notice_dates(&from, &later),
+            );
+            // Each supplement can fail independently; keep the others visible.
+            Ok(WeekData {
+                notices: notices.map(|page| page.items).unwrap_or_default(),
+                todos,
+                dates: dates.ok(),
+            })
+        });
+        cx.spawn(async move |this, cx| {
+            let data = task.await.unwrap_or_default();
+            let _ = this.update(cx, |this, cx| {
+                if generation == this.week_generation {
+                    this.week_data = Some(data);
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 
     fn load(&mut self, feedback_id: Option<i64>, cx: &mut Context<Self>) {

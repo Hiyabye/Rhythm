@@ -1,6 +1,7 @@
 //! The calendar's selected day, range reads and explicit todo writes.
 
-mod format;
+pub(crate) mod entry;
+pub(crate) mod format;
 mod time_field;
 mod view;
 

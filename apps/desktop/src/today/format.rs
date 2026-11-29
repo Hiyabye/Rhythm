@@ -1,13 +1,27 @@
-//! The recommendation labels and dates from `ArchiveView.svelte`.
+//! Recommendation labels and the rolling agenda from `ArchiveView.svelte`.
 
 use crate::clock::{archive_date, local_time};
-use chrono::{Datelike as _, TimeZone};
+
+use crate::{
+    archive::PAGE_SIZE,
+    calendar::format::{calendar_event_on, notice_date_on, open_deadline, task_day, WEEKDAYS},
+    sidebar::kst_instant,
+};
+use chrono::{DateTime, Datelike as _, Days, NaiveDate, TimeZone, Utc};
+use rhythm_core::{
+    archive::model::DocumentItem,
+    storage::{
+        calendar::CalendarTodo,
+        cybercampus::CybercampusTask,
+        notice_dates::{CalendarEvent, CalendarNoticeDates, NoticeDate},
+    },
+};
 
 pub(super) fn pick_date<Z: TimeZone>(value: Option<&str>, today: &chrono::DateTime<Z>) -> String {
     let Some(day) = value.and_then(|value| local_time(value, &today.timezone())) else {
         return archive_date(value, None);
     };
-    let short = format!("{}월 {}일", day.month(), day.day());
+    let short = short_day(day.date());
     if day.year() == today.year() {
         short
     } else {
@@ -29,6 +43,174 @@ pub(super) fn empty_message(sources_on: bool, has_preferences: bool) -> &'static
         (true, true) => "관심 분야와 맞는 소식을 아직 찾지 못했습니다.",
         (true, false) => "개인화 전에는 최근 공지를 표시합니다. 관심사를 설정하면 추천에 반영됩니다.",
     }
+}
+
+const DAY_NOTICE_LIMIT: usize = 5;
+const LATER_DATE_LIMIT: usize = 5;
+
+pub(super) fn week_days(today: NaiveDate) -> [NaiveDate; 7] {
+    std::array::from_fn(|i| today + Days::new(i as u64))
+}
+
+pub(super) fn week_day_label(day: NaiveDate, today: NaiveDate) -> &'static str {
+    if day == today {
+        "오늘"
+    } else {
+        WEEKDAYS[day.weekday().num_days_from_sunday() as usize]
+    }
+}
+
+pub(super) fn short_day(day: NaiveDate) -> String {
+    format!("{}월 {}일", day.month(), day.day())
+}
+
+pub(super) fn range_note(first: NaiveDate, last: NaiveDate) -> String {
+    let end = if first.month() == last.month() {
+        format!("{}일", last.day())
+    } else {
+        short_day(last)
+    };
+    format!("{} – {end}", short_day(first))
+}
+
+#[derive(Default)]
+pub(super) struct WeekData {
+    pub(super) notices: Vec<DocumentItem>,
+    pub(super) todos: Vec<CalendarTodo>,
+    pub(super) dates: Option<CalendarNoticeDates>,
+}
+
+pub(super) enum DayEntry<'a> {
+    Task(&'a CybercampusTask),
+    Todo(&'a CalendarTodo),
+    Academic(&'a CalendarEvent),
+    Notice(&'a DocumentItem),
+    More(usize),
+    Date(&'a NoticeDate),
+}
+
+impl WeekData {
+    pub(super) fn items<'a>(
+        &'a self,
+        day: NaiveDate,
+        now: &DateTime<impl TimeZone>,
+        tasks: &'a [CybercampusTask],
+        calendar: bool,
+    ) -> Vec<DayEntry<'a>> {
+        let key = day.to_string();
+        let utc = now.with_timezone(&Utc);
+        let zone = now.timezone();
+        let mut tasks: Vec<_> = tasks
+            .iter()
+            .filter(|task| task_day(task) == Some(&key) && open_deadline(task, utc))
+            .collect();
+        tasks.sort_by(|a, b| a.due_at.cmp(&b.due_at));
+        let mut items: Vec<_> = tasks.into_iter().map(DayEntry::Task).collect();
+        if calendar {
+            items.extend(
+                self.todos
+                    .iter()
+                    .filter(|todo| !todo.done && todo.day == key)
+                    .map(DayEntry::Todo),
+            );
+            items.extend(
+                self.dates
+                    .iter()
+                    .flat_map(|data| &data.events)
+                    .filter(|event| calendar_event_on(event, &key))
+                    .map(DayEntry::Academic),
+            );
+        }
+
+        let mut notices = self.notices.iter().filter(|item| {
+            local_time(&item.published_at, &zone).is_some_and(|at| at.date() == day)
+        });
+        items.extend(
+            notices
+                .by_ref()
+                .take(DAY_NOTICE_LIMIT)
+                .map(DayEntry::Notice),
+        );
+        let remainder = notices.count();
+        if remainder > 0 {
+            items.push(DayEntry::More(remainder));
+        }
+        items.extend(
+            self.notice_dates()
+                .filter(|date| notice_date_on(date, &key))
+                .map(DayEntry::Date),
+        );
+        items
+    }
+
+    pub(super) fn truncated(&self, now: &DateTime<impl TimeZone>) -> bool {
+        self.notices.len() == PAGE_SIZE as usize
+            && self.notices.last().is_some_and(|item| {
+                local_time(&item.published_at, &now.timezone())
+                    .is_some_and(|at| at.date() >= now.date_naive())
+            })
+    }
+
+    fn notice_dates(&self) -> impl Iterator<Item = &NoticeDate> {
+        self.dates.iter().flat_map(|data| &data.dates)
+    }
+
+    pub(super) fn later_dates(&self, last: NaiveDate) -> impl Iterator<Item = &NoticeDate> {
+        let key = last.to_string();
+        self.notice_dates()
+            .filter(move |entry| entry.day > key)
+            .take(LATER_DATE_LIMIT)
+    }
+
+    pub(super) fn footnote(&self, show_tasks: bool, calendar: bool) -> String {
+        week_footnote(
+            show_tasks,
+            calendar,
+            self.dates
+                .as_ref()
+                .is_some_and(|data| !data.events.is_empty()),
+            self.dates.as_ref().is_some_and(|data| data.all_deadlines),
+        )
+    }
+}
+
+pub(super) fn task_meta(task: &CybercampusTask, now: DateTime<Utc>) -> String {
+    if task
+        .due_at
+        .as_deref()
+        .and_then(kst_instant)
+        .is_some_and(|due| due < now)
+        && open_deadline(task, now)
+    {
+        format!("{} · 지각 제출 가능", task.course_name)
+    } else {
+        task.course_name.clone()
+    }
+}
+
+fn week_footnote(show_tasks: bool, calendar: bool, events: bool, all_deadlines: bool) -> String {
+    let mut text = String::from("오늘 게시된 공지");
+    if show_tasks {
+        text.push_str(", 사이버캠퍼스에서 마지막으로 가져온 과제 마감");
+    }
+    if calendar {
+        text.push_str(", 캘린더에 직접 만든 할 일");
+        if events {
+            text.push_str(", 학교 학사 일정");
+        }
+    }
+    text.push_str(if show_tasks || calendar {
+        "과 "
+    } else {
+        "와 "
+    });
+    text.push_str(if all_deadlines {
+        "저장한 공지의 날짜, 모든 공지의 마감"
+    } else {
+        "저장한 공지의 본문에서 찾은 날짜"
+    });
+    text.push_str("입니다. 찾은 날짜는 틀릴 수 있으니 원문에서 확인하세요.");
+    text
 }
 
 #[cfg(test)]
@@ -76,5 +258,292 @@ mod tests {
             empty_message(true, false),
             "개인화 전에는 최근 공지를 표시합니다. 관심사를 설정하면 추천에 반영됩니다."
         );
+    }
+
+    fn day(value: &str) -> NaiveDate {
+        value.parse().unwrap()
+    }
+
+    fn now() -> DateTime<FixedOffset> {
+        FixedOffset::east_opt(9 * 3600)
+            .unwrap()
+            .with_ymd_and_hms(2026, 11, 29, 10, 0, 0)
+            .unwrap()
+    }
+
+    fn task(id: &str, due: &str, late: Option<&str>, submitted: bool) -> CybercampusTask {
+        CybercampusTask {
+            course_key: "course".into(),
+            course_name: "자료구조".into(),
+            category: "assignment".into(),
+            item_id: id.into(),
+            label: "과제".into(),
+            title: "보고서 제출".into(),
+            week: None,
+            opens_at: None,
+            due_at: Some(due.into()),
+            late_due_at: late.map(str::to_owned),
+            status: None,
+            submitted_at: submitted.then(|| "2026-11-29T08:00".into()),
+            pending: true,
+            updated_at: String::new(),
+        }
+    }
+
+    fn todo(id: i64, day: &str, done: bool) -> CalendarTodo {
+        CalendarTodo {
+            id,
+            title: "복습".into(),
+            day: day.into(),
+            time: Some("13:00".into()),
+            done,
+            memo: String::new(),
+            document_id: None,
+            reminder_minutes: None,
+        }
+    }
+
+    fn notice(id: i64, published: &str) -> DocumentItem {
+        DocumentItem {
+            id,
+            source_id: "main".into(),
+            source_name: "일반공지".into(),
+            title: "게시글".into(),
+            author: None,
+            category: None,
+            published_at: published.into(),
+            collected_at: String::new(),
+            is_read: false,
+            saved: false,
+            historical: false,
+            snippet: String::new(),
+            content_status: "complete".into(),
+            trashed: false,
+        }
+    }
+
+    fn date(id: i64, day: &str, end: Option<&str>) -> NoticeDate {
+        NoticeDate {
+            document_id: id,
+            ordinal: 0,
+            title: "제출 안내".into(),
+            day: day.into(),
+            time: None,
+            end_day: end.map(str::to_owned),
+            end_time: None,
+            label: "제출 기간".into(),
+            kind: "date".into(),
+        }
+    }
+
+    #[test]
+    fn rolling_days_and_range_labels_across_months_and_years() {
+        for (first, expected, labels, note) in [
+            (
+                "2026-11-29",
+                [
+                    "2026-11-29",
+                    "2026-11-30",
+                    "2026-12-01",
+                    "2026-12-02",
+                    "2026-12-03",
+                    "2026-12-04",
+                    "2026-12-05",
+                ],
+                ["오늘", "월", "화", "수", "목", "금", "토"],
+                "11월 29일 – 12월 5일",
+            ),
+            (
+                "2026-12-30",
+                [
+                    "2026-12-30",
+                    "2026-12-31",
+                    "2027-01-01",
+                    "2027-01-02",
+                    "2027-01-03",
+                    "2027-01-04",
+                    "2027-01-05",
+                ],
+                ["오늘", "목", "금", "토", "일", "월", "화"],
+                "12월 30일 – 1월 5일",
+            ),
+            (
+                "2026-12-01",
+                [
+                    "2026-12-01",
+                    "2026-12-02",
+                    "2026-12-03",
+                    "2026-12-04",
+                    "2026-12-05",
+                    "2026-12-06",
+                    "2026-12-07",
+                ],
+                ["오늘", "수", "목", "금", "토", "일", "월"],
+                "12월 1일 – 7일",
+            ),
+        ] {
+            let first = day(first);
+            let window = week_days(first);
+            assert_eq!(window, expected.map(day));
+            assert_eq!(window.map(|day| week_day_label(day, first)), labels);
+            assert_eq!(range_note(first, window[6]), note);
+        }
+    }
+
+    #[test]
+    fn entries_are_ordered_and_filter_closed_items_and_disabled_layers() {
+        let now = now();
+        let today = now.date_naive();
+        let tasks = [
+            task("2", "2026-11-29T12:00", None, false),
+            task("1", "2026-11-29T09:00", Some("2026-11-29T11:00"), false),
+            task("submitted", "2026-11-29T12:00", None, true),
+            task("closed", "2026-11-29T09:00", None, false),
+            task("tomorrow", "2026-11-30", None, false),
+        ];
+        let data = WeekData {
+            notices: (1..=7)
+                .map(|id| notice(id, "2026-11-28T15:30:00Z"))
+                .chain([notice(8, "2026-11-28"), notice(9, "2026-11-30")])
+                .collect(),
+            todos: vec![
+                todo(1, "2026-11-29", false),
+                todo(2, "2026-11-29", true),
+                todo(3, "2026-11-30", false),
+            ],
+            dates: Some(CalendarNoticeDates {
+                all_deadlines: false,
+                dates: vec![
+                    date(10, "2026-11-28", Some("2026-11-30")),
+                    date(11, "2026-11-30", None),
+                ],
+                academic: true,
+                events: vec![CalendarEvent {
+                    calendar_id: "academic".into(),
+                    uid: "term".into(),
+                    title: "등록".into(),
+                    start_day: "2026-11-28".into(),
+                    end_day: "2026-11-30".into(),
+                }],
+            }),
+        };
+        let entries = |calendar| {
+            data.items(today, &now, &tasks, calendar)
+                .into_iter()
+                .map(|entry| match entry {
+                    DayEntry::Task(task) => format!("task {}", task.item_id),
+                    DayEntry::Todo(todo) => format!("todo {}", todo.id),
+                    DayEntry::Academic(event) => format!("academic {}", event.uid),
+                    DayEntry::Notice(notice) => format!("notice {}", notice.id),
+                    DayEntry::More(count) => format!("more {count}"),
+                    DayEntry::Date(date) => format!("date {}", date.document_id),
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            entries(true),
+            [
+                "task 1",
+                "task 2",
+                "todo 1",
+                "academic term",
+                "notice 1",
+                "notice 2",
+                "notice 3",
+                "notice 4",
+                "notice 5",
+                "more 2",
+                "date 10"
+            ]
+        );
+        assert_eq!(
+            entries(false),
+            [
+                "task 1", "task 2", "notice 1", "notice 2", "notice 3", "notice 4", "notice 5",
+                "more 2", "date 10"
+            ]
+        );
+        assert!(data.items(day("2026-12-01"), &now, &tasks, true).is_empty());
+    }
+
+    #[test]
+    fn truncation_requires_a_full_page_with_the_last_notice_at_or_after_today() {
+        let now = now();
+        let mut data = WeekData {
+            notices: (1..i64::from(PAGE_SIZE))
+                .map(|id| notice(id, "2026-11-29"))
+                .collect(),
+            ..WeekData::default()
+        };
+        assert!(!data.truncated(&now));
+        data.notices.push(notice(30, "2026-11-28T14:59:59Z"));
+        assert!(!data.truncated(&now));
+        data.notices.last_mut().unwrap().published_at = "2026-11-28T15:00:00Z".into();
+        assert!(data.truncated(&now));
+        data.notices.last_mut().unwrap().published_at = "2026-11-30".into();
+        assert!(data.truncated(&now));
+    }
+
+    #[test]
+    fn later_dates_start_after_the_last_day_and_stop_after_five() {
+        let data = WeekData {
+            dates: Some(CalendarNoticeDates {
+                all_deadlines: false,
+                dates: vec![
+                    date(1, "2026-12-04", Some("2026-12-08")),
+                    date(2, "2026-12-05", None),
+                    date(3, "2026-12-06", None),
+                    date(4, "2026-12-07", None),
+                    date(5, "2026-12-10", None),
+                    date(6, "2026-12-11", None),
+                    date(7, "2026-12-12", None),
+                    date(8, "2026-12-12", None),
+                ],
+                academic: false,
+                events: vec![],
+            }),
+            ..WeekData::default()
+        };
+        let last = week_days(day("2026-11-29"))[6];
+        let later = data
+            .later_dates(last)
+            .map(|entry| entry.document_id)
+            .collect::<Vec<_>>();
+        assert_eq!(later, [3, 4, 5, 6, 7]);
+    }
+
+    #[test]
+    fn task_meta_only_describes_late_submission_while_it_is_available() {
+        let task = task("1", "2026-11-29T09:00", Some("2026-11-29T11:00"), false);
+        for (time, expected) in [
+            ("2026-11-29T00:00:00Z", "자료구조"),
+            ("2026-11-29T00:00:01Z", "자료구조 · 지각 제출 가능"),
+            ("2026-11-29T02:00:00Z", "자료구조 · 지각 제출 가능"),
+            ("2026-11-29T02:00:01Z", "자료구조"),
+        ] {
+            assert_eq!(task_meta(&task, time.parse().unwrap()), expected);
+        }
+    }
+
+    #[test]
+    fn footnote_follows_the_visible_layers_and_deadline_setting() {
+        let end = "입니다. 찾은 날짜는 틀릴 수 있으니 원문에서 확인하세요.";
+        for (tasks, calendar, events, prefix) in [
+            (false, false, true, "오늘 게시된 공지와 "),
+            (true, false, false, "오늘 게시된 공지, 사이버캠퍼스에서 마지막으로 가져온 과제 마감과 "),
+            (false, true, false, "오늘 게시된 공지, 캘린더에 직접 만든 할 일과 "),
+            (false, true, true, "오늘 게시된 공지, 캘린더에 직접 만든 할 일, 학교 학사 일정과 "),
+            (true, true, false, "오늘 게시된 공지, 사이버캠퍼스에서 마지막으로 가져온 과제 마감, 캘린더에 직접 만든 할 일과 "),
+            (true, true, true, "오늘 게시된 공지, 사이버캠퍼스에서 마지막으로 가져온 과제 마감, 캘린더에 직접 만든 할 일, 학교 학사 일정과 "),
+        ] {
+            assert_eq!(
+                week_footnote(tasks, calendar, events, false),
+                format!("{prefix}저장한 공지의 본문에서 찾은 날짜{end}")
+            );
+            assert_eq!(
+                week_footnote(tasks, calendar, events, true),
+                format!("{prefix}저장한 공지의 날짜, 모든 공지의 마감{end}")
+            );
+        }
     }
 }
