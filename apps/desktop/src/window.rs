@@ -1,9 +1,11 @@
 //! The main window: a sidebar built from the extension registry and one page
-//! at a time. Pages not yet ported to GPUI are placeholders (#347–#351);
-//! 캘린더 has only its export and 데이터 및 정보 only backup and restore (#345).
-//! A clicked notice opens the reader (#346) in place of its page.
+//! at a time. The list pages are ported (#347); the others are placeholders
+//! (#347–#351), 캘린더 has only its export and 데이터 및 정보 only backup and
+//! restore (#345). A clicked notice opens the reader (#346) in place of its
+//! page, which keeps its filters and place until the reader closes.
 
 use crate::{
+    archive::{self, ArchiveList, ListEvent},
     backend::Backend,
     backup::BackupPane,
     calendar::CalendarExport,
@@ -207,6 +209,10 @@ pub(crate) struct MainWindow {
     /// The open notice, shown in place of its page until it is closed or
     /// the page changes.
     reader: Option<(Entity<NoticeReader>, Subscription)>,
+    /// The list page under the reader, made when a list page first renders.
+    list: Option<(Entity<ArchiveList>, Subscription)>,
+    /// Where the list was scrolled when a row opened the reader.
+    list_offset: Option<Point<Pixels>>,
     scroll: ScrollHandle,
     _appearance: Subscription,
     _activation: Subscription,
@@ -236,6 +242,8 @@ impl MainWindow {
             backup: cx.new(BackupPane::new),
             calendar: cx.new(|_| CalendarExport::default()),
             reader: None,
+            list: None,
+            list_offset: None,
             scroll: ScrollHandle::new(),
             _appearance: appearance,
             _activation: activation,
@@ -275,11 +283,19 @@ impl MainWindow {
             ReaderEvent::Close => {
                 this.reader = None;
                 this.route = None;
+                // Back where the row was; a page the reader was opened on
+                // without its list (a notification) starts at the top.
+                this.scroll
+                    .set_offset(this.list_offset.take().unwrap_or_default());
+                this.refresh_list(cx);
                 cx.notify();
             }
-            // The 휴지통 count follows trash, restore and purge; the pages
-            // that list notices arrive with #347.
-            ReaderEvent::Changed => this.refresh_trashed(cx),
+            // The 휴지통 count and the list follow trash, restore, purge,
+            // read and saved state.
+            ReaderEvent::Changed => {
+                this.refresh_trashed(cx);
+                this.refresh_list(cx);
+            }
             ReaderEvent::Open(id) => {
                 this.route = None;
                 this.open_reader(*id, None, cx);
@@ -289,6 +305,56 @@ impl MainWindow {
         self.reader = Some((reader, subscription));
         // A notice starts at its top, as in the WebView.
         self.scroll.set_offset(point(px(0.), px(0.)));
+    }
+
+    fn refresh_list(&mut self, cx: &mut Context<Self>) {
+        if let Some((list, _)) = &self.list {
+            list.update(cx, |list, cx| list.refresh(cx));
+        }
+    }
+
+    /// Makes the list of a list page, or drops it on another page.
+    fn sync_list(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !archive::lists(self.page) {
+            self.list = None;
+            return;
+        }
+        if self
+            .list
+            .as_ref()
+            .is_some_and(|(list, _)| list.read(cx).page() == self.page)
+        {
+            return;
+        }
+        let (page, enabled, clock) = (self.page, self.enabled(), self.clock());
+        let list = cx.new(|cx| {
+            ArchiveList::new(
+                page,
+                String::new(),
+                String::new(),
+                enabled,
+                clock,
+                window,
+                cx,
+            )
+        });
+        let subscription = cx.subscribe(&list, |this, _, event, cx| match event {
+            ListEvent::Open(id) => {
+                this.list_offset = Some(this.scroll.offset());
+                this.route = None;
+                this.open_reader(*id, None, cx);
+                cx.notify();
+            }
+            ListEvent::Changed => this.refresh_trashed(cx),
+            ListEvent::Paged => this.scroll.set_offset(point(px(0.), px(0.))),
+            ListEvent::Settings(pane) => {
+                this.page = Page::Settings(*pane);
+                this.route = None;
+                this.reader = None;
+                cx.notify();
+            }
+        });
+        self.list = Some((list, subscription));
     }
 
     /// Rereads the 휴지통 count after the reader changed a notice; an
@@ -326,7 +392,11 @@ impl MainWindow {
         let enabled = self.enabled();
         let clock = self.clock();
         if let Some((reader, _)) = &self.reader {
+            let enabled = enabled.clone();
             reader.update(cx, |reader, cx| reader.update_settings(enabled, clock, cx));
+        }
+        if let Some((list, _)) = &self.list {
+            list.update(cx, |list, cx| list.update_settings(enabled, clock, cx));
         }
     }
 
@@ -464,6 +534,9 @@ impl MainWindow {
                 this.page = target;
                 this.route = None;
                 this.reader = None;
+                // A page opened from the sidebar starts with no filters.
+                this.list = None;
+                this.list_offset = None;
                 cx.notify();
             }))
     }
@@ -684,12 +757,15 @@ fn placeholder(cx: &App) -> impl IntoElement {
 }
 
 impl Render for MainWindow {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.sync_list(window, cx);
         let reader = self.reader.as_ref().map(|(reader, _)| reader.clone());
-        let body = match (self.page, &reader) {
-            (_, Some(reader)) => reader.clone().into_any_element(),
-            (Page::Settings(pane), None) => self.settings(pane, cx).into_any_element(),
-            (Page::Calendar, None) => self.calendar.clone().into_any_element(),
+        let list = self.list.as_ref().map(|(list, _)| list.clone());
+        let body = match (self.page, &reader, list) {
+            (_, Some(reader), _) => reader.clone().into_any_element(),
+            (_, None, Some(list)) => list.into_any_element(),
+            (Page::Settings(pane), None, None) => self.settings(pane, cx).into_any_element(),
+            (Page::Calendar, None, None) => self.calendar.clone().into_any_element(),
             _ => placeholder(cx).into_any_element(),
         };
         let key = match &reader {

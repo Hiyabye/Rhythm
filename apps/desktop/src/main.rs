@@ -7,6 +7,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod activation;
+mod archive;
 mod autostart;
 mod backend;
 mod backup;
@@ -14,6 +15,7 @@ mod calendar;
 mod clock;
 mod dialog;
 mod fonts;
+mod icon;
 mod instance;
 mod lifecycle;
 mod menu;
