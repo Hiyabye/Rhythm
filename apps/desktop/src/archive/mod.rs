@@ -16,7 +16,7 @@ use crate::{
     nav::{Page, Pane},
     reader::archive_error,
 };
-use format::PAGE_SIZE;
+pub(crate) use format::PAGE_SIZE;
 pub(crate) use format::{count, group_scope, organization_label, scope_group};
 use gpui_kit::{
     component::{

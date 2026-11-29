@@ -1,8 +1,9 @@
 use super::time_field::Choice;
 use super::{
+    entry::{EntryKind, EntryRow},
     format::{
         calendar_event_meta, calendar_event_todo, day_label, month_weeks, notice_date_meta,
-        reminder_label, reminder_options, shift_month, task_time, task_todo, WEEKDAYS,
+        reminder_label, reminder_options, shift_month, task_time, task_todo, timed_mark, WEEKDAYS,
     },
     notice_date_todo, Calendar, CalendarEvent, Form, Layer, TodoPrefill,
 };
@@ -29,44 +30,6 @@ use gpui_kit::{
 use rhythm_core::storage::calendar::CalendarTodo;
 
 const CELL_LIMIT: usize = 3;
-
-#[derive(Clone, Copy)]
-enum EntryKind {
-    Task,
-    Todo,
-    Academic,
-    Notice,
-}
-
-impl EntryKind {
-    fn color(self, palette: &Palette) -> Rgba {
-        match self {
-            Self::Task => palette.accent,
-            Self::Todo => palette.text_2,
-            Self::Academic => palette.secondary,
-            Self::Notice => palette.muted,
-        }
-    }
-
-    fn bar(self, palette: &Palette) -> Div {
-        let color = self.color(palette);
-        let bar = div().w(px(3.)).flex_shrink_0().self_stretch();
-        match self {
-            Self::Task | Self::Todo => bar.w(px(2.)).rounded(px(1.)).bg(color),
-            Self::Academic => bar.border_l_1().border_r_1().border_color(color),
-            Self::Notice => bar.w(px(2.)).relative().overflow_hidden().child(
-                div()
-                    .absolute()
-                    .top_0()
-                    .left_0()
-                    .w_full()
-                    .v_flex()
-                    .gap(px(3.))
-                    .children((0..12).map(|_| div().h(px(3.)).bg(color))),
-            ),
-        }
-    }
-}
 
 impl Calendar {
     fn toolbar(&self, cx: &mut Context<Self>) -> Div {
@@ -438,17 +401,16 @@ impl Calendar {
                     "task-{}-{}-{}",
                     task.course_key, task.category, task.item_id
                 ));
-                let mark = task_time(task).map_or_else(
-                    || "마감".to_owned(),
-                    |time| format!("마감 {}", clock::wall_time(time, self.clock)),
-                );
                 source_row(
                     id,
                     SourceRow {
-                        kind: EntryKind::Task,
-                        mark,
-                        title: &task.title,
-                        meta: format!("{} · 과제·마감에서 보기", task.course_name),
+                        entry: EntryRow {
+                            kind: EntryKind::Task,
+                            mark: Some(timed_mark("마감", task_time(task), self.clock)),
+                            title: &task.title,
+                            meta: format!("{} · 과제·마감에서 보기", task.course_name),
+                            unread: false,
+                        },
                         open: Some(CalendarEvent::Tasks),
                         prefill: task_todo(task),
                     },
@@ -477,10 +439,13 @@ impl Calendar {
                 source_row(
                     id,
                     SourceRow {
-                        kind: EntryKind::Academic,
-                        mark: "학사".into(),
-                        title: &event.title,
-                        meta: calendar_event_meta(event),
+                        entry: EntryRow {
+                            kind: EntryKind::Academic,
+                            mark: Some("학사".into()),
+                            title: &event.title,
+                            meta: calendar_event_meta(event),
+                            unread: false,
+                        },
                         open: None,
                         prefill: Some(calendar_event_todo(event)),
                     },
@@ -499,10 +464,13 @@ impl Calendar {
                 source_row(
                     id,
                     SourceRow {
-                        kind: EntryKind::Notice,
-                        mark: notice_date_mark(notice, self.clock),
-                        title: &notice.title,
-                        meta: notice_date_meta(notice, self.clock),
+                        entry: EntryRow {
+                            kind: EntryKind::Notice,
+                            mark: Some(notice_date_mark(notice, self.clock)),
+                            title: &notice.title,
+                            meta: notice_date_meta(notice, self.clock),
+                            unread: false,
+                        },
                         open: Some(CalendarEvent::Open(notice.document_id)),
                         prefill: Some(notice_date_todo(notice)),
                     },
@@ -550,11 +518,7 @@ impl Calendar {
             .text_size(px(12.5))
             .font_weight(FontWeight::MEDIUM)
             .when_some(todo.time.as_deref(), |title, time| {
-                title.child(mark(
-                    palette,
-                    EntryKind::Todo,
-                    clock::wall_time(time, self.clock),
-                ))
+                title.child(EntryKind::Todo.mark(clock::wall_time(time, self.clock), palette))
             })
             .child(
                 div()
@@ -674,10 +638,7 @@ impl Render for Calendar {
 }
 
 struct SourceRow<'a> {
-    kind: EntryKind,
-    mark: String,
-    title: &'a str,
-    meta: String,
+    entry: EntryRow<'a>,
     open: Option<CalendarEvent>,
     prefill: Option<TodoPrefill>,
 }
@@ -689,60 +650,21 @@ fn source_row(
     palette: &Palette,
     cx: &mut Context<Calendar>,
 ) -> Stateful<Div> {
-    let title = row.title.to_owned();
+    let title = row.entry.title.to_owned();
     div()
         .id(id)
         .h_flex()
         .items_start()
         .gap_1()
         .child(
-            div()
-                .id("calendar-source")
-                .flex()
-                .items_stretch()
-                .flex_1()
-                .min_w_0()
-                .gap_2()
-                .px(px(6.))
-                .py(px(5.))
-                .rounded(radius::ROW)
+            row.entry
+                .render("calendar-source", palette, row.open.is_some())
                 .when_some(row.open, |button, event| {
-                    button
-                        .cursor_pointer()
-                        .tab_index(0)
-                        .role(Role::Button)
-                        .aria_label(format!("{} {title}", row.mark))
-                        .aria_description(row.meta.clone())
-                        .hover(|button| button.bg(palette.hover))
-                        .focus_visible(|button| button.bg(palette.soft))
-                        .on_click(cx.listener(move |_, _, _, cx| match event {
-                            CalendarEvent::Open(id) => cx.emit(CalendarEvent::Open(id)),
-                            CalendarEvent::Tasks => cx.emit(CalendarEvent::Tasks),
-                        }))
-                })
-                .child(row.kind.bar(palette))
-                .child(
-                    div()
-                        .v_flex()
-                        .min_w_0()
-                        .flex_1()
-                        .child(
-                            div()
-                                .h_flex()
-                                .flex_wrap()
-                                .items_center()
-                                .gap_1()
-                                .child(mark(palette, row.kind, row.mark))
-                                .child(
-                                    div()
-                                        .text_size(px(12.5))
-                                        .min_w_0()
-                                        .line_clamp(2)
-                                        .child(title.clone()),
-                                ),
-                        )
-                        .child(footnote(palette, row.meta).truncate()),
-                ),
+                    button.on_click(cx.listener(move |_, _, _, cx| match event {
+                        CalendarEvent::Open(id) => cx.emit(CalendarEvent::Open(id)),
+                        CalendarEvent::Tasks => cx.emit(CalendarEvent::Tasks),
+                    }))
+                }),
         )
         .when_some(row.prefill, |source, prefill| {
             source.child(
@@ -818,21 +740,6 @@ fn text_button(label: &'static str, accessible: String) -> Button {
         .ghost()
         .label(label)
         .accessibility_label(accessible)
-}
-
-fn mark(palette: &Palette, kind: EntryKind, label: String) -> Div {
-    div()
-        .px_1()
-        .rounded(px(4.))
-        .text_size(px(11.))
-        .line_height(px(16.))
-        .font_weight(FontWeight::SEMIBOLD)
-        .bg(palette.soft)
-        .text_color(match kind {
-            EntryKind::Notice => palette.secondary,
-            _ => kind.color(palette),
-        })
-        .child(label)
 }
 
 fn footnote(palette: &Palette, message: impl Into<SharedString>) -> Div {

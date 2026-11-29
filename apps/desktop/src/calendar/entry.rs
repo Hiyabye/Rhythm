@@ -1,0 +1,140 @@
+//! Agenda rows shared by the calendar's day panel and Today's week pane.
+
+use crate::theme::{radius, Palette};
+use gpui_kit::{component::StyledExt as _, prelude::FluentBuilder as _, *};
+
+#[derive(Clone, Copy)]
+pub(crate) enum EntryKind {
+    Task,
+    Todo,
+    Academic,
+    Notice,
+    Published(Rgba),
+}
+
+impl EntryKind {
+    pub(crate) fn color(self, palette: &Palette) -> Rgba {
+        match self {
+            Self::Task => palette.accent,
+            Self::Todo => palette.text_2,
+            Self::Academic => palette.secondary,
+            Self::Notice => palette.muted,
+            Self::Published(color) => color,
+        }
+    }
+
+    pub(crate) fn bar(self, palette: &Palette) -> Div {
+        let color = self.color(palette);
+        let bar = div().w(px(3.)).flex_shrink_0().self_stretch();
+        match self {
+            Self::Task | Self::Todo => bar.w(px(2.)).rounded(px(1.)).bg(color),
+            Self::Academic => bar.border_l_1().border_r_1().border_color(color),
+            Self::Notice => bar.w(px(2.)).relative().overflow_hidden().child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .w_full()
+                    .v_flex()
+                    .gap(px(3.))
+                    .children((0..12).map(|_| div().h(px(3.)).bg(color))),
+            ),
+            Self::Published(_) => bar.rounded(radius::BAR).bg(color),
+        }
+    }
+
+    pub(crate) fn mark(self, label: String, palette: &Palette) -> Div {
+        div()
+            .px_1()
+            .rounded(px(4.))
+            .text_size(px(11.))
+            .line_height(px(16.))
+            .font_weight(FontWeight::SEMIBOLD)
+            .bg(palette.soft)
+            .text_color(match self {
+                Self::Notice => palette.secondary,
+                _ => self.color(palette),
+            })
+            .child(label)
+    }
+}
+
+pub(crate) struct EntryRow<'a> {
+    pub(crate) kind: EntryKind,
+    pub(crate) mark: Option<String>,
+    pub(crate) title: &'a str,
+    pub(crate) meta: String,
+    pub(crate) unread: bool,
+}
+
+impl EntryRow<'_> {
+    pub(crate) fn render(
+        self,
+        id: impl Into<ElementId>,
+        palette: &Palette,
+        interactive: bool,
+    ) -> Stateful<Div> {
+        div()
+            .id(id)
+            .flex()
+            .items_stretch()
+            .flex_1()
+            .min_w_0()
+            .gap_2()
+            .px(px(6.))
+            .py(px(5.))
+            .rounded(radius::ROW)
+            .when(interactive, |button| {
+                let label = match &self.mark {
+                    Some(mark) => format!("{mark} {}", self.title),
+                    None => self.title.to_owned(),
+                };
+                button
+                    .cursor_pointer()
+                    .tab_index(0)
+                    .role(Role::Button)
+                    .aria_label(label)
+                    .aria_description(self.meta.clone())
+                    .hover(|button| button.bg(palette.hover))
+                    .focus_visible(|button| button.bg(palette.soft))
+            })
+            .child(self.kind.bar(palette))
+            .child(
+                div()
+                    .v_flex()
+                    .min_w_0()
+                    .flex_1()
+                    .child(
+                        div()
+                            .h_flex()
+                            .flex_wrap()
+                            .items_center()
+                            .gap_1()
+                            .when_some(self.mark, |title, mark| {
+                                title.child(self.kind.mark(mark, palette).flex_shrink_0())
+                            })
+                            .child(
+                                div()
+                                    .text_size(px(12.5))
+                                    .min_w_0()
+                                    .max_w_full()
+                                    .whitespace_normal()
+                                    .line_clamp(2)
+                                    .when(self.unread, |title| {
+                                        title.font_weight(crate::fonts::weight(650))
+                                    })
+                                    .child(self.title.to_owned()),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .min_w_0()
+                            .max_w_full()
+                            .text_size(px(11.5))
+                            .text_color(palette.secondary)
+                            .truncate()
+                            .child(self.meta),
+                    ),
+            )
+    }
+}

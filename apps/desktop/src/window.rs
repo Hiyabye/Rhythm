@@ -244,7 +244,7 @@ pub(crate) struct MainWindow {
     /// The list page under the reader, made when a list page first renders.
     list: Option<(Entity<ArchiveList>, Subscription)>,
     /// 오늘, kept under the reader as long as it is the current page.
-    today: Option<(Entity<Today>, Subscription)>,
+    today: Option<(Entity<Today>, [Subscription; 2])>,
     /// Where the page was scrolled when a row opened the reader.
     page_offset: Option<Point<Pixels>>,
     scroll: ScrollHandle,
@@ -439,11 +439,23 @@ impl MainWindow {
             let today = cx.new(|_| Today::default());
             let subscription = cx.subscribe(&today, |this, _, event, cx| match event {
                 TodayEvent::Open(id) => this.open_row(*id, cx),
+                TodayEvent::Tasks => this.navigate(Page::Tasks, String::new(), String::new(), cx),
+                TodayEvent::CalendarDay(day) => {
+                    if this.reachable(Page::Calendar) {
+                        this.navigate(Page::Calendar, String::new(), String::new(), cx);
+                        this.calendar
+                            .update(cx, |calendar, cx| calendar.show_day(day, cx));
+                        this.scroll.set_offset(Point::default());
+                    }
+                }
                 TodayEvent::Settings(pane) => {
                     this.navigate(Page::Settings(*pane), String::new(), String::new(), cx);
                 }
             });
-            (today, subscription)
+            // The wide agenda is a sibling of the page scroll, so repaint
+            // the window when its data changes.
+            let repaint = cx.observe(&today, |_, _, cx| cx.notify());
+            (today, [subscription, repaint])
         });
         let today = today.clone();
         let enabled = self.enabled();
@@ -451,8 +463,18 @@ impl MainWindow {
             .summary
             .as_ref()
             .is_some_and(|summary| summary.documents == 0);
+        let tasks = self
+            .show_tasks(enabled.contains(&extensions::CYBERCAMPUS))
+            .then(|| self.tasks.clone());
         today.update(cx, |today, cx| {
-            today.update_context(&enabled, archive_empty, &self.sources, cx);
+            today.update_context(
+                &enabled,
+                archive_empty,
+                &self.sources,
+                tasks,
+                self.clock(),
+                cx,
+            );
         });
     }
 
@@ -499,7 +521,15 @@ impl MainWindow {
         }
     }
 
-    /// Rereads the sidebar, header and Today's picks; an emptied 휴지통 or
+    fn show_tasks(&self, cybercampus: bool) -> bool {
+        cybercampus
+            && self
+                .sources
+                .iter()
+                .any(|source| source.subscribed && sidebar::is_cybercampus(source))
+    }
+
+    /// Rereads the sidebar, header and Today; an emptied 휴지통 or
     /// a board no longer subscribed leaves its page.
     fn refresh_context(&mut self, cx: &mut Context<Self>) {
         if self.page == Page::Today {
@@ -550,11 +580,7 @@ impl MainWindow {
                     Err(error) => (Vec::new(), Some(error)),
                 };
                 this.tasks = tasks.into();
-                let calendar_tasks = cybercampus
-                    && this
-                        .sources
-                        .iter()
-                        .any(|source| source.subscribed && sidebar::is_cybercampus(source));
+                let calendar_tasks = this.show_tasks(cybercampus);
                 this.calendar.update(cx, |calendar, cx| {
                     if calendar_tasks {
                         calendar.set_tasks(this.tasks.clone(), error.as_deref(), cx);
@@ -587,6 +613,11 @@ impl MainWindow {
             let Ok(task) = this.update(cx, |this, cx| {
                 if this.page == Page::Calendar {
                     this.calendar.update(cx, |calendar, cx| calendar.tick(cx));
+                }
+                if this.reader.is_none() {
+                    if let Some((today, _)) = &this.today {
+                        today.update(cx, |today, cx| today.tick(cx));
+                    }
                 }
                 let notices = this.enabled().contains(&extensions::NOTICES);
                 cx.global::<Backend>().run(move |app| async move {
@@ -1385,6 +1416,11 @@ impl Render for MainWindow {
         });
         let reader = self.reader.as_ref().map(|(reader, _)| reader.clone());
         let list = self.list.as_ref().map(|(list, _)| list.clone());
+        let week = self
+            .today
+            .as_ref()
+            .filter(|_| reader.is_none())
+            .and_then(|(today, _)| today.update(cx, |today, cx| today.wide_week(window, cx)));
         let body = match (self.page, &reader, list) {
             (_, Some(reader), _) => reader.clone().into_any_element(),
             (_, None, Some(list)) => list.into_any_element(),
@@ -1432,5 +1468,6 @@ impl Render for MainWindow {
                         |page, delta| page.opacity(delta),
                     )),
             )
+            .children(week)
     }
 }

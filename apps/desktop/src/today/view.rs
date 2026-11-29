@@ -1,12 +1,22 @@
 //! The 오늘 content of `ArchiveView.svelte`.
 
-use super::{format, Today, TodayEvent};
+use super::{
+    format::{self, DayEntry},
+    Today, TodayEvent,
+};
 use crate::{
+    archive::PAGE_SIZE,
+    calendar::{
+        entry::{EntryKind, EntryRow},
+        format::{calendar_event_meta, notice_date_meta, task_time, timed_mark},
+    },
+    clock::ClockFormat,
     icon::{icon, Name},
     nav::Pane,
+    reader::notice_date_mark,
     theme::{self, radius, spacing, text, Palette},
 };
-use chrono::{DateTime, Local};
+use chrono::{DateTime, Datelike as _, Local, NaiveDate};
 use gpui_kit::{
     base::Disableable as _,
     component::{
@@ -16,8 +26,9 @@ use gpui_kit::{
     prelude::FluentBuilder as _,
     *,
 };
-use rhythm_core::storage::personalization::{
-    PersonalizationRecommendations, PersonalizedRecommendation,
+use rhythm_core::storage::{
+    notice_dates::NoticeDate,
+    personalization::{PersonalizationRecommendations, PersonalizedRecommendation},
 };
 
 impl Render for Today {
@@ -28,6 +39,7 @@ impl Render for Today {
         }
         div()
             .v_flex()
+            .min_w_0()
             .gap(spacing::BLOCK_GAP)
             .when(self.archive_empty, |this| this.child(first_run(palette)))
             .when(self.recommendations, |this| {
@@ -44,10 +56,51 @@ impl Render for Today {
                     }
                 })
             })
+            .when(self.week && week_width(window).is_none(), |page| {
+                page.child(self.week_pane(cx))
+            })
     }
 }
 
+fn week_width(window: &Window) -> Option<Pixels> {
+    let width = window.viewport_size().width;
+    (width > px(1100.)).then(|| (width * 0.34).clamp(px(360.), px(520.)))
+}
+
 impl Today {
+    pub(crate) fn wide_week(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Stateful<Div>> {
+        let width = week_width(window).filter(|_| self.week)?;
+        let palette = theme::palette(cx);
+        Some(
+            div()
+                .id("week-pane")
+                .track_scroll(&self.week_scroll)
+                .v_flex()
+                .w(width)
+                .h_full()
+                .flex_shrink_0()
+                .overflow_y_scroll()
+                .bg(palette.pane)
+                .border_l_1()
+                .border_color(palette.line)
+                .px_5()
+                .pt(px(30.))
+                .pb_6()
+                .child(self.week_pane(cx).flex_none()),
+        )
+    }
+
+    fn family(&self, id: &str) -> &str {
+        self.sources
+            .iter()
+            .find(|source| source.definition.id == id)
+            .map_or("other", |source| source.definition.family.as_str())
+    }
+
     fn blank(&self, cx: &mut Context<Self>) -> Div {
         let palette = theme::palette(cx);
         div()
@@ -155,11 +208,7 @@ impl Today {
             window.use_keyed_state(("today-pick-focus", key), cx, |_, cx| cx.focus_handle());
         let focus = focus.read(cx);
         let focused = focus.contains_focused(window, cx);
-        let family = self
-            .sources
-            .iter()
-            .find(|source| source.definition.id == item.source_id)
-            .map_or("other", |source| source.definition.family.as_str());
+        let family = self.family(&item.source_id);
         let read_status = if item.is_read {
             "읽음"
         } else {
@@ -348,4 +397,273 @@ fn first_run(palette: &Palette) -> Div {
                 })),
         )
         .child("데이터 저장 위치는 설정 → 데이터 및 정보에서 확인할 수 있습니다.")
+}
+
+impl Today {
+    fn week_pane(&self, cx: &mut Context<Self>) -> Div {
+        let palette = theme::palette(cx);
+        let now = Local::now();
+        let today = now.date_naive();
+        let days = format::week_days(today);
+        let last = days[6];
+        let empty = format::WeekData::default();
+        let current = self.week_load.as_ref().and_then(|load| load.for_day(today));
+        let data = current.unwrap_or(&empty);
+        let clock = self.clock.unwrap_or(ClockFormat::Twelve);
+        let tasks = self.tasks.as_deref().unwrap_or_default();
+        let mut later_dates = data.later_dates(last).peekable();
+
+        div()
+            .v_flex()
+            .min_w_0()
+            .child(
+                div()
+                    .h_flex()
+                    .items_baseline()
+                    .flex_wrap()
+                    .gap_x(px(10.))
+                    .gap_y(px(4.))
+                    .pb_2()
+                    .border_b_1()
+                    .border_color(palette.line)
+                    .child(text::HEADLINE.apply(div()).child("앞으로 7일"))
+                    .child(
+                        text::META
+                            .apply(div())
+                            .text_color(palette.secondary)
+                            .child(format::range_note(today, last)),
+                    ),
+            )
+            .when(current.is_none(), |pane| {
+                pane.child(
+                    week_note(palette, "오늘 공지를 불러오는 중입니다…")
+                        .id("week-loading")
+                        .role(Role::Status)
+                        .mt_2(),
+                )
+            })
+            .children(days.into_iter().map(|day| {
+                let items = data.items(day, &now, tasks, self.calendar);
+                div()
+                    .id(SharedString::from(format!("week-day-{day}")))
+                    .h_flex()
+                    .items_start()
+                    .gap(px(6.))
+                    .py(px(6.))
+                    .when(day != last, |row| row.border_b_1().border_color(palette.line))
+                    .child(day_label(day, today, palette))
+                    .child(
+                        div()
+                            .v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .gap(px(2.))
+                            .when(current.is_some() && items.is_empty(), |list| {
+                                list.child(
+                                    text::META
+                                        .apply(div())
+                                        .h(px(30.))
+                                        .h_flex()
+                                        .items_center()
+                                        .px(px(6.))
+                                        .text_color(palette.muted)
+                                        .child("일정 없음"),
+                                )
+                            })
+                            .children(items.into_iter().map(|entry| {
+                                self.week_entry(entry, day, clock, cx)
+                            })),
+                    )
+            }))
+            .when(data.truncated(&now), |pane| {
+                pane.child(
+                    week_note(palette, format!(
+                        "오늘 공지가 많아 최근 {PAGE_SIZE}건만 표시합니다. 전체는 받은 소식에서 볼 수 있습니다."
+                    ))
+                    .mt_3(),
+                )
+            })
+            .when(later_dates.peek().is_some(), |pane| {
+                pane.child(
+                    div()
+                        .mt_3()
+                        .pt_3()
+                        .pb_1()
+                        .border_t_1()
+                        .border_color(palette.line)
+                        .text_size(px(12.))
+                        .font_weight(crate::fonts::weight(650))
+                        .text_color(palette.secondary)
+                        .child("이후 공지 날짜"),
+                )
+                .child(
+                    div()
+                        .id("week-later-dates")
+                        .v_flex()
+                        .min_w_0()
+                        .gap(px(2.))
+                        .children(later_dates.map(|date| {
+                            let prefix = date.day.parse().ok().map(format::short_day);
+                            week_notice_date(date, prefix.as_deref(), clock, cx)
+                        })),
+                )
+            })
+            .child(week_note(palette, data.footnote(self.tasks.is_some(), self.calendar, self.week_all_deadlines)).mt_3())
+    }
+
+    fn week_entry(
+        &self,
+        entry: DayEntry<'_>,
+        day: NaiveDate,
+        clock: ClockFormat,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let (id, row, event) = match entry {
+            DayEntry::Task(task, state) => (
+                format!(
+                    "week-task-{}-{}-{}",
+                    task.course_key, task.category, task.item_id
+                ),
+                EntryRow {
+                    kind: EntryKind::Task,
+                    mark: Some(timed_mark("마감", task_time(task), clock)),
+                    title: &task.title,
+                    meta: format::task_meta(task, state),
+                    unread: false,
+                },
+                TodayEvent::Tasks,
+            ),
+            DayEntry::Todo(todo) => (
+                format!("week-todo-{}", todo.id),
+                EntryRow {
+                    kind: EntryKind::Todo,
+                    mark: Some(timed_mark("할 일", todo.time.as_deref(), clock)),
+                    title: &todo.title,
+                    meta: "캘린더에서 보기".into(),
+                    unread: false,
+                },
+                TodayEvent::CalendarDay(day.to_string()),
+            ),
+            DayEntry::Academic(event) => (
+                format!("week-academic-{}-{}", event.calendar_id, event.uid),
+                EntryRow {
+                    kind: EntryKind::Academic,
+                    mark: Some("학사".into()),
+                    title: &event.title,
+                    meta: calendar_event_meta(event),
+                    unread: false,
+                },
+                TodayEvent::CalendarDay(day.to_string()),
+            ),
+            DayEntry::Notice(item) => (
+                format!("week-{}", item.id),
+                EntryRow {
+                    kind: EntryKind::Published(
+                        theme::palette(cx).family_color(self.family(&item.source_id)),
+                    ),
+                    mark: None,
+                    title: &item.title,
+                    meta: item.source_name.clone(),
+                    unread: !item.is_read,
+                },
+                TodayEvent::Open(item.id),
+            ),
+            DayEntry::More(count) => {
+                let palette = theme::palette(cx);
+                return week_note(palette, format!("외 {count}건 · 받은 소식에서 모두 보기"))
+                    .pl(px(17.))
+                    .pr(px(6.))
+                    .pt(px(2.))
+                    .pb_1()
+                    .text_color(palette.secondary)
+                    .into_any_element();
+            }
+            DayEntry::Date(date) => {
+                return week_notice_date(date, None, clock, cx).into_any_element()
+            }
+        };
+        entry_button(id, row, event, cx).into_any_element()
+    }
+}
+
+fn entry_button(
+    id: String,
+    row: EntryRow<'_>,
+    event: TodayEvent,
+    cx: &mut Context<Today>,
+) -> Stateful<Div> {
+    row.render(SharedString::from(id), theme::palette(cx), true)
+        .on_click(cx.listener(move |_, _, _, cx| cx.emit(event.clone())))
+}
+
+fn week_notice_date(
+    date: &NoticeDate,
+    prefix: Option<&str>,
+    clock: ClockFormat,
+    cx: &mut Context<Today>,
+) -> Stateful<Div> {
+    let mark = notice_date_mark(date, clock);
+    let mark = match prefix {
+        Some(prefix) => format!("{prefix} · {mark}"),
+        None => mark,
+    };
+    entry_button(
+        format!("week-notice-{}-{}", date.document_id, date.ordinal),
+        EntryRow {
+            kind: EntryKind::Notice,
+            mark: Some(mark),
+            title: &date.title,
+            meta: notice_date_meta(date, clock),
+            unread: false,
+        },
+        TodayEvent::Open(date.document_id),
+        cx,
+    )
+}
+
+fn day_label(day: NaiveDate, today: NaiveDate, palette: &Palette) -> Div {
+    let is_today = day == today;
+    div()
+        .h_flex()
+        .w(px(58.))
+        .h(px(30.))
+        .flex_shrink_0()
+        .gap_1()
+        .child(
+            text::LABEL
+                .apply(div())
+                .text_color(if is_today {
+                    palette.accent
+                } else {
+                    palette.secondary
+                })
+                .child(format::week_day_label(day, today)),
+        )
+        .child(
+            div()
+                .size(px(26.))
+                .flex_shrink_0()
+                .h_flex()
+                .justify_center()
+                .rounded_full()
+                .text_size(px(15.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .when(is_today, |number| {
+                    number
+                        .bg(palette.accent_fill)
+                        .text_color(palette.accent_text)
+                })
+                .child(day.day().to_string()),
+        )
+}
+
+fn week_note(palette: &Palette, message: impl Into<SharedString>) -> Div {
+    div()
+        .min_w_0()
+        .max_w_full()
+        .whitespace_normal()
+        .text_size(px(11.))
+        .line_height(relative(1.6))
+        .text_color(palette.muted)
+        .child(message.into())
 }
