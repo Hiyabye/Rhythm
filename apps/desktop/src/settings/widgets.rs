@@ -226,7 +226,7 @@ impl RenderOnce for Row {
 }
 
 /// A `.row-detail` line.
-fn detail(line: SharedString, error: bool, palette: &Palette) -> Div {
+pub(super) fn detail(line: SharedString, error: bool, palette: &Palette) -> Div {
     div()
         .mt(px(2.))
         .text_size(px(12.))

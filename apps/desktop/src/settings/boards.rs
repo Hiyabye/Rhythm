@@ -15,6 +15,7 @@
 //! read its sidebar again ([`BoardsEvent::Changed`]).
 
 use super::{
+    cybercampus::{LoginEvent, LoginForm},
     interest_picker::Entering,
     widgets::{a11y_disabled, disclosure, error_line, footnote, group_title, popover, Hint},
 };
@@ -441,17 +442,17 @@ fn category_colors(depth: usize, palette: &Palette) -> Category {
 /// Counts reads and changes, so a read that a newer read or a change
 /// overtook is dropped (`refreshGeneration`).
 #[derive(Default)]
-struct Generation(u64);
+pub(super) struct Generation(u64);
 
 impl Generation {
     /// A read or a change starts; a read keeps what this returns.
-    fn next(&mut self) -> u64 {
+    pub(super) fn next(&mut self) -> u64 {
         self.0 += 1;
         self.0
     }
 
     /// Whether the read that started at `request` may still be shown.
-    fn fresh(&self, request: u64) -> bool {
+    pub(super) fn fresh(&self, request: u64) -> bool {
         request == self.0
     }
 }
@@ -569,6 +570,7 @@ pub(crate) struct SourcesPane {
     unsupported_open: bool,
     generation: Generation,
     entering: CardChips,
+    login: Option<Entity<LoginForm>>,
     _poll: Task<()>,
 }
 
@@ -593,6 +595,7 @@ impl SourcesPane {
             unsupported_open: false,
             generation: Generation::default(),
             entering: CardChips::default(),
+            login: None,
             // Ends when the pane is dropped, which drops the task.
             _poll: cx.spawn(async move |this, cx| Self::poll(this, cx).await),
         };
@@ -624,7 +627,7 @@ impl SourcesPane {
         !self.enabled || self.busy || self.loading
     }
 
-    fn locked(&self) -> bool {
+    pub(super) fn locked(&self) -> bool {
         self.switches_locked() || self.status.as_ref().is_some_and(|status| status.running)
     }
 
@@ -1698,7 +1701,7 @@ fn skipped(body: Div, source: &SourceInfo, look: Look, pane: &WeakEntity<Sources
 }
 
 impl Render for SourcesPane {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = *theme::palette(cx);
         let look = Look {
             palette,
@@ -1737,16 +1740,29 @@ impl Render for SourcesPane {
             .iter()
             .enumerate()
             .flat_map(|(index, (organization, members))| {
-                // #350 puts the Cybercampus login form (`CybercampusSettings`)
-                // under its organization's tiles; nothing renders there yet.
-                [
+                let tiles = [
                     group_title(organization_label(organization).to_owned(), None)
                         // `.board-group + .settings-group-title`
                         .when(index == 0 && !cards.is_empty(), |title| title.mt(px(22.)))
                         .into_any_element(),
                     self.grid(&catalog, members, organization, "board-grid", look, cx)
                         .into_any_element(),
-                ]
+                ];
+                let login = collected(members).then(|| {
+                    self.login
+                        .get_or_insert_with(|| {
+                            let sources = cx.entity();
+                            let login = cx.new(|cx| LoginForm::new(&sources, window, cx));
+                            cx.subscribe(&login, |_, _, event: &LoginEvent, cx| {
+                                cx.emit(BoardsEvent::Notice(event.0.clone()));
+                            })
+                            .detach();
+                            login
+                        })
+                        .clone()
+                        .into_any_element()
+                });
+                tiles.into_iter().chain(login)
             })
             .collect();
         let unsupported_body: Vec<AnyElement> = if self.unsupported_open {
