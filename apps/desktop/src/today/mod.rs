@@ -23,6 +23,8 @@ pub(crate) enum TodayEvent {
     Tasks,
     CalendarDay(String),
     Settings(Pane),
+    /// 초기 설정 열기 in the first-run guide.
+    Setup,
 }
 
 #[derive(Default)]

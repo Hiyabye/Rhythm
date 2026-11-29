@@ -41,7 +41,9 @@ impl Render for Today {
             .v_flex()
             .min_w_0()
             .gap(spacing::BLOCK_GAP)
-            .when(self.archive_empty, |this| this.child(first_run(palette)))
+            .when(self.archive_empty, |this| {
+                this.child(first_run(palette, cx))
+            })
             .when(self.recommendations, |this| {
                 this.when_some(self.error.clone(), |this, error| {
                     this.child(div().text_color(palette.danger).child(error))
@@ -364,13 +366,12 @@ fn personalization_link(cx: &mut Context<Today>) -> Button {
         }))
 }
 
-fn first_run(palette: &Palette) -> Div {
+fn first_run(palette: &Palette, cx: &mut Context<Today>) -> Div {
     let steps = [
         "설정 → 확장 기능에서 서강대학교 공지나 사이버캠퍼스를 켭니다.",
         "서강대학교 공지를 켜면 Rhythm이 열려 있는 동안 30분마다 서버의 공지 피드를 받습니다. 사이버캠퍼스는 게시판 설정에서 새로고침을 누르거나 자동 동기화를 켰을 때만 가져옵니다.",
         "AI 분류, 알림·백그라운드 같은 기능도 확장 기능에서 켤 수 있습니다. 켜도 Rhythm이 실행 중이고 기기가 절전 상태가 아닐 때만 동작합니다.",
     ];
-    // 초기 설정 열기 comes with SetupFlow (#351).
     div()
         .v_flex()
         .gap_2()
@@ -397,6 +398,14 @@ fn first_run(palette: &Palette) -> Div {
                 })),
         )
         .child("데이터 저장 위치는 설정 → 데이터 및 정보에서 확인할 수 있습니다.")
+        .child(
+            div().h_flex().child(
+                Button::new("today-open-setup")
+                    .primary()
+                    .label("초기 설정 열기")
+                    .on_click(cx.listener(|_, _: &ClickEvent, _, cx| cx.emit(TodayEvent::Setup))),
+            ),
+        )
 }
 
 impl Today {

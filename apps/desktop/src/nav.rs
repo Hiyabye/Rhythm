@@ -158,6 +158,82 @@ impl Route {
     }
 }
 
+/// What the window does with a click now (`App.svelte`'s rules).
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Arrival {
+    Now,
+    /// Kept in [`Deferred`] and routed later.
+    Keep,
+    Drop,
+}
+
+/// Before the snapshot loads every click waits for it. While the setup
+/// flow shows, a reminder or seat click waits for it to end
+/// (`pendingReminderDay`, `pendingStudiumRoom`), and so does a notice: the
+/// Tauri app opens it in the reader once the flow ends and 오늘 shows. A
+/// digest's page change is undone by that move to 오늘, so it is dropped.
+pub(crate) fn arrival(route: &Route, loaded: bool, setup: bool) -> Arrival {
+    match (loaded, setup, route) {
+        (false, ..) => Arrival::Keep,
+        (true, true, Route::History) => Arrival::Drop,
+        (true, true, _) => Arrival::Keep,
+        (true, false, _) => Arrival::Now,
+    }
+}
+
+/// The clicks kept by [`arrival`]: the last of each kind (a notice or
+/// digest, a seat alert, a reminder), routed in that order, the order in
+/// which `App.svelte` handles them after loading and after the setup flow,
+/// so a reminder or seat page wins over a notice.
+#[derive(Default)]
+pub(crate) struct Deferred {
+    notice: Option<Route>,
+    room: Option<Route>,
+    day: Option<Route>,
+}
+
+impl Deferred {
+    pub(crate) fn keep(&mut self, route: Route) {
+        let slot = match route {
+            Route::Notice(_) | Route::History => &mut self.notice,
+            Route::Room(_) => &mut self.room,
+            Route::Day(_) => &mut self.day,
+        };
+        *slot = Some(route);
+    }
+
+    pub(crate) fn take(&mut self) -> Vec<Route> {
+        [self.notice.take(), self.room.take(), self.day.take()]
+            .into_iter()
+            .flatten()
+            .collect()
+    }
+
+    /// The clicks kept while the setup flow showed, once it has ended on
+    /// 오늘 (`finishSetup`), each once: a notice opens in the reader over
+    /// 오늘, where the Tauri app's list opens it, then a seat alert or
+    /// reminder opens its page. A digest is never kept then.
+    pub(crate) fn after_setup(&mut self) -> Vec<Replay> {
+        self.take()
+            .into_iter()
+            .filter_map(|route| match route {
+                Route::Notice(_) => Some(Replay::Reader(route)),
+                Route::History => None,
+                route => Some(Replay::Page(route)),
+            })
+            .collect()
+    }
+}
+
+/// What a click kept during the setup flow does when it ends.
+#[derive(Debug)]
+pub(crate) enum Replay {
+    /// A notice, opened in the reader over 오늘.
+    Reader(Route),
+    /// A seat alert or reminder, routed as usual to its page.
+    Page(Route),
+}
+
 /// The notice clicks already routed, by event and attempt
 /// (`handledActivations` in `App.svelte`). The same click can arrive as the
 /// event and as a snapshot's one-shot copy, even long after it was routed,
@@ -342,6 +418,69 @@ mod tests {
         let day = Event::ReminderClicked("2026-12-03".into());
         assert!(routed.fresh(&day));
         assert!(routed.fresh(&day));
+    }
+
+    #[test]
+    fn clicks_wait_for_the_snapshot_and_the_setup_flow() {
+        let notice = Route::Notice(activation(vec![3]));
+        let day = Route::Day("2026-12-03".into());
+        let room = Route::Room("19".into());
+        for route in [&notice, &Route::History, &day, &room] {
+            assert_eq!(arrival(route, false, false), Arrival::Keep);
+            assert_eq!(arrival(route, false, true), Arrival::Keep);
+            assert_eq!(arrival(route, true, false), Arrival::Now);
+        }
+        assert_eq!(arrival(&notice, true, true), Arrival::Keep);
+        assert_eq!(arrival(&day, true, true), Arrival::Keep);
+        assert_eq!(arrival(&room, true, true), Arrival::Keep);
+        assert_eq!(arrival(&Route::History, true, true), Arrival::Drop);
+    }
+
+    #[test]
+    fn kept_clicks_replay_once_the_last_of_each_kind_in_order() {
+        let mut deferred = Deferred::default();
+        deferred.keep(Route::Day("2026-12-03".into()));
+        deferred.keep(Route::Day("2026-12-04".into()));
+        deferred.keep(Route::Room("19".into()));
+        deferred.keep(Route::History);
+        deferred.keep(Route::Notice(activation(vec![3])));
+        let routes = deferred.take();
+        assert_eq!(routes.len(), 3);
+        assert!(matches!(&routes[0], Route::Notice(a) if a.event_id == 3));
+        assert!(matches!(&routes[1], Route::Room(r) if r == "19"));
+        assert!(matches!(&routes[2], Route::Day(d) if d == "2026-12-04"));
+        // Replayed once.
+        assert!(deferred.take().is_empty());
+    }
+
+    #[test]
+    fn clicks_kept_during_setup_replay_once_after_it() {
+        let mut deferred = Deferred::default();
+        let clicks = [
+            Route::Notice(activation(vec![3])),
+            // A digest after the notice is dropped and leaves the notice kept.
+            Route::History,
+            Route::Day("2026-12-03".into()),
+            Route::Room("19".into()),
+        ];
+        for route in clicks {
+            match arrival(&route, true, true) {
+                Arrival::Keep => deferred.keep(route),
+                Arrival::Drop => assert!(matches!(route, Route::History)),
+                Arrival::Now => panic!("a click routed while setup shows"),
+            }
+        }
+        let replays = deferred.after_setup();
+        assert_eq!(replays.len(), 3);
+        assert!(matches!(&replays[0], Replay::Reader(Route::Notice(a)) if a.document_id == 7));
+        assert!(
+            matches!(&replays[1], Replay::Page(route @ Route::Room(r)) if r == "19" && route.page() == Page::Studium)
+        );
+        assert!(
+            matches!(&replays[2], Replay::Page(route @ Route::Day(d)) if d == "2026-12-03" && route.page() == Page::Calendar)
+        );
+        // Each is replayed once.
+        assert!(deferred.after_setup().is_empty());
     }
 
     #[test]

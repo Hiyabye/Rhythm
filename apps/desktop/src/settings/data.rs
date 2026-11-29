@@ -287,7 +287,7 @@ fn step_line(index: usize, (text, code): Step, cx: &App) -> impl IntoElement {
 }
 
 /// The beat mark (`.beat`): four bars of 7, 15, 11 and 6 px.
-fn beat(color: Rgba) -> impl IntoElement {
+pub(crate) fn beat(color: Rgba) -> impl IntoElement {
     div()
         .h_flex()
         .items_center()
