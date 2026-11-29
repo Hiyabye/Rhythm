@@ -107,7 +107,8 @@ impl EntryRow<'_> {
                     .child(
                         div()
                             .h_flex()
-                            .items_start()
+                            .flex_wrap()
+                            .items_center()
                             .gap_1()
                             .when_some(self.mark, |title, mark| {
                                 title.child(self.kind.mark(mark, palette).flex_shrink_0())
@@ -115,11 +116,9 @@ impl EntryRow<'_> {
                             .child(
                                 div()
                                     .text_size(px(12.5))
-                                    .flex_1()
                                     .min_w_0()
-                                    .font_weight(FontWeight::MEDIUM)
+                                    .max_w_full()
                                     .whitespace_normal()
-                                    .line_height(relative(1.4))
                                     .line_clamp(2)
                                     .when(self.unread, |title| {
                                         title.font_weight(crate::fonts::weight(650))
@@ -129,7 +128,9 @@ impl EntryRow<'_> {
                     )
                     .child(
                         div()
-                            .text_size(px(11.))
+                            .min_w_0()
+                            .max_w_full()
+                            .text_size(px(11.5))
                             .text_color(palette.secondary)
                             .truncate()
                             .child(self.meta),

@@ -4,10 +4,11 @@ mod format;
 mod view;
 
 use crate::{
-    archive::PAGE_SIZE, backend::Backend, clock::ClockFormat, nav::Pane, reader::archive_error,
+    archive::PAGE_SIZE, backend::Backend, calendar::format::DeadlineState, clock::ClockFormat,
+    nav::Pane, reader::archive_error,
 };
 use chrono::{Days, Local, NaiveDate};
-use format::WeekData;
+use format::{WeekData, WeekLoad};
 use gpui_kit::*;
 use rhythm_core::{
     archive::model::{ArchiveQuery, SourceInfo},
@@ -33,7 +34,9 @@ pub(crate) struct Today {
     tasks: Option<Arc<[CybercampusTask]>>,
     week_day: Option<NaiveDate>,
     week_generation: u64,
-    week_data: Option<WeekData>,
+    week_load: Option<WeekLoad>,
+    week_all_deadlines: bool,
+    week_deadlines: Vec<(usize, DeadlineState)>,
     week_scroll: ScrollHandle,
     sources_on: bool,
     archive_empty: bool,
@@ -63,12 +66,13 @@ impl Today {
         if self.week != week || self.calendar != calendar {
             self.week = week;
             self.calendar = calendar;
-            self.week_data = None;
+            self.week_load = None;
             if week {
                 self.load_week(cx);
             } else {
                 self.week_generation += 1;
                 self.week_day = None;
+                self.week_deadlines.clear();
             }
         }
         self.sources_on =
@@ -96,8 +100,17 @@ impl Today {
     }
 
     pub(crate) fn tick(&mut self, cx: &mut Context<Self>) {
-        if self.week && self.week_day != Some(Local::now().date_naive()) {
+        if !self.week {
+            return;
+        }
+        let now = Local::now();
+        let day_changed = self.week_day != Some(now.date_naive());
+        if day_changed {
             self.load_week(cx);
+        }
+        let deadlines = format::week_deadlines(self.tasks.as_deref().unwrap_or_default(), &now);
+        if day_changed || deadlines != self.week_deadlines {
+            self.week_deadlines = deadlines;
             cx.notify();
         }
     }
@@ -137,12 +150,20 @@ impl Today {
             })
         });
         cx.spawn(async move |this, cx| {
-            let data = task.await.unwrap_or_default();
+            let load = WeekLoad {
+                day: today,
+                data: task.await.unwrap_or_default(),
+            };
             let _ = this.update(cx, |this, cx| {
-                if generation == this.week_generation {
-                    this.week_data = Some(data);
-                    cx.notify();
+                if generation != this.week_generation {
+                    return;
                 }
+                let Some(data) = load.for_day(Local::now().date_naive()) else {
+                    return;
+                };
+                this.week_all_deadlines = data.all_deadlines(this.week_all_deadlines);
+                this.week_load = Some(load);
+                cx.notify();
             });
         })
         .detach();

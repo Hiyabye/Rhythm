@@ -16,7 +16,7 @@ use crate::{
     reader::notice_date_mark,
     theme::{self, radius, spacing, text, Palette},
 };
-use chrono::{DateTime, Datelike as _, Local, NaiveDate, Utc};
+use chrono::{DateTime, Datelike as _, Local, NaiveDate};
 use gpui_kit::{
     base::Disableable as _,
     component::{
@@ -407,9 +407,9 @@ impl Today {
         let days = format::week_days(today);
         let last = days[6];
         let empty = format::WeekData::default();
-        let data = self.week_data.as_ref().unwrap_or(&empty);
+        let current = self.week_load.as_ref().and_then(|load| load.for_day(today));
+        let data = current.unwrap_or(&empty);
         let clock = self.clock.unwrap_or(ClockFormat::Twelve);
-        let utc = now.with_timezone(&Utc);
         let tasks = self.tasks.as_deref().unwrap_or_default();
         let mut later_dates = data.later_dates(last).peekable();
 
@@ -434,7 +434,7 @@ impl Today {
                             .child(format::range_note(today, last)),
                     ),
             )
-            .when(self.week_data.is_none(), |pane| {
+            .when(current.is_none(), |pane| {
                 pane.child(
                     week_note(palette, "오늘 공지를 불러오는 중입니다…")
                         .id("week-loading")
@@ -458,7 +458,7 @@ impl Today {
                             .flex_1()
                             .min_w_0()
                             .gap(px(2.))
-                            .when(items.is_empty(), |list| {
+                            .when(current.is_some() && items.is_empty(), |list| {
                                 list.child(
                                     text::META
                                         .apply(div())
@@ -471,7 +471,7 @@ impl Today {
                                 )
                             })
                             .children(items.into_iter().map(|entry| {
-                                self.week_entry(entry, day, utc, clock, cx)
+                                self.week_entry(entry, day, clock, cx)
                             })),
                     )
             }))
@@ -508,19 +508,18 @@ impl Today {
                         })),
                 )
             })
-            .child(week_note(palette, data.footnote(self.tasks.is_some(), self.calendar)).mt_3())
+            .child(week_note(palette, data.footnote(self.tasks.is_some(), self.calendar, self.week_all_deadlines)).mt_3())
     }
 
     fn week_entry(
         &self,
         entry: DayEntry<'_>,
         day: NaiveDate,
-        now: DateTime<Utc>,
         clock: ClockFormat,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let (id, row, event) = match entry {
-            DayEntry::Task(task) => (
+            DayEntry::Task(task, state) => (
                 format!(
                     "week-task-{}-{}-{}",
                     task.course_key, task.category, task.item_id
@@ -529,7 +528,7 @@ impl Today {
                     kind: EntryKind::Task,
                     mark: Some(timed_mark("마감", task_time(task), clock)),
                     title: &task.title,
-                    meta: format::task_meta(task, now),
+                    meta: format::task_meta(task, state),
                     unread: false,
                 },
                 TodayEvent::Tasks,

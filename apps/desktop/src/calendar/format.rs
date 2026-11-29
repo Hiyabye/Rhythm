@@ -200,13 +200,28 @@ pub(crate) fn timed_mark(label: &str, time: Option<&str>, format: ClockFormat) -
     )
 }
 
-pub(crate) fn open_deadline(task: &CybercampusTask, now: DateTime<Utc>) -> bool {
-    task.submitted_at.is_none()
-        && task.due_at.as_deref().is_some_and(|due| {
-            kst_instant(due).is_some()
-                && kst_instant(task.late_due_at.as_deref().unwrap_or(due))
-                    .is_some_and(|at| at >= now)
-        })
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum DeadlineState {
+    OnTime,
+    Late,
+}
+
+pub(crate) fn deadline_state(task: &CybercampusTask, now: DateTime<Utc>) -> Option<DeadlineState> {
+    if task.submitted_at.is_some() {
+        return None;
+    }
+    let due = task.due_at.as_deref()?;
+    let cutoff = kst_instant(task.late_due_at.as_deref().unwrap_or(due))?;
+    let due = kst_instant(due)?;
+    (now <= cutoff).then_some(if now > due {
+        DeadlineState::Late
+    } else {
+        DeadlineState::OnTime
+    })
+}
+
+pub(super) fn open_deadline(task: &CybercampusTask, now: DateTime<Utc>) -> bool {
+    deadline_state(task, now).is_some()
 }
 
 pub(super) fn task_todo(task: &CybercampusTask) -> Option<TodoPrefill> {

@@ -1,11 +1,11 @@
 //! Recommendation labels and the rolling agenda from `ArchiveView.svelte`.
 
-use crate::clock::{archive_date, local_time};
-
 use crate::{
     archive::PAGE_SIZE,
-    calendar::format::{calendar_event_on, notice_date_on, open_deadline, task_day, WEEKDAYS},
-    sidebar::kst_instant,
+    calendar::format::{
+        calendar_event_on, deadline_state, notice_date_on, task_day, DeadlineState, WEEKDAYS,
+    },
+    clock::{archive_date, local_time},
 };
 use chrono::{DateTime, Datelike as _, Days, NaiveDate, TimeZone, Utc};
 use rhythm_core::{
@@ -73,6 +73,17 @@ pub(super) fn range_note(first: NaiveDate, last: NaiveDate) -> String {
     format!("{} – {end}", short_day(first))
 }
 
+pub(super) struct WeekLoad {
+    pub(super) day: NaiveDate,
+    pub(super) data: WeekData,
+}
+
+impl WeekLoad {
+    pub(super) fn for_day(&self, today: NaiveDate) -> Option<&WeekData> {
+        (self.day == today).then_some(&self.data)
+    }
+}
+
 #[derive(Default)]
 pub(super) struct WeekData {
     pub(super) notices: Vec<DocumentItem>,
@@ -81,7 +92,7 @@ pub(super) struct WeekData {
 }
 
 pub(super) enum DayEntry<'a> {
-    Task(&'a CybercampusTask),
+    Task(&'a CybercampusTask, DeadlineState),
     Todo(&'a CalendarTodo),
     Academic(&'a CalendarEvent),
     Notice(&'a DocumentItem),
@@ -102,10 +113,14 @@ impl WeekData {
         let zone = now.timezone();
         let mut tasks: Vec<_> = tasks
             .iter()
-            .filter(|task| task_day(task) == Some(&key) && open_deadline(task, utc))
+            .filter(|task| task_day(task) == Some(&key))
+            .filter_map(|task| deadline_state(task, utc).map(|state| (task, state)))
             .collect();
-        tasks.sort_by(|a, b| a.due_at.cmp(&b.due_at));
-        let mut items: Vec<_> = tasks.into_iter().map(DayEntry::Task).collect();
+        tasks.sort_by(|(a, _), (b, _)| a.due_at.cmp(&b.due_at));
+        let mut items: Vec<_> = tasks
+            .into_iter()
+            .map(|(task, state)| DayEntry::Task(task, state))
+            .collect();
         if calendar {
             items.extend(
                 self.todos
@@ -162,29 +177,46 @@ impl WeekData {
             .take(LATER_DATE_LIMIT)
     }
 
-    pub(super) fn footnote(&self, show_tasks: bool, calendar: bool) -> String {
+    pub(super) fn all_deadlines(&self, previous: bool) -> bool {
+        self.dates
+            .as_ref()
+            .map_or(previous, |data| data.all_deadlines)
+    }
+
+    pub(super) fn footnote(&self, show_tasks: bool, calendar: bool, all_deadlines: bool) -> String {
         week_footnote(
             show_tasks,
             calendar,
             self.dates
                 .as_ref()
                 .is_some_and(|data| !data.events.is_empty()),
-            self.dates.as_ref().is_some_and(|data| data.all_deadlines),
+            all_deadlines,
         )
     }
 }
 
-pub(super) fn task_meta(task: &CybercampusTask, now: DateTime<Utc>) -> String {
-    if task
-        .due_at
-        .as_deref()
-        .and_then(kst_instant)
-        .is_some_and(|due| due < now)
-        && open_deadline(task, now)
-    {
-        format!("{} · 지각 제출 가능", task.course_name)
-    } else {
-        task.course_name.clone()
+pub(super) fn week_deadlines(
+    tasks: &[CybercampusTask],
+    now: &DateTime<impl TimeZone>,
+) -> Vec<(usize, DeadlineState)> {
+    let days = week_days(now.date_naive());
+    let first = days[0].to_string();
+    let last = days[6].to_string();
+    let utc = now.with_timezone(&Utc);
+    tasks
+        .iter()
+        .enumerate()
+        .filter(|(_, task)| {
+            task_day(task).is_some_and(|day| first.as_str() <= day && day <= last.as_str())
+        })
+        .filter_map(|(index, task)| deadline_state(task, utc).map(|state| (index, state)))
+        .collect()
+}
+
+pub(super) fn task_meta(task: &CybercampusTask, state: DeadlineState) -> String {
+    match state {
+        DeadlineState::OnTime => task.course_name.clone(),
+        DeadlineState::Late => format!("{} · 지각 제출 가능", task.course_name),
     }
 }
 
@@ -431,7 +463,7 @@ mod tests {
             data.items(today, &now, &tasks, calendar)
                 .into_iter()
                 .map(|entry| match entry {
-                    DayEntry::Task(task) => format!("task {}", task.item_id),
+                    DayEntry::Task(task, _) => format!("task {}", task.item_id),
                     DayEntry::Todo(todo) => format!("todo {}", todo.id),
                     DayEntry::Academic(event) => format!("academic {}", event.uid),
                     DayEntry::Notice(notice) => format!("notice {}", notice.id),
@@ -513,16 +545,82 @@ mod tests {
     }
 
     #[test]
-    fn task_meta_only_describes_late_submission_while_it_is_available() {
-        let task = task("1", "2026-11-29T09:00", Some("2026-11-29T11:00"), false);
-        for (time, expected) in [
-            ("2026-11-29T00:00:00Z", "자료구조"),
-            ("2026-11-29T00:00:01Z", "자료구조 · 지각 제출 가능"),
-            ("2026-11-29T02:00:00Z", "자료구조 · 지각 제출 가능"),
-            ("2026-11-29T02:00:01Z", "자료구조"),
+    fn visible_deadlines_change_after_the_due_and_late_cutoff() {
+        let tasks = [
+            task("1", "2026-11-29T14:00", Some("2026-11-29T15:00"), false),
+            task("later", "2026-12-06T14:00", None, false),
+        ];
+        let zone = now().timezone();
+        for (time, state, meta) in [
+            (
+                "2026-11-29T14:00:00+09:00",
+                Some(DeadlineState::OnTime),
+                Some("자료구조"),
+            ),
+            (
+                "2026-11-29T14:00:01+09:00",
+                Some(DeadlineState::Late),
+                Some("자료구조 · 지각 제출 가능"),
+            ),
+            (
+                "2026-11-29T15:00:00+09:00",
+                Some(DeadlineState::Late),
+                Some("자료구조 · 지각 제출 가능"),
+            ),
+            ("2026-11-29T15:00:01+09:00", None, None),
         ] {
-            assert_eq!(task_meta(&task, time.parse().unwrap()), expected);
+            let now = time
+                .parse::<DateTime<FixedOffset>>()
+                .unwrap()
+                .with_timezone(&zone);
+            let deadlines = week_deadlines(&tasks, &now);
+            assert_eq!(
+                deadlines,
+                state
+                    .map(|state| (0, state))
+                    .into_iter()
+                    .collect::<Vec<_>>()
+            );
+            assert_eq!(
+                deadlines
+                    .first()
+                    .map(|&(index, state)| task_meta(&tasks[index], state))
+                    .as_deref(),
+                meta
+            );
         }
+    }
+
+    #[test]
+    fn a_week_load_is_only_current_on_its_requested_day() {
+        let requested = day("2026-12-31");
+        let load = WeekLoad {
+            day: requested,
+            data: WeekData::default(),
+        };
+        assert!(load.for_day(requested).is_some());
+        assert!(load.for_day(day("2027-01-01")).is_none());
+    }
+
+    #[test]
+    fn a_failed_date_reload_keeps_the_last_deadline_setting() {
+        let mut data = WeekData {
+            dates: Some(CalendarNoticeDates {
+                all_deadlines: true,
+                dates: vec![],
+                academic: false,
+                events: vec![],
+            }),
+            ..WeekData::default()
+        };
+        let enabled = data.all_deadlines(false);
+        assert!(enabled);
+        data.dates = None;
+        assert!(data.all_deadlines(enabled));
+        assert!(!data.all_deadlines(false));
+        assert!(data
+            .footnote(false, false, enabled)
+            .contains("저장한 공지의 날짜, 모든 공지의 마감"));
     }
 
     #[test]
