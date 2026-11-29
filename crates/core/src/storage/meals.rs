@@ -1,7 +1,7 @@
 //! The Bellarmine dormitory menu weeks mirrored from the feed (#318). Display
 //! only: menus never feed ranking, recommendations or notifications.
 use super::Store;
-use rhythm_feed::record::{Meal, MealDay, MealStatus, MealWeek};
+pub use rhythm_feed::record::{Meal, MealCell, MealDay, MealStatus, MealWeek};
 use rusqlite::params;
 use serde::{Deserialize, Serialize};
 
