@@ -5,6 +5,7 @@ use super::{
     view::{actions, button, heading, help, status, validation, warning},
 };
 use crate::{
+    a11y,
     clock::{self, ClockFormat},
     fonts,
     theme::{self, radius},
@@ -376,11 +377,13 @@ impl Render for SeatMap {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = *theme::palette(cx);
         let Some(observation) = &self.observation else {
-            return div();
+            return a11y::sections();
         };
         let issue = observation.issue.clone();
         let open = self.view.open && issue.is_none();
-        let mut map = div()
+        // Every line (the toggle, the controls, the viewport) is scrolled
+        // into view as keyboard focus reaches it.
+        let mut map = a11y::sections()
             .min_w_0()
             .v_flex()
             .gap(px(10.))

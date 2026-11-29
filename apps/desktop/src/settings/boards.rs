@@ -1828,7 +1828,7 @@ impl Render for SourcesPane {
         };
         let collect_bar = collected(&sources).then(|| self.collect_bar(&sources, look, cx));
         let unsupported_open = self.unsupported_open;
-        div()
+        a11y::sections()
             .id(SharedString::from(format!(
                 "source-manager-{}",
                 self.extension

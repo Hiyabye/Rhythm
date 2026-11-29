@@ -434,7 +434,7 @@ impl Render for BackupPane {
                         ),
                 )
         });
-        div()
+        a11y::sections()
             .v_flex()
             .child(group_title(
                 "백업 및 복원",
@@ -447,7 +447,7 @@ impl Render for BackupPane {
                 ))
             })
             .child(
-                Group::default()
+                Group::new("backup")
                     .row(
                         Row::new("백업 만들기").control(
                             Button::new("backup-create")

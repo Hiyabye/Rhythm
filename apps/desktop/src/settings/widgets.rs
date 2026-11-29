@@ -68,14 +68,25 @@ pub(crate) fn group_heading(
 }
 
 /// One `.settings-group`: a card of rows split by hairlines.
-#[derive(Default, IntoElement)]
+#[derive(IntoElement)]
 pub(crate) struct Group {
+    /// Unique among the groups of a pane: it keys the group's rows (and the
+    /// units that scroll them into view, which must not share state).
+    id: SharedString,
     rows: Vec<AnyElement>,
     /// Exposed as a list of this name, each row an item (`<ul aria-label>`).
     list: Option<SharedString>,
 }
 
 impl Group {
+    pub(crate) fn new(id: impl Into<SharedString>) -> Self {
+        Self {
+            id: id.into(),
+            rows: Vec::new(),
+            list: None,
+        }
+    }
+
     pub(crate) fn list(mut self, label: impl Into<SharedString>) -> Self {
         self.list = Some(label.into());
         self
@@ -99,10 +110,7 @@ impl RenderOnce for Group {
         let list = self.list;
         let listed = list.is_some();
         div()
-            .id(SharedString::from(format!(
-                "group-{}",
-                list.as_deref().unwrap_or_default()
-            )))
+            .id(SharedString::from(format!("group-{}", self.id)))
             .when_some(list, |group, label| {
                 group.role(Role::List).aria_label(label)
             })

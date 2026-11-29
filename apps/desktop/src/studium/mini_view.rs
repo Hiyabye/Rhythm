@@ -488,7 +488,12 @@ impl MiniView {
         }
     }
 
-    fn content(&self, value: &Snapshot, palette: &Palette, cx: &mut Context<Self>) -> Div {
+    fn content(
+        &self,
+        value: &Snapshot,
+        palette: &Palette,
+        cx: &mut Context<Self>,
+    ) -> a11y::Sections {
         let room = value.rooms.iter().find(|room| room.id == self.view_room);
         let result = value
             .results
@@ -613,7 +618,7 @@ impl MiniView {
                         })),
                 )
             });
-        div()
+        a11y::sections()
             .v_flex()
             .gap(px(12.))
             .child(a11y::reveal(
@@ -684,7 +689,7 @@ impl Render for MiniView {
             .bg(palette.bg)
             .text_color(palette.text)
             .child(
-                div()
+                a11y::sections()
                     .v_flex()
                     .gap(px(12.))
                     .p(px(16.))

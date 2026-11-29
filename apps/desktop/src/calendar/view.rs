@@ -327,7 +327,7 @@ impl Calendar {
             )
     }
 
-    fn day_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
+    fn day_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) -> a11y::Sections {
         let palette = theme::palette(cx);
         let busy = self.busy();
         let form = self
@@ -338,7 +338,8 @@ impl Calendar {
         let adding = self.form.is_some() && editing.is_none();
         let items = self.items(self.selected);
         let disabled = busy || self.form.is_some();
-        let mut panel = div()
+        // Every part is scrolled into view as keyboard focus reaches it.
+        let mut panel = a11y::sections()
             .v_flex()
             .gap_2()
             .child(
@@ -661,7 +662,7 @@ impl Render for Calendar {
             // The anchor changes the offset after prepaint, so draw that offset as well.
             window.on_next_frame(|window, _| window.refresh());
         }
-        let month = div()
+        let month = a11y::sections()
             .v_flex()
             .min_w_0()
             .gap(px(10.))
@@ -733,7 +734,7 @@ fn render_form(
     busy: bool,
     window: &mut Window,
     cx: &mut Context<Calendar>,
-) -> Div {
+) -> a11y::Sections {
     let palette = theme::palette(cx);
     let timed = form.draft.time.is_some();
     let reminder_choices = std::iter::once(Choice::new(None, "알림 없음"))
@@ -748,7 +749,8 @@ fn render_form(
     form.time
         .update(cx, |time, cx| time.configure(clock, busy, cx));
     let title_blank = form.title.read(cx).value().trim().is_empty();
-    div().v_flex().gap_2().p(px(10.)).border_1().border_color(palette.line)
+    // Every field is scrolled into view as keyboard focus reaches it.
+    a11y::sections().v_flex().gap_2().p(px(10.)).border_1().border_color(palette.line)
         .rounded(radius::PANEL).bg(palette.surface)
         .when_some(form.caution, |form, caution| {
             form.child(a11y::text_node(footnote_style(palette), caution).p_2().rounded(radius::ROW).bg(palette.soft))

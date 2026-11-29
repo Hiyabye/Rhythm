@@ -22,7 +22,8 @@ use rhythm_core::studium::model::{Room, SeatData, Snapshot};
 impl Render for StudiumPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = *theme::palette(cx);
-        let mut page = div()
+        // Every part is scrolled into view as keyboard focus reaches it.
+        let mut page = a11y::sections()
             .w_full()
             .max_w(px(860.))
             .v_flex()
@@ -160,7 +161,12 @@ impl StudiumPage {
         }
     }
 
-    fn targets(&self, value: &Snapshot, palette: &Palette, cx: &mut Context<Self>) -> Div {
+    fn targets(
+        &self,
+        value: &Snapshot,
+        palette: &Palette,
+        cx: &mut Context<Self>,
+    ) -> a11y::Sections {
         let disabled = self.busy || value.running;
         let dirty = self.drafts.targets_dirty(value);
         let empty = self.drafts.targets.is_empty();
@@ -226,7 +232,12 @@ impl StudiumPage {
                 .when(dirty && !empty, |row| row.child(help("아직 저장하지 않은 선택입니다.", palette))))
     }
 
-    fn automatic(&self, value: &Snapshot, palette: &Palette, cx: &mut Context<Self>) -> Div {
+    fn automatic(
+        &self,
+        value: &Snapshot,
+        palette: &Palette,
+        cx: &mut Context<Self>,
+    ) -> a11y::Sections {
         let active = value.automatic.active;
         let invalid = self.drafts.interval_value().is_none();
         section()
@@ -256,7 +267,7 @@ impl StudiumPage {
         palette: &Palette,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Div {
+    ) -> a11y::Sections {
         let room = value
             .rooms
             .iter()
@@ -352,7 +363,7 @@ impl StudiumPage {
         palette: &Palette,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
+    ) -> Stateful<a11y::Sections> {
         let label = room.map_or("열람실", |room| room.label);
         let capacity = room.map_or(0, |room| room.capacity);
         let result = value
@@ -381,7 +392,9 @@ impl StudiumPage {
                 cx,
             );
         });
-        let detail = div()
+        // Every line (the search field and 검색 해제 among them) is scrolled
+        // into view as keyboard focus reaches it.
+        let detail = a11y::sections()
             .id("studium-room-detail")
             .role(Role::Group)
             .aria_label(format!("{label} 좌석 정보"))
@@ -614,8 +627,10 @@ fn preferred_numbers(line: String, palette: &Palette) -> StyledText {
     StyledText::new(line).with_highlights(ranges)
 }
 
-fn section() -> Div {
-    div().v_flex().gap(px(10.))
+/// A section whose every line is scrolled into view as keyboard focus
+/// reaches it.
+fn section() -> a11y::Sections {
+    a11y::sections().v_flex().gap(px(10.))
 }
 
 fn editor(palette: &Palette) -> Div {

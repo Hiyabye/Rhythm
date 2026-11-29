@@ -701,7 +701,7 @@ impl PersonalizationPane {
                 field
             },
         );
-        Group::default().row(
+        Group::new("personalization-profile").row(
             div()
                 .h_flex()
                 .flex_wrap()
@@ -986,7 +986,8 @@ impl PersonalizationPane {
             }),
             cx,
         );
-        let mut group = Group::default().row(chip_row("추천 주제", picker, palette));
+        let mut group =
+            Group::new("personalization-interests").row(chip_row("추천 주제", picker, palette));
         for (index, (polarity, row)) in DIRECTIONS.into_iter().enumerate() {
             let chips: Vec<_> = data
                 .interests
@@ -1032,7 +1033,7 @@ impl PersonalizationPane {
         palette: &Palette,
         cx: &mut Context<Self>,
     ) -> Group {
-        Group::default()
+        Group::new("personalization-learning")
             .row(
                 Row::new("행동으로 배우기")
                     .hint(Hint::new("행동으로 배우기", LEARNING_HINT))
@@ -1108,7 +1109,7 @@ impl Render for PersonalizationPane {
                 .update(rows.into_iter().map(|row| row.node.label));
         }
         let body = match self.data.clone() {
-            Some(data) => div()
+            Some(data) => a11y::sections()
                 .v_flex()
                 .child(group_title("프로필", None))
                 .child(self.profile_group(&palette, cx))
@@ -1123,26 +1124,31 @@ impl Render for PersonalizationPane {
                             .mt(px(14.))
                             .child(self.learning_group(&data, &palette, cx)),
                     )
-                }),
+                })
+                .into_any_element(),
             // `.loading`
-            None if self.loading => div().child(
-                a11y::live_status("personalization-loading", LOADING)
-                    .pb(px(25.))
-                    .text_size(px(12.))
-                    .text_color(palette.secondary),
-            ),
-            None => div().child(
-                Button::new("personalization-retry")
-                    .link()
-                    .role(Role::Button)
-                    .label("다시 시도")
-                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                        this.load(window, cx);
-                        cx.notify();
-                    })),
-            ),
+            None if self.loading => div()
+                .child(
+                    a11y::live_status("personalization-loading", LOADING)
+                        .pb(px(25.))
+                        .text_size(px(12.))
+                        .text_color(palette.secondary),
+                )
+                .into_any_element(),
+            None => div()
+                .child(
+                    Button::new("personalization-retry")
+                        .link()
+                        .role(Role::Button)
+                        .label("다시 시도")
+                        .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                            this.load(window, cx);
+                            cx.notify();
+                        })),
+                )
+                .into_any_element(),
         };
-        div()
+        a11y::sections()
             .v_flex()
             // `.archive-error` (`role="alert"`)
             .when_some(self.error.clone(), |pane, error| {

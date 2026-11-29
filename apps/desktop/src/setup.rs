@@ -745,8 +745,9 @@ impl MainWindow {
             .px(px(16.))
             .pb(px(32.))
             .child(
-                // `.setup-column`
-                div()
+                // `.setup-column`; every part is scrolled into view as
+                // keyboard focus reaches it.
+                a11y::sections()
                     .v_flex()
                     .w_full()
                     .max_w(px(600.))
@@ -903,16 +904,16 @@ impl MainWindow {
     }
 
     /// The AI step: its own model tile and the footnote.
-    fn setup_ai(&self, cx: &mut Context<Self>) -> Div {
+    fn setup_ai(&self, cx: &mut Context<Self>) -> a11y::Sections {
         let palette = *theme::palette(cx);
         let Some(setup) = &self.setup else {
-            return div();
+            return a11y::sections();
         };
         let tile_view = setup.ai.as_ref().and_then(|ai| {
             let (entry, model) = setup_model(&ai.catalog, &ai.models);
             entry.map(|entry| (ai, entry, model))
         });
-        div()
+        a11y::sections()
             .v_flex()
             .when_some(setup.ai_error.clone(), |step, error| {
                 step.child(error_line("setup-ai-error", error, &palette))
@@ -1092,7 +1093,7 @@ impl MainWindow {
             model,
             setup.proactive_settings.as_ref(),
         );
-        let mut group = Group::default().rows(rows.into_iter().map(|row| {
+        let mut group = Group::new("setup-summary").rows(rows.into_iter().map(|row| {
             let mut line = Row::new(row.label);
             if let Some(detail) = row.detail {
                 line = line.detail(detail);

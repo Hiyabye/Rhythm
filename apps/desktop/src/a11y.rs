@@ -16,7 +16,7 @@
 //! accessibility Click action itself.
 
 use gpui_kit::{accesskit, *};
-use std::rc::Rc;
+use std::{rc::Rc, sync::Arc};
 
 /// A heading at `level`, named by its text.
 pub(crate) fn heading(
@@ -311,6 +311,29 @@ struct RevealScopes(Vec<Vec<RevealUnit>>);
 
 impl Global for RevealScopes {}
 
+/// The ids of the units being prepainted, outermost first. A unit's state
+/// is keyed by this whole path under the element id stack: a unit pushes
+/// no id onto that stack (its child keeps its own global id), so two
+/// sibling containers built by one helper, each inside its own unit, would
+/// otherwise give their units the same key.
+#[derive(Default)]
+struct RevealPath(Vec<ElementId>);
+
+impl Global for RevealPath {}
+
+/// Runs `f` with `path` pushed onto the element id stack.
+fn with_unit_id<R>(
+    window: &mut Window,
+    path: &[ElementId],
+    f: impl FnOnce(&GlobalElementId, &mut Window) -> R,
+) -> R {
+    match path {
+        [] => unreachable!("a unit's path holds its own id"),
+        [last] => window.with_global_id(last.clone(), f),
+        [first, rest @ ..] => window.with_id(first.clone(), |window| with_unit_id(window, rest, f)),
+    }
+}
+
 struct RevealUnit {
     handle: FocusHandle,
     bounds: Bounds<Pixels>,
@@ -336,6 +359,105 @@ pub(crate) fn reveal(id: impl Into<ElementId>, child: impl IntoElement) -> Revea
 /// is drawn, so a key handler that moves the handle asks for that frame.
 pub(crate) fn recheck_reveal(window: &Window) {
     window.on_next_frame(|window, _| window.refresh());
+}
+
+/// A div whose every child is a [`reveal`] unit, keyed by position. Used for
+/// the root of each page, pane and section list inside a scrolling
+/// container, so every tab stop in it lies in some unit whatever control it
+/// is (a hint button, a toolbar button, a field) without wrapping each one;
+/// finer units inside (rows, chips) still win, as the smallest unit holding
+/// focus is the one revealed.
+/// Its units are keyed by the call site and position, so sibling
+/// containers (a nav column beside a pane) never share a key.
+#[track_caller]
+pub(crate) fn sections() -> Sections {
+    Sections {
+        inner: div(),
+        site: Arc::new(ElementId::CodeLocation(*core::panic::Location::caller())),
+        count: 0,
+    }
+}
+
+/// See [`sections`].
+pub(crate) struct Sections {
+    inner: Div,
+    site: Arc<ElementId>,
+    count: usize,
+}
+
+impl Styled for Sections {
+    fn style(&mut self) -> &mut StyleRefinement {
+        self.inner.style()
+    }
+}
+
+impl InteractiveElement for Sections {
+    fn interactivity(&mut self) -> &mut Interactivity {
+        self.inner.interactivity()
+    }
+}
+
+impl ParentElement for Sections {
+    fn extend(&mut self, elements: impl IntoIterator<Item = AnyElement>) {
+        for element in elements {
+            self.inner.extend([reveal(
+                ElementId::NamedChild(self.site.clone(), self.count.to_string().into()),
+                element,
+            )
+            .into_any_element()]);
+            self.count += 1;
+        }
+    }
+}
+
+impl Element for Sections {
+    type RequestLayoutState = <Div as Element>::RequestLayoutState;
+    type PrepaintState = <Div as Element>::PrepaintState;
+
+    fn id(&self) -> Option<ElementId> {
+        Element::id(&self.inner)
+    }
+
+    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
+        Element::source_location(&self.inner)
+    }
+
+    fn request_layout(
+        &mut self,
+        id: Option<&GlobalElementId>,
+        inspector_id: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, Self::RequestLayoutState) {
+        self.inner.request_layout(id, inspector_id, window, cx)
+    }
+
+    fn prepaint(
+        &mut self,
+        id: Option<&GlobalElementId>,
+        inspector_id: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        layout: &mut Self::RequestLayoutState,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Self::PrepaintState {
+        self.inner
+            .prepaint(id, inspector_id, bounds, layout, window, cx)
+    }
+
+    fn paint(
+        &mut self,
+        id: Option<&GlobalElementId>,
+        inspector_id: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        layout: &mut Self::RequestLayoutState,
+        prepaint: &mut Self::PrepaintState,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        self.inner
+            .paint(id, inspector_id, bounds, layout, prepaint, window, cx)
+    }
 }
 
 /// Each of `children` as a [`reveal`] unit, keyed by `prefix` and position.
@@ -387,8 +509,13 @@ impl Element for Reveal {
         window: &mut Window,
         cx: &mut App,
     ) {
-        // The id is pushed only around this lookup, not around the child.
-        let handle = window.with_global_id(self.id.clone(), |id, window| {
+        let path = {
+            let path = &mut cx.default_global::<RevealPath>().0;
+            path.push(self.id.clone());
+            path.clone()
+        };
+        // The path is pushed only around this lookup, not around the child.
+        let handle = with_unit_id(window, &path, |id, window| {
             window.with_element_state(id, |handle, _| {
                 let handle: FocusHandle = handle.unwrap_or_else(|| cx.focus_handle());
                 (handle.clone(), handle)
@@ -399,6 +526,7 @@ impl Element for Reveal {
             scope.push(RevealUnit { handle, bounds });
         }
         child.prepaint(window, cx);
+        cx.default_global::<RevealPath>().0.pop();
     }
 
     fn paint(
@@ -492,6 +620,17 @@ impl Element for RevealScope {
             units
                 .iter()
                 .filter(|unit| unit.handle.contains(focused, window))
+                // Two units with one handle (a repeated id among siblings)
+                // map to one node, so containment cannot tell them apart:
+                // reveal nothing rather than the wrong one.
+                .filter(|unit| {
+                    let shared = units
+                        .iter()
+                        .filter(|other| other.handle == unit.handle)
+                        .count();
+                    debug_assert!(shared == 1, "reveal units share a focus handle");
+                    shared == 1
+                })
                 .min_by(|a, b| {
                     let size =
                         |unit: &RevealUnit| (unit.bounds.size.height, unit.bounds.size.width);

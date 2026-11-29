@@ -38,9 +38,10 @@ impl Render for Today {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = theme::palette(cx);
         if !self.recommendations && !self.week {
-            return self.blank(cx);
+            return self.blank(cx).into_any_element();
         }
-        div()
+        // Every part is scrolled into view as keyboard focus reaches it.
+        a11y::sections()
             .v_flex()
             .min_w_0()
             .gap(spacing::BLOCK_GAP)
@@ -64,6 +65,7 @@ impl Render for Today {
             .when(self.week && week_width(window).is_none(), |page| {
                 page.child(self.week_pane(cx))
             })
+            .into_any_element()
     }
 }
 
@@ -108,9 +110,9 @@ impl Today {
             .map_or("other", |source| source.definition.family.as_str())
     }
 
-    fn blank(&self, cx: &mut Context<Self>) -> Div {
+    fn blank(&self, cx: &mut Context<Self>) -> a11y::Sections {
         let palette = theme::palette(cx);
-        div()
+        a11y::sections()
             .v_flex()
             .items_center()
             .justify_center()
@@ -165,10 +167,10 @@ impl Today {
         picks: &PersonalizationRecommendations,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Div {
+    ) -> a11y::Sections {
         let palette = theme::palette(cx);
         let now = Local::now();
-        div()
+        a11y::sections()
             .v_flex()
             .child(
                 div()
@@ -441,7 +443,7 @@ fn first_run(palette: &Palette, cx: &mut Context<Today>) -> Div {
 }
 
 impl Today {
-    fn week_pane(&self, cx: &mut Context<Self>) -> Div {
+    fn week_pane(&self, cx: &mut Context<Self>) -> a11y::Sections {
         let palette = theme::palette(cx);
         let now = Local::now();
         let today = now.date_naive();
@@ -454,7 +456,7 @@ impl Today {
         let tasks = self.tasks.as_deref().unwrap_or_default();
         let mut later_dates = data.later_dates(last).peekable();
 
-        div()
+        a11y::sections()
             .v_flex()
             .min_w_0()
             .child(

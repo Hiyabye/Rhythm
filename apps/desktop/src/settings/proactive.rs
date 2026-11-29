@@ -853,7 +853,7 @@ impl ProactivePane {
         [start, end]
     }
 
-    fn background(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
+    fn background(&mut self, window: &mut Window, cx: &mut Context<Self>) -> a11y::Sections {
         let windows = cfg!(windows);
         let tray = crate::lifecycle::tray_available(cx);
         let tray_name = tray_name(windows);
@@ -861,7 +861,7 @@ impl ProactivePane {
         let palette = *theme::palette(cx);
         let busy = self.busy;
         let (Some(data), Some(lifecycle)) = (&self.data, &self.lifecycle) else {
-            return div();
+            return a11y::sections();
         };
         let settings = &data.settings;
         let stored = &lifecycle.stored;
@@ -881,7 +881,7 @@ impl ProactivePane {
             "로그인 후 창 숨기기",
             "로그인으로 실행될 때만 창을 숨깁니다.",
         ));
-        let lifecycle_group = Group::default()
+        let lifecycle_group = Group::new("proactive-lifecycle")
             .row(
                 close.control(
                     Switch::new("close-to-background")
@@ -917,7 +917,7 @@ impl ProactivePane {
                 ),
             );
         let scheduler_enabled = settings.scheduler_enabled;
-        let mut sync_group = Group::default().row(
+        let mut sync_group = Group::new("proactive-sync").row(
             Row::new("새 공지 자동 확인").control(
                 Switch::new("scheduler-enabled")
                     .checked(scheduler_enabled)
@@ -969,7 +969,7 @@ impl ProactivePane {
                 cx,
             )));
         }
-        div()
+        a11y::sections()
             .v_flex()
             .child(group_title("시작과 종료", None))
             .child(lifecycle_group)
@@ -980,14 +980,14 @@ impl ProactivePane {
             .child(sync_group)
     }
 
-    fn notifications(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
+    fn notifications(&mut self, window: &mut Window, cx: &mut Context<Self>) -> a11y::Sections {
         let windows = cfg!(windows);
         let Some(quiet) = self
             .data
             .as_ref()
             .map(|data| data.settings.quiet_hours.clone())
         else {
-            return div();
+            return a11y::sections();
         };
         let sensitivity = self.sensitivity_select(window, cx);
         let [start, end] = self.quiet_fields(&quiet, window, cx);
@@ -996,7 +996,7 @@ impl ProactivePane {
         let authorization = self.authorization;
         let status = status(authorization);
         let Some(data) = &self.data else {
-            return div();
+            return a11y::sections();
         };
         let settings = &data.settings;
         let mut notifications = Row::new("알림").hint(Hint::new(
@@ -1058,7 +1058,7 @@ impl ProactivePane {
             palette.secondary,
             cx,
         ));
-        let group = Group::default()
+        let group = Group::new("proactive-notifications")
             .row(
                 notifications.control(
                     Switch::new("notifications-enabled")
@@ -1117,7 +1117,7 @@ impl ProactivePane {
                             })),
                     ),
             );
-        div()
+        a11y::sections()
             .v_flex()
             .mt(px(14.))
             .child(group)
@@ -1125,7 +1125,7 @@ impl ProactivePane {
     }
 
     /// 알림 기록 (`#notification-history-title` and its list).
-    fn history(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
+    fn history(&mut self, window: &mut Window, cx: &mut Context<Self>) -> a11y::Sections {
         let palette = *theme::palette(cx);
         let mut title = group_heading(
             "알림 기록",
@@ -1135,7 +1135,7 @@ impl ProactivePane {
         if std::mem::take(&mut self.reveal) {
             title = title.relative().child(self.reveal_target(window));
         }
-        let mut part = div().v_flex().child(title);
+        let mut part = a11y::sections().v_flex().child(title);
         if self.history.is_empty() {
             // `.group-empty`
             return part.child(a11y::text_node(
@@ -1174,7 +1174,7 @@ impl ProactivePane {
                     })),
             )
         });
-        part = part.child(Group::default().list("알림 기록").rows(rows));
+        part = part.child(Group::new("proactive-history").list("알림 기록").rows(rows));
         let total = self.history.len();
         let all = self.show_all_history;
         // `.group-footer`
@@ -1280,33 +1280,37 @@ impl Render for ProactivePane {
         let loaded = self.data.is_some() && self.lifecycle.is_some();
         let body = if self.loading {
             // `.loading`
-            div().child(
-                a11y::live_status(
-                    ("proactive-loading", self.part as usize),
-                    "설정을 불러오는 중입니다…",
+            div()
+                .child(
+                    a11y::live_status(
+                        ("proactive-loading", self.part as usize),
+                        "설정을 불러오는 중입니다…",
+                    )
+                    .pb(px(25.))
+                    .text_size(px(12.))
+                    .text_color(palette.secondary),
                 )
-                .pb(px(25.))
-                .text_size(px(12.))
-                .text_color(palette.secondary),
-            )
+                .into_any_element()
         } else if loaded {
             match self.part {
-                Part::Background => self.background(window, cx),
-                Part::Notifications => self.notifications(window, cx),
+                Part::Background => self.background(window, cx).into_any_element(),
+                Part::Notifications => self.notifications(window, cx).into_any_element(),
             }
         } else {
-            div().child(
-                Button::new(("proactive-retry", self.part as usize))
-                    .link()
-                    .role(Role::Button)
-                    .label("다시 시도")
-                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                        this.load(cx);
-                        cx.notify();
-                    })),
-            )
+            div()
+                .child(
+                    Button::new(("proactive-retry", self.part as usize))
+                        .link()
+                        .role(Role::Button)
+                        .label("다시 시도")
+                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                            this.load(cx);
+                            cx.notify();
+                        })),
+                )
+                .into_any_element()
         };
-        div()
+        a11y::sections()
             .v_flex()
             // `.archive-error` (`role="alert"`)
             .when_some(self.error.clone(), |part, error| {

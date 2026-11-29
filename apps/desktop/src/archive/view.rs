@@ -1044,7 +1044,8 @@ impl Render for ArchiveList {
             })
             .map(|counts| counts.unclassified);
         let has_rows = !self.result.items.is_empty();
-        div()
+        // Every part is scrolled into view as keyboard focus reaches it.
+        a11y::sections()
             .v_flex()
             .w_full()
             .when(self.page == Page::Search, |this| {

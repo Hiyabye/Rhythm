@@ -353,7 +353,7 @@ impl Render for FeedPane {
             .feed
             .as_ref()
             .and_then(|feed| self.notes(feed, &palette, cx));
-        div()
+        a11y::sections()
             .id("feed-settings")
             .role(Role::Group)
             .aria_label("공지 피드")

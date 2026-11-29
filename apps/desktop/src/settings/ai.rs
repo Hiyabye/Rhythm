@@ -829,7 +829,12 @@ impl AiPane {
     }
 
     /// 고급: this device and the model folder.
-    fn advanced(&self, data: &AiSnapshot, palette: &Palette, cx: &mut Context<Self>) -> Div {
+    fn advanced(
+        &self,
+        data: &AiSnapshot,
+        palette: &Palette,
+        cx: &mut Context<Self>,
+    ) -> a11y::Sections {
         let busy = self.controls_busy();
         let storage = &data.model_storage;
         let open = self.advanced_open;
@@ -878,7 +883,7 @@ impl AiPane {
         );
         let hardware = &data.hardware;
         // `.advanced`
-        div()
+        a11y::sections()
             .v_flex()
             .items_start()
             .mt(px(28.))
@@ -903,7 +908,7 @@ impl AiPane {
                     div()
                         .v_flex()
                         .child(
-                            Group::default().row(
+                            Group::new("ai-device").row(
                                 Row::new("이 기기")
                                     .hint(Hint::new(
                                         "이 기기",
@@ -916,7 +921,7 @@ impl AiPane {
                             ),
                         )
                         .child(group_title("모델 설치 폴더", None).mt(px(22.)))
-                        .child(Group::default().row(folder)),
+                        .child(Group::new("ai-folder").row(folder)),
                 ),
             )
     }
@@ -943,10 +948,13 @@ impl Render for AiPane {
         let loading = self.data.is_none() && self.fetch_error.is_none();
         let body = self.data.as_ref().map(|data| {
             let retired = retired_models(&data.models);
-            div()
+            a11y::sections()
                 .v_flex()
                 .child(group_title("공지 분류", None))
-                .child(Group::default().row(self.classification_row(data, &palette, cx)))
+                .child(
+                    Group::new("ai-classification")
+                        .row(self.classification_row(data, &palette, cx)),
+                )
                 .when(!retired.is_empty(), |body| {
                     let rows: Vec<_> = retired
                         .iter()
@@ -954,14 +962,14 @@ impl Render for AiPane {
                         .collect();
                     body.child(group_title("더 이상 제공하지 않는 모델", None))
                         .child(
-                            Group::default()
+                            Group::new("ai-retired")
                                 .list("더 이상 제공하지 않는 모델")
                                 .rows(rows),
                         )
                 })
                 .child(self.advanced(data, &palette, cx))
         });
-        div()
+        a11y::sections()
             .id("ai-settings")
             .v_flex()
             .when(loading, |pane| {

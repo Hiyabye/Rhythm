@@ -240,8 +240,10 @@ impl MainWindow {
             .h_flex()
             .items_start()
             .gap_6()
+            // Both columns are scrolled into view part by part as keyboard
+            // focus reaches them.
             .child(
-                div()
+                a11y::sections()
                     .v_flex()
                     .w(spacing::SETTINGS_NAV)
                     .flex_shrink_0()
@@ -249,7 +251,7 @@ impl MainWindow {
                     .children(panes),
             )
             .child(
-                div()
+                a11y::sections()
                     .v_flex()
                     .flex_1()
                     .min_w_0()
@@ -287,10 +289,10 @@ impl MainWindow {
     /// 확장 기능; `compact` (the setup flow's) leaves out the footnote.
     pub(crate) fn extensions(&self, compact: bool, cx: &mut Context<Self>) -> impl IntoElement {
         let Some(snapshot) = &self.snapshot else {
-            return div();
+            return a11y::sections();
         };
         let busy = self.busy;
-        div()
+        a11y::sections()
             .v_flex()
             .when(!compact, |pane| {
                 pane.child(footnote(
@@ -323,7 +325,7 @@ impl MainWindow {
                         });
                         [
                             group_title(title, None).into_any_element(),
-                            Group::default().rows(rows).into_any_element(),
+                            Group::new(title).rows(rows).into_any_element(),
                         ]
                     })
                     .into_iter()
@@ -344,7 +346,7 @@ impl MainWindow {
                     .map(|segment| segment.value)
             })
         };
-        let choices = Group::default()
+        let choices = Group::new("general-choices")
             .row(Row::new("화면 테마").control(segmented(
                 "theme",
                 "화면 테마",
@@ -390,31 +392,34 @@ impl MainWindow {
                     )),
             );
         // 초기 설정 is a group of its own, as in `App.svelte`.
-        div().v_flex().child(choices).when(rerun, |pane| {
-            pane.child(
-                div().mt(px(14.)).child(
-                    Group::default().row(
-                        Row::new("초기 설정")
-                            .hint(Hint::new("초기 설정", SETUP_HINT))
-                            .control(
-                                Button::new("setup-rerun")
-                                    .outline()
-                                    .small()
-                                    .label("다시 실행")
-                                    .disabled(settings.is_none() || self.busy)
-                                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                                        this.open_setup(cx)
-                                    })),
-                            ),
+        a11y::sections()
+            .v_flex()
+            .child(choices)
+            .when(rerun, |pane| {
+                pane.child(
+                    div().mt(px(14.)).child(
+                        Group::new("general-setup").row(
+                            Row::new("초기 설정")
+                                .hint(Hint::new("초기 설정", SETUP_HINT))
+                                .control(
+                                    Button::new("setup-rerun")
+                                        .outline()
+                                        .small()
+                                        .label("다시 실행")
+                                        .disabled(settings.is_none() || self.busy)
+                                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                                            this.open_setup(cx)
+                                        })),
+                                ),
+                        ),
                     ),
-                ),
-            )
-        })
+                )
+            })
     }
 
     /// 알림·백그라운드: its two parts, each loading on its own.
     fn notifications(&self) -> impl IntoElement {
-        div().v_flex().children(
+        a11y::sections().v_flex().children(
             self.proactive_panes()
                 .map(|panes| [panes.background.clone(), panes.notifications.clone()])
                 .into_iter()

@@ -1805,7 +1805,8 @@ impl Render for NoticeReader {
         let detail = self.detail.clone();
         let show_dates = self.latest() && !self.dates.is_empty();
         let show_similar = self.ai_on() && !self.similar.is_empty();
-        div()
+        // Every part is scrolled into view as keyboard focus reaches it.
+        a11y::sections()
             .key_context(CONTEXT)
             .track_focus(&self.focus)
             .on_action(cx.listener(|_, _: &CloseReader, _, cx| cx.emit(ReaderEvent::Close)))
