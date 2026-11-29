@@ -163,8 +163,9 @@ impl Calendar {
                 }.into(),
             ),
         ].map(|(layer, label, checked, note)| {
-            div().h_flex().flex_wrap().items_center().gap_x_3().gap_y_1()
+            div().h_flex().w_full().min_w_0().flex_wrap().items_center().gap_x_3().gap_y_1()
                 .child(Checkbox::new(label).label(label).checked(checked).disabled(self.busy())
+                    .flex_none()
                     .on_click(cx.listener(move |this, checked, _, cx| this.set_layer(layer, *checked, cx))))
                 .child(footnote(palette, note))
         })
@@ -416,6 +417,9 @@ impl Calendar {
                 |panel, error| {
                     panel.child(
                         div()
+                            .min_w_0()
+                            .max_w_full()
+                            .whitespace_normal()
                             .text_size(px(12.))
                             .text_color(palette.danger)
                             .child(error),
@@ -555,6 +559,8 @@ impl Calendar {
             .child(
                 div()
                     .min_w_0()
+                    .max_w_full()
+                    .whitespace_normal()
                     .when(todo.done, |title| {
                         title.line_through().text_color(palette.muted)
                     })
@@ -607,17 +613,19 @@ impl Calendar {
                         .gap(px(2.))
                         .child(title)
                         .when_some(todo.reminder_minutes, |body, minutes| {
+                            let label = reminder_label(minutes, todo.time.is_some(), self.clock);
                             body.child(
                                 div()
                                     .h_flex()
+                                    .min_w_0()
                                     .gap(px(3.))
-                                    .text_size(px(11.))
                                     .text_color(palette.secondary)
                                     .child(icon(Name::Bell).size(px(12.)))
-                                    .child(format!(
-                                        "알림 {}",
-                                        reminder_label(minutes, todo.time.is_some(), self.clock)
-                                    )),
+                                    .child(
+                                        footnote(palette, format!("알림 {label}"))
+                                            .flex_1()
+                                            .text_size(px(11.)),
+                                    ),
                             )
                         })
                         .when(!todo.memo.is_empty(), |body| {
@@ -829,6 +837,9 @@ fn mark(palette: &Palette, kind: EntryKind, label: String) -> Div {
 
 fn footnote(palette: &Palette, message: impl Into<SharedString>) -> Div {
     div()
+        .min_w_0()
+        .max_w_full()
+        .whitespace_normal()
         .text_size(px(11.5))
         .text_color(palette.secondary)
         .child(message.into())
