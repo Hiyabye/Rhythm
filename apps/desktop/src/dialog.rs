@@ -35,6 +35,17 @@ pub(crate) fn confirm(
     window: &mut Window,
     cx: &mut App,
 ) -> impl Future<Output = bool> + 'static {
+    let answer = confirm_with_error(message, ok_label, window, cx);
+    async move { answer.await.unwrap_or(false) }
+}
+
+/// Lets a caller distinguish an interrupted dialog from a negative answer.
+pub(crate) fn confirm_with_error(
+    message: &str,
+    ok_label: &str,
+    window: &mut Window,
+    cx: &mut App,
+) -> impl Future<Output = Result<bool, oneshot::error::RecvError>> + 'static {
     let (sender, receiver) = oneshot::channel();
     let sender = Rc::new(RefCell::new(Some(sender)));
     let confirmed = Rc::new(Cell::new(false));
@@ -64,7 +75,7 @@ pub(crate) fn confirm(
                 }
             })
     });
-    async move { receiver.await.unwrap_or(false) }
+    receiver
 }
 
 /// The native save panel, starting with `suggested_name`. `Ok(None)` when

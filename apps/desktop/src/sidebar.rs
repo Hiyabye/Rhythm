@@ -142,7 +142,7 @@ pub(crate) fn nav_count(
 /// eClass shows Korean local time without an offset (`YYYY-MM-DDTHH:MM` or
 /// `YYYY-MM-DD`, the end of that day); read it as KST on any device
 /// (`kstInstant`).
-fn kst_instant(value: &str) -> Option<DateTime<Utc>> {
+pub(crate) fn kst_instant(value: &str) -> Option<DateTime<Utc>> {
     let text = if value.len() == 10 {
         format!("{value}T23:59:59+09:00")
     } else {

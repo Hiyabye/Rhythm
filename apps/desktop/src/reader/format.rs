@@ -64,14 +64,18 @@ fn date_time(time: &str, format: ClockFormat) -> String {
 /// The mark before a notice date, such as `마감 오후 6:00`. A multi-day date
 /// shows its times in its span instead.
 pub(crate) fn notice_date_mark(date: &NoticeDate, format: ClockFormat) -> String {
-    let kind = match date.kind.as_str() {
-        "deadline" => "마감",
-        "start" => "시작",
-        _ => "일정",
-    };
+    let kind = notice_date_kind(date);
     match &date.time {
         Some(time) if date.end_day.is_none() => format!("{kind} {}", date_time(time, format)),
         _ => kind.into(),
+    }
+}
+
+pub(crate) fn notice_date_kind(date: &NoticeDate) -> &'static str {
+    match date.kind.as_str() {
+        "deadline" => "마감",
+        "start" => "시작",
+        _ => "일정",
     }
 }
 

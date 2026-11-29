@@ -1,14 +1,13 @@
 //! The main window: a sidebar built from the extension registry and one page
-//! at a time. 오늘 and the list pages are ported (#347); the others are
-//! placeholders (#348–#351), 캘린더 has only its export and 데이터 및 정보 only backup and
-//! restore (#345). A clicked notice opens the reader (#346) in place of its
-//! page, which keeps its filters and place until the reader closes.
+//! at a time. 오늘, the list pages and 캘린더 are ported (#347–#348);
+//! 데이터 및 정보 has backup and restore (#345). A clicked notice opens the reader
+//! (#346) in place of its page, which keeps its filters and scroll position.
 
 use crate::{
     archive::{self, count, group_scope, organization_label, ArchiveList, ListEvent},
     backend::Backend,
     backup::BackupPane,
-    calendar::CalendarExport,
+    calendar::{Calendar, CalendarEvent},
     clock::ClockFormat,
     icon::{icon, Name},
     motion,
@@ -213,7 +212,7 @@ pub(crate) struct MainWindow {
     sources: Arc<[SourceInfo]>,
     groups: Vec<SourceGroup>,
     courses: Vec<CybercampusCourse>,
-    tasks: Vec<CybercampusTask>,
+    tasks: Arc<[CybercampusTask]>,
     /// The last poll of the Cybercampus job and the notice feed.
     sync: Option<SyncStatus>,
     feed: Option<FeedStatus>,
@@ -237,7 +236,8 @@ pub(crate) struct MainWindow {
     /// page to open (#346–#349); cleared when the user changes page.
     route: Option<Route>,
     backup: Entity<BackupPane>,
-    calendar: Entity<CalendarExport>,
+    calendar: Entity<Calendar>,
+    _calendar_subscription: Subscription,
     /// The open notice, shown in place of its page until it is closed or
     /// the page changes.
     reader: Option<(Entity<NoticeReader>, Subscription)>,
@@ -262,6 +262,11 @@ impl MainWindow {
                 motion::follow_os(cx);
             }
         });
+        let calendar = cx.new(Calendar::new);
+        let calendar_subscription = cx.subscribe(&calendar, |this, _, event, cx| match event {
+            CalendarEvent::Open(id) => this.open_row(*id, cx),
+            CalendarEvent::Tasks => this.navigate(Page::Tasks, String::new(), String::new(), cx),
+        });
         let mut this = Self {
             page,
             snapshot: None,
@@ -269,7 +274,7 @@ impl MainWindow {
             sources: Arc::default(),
             groups: Vec::new(),
             courses: Vec::new(),
-            tasks: Vec::new(),
+            tasks: Arc::default(),
             sync: None,
             feed: None,
             scope: String::new(),
@@ -284,7 +289,8 @@ impl MainWindow {
                 .then(|| cx.remove_global::<PendingRoute>().0),
             route: None,
             backup: cx.new(BackupPane::new),
-            calendar: cx.new(|_| CalendarExport::default()),
+            calendar,
+            _calendar_subscription: calendar_subscription,
             reader: None,
             list: None,
             today: None,
@@ -324,6 +330,12 @@ impl MainWindow {
             return;
         }
         if let Some(page) = route.arrive(&self.enabled(), self.trashed()) {
+            if let Route::Day(day) = &route {
+                self.calendar
+                    .update(cx, |calendar, cx| calendar.show_day(day, cx));
+                self.scroll.set_offset(Point::default());
+                self.page_offset = None;
+            }
             self.page = page;
             self.reader = None;
             self.route = Some(route);
@@ -346,17 +358,27 @@ impl MainWindow {
                     .set_offset(this.page_offset.take().unwrap_or_default());
                 this.refresh_context(cx);
                 this.refresh_list(cx);
+                this.calendar.update(cx, |calendar, cx| calendar.reload(cx));
                 cx.notify();
             }
-            // The sidebar, list and Today picks follow the reader's writes.
+            // The sidebar and the page under the reader follow its writes.
             ReaderEvent::Changed => {
                 this.refresh_context(cx);
                 this.refresh_list(cx);
+                this.calendar.update(cx, |calendar, cx| calendar.reload(cx));
             }
             ReaderEvent::Open(id) => {
                 this.route = None;
                 this.open_reader(*id, None, cx);
                 cx.notify();
+            }
+            ReaderEvent::Calendar(prefill) => {
+                if this.reachable(Page::Calendar) {
+                    this.navigate(Page::Calendar, String::new(), String::new(), cx);
+                    this.scroll.set_offset(Point::default());
+                    this.calendar
+                        .update(cx, |calendar, cx| calendar.prefill(prefill.clone(), cx));
+                }
             }
         });
         self.reader = Some((reader, subscription));
@@ -492,15 +514,19 @@ impl MainWindow {
             let summary = app.archive().summary().await?;
             let sources = app.archive().sources().await?;
             let groups = app.archive().source_groups().await?;
-            // Courses and tasks only add entries and a count; the 과제·마감
-            // page reports their failures.
-            let (courses, tasks) = if cybercampus {
-                (
-                    app.cybercampus().courses().await.unwrap_or_default(),
-                    app.cybercampus().tasks().await.unwrap_or_default(),
-                )
+            let courses = if cybercampus {
+                app.cybercampus().courses().await.unwrap_or_default()
             } else {
-                Default::default()
+                Vec::new()
+            };
+            let tasks = if cybercampus
+                && sources
+                    .iter()
+                    .any(|source| source.subscribed && sidebar::is_cybercampus(source))
+            {
+                app.cybercampus().tasks().await
+            } else {
+                Ok(Vec::new())
             };
             // Refused while the feed's extension is off.
             let feed = match notices {
@@ -521,7 +547,14 @@ impl MainWindow {
                 this.sources = sources.into();
                 this.groups = groups;
                 this.courses = courses;
-                this.tasks = tasks;
+                let (tasks, error) = match tasks {
+                    Ok(tasks) => (tasks, None),
+                    Err(error) => (Vec::new(), Some(error)),
+                };
+                this.tasks = tasks.into();
+                this.calendar.update(cx, |calendar, cx| {
+                    calendar.set_tasks(this.tasks.clone(), error.as_deref(), cx);
+                });
                 this.set_feed(feed, cx);
                 this.leave_unreachable();
                 cx.notify();
@@ -545,6 +578,9 @@ impl MainWindow {
         loop {
             cx.background_executor().timer(Duration::from_secs(2)).await;
             let Ok(task) = this.update(cx, |this, cx| {
+                if this.page == Page::Calendar {
+                    this.calendar.update(cx, |calendar, cx| calendar.tick(cx));
+                }
                 let notices = this.enabled().contains(&extensions::NOTICES);
                 cx.global::<Backend>().run(move |app| async move {
                     let job = app.archive().status().await?;
@@ -579,6 +615,7 @@ impl MainWindow {
         if finished {
             self.refresh_context(cx);
             self.refresh_list(cx);
+            self.calendar.update(cx, |calendar, cx| calendar.reload(cx));
         }
         // Each poll would otherwise redraw the whole window.
         if self.sync_line() != shown {
@@ -1333,6 +1370,12 @@ impl Render for MainWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.sync_list(window, cx);
         self.sync_today(cx);
+        let calendar_visible = self.page == Page::Calendar && self.snapshot.is_some();
+        let notices = self.enabled().contains(&extensions::NOTICES);
+        let clock = self.clock();
+        self.calendar.update(cx, |calendar, cx| {
+            calendar.set_visible(calendar_visible, notices, clock, cx);
+        });
         let reader = self.reader.as_ref().map(|(reader, _)| reader.clone());
         let list = self.list.as_ref().map(|(list, _)| list.clone());
         let body = match (self.page, &reader, list) {
