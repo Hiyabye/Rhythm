@@ -608,6 +608,23 @@ fn a_login_only_post_is_a_permanent_failure_not_a_missing_notice() {
 }
 
 #[test]
+fn a_post_no_longer_shown_is_a_clear_failure_not_a_missing_notice() {
+    // 사학과 공지사항 426339 after the school hid or deleted it.
+    let page = include_str!("k2web-history-detail-426339.html");
+    let entry = ListingEntry {
+        external_id: "426339".into(),
+        url: "https://new-cms.sogang.ac.kr/bbs/history/2480/426339/artclView.do".into(),
+        pinned: false,
+        modified_at: None,
+        title: None,
+    };
+    let error = article(board("history-notice"), &entry, page).unwrap_err();
+    assert_ne!(error, PARSER_ERROR);
+    assert!(error.contains("더 이상 볼 수 없는"), "{error}");
+    assert!(!missing(page));
+}
+
+#[test]
 fn tampered_list_rows_and_article_identity_fail() {
     let general = board("dorm-general");
     let list = include_str!("dormitory-general-list.html");

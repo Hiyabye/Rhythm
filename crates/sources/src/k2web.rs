@@ -599,6 +599,15 @@ pub(super) fn article(
     if message(&html).as_deref() == Some("접근 권한이 없습니다.") {
         return Err("학교 사이트에 로그인해야 볼 수 있는 공지라 보관하지 않았습니다.".into());
     }
+    // A post deleted or hidden after it was listed answers with this one. It
+    // does not say which, so it is not a missing notice either (user decision
+    // 2026-11-29): only the reason is clearer than a format error.
+    if message(&html).as_deref() == Some("게시물에 접근할 수 없습니다.") {
+        return Err(
+            "학교 사이트에서 더 이상 볼 수 없는 공지입니다. 삭제되었거나 비공개로 바뀌었을 수 있습니다."
+                .into(),
+        );
+    }
     // Some sites print `?` here; the list form and hidden title still bind
     // the page to the board and the notice.
     let canonical = one(root, "meta[property='og:url']")?
