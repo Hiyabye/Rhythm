@@ -15,6 +15,7 @@ use crate::{
     reader::{NoticeReader, ReaderEvent},
     settings::{
         self,
+        personalization::{self, PersonalizationPane},
         proactive::{PaneEvent, Part, ProactivePane},
         TrashSelect,
     },
@@ -242,6 +243,8 @@ pub(crate) struct MainWindow {
     /// A digest click opened the pane: 알림 기록 comes into view once both
     /// parts have loaded.
     reveal_history: bool,
+    /// 개인화 while its pane is open, read again at each opening.
+    personalization: Option<(Entity<PersonalizationPane>, Subscription)>,
     /// A settings change is running.
     pub(crate) busy: bool,
     /// 데이터 및 정보's 오래된 공지 정리 select, made when the pane first
@@ -304,6 +307,7 @@ impl MainWindow {
             notice_key: 0,
             proactive: None,
             reveal_history: false,
+            personalization: None,
             busy: false,
             auto_trash: None,
             update_steps_open: false,
@@ -1325,6 +1329,58 @@ impl MainWindow {
         self.proactive.as_ref()
     }
 
+    /// Makes 개인화 when its pane opens and drops it when it closes.
+    fn sync_personalization(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let open = self.page == Page::Settings(Pane::Personalization)
+            && self.reader.is_none()
+            && self.snapshot.is_some();
+        if !open {
+            // A running reset keeps its pane until it ends, so the window
+            // still hears `PaneEvent::Reset` and rereads its settings.
+            let resetting = self
+                .personalization
+                .as_ref()
+                .is_some_and(|(pane, _)| pane.read(cx).resetting());
+            if !resetting {
+                self.personalization = None;
+            }
+            return;
+        }
+        if self.personalization.is_none() {
+            let pane = cx.new(|cx| PersonalizationPane::new(false, window, cx));
+            let subscription = cx.subscribe(&pane, |this, _, event, cx| {
+                this.personalization_event(event, cx)
+            });
+            self.personalization = Some((pane, subscription));
+        }
+    }
+
+    pub(crate) fn personalization_pane(&self) -> Option<&Entity<PersonalizationPane>> {
+        self.personalization.as_ref().map(|(pane, _)| pane)
+    }
+
+    fn personalization_event(
+        &mut self,
+        event: &personalization::PaneEvent,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            personalization::PaneEvent::Notice(notice) => {
+                if self.page == Page::Settings(Pane::Personalization) && self.reader.is_none() {
+                    self.notice = notice.clone();
+                    if notice.is_some() {
+                        self.notice_key += 1;
+                    }
+                }
+            }
+            // A reset also clears the legacy `settings.interests`, and 일반
+            // and 데이터 및 정보 save the whole stored `Settings` they hold;
+            // left stale, the next save would write the old interests back.
+            personalization::PaneEvent::Reset => self.load(None, cx),
+        }
+        cx.notify();
+    }
+
     fn proactive_event(&mut self, event: &PaneEvent, cx: &mut Context<Self>) {
         match event {
             // Only while the pane shows: a snapshot's click may have just
@@ -1363,6 +1419,7 @@ impl Render for MainWindow {
         self.sync_list(window, cx);
         self.sync_today(cx);
         self.sync_proactive(cx);
+        self.sync_personalization(window, cx);
         let calendar_visible = self.page == Page::Calendar && self.snapshot.is_some();
         let notices = self.enabled().contains(&extensions::NOTICES);
         let clock = self.clock();
