@@ -1,7 +1,7 @@
 //! The eClass login form under the Cybercampus board tiles.
 
 use super::{
-    boards::{Generation, SourcesPane},
+    boards::SourcesPane,
     enter_guard::{EnterGuard, Step},
     widgets::{detail, error_line, Group, Hint, Row},
 };
@@ -88,16 +88,48 @@ pub(super) struct LoginEvent(pub(super) Option<SharedString>);
 
 impl EventEmitter<LoginEvent> for LoginForm {}
 
+/// The app owns the mutation gate across settings and setup form mounts.
+#[derive(Clone, Copy, Default)]
+pub(super) struct LoginMutation {
+    pending: bool,
+    generation: u64,
+}
+
+impl Global for LoginMutation {}
+
+impl LoginMutation {
+    fn current(cx: &App) -> Self {
+        cx.try_global::<Self>().copied().unwrap_or_default()
+    }
+
+    pub(super) fn pending(cx: &App) -> bool {
+        Self::current(cx).pending
+    }
+
+    fn begin(&mut self) {
+        self.pending = true;
+        self.generation += 1;
+    }
+
+    fn settle(&mut self) {
+        self.pending = false;
+    }
+
+    /// A read starts only while idle and keeps this value to check its result.
+    fn status_generation(self) -> Option<u64> {
+        (!self.pending).then_some(self.generation)
+    }
+}
+
 pub(super) struct LoginForm {
     sources: WeakEntity<SourcesPane>,
     id: Entity<InputState>,
     password: Entity<InputState>,
     enter: [EnterGuard; 2],
     status: Option<Status>,
-    busy: bool,
-    error: Option<SharedString>,
-    generation: Generation,
-    _subscriptions: [Subscription; 4],
+    mutation_error: Option<SharedString>,
+    read_error: Option<SharedString>,
+    _subscriptions: [Subscription; 5],
 }
 
 impl LoginForm {
@@ -139,14 +171,17 @@ impl LoginForm {
             password,
             enter: Default::default(),
             status: None,
-            busy: false,
-            error: None,
-            generation: Generation::default(),
+            mutation_error: None,
+            read_error: None,
             _subscriptions: [
                 id_events,
                 password_events,
                 password_changed,
                 cx.observe(sources, |_, _, cx| cx.notify()),
+                cx.observe_global::<LoginMutation>(|this, cx| {
+                    this.load(cx);
+                    cx.notify();
+                }),
             ],
         };
         this.load(cx);
@@ -156,39 +191,41 @@ impl LoginForm {
     fn locked(&self, cx: &App) -> bool {
         self.sources
             .upgrade()
-            .is_none_or(|sources| sources.read(cx).locked())
+            .is_none_or(|sources| sources.read(cx).locked(cx))
     }
 
     fn load(&mut self, cx: &mut Context<Self>) {
-        let request = self.generation.next();
+        let Some(request) = LoginMutation::current(cx).status_generation() else {
+            return;
+        };
         let task = cx
             .global::<Backend>()
             .run(|app| async move { app.cybercampus().status().await });
         cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |this, cx| {
-                if this.generation.fresh(request) {
-                    this.apply_status(result);
-                    cx.notify();
+                if LoginMutation::current(cx).status_generation() != Some(request) {
+                    return;
                 }
+                this.read_error = match result {
+                    Ok(status) => {
+                        this.status = Some(status);
+                        None
+                    }
+                    Err(reason) => Some(archive_error(&reason).into()),
+                };
+                cx.notify();
             });
         })
         .detach();
     }
 
     fn begin(&mut self, cx: &mut Context<Self>) {
-        self.generation.next();
-        self.busy = true;
-        self.error = None;
+        cx.default_global::<LoginMutation>().begin();
+        self.mutation_error = None;
+        self.read_error = None;
         cx.emit(LoginEvent(None));
         cx.notify();
-    }
-
-    fn apply_status(&mut self, result: Result<Status, String>) {
-        match result {
-            Ok(status) => self.status = Some(status),
-            Err(reason) => self.error = Some(archive_error(&reason).into()),
-        }
     }
 
     fn finish(
@@ -197,42 +234,58 @@ impl LoginForm {
         notice: &'static str,
         cx: &mut Context<Self>,
     ) {
-        if result.is_ok() {
-            cx.emit(LoginEvent(Some(notice.into())));
+        match result {
+            Ok(status) => {
+                self.status = Some(status);
+                cx.emit(LoginEvent(Some(notice.into())));
+            }
+            Err(reason) => self.mutation_error = Some(archive_error(&reason).into()),
         }
-        self.apply_status(result);
-        self.busy = false;
         cx.notify();
     }
 
     fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let id = self.id.read(cx).value();
         let password = self.password.read(cx).text();
-        if !validity(self.busy, self.locked(cx), &id, password.chars()).submittable {
+        if !validity(
+            LoginMutation::pending(cx),
+            self.locked(cx),
+            &id,
+            password.chars(),
+        )
+        .submittable
+        {
             return;
         }
         let password = password.to_string();
+        self.password
+            .update(cx, |field, cx| field.set_value("", window, cx));
         self.begin(cx);
         let task = cx
             .global::<Backend>()
             .run(|app| async move { app.cybercampus().save_login(id.trim(), &password).await });
-        cx.spawn_in(window, async move |this, cx| {
+        let window = window.window_handle();
+        cx.spawn(async move |this, cx| {
             let result = task.await;
-            let _ = this.update_in(cx, |this, window, cx| {
-                this.password
-                    .update(cx, |field, cx| field.set_value("", window, cx));
-                if result.is_ok() {
-                    this.id
-                        .update(cx, |field, cx| field.set_value("", window, cx));
-                }
-                this.finish(result, SAVED, cx);
+            cx.update(|cx| {
+                cx.global_mut::<LoginMutation>().settle();
+                let _ = window.update(cx, |_, window, cx| {
+                    let _ = this.update(cx, |this, cx| {
+                        if result.is_ok() {
+                            this.id
+                                .update(cx, |field, cx| field.set_value("", window, cx));
+                        }
+                        this.finish(result, SAVED, cx);
+                    });
+                });
             });
         })
         .detach();
     }
 
     fn forget(&mut self, cx: &mut Context<Self>) {
-        if self.busy || self.locked(cx) || saved_id(self.status.as_ref()).is_none() {
+        if LoginMutation::pending(cx) || self.locked(cx) || saved_id(self.status.as_ref()).is_none()
+        {
             return;
         }
         self.begin(cx);
@@ -241,7 +294,10 @@ impl LoginForm {
             .run(|app| async move { app.cybercampus().forget_login().await });
         cx.spawn(async move |this, cx| {
             let result = task.await;
-            let _ = this.update(cx, |this, cx| this.finish(result, FORGOTTEN, cx));
+            cx.update(|cx| {
+                cx.global_mut::<LoginMutation>().settle();
+                let _ = this.update(cx, |this, cx| this.finish(result, FORGOTTEN, cx));
+            });
         })
         .detach();
     }
@@ -251,9 +307,10 @@ impl Render for LoginForm {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = *theme::palette(cx);
         let locked = self.locked(cx);
-        let disabled = locked || self.busy;
+        let busy = LoginMutation::pending(cx);
+        let disabled = locked || busy;
         let validity = validity(
-            self.busy,
+            busy,
             locked,
             &self.id.read(cx).value(),
             self.password.read(cx).text().chars(),
@@ -287,8 +344,8 @@ impl Render for LoginForm {
                 Button::new("cybercampus-save")
                     .outline()
                     .small()
-                    .label(save_label(self.busy, saved))
-                    .loading(self.busy)
+                    .label(save_label(busy, saved))
+                    .loading(busy)
                     .disabled(!validity.submittable)
                     .on_click(
                         cx.listener(|this, _: &ClickEvent, window, cx| this.save(window, cx)),
@@ -341,20 +398,39 @@ impl Render for LoginForm {
             .id("cybercampus-login")
             .role(Role::Group)
             .aria_label(TITLE)
-            .child(
-                Group::default()
-                    .row(row)
-                    .when_some(self.error.clone(), |group, error| {
-                        group.row(error_line("cybercampus-error", error, &palette).px(px(14.)))
-                    }),
-            )
+            .child(Group::default().row(row).when_some(
+                self.mutation_error.as_ref().or(self.read_error.as_ref()),
+                |group, error| {
+                    group.row(error_line("cybercampus-error", error.clone(), &palette).px(px(14.)))
+                },
+            ))
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{contains_hangul, save_label, status_detail, validity, Status};
+    use super::{contains_hangul, save_label, status_detail, validity, LoginMutation, Status};
     use rhythm_core::storage::cybercampus::CybercampusCourse;
+
+    #[test]
+    fn a_remounted_form_waits_for_the_mutation_and_then_reads_a_new_generation() {
+        let mut mutation = LoginMutation::default();
+        let old_read = mutation.status_generation().unwrap();
+
+        mutation.begin();
+        let remounted = mutation;
+        assert!(remounted.pending);
+        assert_eq!(remounted.status_generation(), None);
+
+        mutation.settle();
+        assert!(!mutation.pending);
+        let reread = mutation.status_generation().unwrap();
+        assert_ne!(reread, old_read);
+
+        mutation.begin();
+        mutation.settle();
+        assert_ne!(mutation.status_generation(), Some(reread));
+    }
 
     #[test]
     fn detail_follows_the_login_and_course_status() {

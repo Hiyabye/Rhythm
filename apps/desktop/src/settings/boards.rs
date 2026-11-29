@@ -15,7 +15,7 @@
 //! read its sidebar again ([`BoardsEvent::Changed`]).
 
 use super::{
-    cybercampus::{LoginEvent, LoginForm},
+    cybercampus::{LoginEvent, LoginForm, LoginMutation},
     interest_picker::Entering,
     widgets::{a11y_disabled, disclosure, error_line, footnote, group_title, popover, Hint},
 };
@@ -41,8 +41,11 @@ use gpui_kit::{
     prelude::FluentBuilder as _,
     *,
 };
-use rhythm_core::archive::model::{
-    FeedBoardHealth, SourceGroup, SourceInfo, SourceStatus, SyncMode, SyncStatus,
+use rhythm_core::{
+    archive::model::{
+        FeedBoardHealth, SourceGroup, SourceInfo, SourceStatus, SyncMode, SyncStatus,
+    },
+    extensions::CYBERCAMPUS,
 };
 use std::{collections::HashMap, f32::consts::FRAC_PI_4, sync::Arc, time::Duration};
 
@@ -442,17 +445,17 @@ fn category_colors(depth: usize, palette: &Palette) -> Category {
 /// Counts reads and changes, so a read that a newer read or a change
 /// overtook is dropped (`refreshGeneration`).
 #[derive(Default)]
-pub(super) struct Generation(u64);
+struct Generation(u64);
 
 impl Generation {
     /// A read or a change starts; a read keeps what this returns.
-    pub(super) fn next(&mut self) -> u64 {
+    fn next(&mut self) -> u64 {
         self.0 += 1;
         self.0
     }
 
     /// Whether the read that started at `request` may still be shown.
-    pub(super) fn fresh(&self, request: u64) -> bool {
+    fn fresh(&self, request: u64) -> bool {
         request == self.0
     }
 }
@@ -571,6 +574,7 @@ pub(crate) struct SourcesPane {
     generation: Generation,
     entering: CardChips,
     login: Option<Entity<LoginForm>>,
+    _login_mutation: Option<Subscription>,
     _poll: Task<()>,
 }
 
@@ -596,6 +600,8 @@ impl SourcesPane {
             generation: Generation::default(),
             entering: CardChips::default(),
             login: None,
+            _login_mutation: (extension == CYBERCAMPUS)
+                .then(|| cx.observe_global::<LoginMutation>(|_, cx| cx.notify())),
             // Ends when the pane is dropped, which drops the task.
             _poll: cx.spawn(async move |this, cx| Self::poll(this, cx).await),
         };
@@ -627,8 +633,10 @@ impl SourcesPane {
         !self.enabled || self.busy || self.loading
     }
 
-    pub(super) fn locked(&self) -> bool {
-        self.switches_locked() || self.status.as_ref().is_some_and(|status| status.running)
+    pub(super) fn locked(&self, cx: &App) -> bool {
+        self.switches_locked()
+            || self.status.as_ref().is_some_and(|status| status.running)
+            || (self.extension == CYBERCAMPUS && LoginMutation::pending(cx))
     }
 
     /// Reads the sources, groups and job status; `show_loading` shows the
@@ -840,7 +848,7 @@ impl SourcesPane {
 
     /// Starts a collect job for `ids`, only from a button's click.
     fn start(&mut self, mode: SyncMode, ids: Vec<String>, cx: &mut Context<Self>) {
-        if self.locked() || ids.is_empty() {
+        if self.locked(cx) || ids.is_empty() {
             return;
         }
         self.busy = true;
@@ -1707,7 +1715,7 @@ impl Render for SourcesPane {
             palette,
             clock: self.clock,
             switches_locked: self.switches_locked(),
-            locked: self.locked(),
+            locked: self.locked(cx),
         };
         let catalog = self.catalog.clone();
         let groups = self.groups.clone();
