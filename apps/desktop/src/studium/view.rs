@@ -628,7 +628,8 @@ fn preferred_numbers(line: String, palette: &Palette) -> StyledText {
 }
 
 /// A section whose every line is scrolled into view as keyboard focus
-/// reaches it.
+/// reaches it. `track_caller`, so each caller keys its units apart.
+#[track_caller]
 fn section() -> a11y::Sections {
     a11y::sections().v_flex().gap(px(10.))
 }

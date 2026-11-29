@@ -458,6 +458,24 @@ impl Element for Sections {
         self.inner
             .paint(id, inspector_id, bounds, layout, prepaint, window, cx)
     }
+
+    // The root's own role and name (a labelled group, say) are the inner
+    // div's; without these the root would add no accessibility node.
+    fn a11y_role(&self) -> Option<Role> {
+        self.inner.a11y_role()
+    }
+
+    fn write_a11y_info(&self, node: &mut accesskit::Node) {
+        self.inner.write_a11y_info(node);
+    }
+
+    fn a11y_synthetic_children(
+        &mut self,
+        prepaint: &mut Self::PrepaintState,
+        builder: &mut A11ySubtreeBuilder,
+    ) {
+        self.inner.a11y_synthetic_children(prepaint, builder);
+    }
 }
 
 /// Each of `children` as a [`reveal`] unit, keyed by `prefix` and position.
@@ -614,6 +632,7 @@ impl Element for RevealScope {
             .pop()
             .unwrap_or_default();
         let focused = window.focused(cx);
+        let collided = std::cell::Cell::new(false);
         // Containment is read from the last drawn frame; a unit drawn for
         // the first time is found on the next frame, which then reveals.
         let unit = focused.as_ref().and_then(|focused| {
@@ -628,7 +647,9 @@ impl Element for RevealScope {
                         .iter()
                         .filter(|other| other.handle == unit.handle)
                         .count();
-                    debug_assert!(shared == 1, "reveal units share a focus handle");
+                    if shared > 1 {
+                        collided.set(true);
+                    }
                     shared == 1
                 })
                 .min_by(|a, b| {
@@ -653,6 +674,11 @@ impl Element for RevealScope {
             state.seen = seen;
             (moved, state)
         });
+        // A bug to fix (a repeated unit id), reported once per focus move
+        // rather than every frame, and without stopping the app.
+        if moved && collided.get() {
+            eprintln!("Reveal: units share a focus handle; focus is not scrolled into view.");
+        }
         // Only keyboard moves (Tab, arrow keys, the skip link) scroll; a
         // click already lands on something in view.
         if !moved || !window.last_input_was_keyboard() {
@@ -723,8 +749,8 @@ fn reveal_delta(viewport: (Pixels, Pixels), unit: (Pixels, Pixels), margin: Pixe
 #[cfg(test)]
 mod tests {
     use super::{
-        alert, current_description, focus_ring, heading, label, live_status, reveal_delta, status,
-        LiveRegion as _,
+        alert, current_description, focus_ring, heading, label, live_status, reveal_delta,
+        sections, status, LiveRegion as _,
     };
     use gpui_kit::{
         accesskit, div, px, rgb, Element, Hsla, InteractiveElement as _, ParentElement as _, Role,
@@ -856,5 +882,17 @@ mod tests {
         // Wholly below: its top comes in; wholly above: its bottom.
         assert_eq!(delta(600., 1200.), 112. - 600.);
         assert_eq!(delta(-800., 90.), 488. - 90.);
+    }
+
+    #[test]
+    fn a_sections_root_keeps_its_role_and_name() {
+        let root = sections()
+            .id("feed-settings")
+            .role(Role::Group)
+            .aria_label("공지 피드")
+            .child("피드");
+        let node = node_of(&root);
+        assert_eq!(node.role(), Role::Group);
+        assert_eq!(node.label(), Some("공지 피드"));
     }
 }
