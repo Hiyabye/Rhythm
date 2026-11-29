@@ -1,7 +1,7 @@
 //! The main window: a sidebar built from the extension registry and one page
-//! at a time. 오늘, the list pages and 캘린더 are ported (#347–#348);
-//! 데이터 및 정보 has backup and restore (#345). A clicked notice opens the reader
-//! (#346) in place of its page, which keeps its filters and scroll position.
+//! at a time. 오늘, the list pages and 캘린더 are ported (#347–#348); 설정 is
+//! in `settings/` (#351). A clicked notice opens the reader (#346) in place
+//! of its page, which keeps its filters and scroll position.
 
 use crate::{
     archive::{self, count, group_scope, organization_label, ArchiveList, ListEvent},
@@ -13,14 +13,14 @@ use crate::{
     motion,
     nav::{self, Page, Pane, Route},
     reader::{NoticeReader, ReaderEvent},
+    settings::{self, TrashSelect},
     sidebar::{self, Scoped},
     theme::{self, radius, spacing, text, Palette},
     today::{Today, TodayEvent},
 };
 use chrono::{Local, Utc};
 use gpui_kit::{
-    base::Disableable as _,
-    component::{spinner::Spinner, switch::Switch, Sizable as _, StyledExt as _},
+    component::{spinner::Spinner, Sizable as _, StyledExt as _},
     prelude::FluentBuilder as _,
     *,
 };
@@ -33,6 +33,7 @@ use rhythm_core::{
         cybercampus::{CybercampusCourse, CybercampusTask},
         feed::FeedStatus,
         proactive::ProactiveSettings,
+        Settings,
     },
 };
 use std::{sync::Arc, time::Duration};
@@ -202,7 +203,7 @@ pub(crate) fn apply_event(event: Event, cx: &mut App) {
 
 pub(crate) struct MainWindow {
     page: Page,
-    snapshot: Option<Snapshot>,
+    pub(crate) snapshot: Option<Snapshot>,
     /// The archive counts: the sidebar's, and 휴지통's, which keeps its page
     /// reachable.
     summary: Option<ArchiveSummary>,
@@ -222,20 +223,28 @@ pub(crate) struct MainWindow {
     scope_category: String,
     /// Drops sidebar reads that a newer one replaced.
     context_generation: u64,
-    error: Option<SharedString>,
+    pub(crate) error: Option<SharedString>,
+    /// The save notice of the last settings change, and a key that changes
+    /// with each notice so it animates again.
+    notice: Option<SharedString>,
+    notice_key: u64,
     /// The stored background switches.
-    lifecycle: ProactiveSettings,
+    pub(crate) lifecycle: ProactiveSettings,
     /// Whether the OS starts this build at login; `None` when it cannot be
     /// read, which is never replaced by the stored preference.
-    autostart: Option<bool>,
+    pub(crate) autostart: Option<bool>,
     /// A settings change is running.
-    busy: bool,
+    pub(crate) busy: bool,
+    /// 데이터 및 정보's 오래된 공지 정리 select, made when the pane first
+    /// renders, and whether its 설치 방법 steps are open.
+    pub(crate) auto_trash: Option<TrashSelect>,
+    pub(crate) update_steps_open: bool,
     /// A click that arrived before the snapshot, routed once it loads.
     pending: Option<Route>,
     /// The notice, day or room of the click that opened this page, for the
     /// page to open (#346–#349); cleared when the user changes page.
     route: Option<Route>,
-    backup: Entity<BackupPane>,
+    pub(crate) backup: Entity<BackupPane>,
     calendar: Entity<Calendar>,
     _calendar_subscription: Subscription,
     /// The open notice, shown in place of its page until it is closed or
@@ -282,9 +291,13 @@ impl MainWindow {
             scope_category: String::new(),
             context_generation: 0,
             error: None,
+            notice: None,
+            notice_key: 0,
             lifecycle: ProactiveSettings::default(),
             autostart: None,
             busy: false,
+            auto_trash: None,
+            update_steps_open: false,
             pending: cx
                 .has_global::<PendingRoute>()
                 .then(|| cx.remove_global::<PendingRoute>().0),
@@ -487,7 +500,18 @@ impl MainWindow {
 
     /// Opens a page from the sidebar, optionally scoped to a board, group or
     /// course; it starts with no filters.
-    fn navigate(&mut self, page: Page, scope: String, category: String, cx: &mut Context<Self>) {
+    pub(crate) fn navigate(
+        &mut self,
+        page: Page,
+        scope: String,
+        category: String,
+        cx: &mut Context<Self>,
+    ) {
+        // As in `App.svelte`, the save notice outlives a change of settings
+        // pane but not of page.
+        if !matches!((self.page, page), (Page::Settings(_), Page::Settings(_))) {
+            self.notice = None;
+        }
         self.page = page;
         self.scope = scope;
         self.scope_category = category;
@@ -686,7 +710,7 @@ impl MainWindow {
             .map(|_| (false, "아직 가져온 적 없음".to_owned()))
     }
 
-    fn clock(&self) -> ClockFormat {
+    pub(crate) fn clock(&self) -> ClockFormat {
         self.snapshot
             .as_ref()
             .map_or(ClockFormat::Twelve, |snapshot| {
@@ -749,7 +773,7 @@ impl MainWindow {
         .detach();
     }
 
-    fn enabled(&self) -> Vec<&'static str> {
+    pub(crate) fn enabled(&self) -> Vec<&'static str> {
         self.snapshot.as_ref().map_or_else(Vec::new, |snapshot| {
             snapshot
                 .extensions
@@ -761,12 +785,27 @@ impl MainWindow {
     }
 
     /// Reads the settings snapshot, the archive counts and the background
-    /// switch, after making `change`.
-    fn load(&mut self, change: Option<Change>, cx: &mut Context<Self>) {
+    /// switch, after making `change`; a saved setting or extension switch
+    /// shows the save notice.
+    pub(crate) fn load(&mut self, change: Option<Change>, cx: &mut Context<Self>) {
         self.busy = change.is_some();
+        let notice = match &change {
+            Some(Change::Save(_)) => Some(settings::SAVED),
+            Some(Change::Extension(..)) => Some(settings::EXTENSIONS_SAVED),
+            _ => None,
+        };
+        if change.is_some() {
+            self.notice = None;
+            self.error = None;
+        }
         let task = cx.global::<Backend>().run(move |app| async move {
             let snapshot = match change {
+                Some(Change::Save(settings)) => app.settings().save(settings).await?,
                 Some(Change::Extension(id, enabled)) => {
+                    // If the login item cannot be removed, the extension stays on.
+                    if settings::clears_login_item(id, enabled) {
+                        crate::autostart::change(&app, false).await?;
+                    }
                     app.settings().set_extension(id, enabled).await?
                 }
                 Some(Change::CloseToBackground(enabled)) => {
@@ -794,6 +833,10 @@ impl MainWindow {
                 this.busy = false;
                 match result {
                     Ok((snapshot, summary, lifecycle, autostart)) => {
+                        if let Some(notice) = notice {
+                            this.notice = Some(notice.into());
+                            this.notice_key += 1;
+                        }
                         this.snapshot = Some(snapshot);
                         this.summary = Some(summary);
                         this.lifecycle = lifecycle;
@@ -813,32 +856,6 @@ impl MainWindow {
             });
         })
         .detach();
-    }
-
-    fn nav_item(
-        &self,
-        id: impl Into<ElementId>,
-        label: &'static str,
-        target: Page,
-        active: bool,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        let palette = theme::palette(cx);
-        // `source-item` in DESIGN.md.
-        div()
-            .id(id)
-            .h(px(30.))
-            .px(px(10.))
-            .flex()
-            .items_center()
-            .rounded(radius::ROW)
-            .cursor_pointer()
-            .when(active, |item| item.bg(palette.soft))
-            .when(!active, |item| item.hover(|item| item.bg(palette.hover)))
-            .child(label)
-            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                this.navigate(target, String::new(), String::new(), cx)
-            }))
     }
 
     /// One sidebar entry (`.source-item`): a page with its icon, or a board,
@@ -1203,137 +1220,6 @@ impl MainWindow {
                 )
             })
     }
-
-    fn settings(&self, current: Pane, cx: &mut Context<Self>) -> impl IntoElement {
-        let enabled = self.enabled();
-        let panes: Vec<_> = nav::panes(&enabled)
-            .into_iter()
-            .enumerate()
-            .map(|(index, item)| {
-                self.nav_item(
-                    ("pane", index),
-                    item.label,
-                    Page::Settings(item.id),
-                    item.id == current,
-                    cx,
-                )
-            })
-            .collect();
-        let body = match current {
-            Pane::Extensions => self.extensions(cx).into_any_element(),
-            Pane::Notifications => self.background(cx).into_any_element(),
-            Pane::Data => self.backup.clone().into_any_element(),
-            _ => placeholder(cx).into_any_element(),
-        };
-        div()
-            .h_flex()
-            .items_start()
-            .gap_6()
-            .child(
-                div()
-                    .v_flex()
-                    .w(spacing::SETTINGS_NAV)
-                    .flex_shrink_0()
-                    .gap_0p5()
-                    .children(panes),
-            )
-            .child(div().v_flex().flex_1().child(body))
-    }
-
-    /// The on/off list, enough to drive the sidebar until the real pane (#351).
-    fn extensions(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let rows: Vec<_> = self
-            .snapshot
-            .iter()
-            .flat_map(|snapshot| &snapshot.extensions)
-            .map(|extension| {
-                let id = extension.id;
-                switch_row(
-                    extension.display_name,
-                    extension.description,
-                    Switch::new(id)
-                        .checked(extension.enabled)
-                        .disabled(self.busy || !extension.available)
-                        .accessibility_label(extension.display_name)
-                        .on_click(cx.listener(move |this, checked: &bool, _, cx| {
-                            this.load(Some(Change::Extension(id, *checked)), cx);
-                            cx.notify();
-                        })),
-                    cx,
-                )
-            })
-            .collect();
-        div().v_flex().max_w(spacing::SETTINGS_PANE).children(rows)
-    }
-
-    /// The background switches of 알림·백그라운드, where the Tauri app keeps
-    /// them, until the real pane (#351).
-    fn background(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let tray = crate::lifecycle::tray_available(cx);
-        let tray_name = if cfg!(windows) {
-            "알림 영역 아이콘"
-        } else {
-            "메뉴 막대 아이콘"
-        };
-        let close_detail = if tray {
-            format!("창만 숨깁니다. {tray_name}에서 다시 열 수 있습니다.")
-        } else {
-            format!("{tray_name}을 사용할 수 없어 켤 수 없습니다.")
-        };
-        let login_detail = match self.autostart {
-            None => "운영체제의 등록 상태를 확인할 수 없습니다.",
-            Some(actual) if actual != self.lifecycle.launch_at_login => {
-                "저장된 설정과 운영체제의 등록 상태가 다릅니다."
-            }
-            Some(_) => "로그인하면 Rhythm을 엽니다.",
-        };
-        let rows = [
-            switch_row(
-                "창을 닫아도 계속 실행",
-                close_detail,
-                Switch::new("close-to-background")
-                    .checked(self.lifecycle.close_to_background)
-                    .disabled(self.busy || !tray)
-                    .accessibility_label("창을 닫아도 백그라운드에서 실행")
-                    .on_click(cx.listener(|this, checked: &bool, _, cx| {
-                        this.load(Some(Change::CloseToBackground(*checked)), cx);
-                        cx.notify();
-                    })),
-                cx,
-            )
-            .into_any_element(),
-            // The OS state, not the stored preference, is what the switch shows.
-            switch_row(
-                "로그인 시 자동 시작",
-                login_detail,
-                Switch::new("launch-at-login")
-                    .checked(self.autostart == Some(true))
-                    .disabled(self.busy || self.autostart.is_none())
-                    .accessibility_label("로그인 시 자동 시작")
-                    .on_click(cx.listener(|this, checked: &bool, _, cx| {
-                        this.load(Some(Change::LaunchAtLogin(*checked)), cx);
-                        cx.notify();
-                    })),
-                cx,
-            )
-            .into_any_element(),
-            switch_row(
-                "로그인 후 창 숨기기",
-                "로그인으로 실행될 때만 창을 숨깁니다.",
-                Switch::new("start-hidden")
-                    .checked(self.lifecycle.start_hidden)
-                    .disabled(self.busy || self.autostart != Some(true))
-                    .accessibility_label("로그인 후 창 숨기기")
-                    .on_click(cx.listener(|this, checked: &bool, _, cx| {
-                        this.load(Some(Change::StartHidden(*checked)), cx);
-                        cx.notify();
-                    })),
-                cx,
-            )
-            .into_any_element(),
-        ];
-        div().v_flex().max_w(spacing::SETTINGS_PANE).children(rows)
-    }
 }
 
 /// What leads a sidebar entry: a page's icon or a board's family swatch.
@@ -1360,45 +1246,16 @@ fn page_icon(page: Page) -> Name {
 }
 
 /// A settings change [`MainWindow::load`] makes before reading again.
-#[derive(Clone, Copy)]
-enum Change {
+pub(crate) enum Change {
+    /// The general settings, saved whole.
+    Save(Settings),
     Extension(&'static str, bool),
     CloseToBackground(bool),
     StartHidden(bool),
     LaunchAtLogin(bool),
 }
 
-/// A titled settings row with its explanation and switch.
-fn switch_row(
-    title: impl Into<SharedString>,
-    detail: impl Into<SharedString>,
-    switch: Switch,
-    cx: &App,
-) -> impl IntoElement {
-    let palette = theme::palette(cx);
-    div()
-        .h_flex()
-        .justify_between()
-        .gap_4()
-        .py_2()
-        .border_b_1()
-        .border_color(palette.line)
-        .child(
-            div()
-                .v_flex()
-                .gap_0p5()
-                .child(text::TITLE.apply(div()).child(title.into()))
-                .child(
-                    text::META
-                        .apply(div())
-                        .text_color(palette.secondary)
-                        .child(detail.into()),
-                ),
-        )
-        .child(switch)
-}
-
-fn placeholder(cx: &App) -> impl IntoElement {
+pub(crate) fn placeholder(cx: &App) -> impl IntoElement {
     div()
         .text_color(theme::palette(cx).muted)
         .child("GPUI 앱에서는 아직 준비 중인 화면입니다.")
@@ -1427,7 +1284,9 @@ impl Render for MainWindow {
             (Page::Today, None, None) => div()
                 .children(self.today.as_ref().map(|(today, _)| today.clone()))
                 .into_any_element(),
-            (Page::Settings(pane), None, None) => self.settings(pane, cx).into_any_element(),
+            (Page::Settings(pane), None, None) => {
+                self.settings(pane, window, cx).into_any_element()
+            }
             (Page::Calendar, None, None) => self.calendar.clone().into_any_element(),
             _ => placeholder(cx).into_any_element(),
         };
@@ -1438,6 +1297,7 @@ impl Render for MainWindow {
         let palette = theme::palette(cx);
         text::BODY
             .apply(div())
+            .relative()
             .h_flex()
             .size_full()
             .bg(palette.bg)
@@ -1469,5 +1329,8 @@ impl Render for MainWindow {
                     )),
             )
             .children(week)
+            .when_some(self.notice.clone(), |root, notice| {
+                root.child(settings::save_notice(notice, self.notice_key, cx))
+            })
     }
 }

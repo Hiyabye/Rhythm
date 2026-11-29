@@ -23,6 +23,9 @@ pub(crate) enum Name {
     Plus,
     Info,
     Trash,
+    Check,
+    Moon,
+    Monitor,
 }
 
 impl Name {
@@ -44,6 +47,9 @@ impl Name {
             Self::Plus => "M12 5v14M5 12h14",
             Self::Info => "M12 11v6m0-10v.1M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0Z",
             Self::Trash => "M4 7h16M10 7V4h4v3m-8 0 1 13h10l1-13M10 11v6m4-6v6",
+            Self::Check => "m5 12 4 4L19 6",
+            Self::Moon => "M20 14a8 8 0 0 1-10-10 9 9 0 1 0 10 10Z",
+            Self::Monitor => "M3 3h18v13H3V3Zm5 18h8m-4-5v5",
         }
     }
 }

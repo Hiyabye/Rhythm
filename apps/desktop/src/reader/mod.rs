@@ -20,8 +20,10 @@ use crate::{
     theme::{self, Palette},
 };
 use body::Body;
-pub(crate) use format::{archive_error, notice_date_kind, notice_date_mark, notice_date_span};
-use format::{archive_size, resource_status};
+use format::resource_status;
+pub(crate) use format::{
+    archive_error, archive_size, notice_date_kind, notice_date_mark, notice_date_span,
+};
 use gpui_kit::{
     base::Disableable as _,
     component::{

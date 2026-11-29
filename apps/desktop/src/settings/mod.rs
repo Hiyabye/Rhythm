@@ -1,0 +1,514 @@
+//! The 설정 page (#351), ported from `App.svelte`'s settings layout: the pane
+//! list, the pane frame (title, loading line, save notice) and the 확장 기능
+//! (`ExtensionSettings.svelte`), 일반 and 알림·백그라운드 panes. 데이터 및 정보
+//! is in `data.rs`, the shared rows and controls in `widgets.rs`.
+
+mod data;
+pub(crate) mod widgets;
+
+use crate::{
+    clock::ClockFormat,
+    icon::{icon, Name},
+    motion,
+    nav::{self, Page, Pane},
+    sidebar,
+    theme::{self, radius, spacing, text},
+    window::{Change, MainWindow},
+};
+use gpui_kit::{
+    base::Disableable as _,
+    component::{switch::Switch, StyledExt as _},
+    prelude::FluentBuilder as _,
+    *,
+};
+use rhythm_core::{extensions, extensions::ExtensionInfo, storage::Settings};
+use widgets::{
+    footnote, group_title, pane_title, segmented, switch_row, Group, Hint, Row, Segment,
+};
+
+pub(crate) use data::TrashSelect;
+
+/// `save` in `App.svelte`.
+pub(crate) const SAVED: &str = "설정을 저장했습니다.";
+/// `toggleExtension` in `App.svelte`.
+pub(crate) const EXTENSIONS_SAVED: &str = "확장 기능 설정을 저장했습니다.";
+
+const THEMES: [Segment<&str>; 3] = [
+    Segment {
+        value: "light",
+        label: "라이트",
+        icon: Some(Name::Today),
+    },
+    Segment {
+        value: "dark",
+        label: "다크",
+        icon: Some(Name::Moon),
+    },
+    Segment {
+        value: "system",
+        label: "시스템",
+        icon: Some(Name::Monitor),
+    },
+];
+
+const CLOCK_FORMATS: [Segment<&str>; 2] = [
+    Segment {
+        value: "12h",
+        label: "12시간",
+        icon: None,
+    },
+    Segment {
+        value: "24h",
+        label: "24시간",
+        icon: None,
+    },
+];
+
+const ENERGY_PROFILES: [Segment<&str>; 3] = [
+    Segment {
+        value: "eco",
+        label: "절전",
+        icon: None,
+    },
+    Segment {
+        value: "balanced",
+        label: "균형",
+        icon: None,
+    },
+    Segment {
+        value: "performance",
+        label: "성능",
+        icon: None,
+    },
+];
+
+const ENERGY_HINT: &str = "사이버캠퍼스를 확인하는 간격입니다. 절전은 60분, 균형은 30분, 성능은 15분마다 확인합니다. 학교 공지는 항상 30분마다 받습니다.";
+
+/// The 시간 표시 row's sample of the current format.
+fn clock_sample(format: ClockFormat) -> &'static str {
+    match format {
+        ClockFormat::Twelve => "오후 9:30",
+        ClockFormat::TwentyFour => "21:30",
+    }
+}
+
+/// 확장 기능's two groups: 정보원 (the source extensions) and 기능, each in
+/// core's order.
+fn extension_groups(extensions: &[ExtensionInfo]) -> [(&'static str, Vec<&ExtensionInfo>); 2] {
+    let source = |extension: &&ExtensionInfo| {
+        sidebar::SOURCE_EXTENSIONS
+            .iter()
+            .any(|(id, _)| *id == extension.id)
+    };
+    [
+        ("정보원", extensions.iter().filter(source).collect()),
+        (
+            "기능",
+            extensions
+                .iter()
+                .filter(|extension| !source(extension))
+                .collect(),
+        ),
+    ]
+}
+
+/// A 확장 기능 row's detail line.
+fn extension_detail(extension: &ExtensionInfo) -> String {
+    if extension.available {
+        extension.description.to_owned()
+    } else {
+        format!("{} 지금은 사용할 수 없습니다.", extension.description)
+    }
+}
+
+/// Whether a switch change must first remove the OS login item: turning
+/// `proactive` off, as the Tauri `set_extension` command does, since a login
+/// item is OS state the flag cannot gate.
+pub(crate) fn clears_login_item(id: &str, enabled: bool) -> bool {
+    !enabled && id == extensions::PROACTIVE
+}
+
+fn pane_label(pane: Pane) -> &'static str {
+    nav::SETTINGS_PANES
+        .iter()
+        .find(|item| item.id == pane)
+        .map_or("", |item| item.label)
+}
+
+impl MainWindow {
+    /// The settings page: the pane list, then the open pane under its title.
+    pub(crate) fn settings(
+        &mut self,
+        current: Pane,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let enabled = self.enabled();
+        let palette = theme::palette(cx);
+        let panes: Vec<_> = nav::panes(&enabled)
+            .into_iter()
+            .enumerate()
+            .map(|(index, item)| {
+                let active = item.id == current;
+                let target = Page::Settings(item.id);
+                // `.pane-item` in DESIGN.md.
+                div()
+                    .id(("pane", index))
+                    .h(px(30.))
+                    .px(px(10.))
+                    .flex()
+                    .items_center()
+                    .rounded(radius::ROW)
+                    .cursor_pointer()
+                    .when(active, |item| {
+                        item.bg(palette.soft).font_weight(crate::fonts::weight(600))
+                    })
+                    .when(!active, |item| item.hover(|item| item.bg(palette.hover)))
+                    .child(item.label)
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        this.navigate(target, String::new(), String::new(), cx)
+                    }))
+            })
+            .collect();
+        let body = match current {
+            Pane::Extensions => self.extensions(false, cx).into_any_element(),
+            Pane::General => self.general(cx).into_any_element(),
+            Pane::Notifications => self.background(cx).into_any_element(),
+            Pane::Data => self.data(window, cx).into_any_element(),
+            _ => crate::window::placeholder(cx).into_any_element(),
+        };
+        let loading = self.snapshot.is_none() && self.error.is_none();
+        div()
+            .h_flex()
+            .items_start()
+            .gap_6()
+            .child(
+                div()
+                    .v_flex()
+                    .w(spacing::SETTINGS_NAV)
+                    .flex_shrink_0()
+                    .gap_0p5()
+                    .children(panes),
+            )
+            .child(
+                div()
+                    .v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .max_w(spacing::SETTINGS_PANE)
+                    .child(pane_title(pane_label(current)))
+                    .when(loading, |pane| {
+                        // `.loading`
+                        pane.child(
+                            div()
+                                .pb(px(25.))
+                                .text_size(px(12.))
+                                .text_color(palette.secondary)
+                                .child("저장된 설정을 불러오는 중입니다…"),
+                        )
+                    })
+                    .child(body),
+            )
+    }
+
+    /// Saves the general settings with `change` applied to the stored ones
+    /// (`{...snapshot.settings, ...patch}` in `App.svelte`).
+    fn save(&mut self, change: impl FnOnce(&mut Settings), cx: &mut Context<Self>) {
+        let Some(snapshot) = self.snapshot.as_ref().filter(|_| !self.busy) else {
+            return;
+        };
+        let mut settings = snapshot.settings.clone();
+        change(&mut settings);
+        self.load(Some(Change::Save(settings)), cx);
+        cx.notify();
+    }
+
+    /// 확장 기능; `compact` (the setup flow's) leaves out the footnote.
+    pub(crate) fn extensions(&self, compact: bool, cx: &mut Context<Self>) -> impl IntoElement {
+        let Some(snapshot) = &self.snapshot else {
+            return div();
+        };
+        let busy = self.busy;
+        div()
+            .v_flex()
+            .when(!compact, |pane| {
+                pane.child(footnote(
+                    "켠 기능만 메뉴, 오늘 화면, 설정에 나타납니다. 꺼도 공지와 설정은 지워지지 않습니다.",
+                    cx,
+                ))
+            })
+            .children(
+                extension_groups(&snapshot.extensions)
+                    .map(|(title, members)| {
+                        let rows = members.into_iter().map(|extension| {
+                            let id = extension.id;
+                            switch_row(
+                                extension.display_name,
+                                extension_detail(extension),
+                                Switch::new(id)
+                                    .checked(extension.enabled)
+                                    .disabled(busy || !extension.available)
+                                    .accessibility_label(format!(
+                                        "{} 사용 설정",
+                                        extension.display_name
+                                    ))
+                                    .on_click(cx.listener(move |this, checked: &bool, _, cx| {
+                                        if !this.busy {
+                                            this.load(Some(Change::Extension(id, *checked)), cx);
+                                            cx.notify();
+                                        }
+                                    })),
+                            )
+                        });
+                        [
+                            group_title(title, None).into_any_element(),
+                            Group::default().rows(rows).into_any_element(),
+                        ]
+                    })
+                    .into_iter()
+                    .flatten(),
+            )
+    }
+
+    /// 일반: theme, clock format and power mode. The 초기 설정 row comes
+    /// with the setup flow.
+    fn general(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let settings = self.snapshot.as_ref().map(|snapshot| &snapshot.settings);
+        let disabled = settings.is_none() || self.busy;
+        let current = |value: Option<&String>, segments: &[Segment<&'static str>]| {
+            value.and_then(|value| {
+                segments
+                    .iter()
+                    .find(|segment| segment.value == value)
+                    .map(|segment| segment.value)
+            })
+        };
+        Group::default()
+            .row(Row::new("화면 테마").control(segmented(
+                "theme",
+                "화면 테마",
+                &THEMES,
+                current(settings.map(|s| &s.theme), &THEMES),
+                disabled,
+                cx.listener(|this, theme: &&str, _, cx| {
+                    let theme = (*theme).to_owned();
+                    this.save(|settings| settings.theme = theme, cx);
+                }),
+                cx,
+            )))
+            .row(
+                Row::new("시간 표시")
+                    .detail(clock_sample(self.clock()))
+                    .control(segmented(
+                        "clock-format",
+                        "시간 표시",
+                        &CLOCK_FORMATS,
+                        current(settings.map(|s| &s.clock_format), &CLOCK_FORMATS),
+                        disabled,
+                        cx.listener(|this, format: &&str, _, cx| {
+                            let format = (*format).to_owned();
+                            this.save(|settings| settings.clock_format = format, cx);
+                        }),
+                        cx,
+                    )),
+            )
+            .row(
+                Row::new("전원 모드")
+                    .hint(Hint::new("전원 모드", ENERGY_HINT))
+                    .control(segmented(
+                        "energy-profile",
+                        "전원 모드",
+                        &ENERGY_PROFILES,
+                        current(settings.map(|s| &s.energy_profile), &ENERGY_PROFILES),
+                        disabled,
+                        cx.listener(|this, profile: &&str, _, cx| {
+                            let profile = (*profile).to_owned();
+                            this.save(|settings| settings.energy_profile = profile, cx);
+                        }),
+                        cx,
+                    )),
+            )
+    }
+
+    /// The background switches of 알림·백그라운드, where the Tauri app keeps
+    /// them; the rest of the pane is still to come (#351).
+    fn background(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let tray = crate::lifecycle::tray_available(cx);
+        let tray_name = if cfg!(windows) {
+            "알림 영역 아이콘"
+        } else {
+            "메뉴 막대 아이콘"
+        };
+        let close_detail = if tray {
+            format!("창만 숨깁니다. {tray_name}에서 다시 열 수 있습니다.")
+        } else {
+            format!("{tray_name}을 사용할 수 없어 켤 수 없습니다.")
+        };
+        let login_detail = match self.autostart {
+            None => "운영체제의 등록 상태를 확인할 수 없습니다.",
+            Some(actual) if actual != self.lifecycle.launch_at_login => {
+                "저장된 설정과 운영체제의 등록 상태가 다릅니다."
+            }
+            Some(_) => "로그인하면 Rhythm을 엽니다.",
+        };
+        Group::default()
+            .row(switch_row(
+                "창을 닫아도 계속 실행",
+                close_detail,
+                Switch::new("close-to-background")
+                    .checked(self.lifecycle.close_to_background)
+                    .disabled(self.busy || !tray)
+                    .accessibility_label("창을 닫아도 백그라운드에서 실행")
+                    .on_click(cx.listener(|this, checked: &bool, _, cx| {
+                        this.load(Some(Change::CloseToBackground(*checked)), cx);
+                        cx.notify();
+                    })),
+            ))
+            // The OS state, not the stored preference, is what the switch shows.
+            .row(switch_row(
+                "로그인 시 자동 시작",
+                login_detail,
+                Switch::new("launch-at-login")
+                    .checked(self.autostart == Some(true))
+                    .disabled(self.busy || self.autostart.is_none())
+                    .accessibility_label("로그인 시 자동 시작")
+                    .on_click(cx.listener(|this, checked: &bool, _, cx| {
+                        this.load(Some(Change::LaunchAtLogin(*checked)), cx);
+                        cx.notify();
+                    })),
+            ))
+            .row(switch_row(
+                "로그인 후 창 숨기기",
+                "로그인으로 실행될 때만 창을 숨깁니다.",
+                Switch::new("start-hidden")
+                    .checked(self.lifecycle.start_hidden)
+                    .disabled(self.busy || self.autostart != Some(true))
+                    .accessibility_label("로그인 후 창 숨기기")
+                    .on_click(cx.listener(|this, checked: &bool, _, cx| {
+                        this.load(Some(Change::StartHidden(*checked)), cx);
+                        cx.notify();
+                    })),
+            ))
+    }
+}
+
+/// The save notice (`.save-notice`): bottom right of the window, rising 8 px
+/// as it appears. `key` changes with every notice so each one animates.
+pub(crate) fn save_notice(notice: SharedString, key: u64, cx: &App) -> impl IntoElement {
+    let palette = theme::palette(cx);
+    div()
+        .id("save-notice")
+        .role(Role::Status)
+        .absolute()
+        .right(px(28.))
+        .bottom(px(24.))
+        .h_flex()
+        .items_center()
+        .gap(px(8.))
+        .px(px(17.))
+        .py(px(12.))
+        .border_1()
+        .border_color(palette.line)
+        .rounded(px(5.))
+        .bg(palette.surface)
+        .text_color(palette.accent)
+        .child(icon(Name::Check).size(px(15.)))
+        .child(text::META.apply(div()).child(notice))
+        .with_animation(
+            ("save-notice", key),
+            motion::ease_out(motion::FLY),
+            |notice, delta| notice.mb(px(-8. * (1. - delta))).opacity(delta),
+        )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        clears_login_item, clock_sample, extension_detail, extension_groups, pane_label,
+        ClockFormat, ExtensionInfo, Pane, Segment, CLOCK_FORMATS, ENERGY_PROFILES, THEMES,
+    };
+
+    fn extension(id: &'static str, available: bool) -> ExtensionInfo {
+        ExtensionInfo {
+            id,
+            display_name: id,
+            description: "설명입니다.",
+            available,
+            enabled: false,
+        }
+    }
+
+    #[test]
+    fn extensions_split_into_sources_and_features_in_core_order() {
+        let list = [
+            extension("sogang_notices", true),
+            extension("search", true),
+            extension("cybercampus", true),
+            extension("ai", true),
+            extension("proactive", true),
+        ];
+        let [(sources_title, sources), (features_title, features)] = extension_groups(&list);
+        let ids = |members: Vec<&ExtensionInfo>| -> Vec<&str> {
+            members.into_iter().map(|extension| extension.id).collect()
+        };
+        assert_eq!(sources_title, "정보원");
+        assert_eq!(ids(sources), ["sogang_notices", "cybercampus"]);
+        assert_eq!(features_title, "기능");
+        assert_eq!(ids(features), ["search", "ai", "proactive"]);
+    }
+
+    #[test]
+    fn an_unavailable_extension_says_so_after_its_description() {
+        assert_eq!(extension_detail(&extension("ai", true)), "설명입니다.");
+        assert_eq!(
+            extension_detail(&extension("ai", false)),
+            "설명입니다. 지금은 사용할 수 없습니다."
+        );
+    }
+
+    #[test]
+    fn only_turning_proactive_off_clears_the_login_item() {
+        assert!(clears_login_item("proactive", false));
+        assert!(!clears_login_item("proactive", true));
+        assert!(!clears_login_item("ai", false));
+        assert!(!clears_login_item("sogang_notices", false));
+    }
+
+    #[test]
+    fn the_clock_sample_follows_the_format() {
+        assert_eq!(clock_sample(ClockFormat::Twelve), "오후 9:30");
+        assert_eq!(clock_sample(ClockFormat::TwentyFour), "21:30");
+    }
+
+    #[test]
+    fn general_choices_match_the_stored_values() {
+        let values = |segments: &[Segment<&'static str>]| -> Vec<(&str, &str)> {
+            segments
+                .iter()
+                .map(|segment| (segment.value, segment.label))
+                .collect()
+        };
+        assert_eq!(
+            values(&THEMES),
+            [("light", "라이트"), ("dark", "다크"), ("system", "시스템")]
+        );
+        assert_eq!(
+            values(&CLOCK_FORMATS),
+            [("12h", "12시간"), ("24h", "24시간")]
+        );
+        assert_eq!(
+            values(&ENERGY_PROFILES),
+            [
+                ("eco", "절전"),
+                ("balanced", "균형"),
+                ("performance", "성능")
+            ]
+        );
+    }
+
+    #[test]
+    fn panes_are_titled_with_their_labels() {
+        assert_eq!(pane_label(Pane::Extensions), "확장 기능");
+        assert_eq!(pane_label(Pane::Data), "데이터 및 정보");
+    }
+}

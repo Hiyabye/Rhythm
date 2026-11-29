@@ -8,6 +8,10 @@ use std::borrow::Cow;
 
 pub(crate) const FAMILY: &str = "Pretendard";
 
+/// The code face (`ui-monospace, SFMono-Regular, Consolas` in `app.css`): a
+/// monospace font every macOS or Windows install has.
+pub(crate) const MONO: &str = if cfg!(windows) { "Consolas" } else { "Menlo" };
+
 const FACES: [&[u8]; 4] = [
     include_bytes!("../assets/fonts/Pretendard-Regular.otf"),
     include_bytes!("../assets/fonts/Pretendard-Medium.otf"),

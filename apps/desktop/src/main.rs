@@ -22,6 +22,7 @@ mod menu;
 mod motion;
 mod nav;
 mod reader;
+mod settings;
 mod shell;
 mod sidebar;
 mod startup;
