@@ -26,6 +26,7 @@ use crate::{
     },
     setup::{self, Setup},
     sidebar::{self, Scoped},
+    studium::{StudiumEvent, StudiumPage},
     tasks::{TasksEvent, TasksPage},
     theme::{self, radius, spacing, text, Palette},
     today::{Today, TodayEvent},
@@ -78,6 +79,11 @@ impl Global for RoutedClicks {}
 struct ActivationsRead;
 
 impl Global for ActivationsRead {}
+
+/// A live seat click supersedes the first window's one-shot fallback.
+struct StudiumClickSeen;
+
+impl Global for StudiumClickSeen {}
 
 /// Focuses the main window, opening it if it was closed.
 pub(crate) fn show_main(cx: &mut App) {
@@ -189,6 +195,9 @@ pub(crate) fn apply_event(event: Event, cx: &mut App) {
         return;
     }
     if let Some(route) = Route::of(&event) {
+        if matches!(&route, Route::Room(_)) {
+            cx.set_global(StudiumClickSeen);
+        }
         match view {
             Some(view) => view.update(cx, |this, cx| this.follow(route, cx)),
             None => cx.set_global(PendingRoute(route)),
@@ -215,6 +224,27 @@ pub(crate) fn apply_event(event: Event, cx: &mut App) {
         }
         cx.notify();
     });
+}
+
+pub(crate) fn refresh_studium(cx: &mut App) {
+    if let Some(page) = visible_studium(cx) {
+        page.update(cx, |page, cx| page.request_changed_state(cx));
+    }
+}
+
+pub(crate) fn studium_updates_closed(cx: &mut App) {
+    if let Some(page) = visible_studium(cx) {
+        page.update(cx, |page, cx| page.updates_closed(cx));
+    }
+}
+
+fn visible_studium(cx: &App) -> Option<Entity<StudiumPage>> {
+    let main = cx.try_global::<MainWindowRef>()?.view.upgrade()?;
+    let main = main.read(cx);
+    if main.page != Page::Studium || main.setup.is_some() || main.reader.is_some() {
+        return None;
+    }
+    main.studium.as_ref().map(|(page, _)| page.clone())
 }
 
 pub(crate) struct MainWindow {
@@ -286,6 +316,8 @@ pub(crate) struct MainWindow {
     today: Option<(Entity<Today>, [Subscription; 2])>,
     /// 과제·마감 reads its stored rows on entry and ticks only while shown.
     tasks_page: Option<(Entity<TasksPage>, Subscription)>,
+    /// 열람실 keeps its own drafts and observation timers only while shown.
+    studium: Option<(Entity<StudiumPage>, Subscription)>,
     /// Where the page was scrolled when a row opened the reader.
     page_offset: Option<Point<Pixels>>,
     scroll: ScrollHandle,
@@ -302,6 +334,9 @@ impl MainWindow {
             if window.is_window_active() {
                 motion::follow_os(cx);
                 if let Some((page, _)) = &this.tasks_page {
+                    page.update(cx, |page, cx| page.tick(cx));
+                }
+                if let Some((page, _)) = &this.studium {
                     page.update(cx, |page, cx| page.tick(cx));
                 }
             }
@@ -353,6 +388,7 @@ impl MainWindow {
             list: None,
             today: None,
             tasks_page: None,
+            studium: None,
             page_offset: None,
             scroll,
             _appearance: appearance,
@@ -398,6 +434,15 @@ impl MainWindow {
                 self.calendar
                     .update(cx, |calendar, cx| calendar.show_day(day, cx));
                 self.scroll.set_offset(Point::default());
+            } else if matches!(&route, Route::Room(_)) {
+                if self.page == Page::Studium && self.reader.is_none() {
+                    if let Some((studium, _)) = &self.studium {
+                        // The click already persisted the room, even for a repeated click.
+                        studium.update(cx, |studium, cx| studium.load(true, cx));
+                    }
+                } else {
+                    self.navigate(page, String::new(), String::new(), cx);
+                }
             } else {
                 if matches!(route, Route::History) {
                     // Read the panes again, with the digest's notices in
@@ -605,6 +650,37 @@ impl MainWindow {
         page.update(cx, |page, cx| page.set_context(calendar, clock, cx));
     }
 
+    fn sync_studium(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.page != Page::Studium || self.snapshot.is_none() || self.reader.is_some() {
+            self.studium = None;
+            return;
+        }
+        let proactive = self.enabled().contains(&extensions::PROACTIVE);
+        let clock = self.clock();
+        let (page, _) = self.studium.get_or_insert_with(|| {
+            let page = cx.new(|cx| StudiumPage::new(proactive, clock, window, cx));
+            let subscription = cx.subscribe(&page, |this, _, event, cx| match event {
+                StudiumEvent::Settings => {
+                    let pane = if this.enabled().contains(&extensions::PROACTIVE) {
+                        Pane::Notifications
+                    } else {
+                        Pane::Extensions
+                    };
+                    this.navigate(Page::Settings(pane), String::new(), String::new(), cx);
+                }
+                StudiumEvent::Activation(activation) => {
+                    if cx.default_global::<RoutedClicks>().first(activation) {
+                        if let Some(route) = Route::of(&Event::NoticeClicked(activation.clone())) {
+                            this.follow(route, cx);
+                        }
+                    }
+                }
+            });
+            (page, subscription)
+        });
+        page.update(cx, |page, cx| page.set_context(proactive, clock, cx));
+    }
+
     /// Opens a page from the sidebar, optionally scoped to a board, group or
     /// course; it starts with no filters.
     pub(crate) fn navigate(
@@ -616,6 +692,9 @@ impl MainWindow {
     ) {
         if page != Page::Tasks {
             self.tasks_page = None;
+        }
+        if page != Page::Studium {
+            self.studium = None;
         }
         self.page = page;
         self.notice = None;
@@ -873,6 +952,11 @@ impl MainWindow {
             };
             let _ = this.update(cx, |this, cx| {
                 for event in clicks.iter().flatten() {
+                    if matches!(event, Event::StudiumClicked(_))
+                        && cx.has_global::<StudiumClickSeen>()
+                    {
+                        continue;
+                    }
                     if !cx.default_global::<RoutedClicks>().fresh(event) {
                         continue;
                     }
@@ -1699,6 +1783,7 @@ impl Render for MainWindow {
         self.sync_list(window, cx);
         self.sync_today(cx);
         self.sync_tasks_page(cx);
+        self.sync_studium(window, cx);
         self.sync_proactive(cx);
         self.sync_personalization(window, cx);
         self.sync_ai(cx);
@@ -1728,6 +1813,9 @@ impl Render for MainWindow {
             (Page::Calendar, None, None) => self.calendar.clone().into_any_element(),
             (Page::Tasks, None, None) => div()
                 .children(self.tasks_page.as_ref().map(|(page, _)| page.clone()))
+                .into_any_element(),
+            (Page::Studium, None, None) => div()
+                .children(self.studium.as_ref().map(|(page, _)| page.clone()))
                 .into_any_element(),
             _ => placeholder(cx).into_any_element(),
         };
@@ -1785,6 +1873,7 @@ impl MainWindow {
         self.list = None;
         self.today = None;
         self.tasks_page = None;
+        self.studium = None;
         self.proactive = None;
         self.ai = None;
         self.boards = None;

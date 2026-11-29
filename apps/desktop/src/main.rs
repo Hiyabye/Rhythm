@@ -28,6 +28,7 @@ mod setup;
 mod shell;
 mod sidebar;
 mod startup;
+mod studium;
 mod tasks;
 mod theme;
 mod today;
@@ -142,6 +143,10 @@ fn main() {
         activation::dispatch(&args, cx);
         #[cfg(unix)]
         lifecycle::quit_on_signal(&runtime, cx);
-        app.start(None);
+        app.start(Some(studium::worker::Views::new(
+            app.studium_view_parts(),
+            runtime.handle().clone(),
+            cx,
+        )));
     });
 }
