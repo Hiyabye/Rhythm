@@ -1,6 +1,7 @@
 //! The 열람실 page. All observation reads are local and page-owned.
 
 mod model;
+mod seat_map;
 mod view;
 pub(crate) mod worker;
 
@@ -221,6 +222,7 @@ pub(crate) struct StudiumPage {
     room_choices: Vec<&'static str>,
     room_select: Select<&'static str>,
     alert_select: Select<AlertKind>,
+    map: Entity<seat_map::SeatMap>,
     start_focus: FocusHandle,
     cancel_focus: FocusHandle,
     automatic_focus: FocusHandle,
@@ -315,6 +317,7 @@ impl StudiumPage {
             room_choices: Vec::new(),
             room_select,
             alert_select,
+            map: cx.new(seat_map::SeatMap::new),
             start_focus: cx.focus_handle(),
             cancel_focus: cx.focus_handle(),
             automatic_focus: cx.focus_handle(),

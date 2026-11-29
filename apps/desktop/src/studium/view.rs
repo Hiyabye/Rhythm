@@ -1,4 +1,4 @@
-use super::{model::*, Action, Field, StudiumEvent, StudiumPage};
+use super::{model::*, seat_map::MapInput, Action, Field, StudiumEvent, StudiumPage};
 use crate::{
     archive::count,
     clock, fonts,
@@ -54,7 +54,7 @@ impl Render for StudiumPage {
         let value = self.snapshot.as_ref().unwrap();
         page.child(self.targets(value, &palette, cx))
             .child(self.automatic(value, &palette, cx))
-            .child(self.results(value, &palette, cx))
+            .child(self.results(value, &palette, window, cx))
     }
 }
 
@@ -220,7 +220,13 @@ impl StudiumPage {
             .child(help("앱 실행 중에만 동작하며, 앱을 다시 실행하면 자동 확인은 꺼집니다. 간격만 저장됩니다.", palette))
     }
 
-    fn results(&self, value: &Snapshot, palette: &Palette, cx: &mut Context<Self>) -> Div {
+    fn results(
+        &self,
+        value: &Snapshot,
+        palette: &Palette,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let room = value
             .rooms
             .iter()
@@ -301,7 +307,7 @@ impl StudiumPage {
                 "표시할 열람실",
                 self.busy,
             )))
-            .child(self.room_detail(value, room, palette, cx))
+            .child(self.room_detail(value, room, palette, window, cx))
     }
 
     fn room_detail(
@@ -309,6 +315,7 @@ impl StudiumPage {
         value: &Snapshot,
         room: Option<&Room>,
         palette: &Palette,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let label = room.map_or("열람실", |room| room.label);
@@ -320,6 +327,25 @@ impl StudiumPage {
         let data = result.and_then(|state| state.result.as_ref());
         let favorites = saved_favorites(value);
         let search = Search::parse(&self.drafts.search, capacity);
+        self.map.update(cx, |map, cx| {
+            map.sync(
+                MapInput {
+                    room_id: &value.preferences.view_room,
+                    room_label: label,
+                    job_id: value.job_id,
+                    result,
+                    favorites,
+                    search: match search {
+                        Search::Number(number) => Some(number),
+                        _ => None,
+                    },
+                    now: self.now,
+                    clock: self.clock,
+                },
+                window,
+                cx,
+            );
+        });
         let detail = div()
             .id("studium-room-detail")
             .role(Role::Group)
@@ -331,7 +357,10 @@ impl StudiumPage {
             .border_color(palette.line)
             .rounded(radius::CARD)
             .bg(palette.pane)
-            .child(heading("studium-room-title", label, 14.))
+            .child(
+                heading("studium-room-title", label, 14.)
+                    .track_focus(&self.map.read(cx).room_heading),
+            )
             .child(self.favorites_editor(room, favorites, data, palette, cx))
             .child(self.alert_editor(value, capacity, favorites, palette, cx))
             .child(
@@ -372,7 +401,7 @@ impl StudiumPage {
                 .child(div().v_flex().gap(px(6.)).child(help("빈 좌석 번호", palette))
                     .child(div().line_height(relative(1.8)).font_weight(fonts::weight(500)).child(preferred_numbers(line, palette))))
                 .when(search != Search::Empty && data.seat_numbers.is_none(), |detail| detail.child(help("좌석 번호를 확인하지 못해 검색할 수 없습니다.", palette)))
-                // The seat map goes here in #349 PR 2.
+                .child(self.map.clone())
                 .children(error.map(|error| error_line("studium-result-error", error.clone(), palette)))
                 .child(div().v_flex().gap(px(7.))
                     .child(help(format!("원본 기준 시각 · 한국시간  {}", seoul_time(Some(&data.source_time), self.clock)), palette))
@@ -554,11 +583,11 @@ fn editor(palette: &Palette) -> Div {
         .border_color(palette.line)
 }
 
-fn actions() -> Div {
+pub(super) fn actions() -> Div {
     div().h_flex().items_center().flex_wrap().gap(px(8.))
 }
 
-fn button(id: &'static str, label: &'static str) -> Button {
+pub(super) fn button(id: &'static str, label: &'static str) -> Button {
     Button::new(id).outline().small().label(label)
 }
 
@@ -568,7 +597,7 @@ fn header(id: &'static str, label: &'static str, hint: Option<&'static str>) -> 
         .children(hint.map(|hint| Hint::new(label, hint)))
 }
 
-fn heading(id: &'static str, label: &'static str, size: f32) -> Stateful<Div> {
+pub(super) fn heading(id: &'static str, label: &'static str, size: f32) -> Stateful<Div> {
     div()
         .id(id)
         .role(Role::Heading)
@@ -577,7 +606,7 @@ fn heading(id: &'static str, label: &'static str, size: f32) -> Stateful<Div> {
         .child(label)
 }
 
-fn help(line: impl Into<SharedString>, palette: &Palette) -> Div {
+pub(super) fn help(line: impl Into<SharedString>, palette: &Palette) -> Div {
     div()
         .text_size(px(12.))
         .line_height(relative(1.6))
@@ -585,10 +614,18 @@ fn help(line: impl Into<SharedString>, palette: &Palette) -> Div {
         .child(line.into())
 }
 
-fn status(id: &'static str, line: impl Into<SharedString>, palette: &Palette) -> Stateful<Div> {
+pub(super) fn status(
+    id: &'static str,
+    line: impl Into<SharedString>,
+    palette: &Palette,
+) -> Stateful<Div> {
     help(line, palette).id(id).role(Role::Status)
 }
 
-fn validation(id: &'static str, line: impl Into<SharedString>, palette: &Palette) -> Stateful<Div> {
+pub(super) fn validation(
+    id: &'static str,
+    line: impl Into<SharedString>,
+    palette: &Palette,
+) -> Stateful<Div> {
     status(id, line, palette).text_color(palette.danger)
 }
