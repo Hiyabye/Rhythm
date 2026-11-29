@@ -453,6 +453,53 @@ mod tests {
     }
 
     #[test]
+    fn equal_deadlines_keep_input_order_in_both_lists() {
+        let tasks: Vec<_> = (0..64)
+            .flat_map(|index| {
+                let (upcoming_due, past_due) = if index % 2 == 0 {
+                    ("2026-11-30", "2026-11-28")
+                } else {
+                    ("2026-11-29T18:00", "2026-11-29T09:00")
+                };
+                let id = index.to_string();
+                [task(&id, Some(upcoming_due)), task(&id, Some(past_due))]
+            })
+            .collect();
+        // The odd rows sort first in both lists. Within each date the IDs
+        // should stay in insertion order.
+        let expected: Vec<_> = (1..64)
+            .step_by(2)
+            .chain((0..64).step_by(2))
+            .map(|index| index.to_string())
+            .collect();
+        let (open, history) = split(&tasks, utc("2026-11-29T03:00:00Z"));
+        for rows in [open, history] {
+            let ids: Vec<_> = rows.iter().map(|task| task.item_id.as_str()).collect();
+            assert_eq!(ids, expected);
+        }
+    }
+
+    #[test]
+    fn date_only_deadline_moves_to_history_at_kst_midnight() {
+        let tasks = [task("date-only", Some("2026-11-29"))];
+        let last_second = utc("2026-11-29T14:59:59Z"); // 23:59:59 KST
+        let (open, history) = split(&tasks, last_second);
+        assert_eq!(open.len(), 1);
+        assert!(history.is_empty());
+        let due = open[0].due_at.as_deref().unwrap();
+        assert_eq!(
+            remaining(time_left(due, last_second).unwrap(), last_second),
+            "0시간 남음"
+        );
+
+        let midnight = utc("2026-11-29T15:00:00Z"); // 00:00:00 KST on 11/30
+        let (open, history) = split(&tasks, midnight);
+        assert!(open.is_empty());
+        assert_eq!(history.len(), 1);
+        assert_eq!(history[0].item_id, "date-only");
+    }
+
+    #[test]
     fn dates_keep_their_weekday_and_times_follow_the_clock() {
         for format in [Twelve, TwentyFour] {
             assert_eq!(when("2026-11-29", format), "11월 29일 (일)");
