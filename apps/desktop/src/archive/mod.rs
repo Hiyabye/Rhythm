@@ -463,8 +463,7 @@ impl ArchiveList {
                         this.loading = false;
                         this.error = Some(archive_error(&error));
                         // The rows stay as they were.
-                        this.removal = None;
-                        this.end_bulk();
+                        this.drop_removal();
                     }
                 }
                 cx.notify();
@@ -592,6 +591,13 @@ impl ArchiveList {
         self.bulk_ending = false;
     }
 
+    /// Forgets a removal that will not settle (a failed write or read, a
+    /// cancelled 영구 삭제), ending the selection it left open.
+    fn drop_removal(&mut self) {
+        self.removal = None;
+        self.end_bulk();
+    }
+
     /// Ends the selection a finished removal left open (`bulk_ending`).
     fn end_bulk(&mut self) {
         if self.bulk_ending {
@@ -666,7 +672,7 @@ impl ArchiveList {
             let confirmed = confirmed.await;
             let _ = this.update(cx, |this, cx| {
                 if !confirmed {
-                    this.removal = None;
+                    this.drop_removal();
                     return;
                 }
                 if this.trash_busy {
@@ -710,14 +716,14 @@ impl ArchiveList {
                             // as the bar goes.
                             Some(removal) => {
                                 removal.read_by(read);
-                                this.bulk_ending = true;
+                                this.bulk_ending = this.selecting;
                             }
                             None => this.stop_selecting(),
                         }
                         cx.emit(ListEvent::Changed);
                     }
                     Err(error) => {
-                        this.removal = None;
+                        this.drop_removal();
                         this.error = Some(archive_error(&error));
                     }
                 }

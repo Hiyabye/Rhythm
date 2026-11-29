@@ -338,14 +338,16 @@ impl PersonalizationPane {
     }
 
     /// Whether focus may move after a write the user started at `from`:
-    /// it has stayed put, or it went into a 「+ 추가」 field, which is where
-    /// a closing chip editor hands it (the next tab stop after the chips).
+    /// it has stayed put, or it sits in an empty 「+ 추가」 field, which is
+    /// where a closing chip editor hands it (the next tab stop after the
+    /// chips). A field holding text, an IME composition included (its
+    /// marked text is part of the value), is the user's and keeps focus.
     fn may_refocus(&self, from: &a11y::Opener, window: &Window, cx: &App) -> bool {
         from.unmoved(window, cx)
-            || self
-                .quick
-                .iter()
-                .any(|quick| quick.input.read(cx).focus_handle(cx).is_focused(window))
+            || self.quick.iter().any(|quick| {
+                let input = quick.input.read(cx);
+                input.focus_handle(cx).is_focused(window) && input.value().is_empty()
+            })
     }
 
     fn load(&mut self, window: &mut Window, cx: &mut Context<Self>) {

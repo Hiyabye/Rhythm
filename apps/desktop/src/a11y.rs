@@ -15,7 +15,7 @@
 //! Presses (`Press`): a custom clickable div with a role answers the
 //! accessibility Click action itself.
 
-use gpui_kit::{accesskit, *};
+use gpui_kit::{accesskit, component::WindowExt as _, *};
 use std::{
     cell::RefCell,
     collections::{HashMap, HashSet},
@@ -1031,7 +1031,12 @@ impl Element for RevealScope {
 fn offscreen_press(scroll: &ScrollHandle, window: &mut Window) {
     let scroll = scroll.clone();
     window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
-        if phase != DispatchPhase::Capture || event.button != MouseButton::Left {
+        // Under a modal the page cannot be pressed; scrolling it would only
+        // move it under the dialog.
+        if phase != DispatchPhase::Capture
+            || event.button != MouseButton::Left
+            || window.has_active_dialog(cx)
+        {
             return;
         }
         let size = window.viewport_size();
