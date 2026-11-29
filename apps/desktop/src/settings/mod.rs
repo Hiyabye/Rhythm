@@ -1,10 +1,13 @@
 //! The 설정 page (#351), ported from `App.svelte`'s settings layout: the pane
 //! list, the pane frame (title, loading line, save notice) and the 확장 기능
 //! (`ExtensionSettings.svelte`) and 일반 panes. 데이터 및 정보 is in
-//! `data.rs`, 알림·백그라운드 in `proactive.rs`, the shared rows and controls
-//! in `widgets.rs`.
+//! `data.rs`, 알림·백그라운드 in `proactive.rs`, 개인화 in `personalization.rs`
+//! (its picker in `interest_picker.rs`), the shared rows and controls in
+//! `widgets.rs`.
 
 mod data;
+mod interest_picker;
+pub(crate) mod personalization;
 pub(crate) mod proactive;
 pub(crate) mod widgets;
 
@@ -209,6 +212,9 @@ impl MainWindow {
             Pane::Extensions => self.extensions(false, cx).into_any_element(),
             Pane::General => self.general(cx).into_any_element(),
             Pane::Notifications => self.notifications().into_any_element(),
+            Pane::Personalization => div()
+                .children(self.personalization_pane().cloned())
+                .into_any_element(),
             Pane::Data => self.data(window, cx).into_any_element(),
             _ => crate::window::placeholder(cx).into_any_element(),
         };
@@ -249,7 +255,8 @@ impl MainWindow {
     /// Saves the general settings with `change` applied to the stored ones
     /// (`{...snapshot.settings, ...patch}` in `App.svelte`).
     fn save(&mut self, change: impl FnOnce(&mut Settings), cx: &mut Context<Self>) {
-        let Some(snapshot) = self.snapshot.as_ref().filter(|_| !self.busy) else {
+        let locked = self.settings_locked(cx);
+        let Some(snapshot) = self.snapshot.as_ref().filter(|_| !locked) else {
             return;
         };
         let mut settings = snapshot.settings.clone();
@@ -309,7 +316,7 @@ impl MainWindow {
     /// with the setup flow.
     fn general(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let settings = self.snapshot.as_ref().map(|snapshot| &snapshot.settings);
-        let disabled = settings.is_none() || self.busy;
+        let disabled = settings.is_none() || self.settings_locked(cx);
         let current = |value: Option<&String>, segments: &[Segment<&'static str>]| {
             value.and_then(|value| {
                 segments
