@@ -202,7 +202,7 @@ pub(crate) fn apply_event(event: Event, cx: &mut App) {
 }
 
 pub(crate) struct MainWindow {
-    page: Page,
+    pub(crate) page: Page,
     pub(crate) snapshot: Option<Snapshot>,
     /// The archive counts: the sidebar's, and 휴지통's, which keeps its page
     /// reachable.
@@ -507,12 +507,8 @@ impl MainWindow {
         category: String,
         cx: &mut Context<Self>,
     ) {
-        // As in `App.svelte`, the save notice outlives a change of settings
-        // pane but not of page.
-        if !matches!((self.page, page), (Page::Settings(_), Page::Settings(_))) {
-            self.notice = None;
-        }
         self.page = page;
+        self.notice = None;
         self.scope = scope;
         self.scope_category = category;
         self.route = None;

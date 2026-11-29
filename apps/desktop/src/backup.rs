@@ -258,8 +258,14 @@ impl BackupPane {
             }
             let (exit, exited) = oneshot::channel();
             let Ok(Some(restore)) = this.update(cx, |this, cx| {
-                // Another operation may have started while the question was open.
-                if this.operation.is_some() {
+                // While the question was open another operation may have
+                // started, or the preview may have been cleared or replaced:
+                // stage only the backup the question was about.
+                let same = this
+                    .selected
+                    .as_ref()
+                    .is_some_and(|(selected, _)| *selected == source);
+                if this.operation.is_some() || !same {
                     return None;
                 }
                 let id = this.start(cx);

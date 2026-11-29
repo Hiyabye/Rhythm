@@ -128,6 +128,20 @@ pub(crate) fn clears_login_item(id: &str, enabled: bool) -> bool {
     !enabled && id == extensions::PROACTIVE
 }
 
+/// Each pane's icon (`settingsPanes` in `src/lib/extensions.ts`).
+fn pane_icon(pane: Pane) -> Name {
+    match pane {
+        Pane::Extensions => Name::Extensions,
+        Pane::General => Name::Settings,
+        Pane::Boards => Name::Boards,
+        Pane::Cybercampus => Name::Tasks,
+        Pane::Personalization => Name::Person,
+        Pane::Ai => Name::Cpu,
+        Pane::Notifications => Name::Bell,
+        Pane::Data => Name::Database,
+    }
+}
+
 fn pane_label(pane: Pane) -> &'static str {
     nav::SETTINGS_PANES
         .iter()
@@ -151,22 +165,41 @@ impl MainWindow {
             .map(|(index, item)| {
                 let active = item.id == current;
                 let target = Page::Settings(item.id);
-                // `.pane-item` in DESIGN.md.
+                // `.pane-item`: a button; GPUI has no `aria-current`, so the
+                // open pane is exposed as selected.
                 div()
                     .id(("pane", index))
-                    .h(px(30.))
-                    .px(px(10.))
-                    .flex()
+                    .tab_index(0)
+                    .role(Role::Button)
+                    .aria_label(item.label)
+                    .aria_selected(active)
+                    .min_h(px(30.))
+                    .h_flex()
                     .items_center()
+                    .gap(px(9.))
+                    .px(px(10.))
+                    .py(px(5.))
                     .rounded(radius::ROW)
                     .cursor_pointer()
+                    .text_size(px(13.))
+                    .whitespace_nowrap()
                     .when(active, |item| {
                         item.bg(palette.soft).font_weight(crate::fonts::weight(600))
                     })
                     .when(!active, |item| item.hover(|item| item.bg(palette.hover)))
+                    .focus_visible(|item| item.bg(palette.hover))
+                    .child(
+                        icon(pane_icon(item.id))
+                            .size(px(17.))
+                            .flex_shrink_0()
+                            .text_color(palette.accent),
+                    )
                     .child(item.label)
+                    // As `settingsPane = id` in `App.svelte`: only the pane
+                    // changes, and the save notice stays.
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                        this.navigate(target, String::new(), String::new(), cx)
+                        this.page = target;
+                        cx.notify();
                     }))
             })
             .collect();
@@ -424,8 +457,8 @@ pub(crate) fn save_notice(notice: SharedString, key: u64, cx: &App) -> impl Into
 #[cfg(test)]
 mod tests {
     use super::{
-        clears_login_item, clock_sample, extension_detail, extension_groups, pane_label,
-        ClockFormat, ExtensionInfo, Pane, Segment, CLOCK_FORMATS, ENERGY_PROFILES, THEMES,
+        clears_login_item, clock_sample, extension_detail, extension_groups, pane_icon, pane_label,
+        ClockFormat, ExtensionInfo, Name, Pane, Segment, CLOCK_FORMATS, ENERGY_PROFILES, THEMES,
     };
 
     fn extension(id: &'static str, available: bool) -> ExtensionInfo {
@@ -504,6 +537,15 @@ mod tests {
                 ("performance", "성능")
             ]
         );
+    }
+
+    #[test]
+    fn panes_carry_the_webview_icons() {
+        assert_eq!(pane_icon(Pane::General), Name::Settings);
+        assert_eq!(pane_icon(Pane::Cybercampus), Name::Tasks);
+        assert_eq!(pane_icon(Pane::Personalization), Name::Person);
+        assert_eq!(pane_icon(Pane::Ai), Name::Cpu);
+        assert_eq!(pane_icon(Pane::Data), Name::Database);
     }
 
     #[test]

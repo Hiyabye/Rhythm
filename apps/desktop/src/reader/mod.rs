@@ -22,7 +22,7 @@ use crate::{
 use body::Body;
 use format::resource_status;
 pub(crate) use format::{
-    archive_error, archive_size, notice_date_kind, notice_date_mark, notice_date_span,
+    archive_error, archive_size, notice_date_kind, notice_date_mark, notice_date_span, tenths,
 };
 use gpui_kit::{
     base::Disableable as _,

@@ -5,12 +5,13 @@
 
 use super::widgets::{footnote, group_title, Group, Hint, Row};
 use crate::{
+    icon::{icon, Name},
+    reader::tenths,
     theme::{self, radius},
     window::MainWindow,
 };
 use gpui_kit::{
     component::{
-        button::{Button, ButtonVariants as _},
         collapsible::Collapsible,
         searchable_list::SearchableListItem,
         select::{Select, SelectEvent, SelectState},
@@ -31,6 +32,7 @@ const AUTO_TRASH_CHOICES: [(u32, &str); 6] = [
 
 const AUTO_TRASH_HINT: &str = "선택한 기간보다 오래된 공지를 휴지통으로 옮깁니다. 저장한 공지는 옮기지 않으며, 휴지통에서 언제든 복원할 수 있습니다.";
 const LOCAL_DATA_HINT: &str = "프로필, 관심사, 공지는 모두 이 기기에만 저장합니다. 클라우드 저장과 사용 정보 수집은 하지 않습니다.";
+const TRASH_SELECT_WIDTH: Pixels = px(120.);
 const UPDATE_DETAIL: &str =
     "이 빌드는 앱 안에서 업데이트할 수 없습니다. 새 버전은 직접 설치하세요.";
 
@@ -81,9 +83,9 @@ const MACOS_FOOTNOTE: &str = "Apple 공증을 받지 않아 새 버전을 처음
 /// `storageSize` in `App.svelte`: KB below 1 MiB, else MB, one decimal.
 fn storage_size(bytes: u64) -> String {
     if bytes < 1024 * 1024 {
-        format!("{:.1} KB", bytes as f64 / 1024.)
+        format!("{} KB", tenths(bytes, 1024))
     } else {
-        format!("{:.1} MB", bytes as f64 / 1024. / 1024.)
+        format!("{} MB", tenths(bytes, 1024 * 1024))
     }
 }
 
@@ -170,8 +172,9 @@ impl MainWindow {
             }
         });
         let state = select.state.clone();
-        // Follows the stored value, also after a refused save.
-        if state.read(cx).selected_value() != Some(&current) {
+        // Follows the stored value, also after a refused save; not while a
+        // save runs, which would show the old value until it ends.
+        if !self.busy && state.read(cx).selected_value() != Some(&current) {
             state.update(cx, |state, cx| {
                 state.set_selected_value(&current, window, cx)
             });
@@ -200,11 +203,16 @@ impl MainWindow {
                     Row::new("오래된 공지 정리")
                         .hint(Hint::new("오래된 공지 정리", AUTO_TRASH_HINT))
                         .control(
-                            Select::new(&trash)
-                                .small()
-                                .w(px(120.))
-                                .accessibility_label("오래된 공지 정리")
-                                .disabled(self.snapshot.is_none() || self.busy),
+                            // The select fills its parent, so the parent sets
+                            // its width (and its list's).
+                            div().flex_none().w(TRASH_SELECT_WIDTH).child(
+                                Select::new(&trash)
+                                    .small()
+                                    .w_full()
+                                    .menu_width(TRASH_SELECT_WIDTH)
+                                    .accessibility_label("오래된 공지 정리")
+                                    .disabled(self.snapshot.is_none() || self.busy),
+                            ),
                         ),
                 ),
             )
@@ -241,30 +249,22 @@ impl MainWindow {
                             .control(
                                 div()
                                     .v_flex()
-                                    .child(
-                                        Button::new("manual-update-steps")
-                                            .ghost()
-                                            .xsmall()
-                                            .compact()
-                                            .label("설치 방법")
-                                            .text_color(palette.secondary)
-                                            .aria_expanded(open)
-                                            .on_click(cx.listener(
-                                                |this, _: &ClickEvent, _, cx| {
-                                                    this.update_steps_open =
-                                                        !this.update_steps_open;
-                                                    cx.notify();
-                                                },
-                                            )),
-                                    )
+                                    .items_start()
+                                    .child(disclosure(open, cx))
                                     .child(
                                         Collapsible::new().open(open).content(
                                             div()
                                                 .v_flex()
-                                                .mt(px(4.))
-                                                .children(steps.iter().enumerate().map(
-                                                    |(index, step)| step_line(index, *step, cx),
-                                                ))
+                                                .child(
+                                                    // `.manual-update`
+                                                    div().v_flex().mt(px(4.)).pl(px(18.)).children(
+                                                        steps.iter().enumerate().map(
+                                                            |(index, step)| {
+                                                                step_line(index, *step, cx)
+                                                            },
+                                                        ),
+                                                    ),
+                                                )
                                                 .child(footnote(steps_footnote, cx)),
                                         ),
                                     ),
@@ -272,6 +272,41 @@ impl MainWindow {
                     ),
             )
     }
+}
+
+/// The 설치 방법 summary (`.manual-update-steps>summary`): a fit-content
+/// toggle with the `<details>` marker, `secondary` until hovered.
+fn disclosure(open: bool, cx: &mut Context<MainWindow>) -> impl IntoElement {
+    let palette = theme::palette(cx);
+    div()
+        .id("manual-update-steps")
+        .tab_index(0)
+        .role(Role::Button)
+        .aria_label("설치 방법")
+        .aria_expanded(open)
+        .h_flex()
+        .items_center()
+        .gap(px(4.))
+        .py(px(2.))
+        .rounded(px(4.))
+        .cursor_pointer()
+        .text_size(px(12.))
+        .text_color(palette.secondary)
+        .hover(|summary| summary.text_color(palette.text))
+        .focus_visible(|summary| summary.text_color(palette.text).bg(palette.hover))
+        .child(
+            icon(if open {
+                Name::DisclosureOpen
+            } else {
+                Name::DisclosureClosed
+            })
+            .size(px(10.)),
+        )
+        .child("설치 방법")
+        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+            this.update_steps_open = !this.update_steps_open;
+            cx.notify();
+        }))
 }
 
 /// One numbered step (`.manual-update`), its command in the code style.
@@ -296,10 +331,19 @@ fn step_line(index: usize, (text, code): Step, cx: &App) -> impl IntoElement {
         .text_size(px(12.))
         .line_height(relative(1.7))
         .text_color(palette.secondary)
-        .child(div().flex_shrink_0().child(format!("{}.", index + 1)))
+        // The `<ol>` marker hangs in the list's 18 px indent.
+        .ml(px(-18.))
+        .child(
+            div()
+                .flex_none()
+                .w(px(12.))
+                .child(format!("{}.", index + 1)),
+        )
         .child(
             div()
                 .flex_1()
+                .text_size(px(12.))
+                .text_color(palette.secondary)
                 .child(StyledText::new(text).with_highlights(marked)),
         )
 }
@@ -330,6 +374,10 @@ mod tests {
         assert_eq!(storage_size(0), "0.0 KB");
         assert_eq!(storage_size(512), "0.5 KB");
         assert_eq!(storage_size(1536), "1.5 KB");
+        // Exact ties round up, as `toFixed(1)` does.
+        assert_eq!(storage_size(256), "0.3 KB");
+        assert_eq!(storage_size(1280), "1.3 KB");
+        assert_eq!(storage_size(1_310_720), "1.3 MB");
         assert_eq!(storage_size(1024 * 1024 - 1), "1024.0 KB");
         assert_eq!(storage_size(1024 * 1024), "1.0 MB");
         assert_eq!(storage_size(5 * 1024 * 1024 + 300_000), "5.3 MB");
