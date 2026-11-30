@@ -16,7 +16,7 @@ use crate::{
 };
 use gpui_kit::{
     test::{ElementSnapshot, TestAppContextExt as _, TestWindowExt as _},
-    AnyWindowHandle, App, AppContext as _, Role, TestAppContext, WeakEntity, Window,
+    AnyWindowHandle, App, AppContext as _, AsyncApp, Role, TestAppContext, WeakEntity, Window,
 };
 use rhythm_core::{
     app::{App as Rhythm, Config},
@@ -33,8 +33,9 @@ use std::{
 };
 use tokio::runtime::Runtime;
 
-/// How long a test waits for core's answers and the frames they bring.
-const WAIT: Duration = Duration::from_secs(5);
+/// How long a test waits for core's answers and the frames they bring; it
+/// bounds only a failing test, so it leaves room for slow CI machines.
+const WAIT: Duration = Duration::from_secs(20);
 
 /// A data directory of its own for each test, removed afterwards.
 struct Profile(PathBuf);
@@ -76,7 +77,26 @@ pub(crate) struct Harness {
     pub(crate) view: WeakEntity<MainWindow>,
     pub(crate) app: Arc<Rhythm>,
     runtime: Arc<Runtime>,
-    profile: Option<Profile>,
+    gpui: AsyncApp,
+    /// Last, so it is removed after core (fields drop in order): Windows
+    /// cannot delete a directory whose files core still holds open.
+    _profile: Profile,
+}
+
+/// Lets go of core on every path, a failed test's included: closes the
+/// window and drops the `Backend` global, so the fields that follow are
+/// core's last references and the profile goes after them. Errors are
+/// ignored; a panic here, during a failed test's unwinding, would abort.
+impl Drop for Harness {
+    fn drop(&mut self) {
+        let window = self.window;
+        self.gpui.update(|cx| {
+            let _ = cx.update_window(window, |_, window, _| window.remove_window());
+            if cx.has_global::<Backend>() {
+                drop(cx.remove_global::<Backend>());
+            }
+        });
+    }
 }
 
 impl Harness {
@@ -135,7 +155,8 @@ impl Harness {
             view,
             app,
             runtime,
-            profile: Some(profile),
+            gpui: cx.to_async(),
+            _profile: profile,
         };
         let view = harness.view.clone();
         cx.wait_for(window, WAIT, move |_, cx| {
@@ -189,30 +210,40 @@ impl Harness {
 
     /// Closes the window and stops core as the app does at quit, so no
     /// task, lock or file outlives the test.
-    pub(crate) async fn finish(mut self, cx: &mut TestAppContext) {
+    pub(crate) async fn finish(self, cx: &mut TestAppContext) {
         cx.update_window(self.window, |_, window, _| window.remove_window())
             .expect("the main window is open");
-        let mut waited = Duration::ZERO;
-        loop {
-            cx.run_until_parked();
-            if self.view.upgrade().is_none() {
-                break;
-            }
-            assert!(waited < WAIT, "the main window was dropped");
-            cx.executor().timer(Duration::from_millis(10)).await;
-            waited += Duration::from_millis(10);
-        }
+        let view = self.view.clone();
+        settle(cx, "the main window was not dropped in time", || {
+            view.upgrade().is_none()
+        })
+        .await;
         self.runtime.block_on(self.app.shutdown());
-        // The last references to core and its runtime: core's lock and store
-        // close before the profile is removed.
-        let Backend { app, runtime } = cx.update(|cx| cx.remove_global::<Backend>());
-        drop(app);
-        drop(self.app);
-        drop(runtime);
-        if let Ok(runtime) = Arc::try_unwrap(self.runtime) {
-            runtime.shutdown_timeout(WAIT);
+        drop(cx.update(|cx| cx.remove_global::<Backend>()));
+        // Nothing else may keep core or its runtime once the core calls in
+        // flight have ended: the harness's own references are the last, so
+        // core's lock and store close before the profile is removed (`Drop`).
+        let (app, runtime) = (self.app.clone(), self.runtime.clone());
+        settle(cx, "something still holds core or its runtime", || {
+            Arc::strong_count(&app) == 2 && Arc::strong_count(&runtime) == 2
+        })
+        .await;
+    }
+}
+
+/// Waits until `done` holds, running GPUI's tasks in between; fails with
+/// `failure` after `WAIT`.
+async fn settle(cx: &mut TestAppContext, failure: &str, mut done: impl FnMut() -> bool) {
+    const STEP: Duration = Duration::from_millis(10);
+    let mut waited = Duration::ZERO;
+    loop {
+        cx.run_until_parked();
+        if done() {
+            return;
         }
-        drop(self.profile.take());
+        assert!(waited < WAIT, "{failure}");
+        cx.executor().timer(STEP).await;
+        waited += STEP;
     }
 }
 
@@ -278,17 +309,19 @@ fn focused(snapshot: ElementSnapshot) -> bool {
     snapshot.focused() == Some(true)
 }
 
-/// The notice rows of the open list, top to bottom.
+/// The rows of `NOTICES` in the open list, top to bottom: the buttons named
+/// by a notice's title and its read state (`archive::format::read_state`).
 fn rows(window: &mut Window) -> Vec<ElementSnapshot> {
     window
         .within("page")
         .find_all_by_role(Role::Button)
         .into_iter()
         .filter(|button| {
-            button
-                .path()
-                .last()
-                .is_some_and(|id| format!("{id:?}").contains("notice-open"))
+            button.label().is_some_and(|label| {
+                NOTICES.iter().any(|title| {
+                    label == format!("{title} 읽지 않음") || label == format!("{title} 읽음")
+                })
+            })
         })
         .collect()
 }
