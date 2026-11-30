@@ -69,18 +69,24 @@ async fn a_todo_is_added_on_the_selected_day_with_its_time(cx: &mut TestAppConte
     harness.read(cx, |window, _| {
         assert_eq!(window.find_by_label("시").value(), Some("1시"));
     });
+    harness.read(cx, |window, cx| click_in(window, "page", "오후", cx));
+    harness
+        .until(cx, |window, _| {
+            window.find_by_label("오후").checked() == Some(true)
+        })
+        .await;
     harness.read(cx, |window, cx| {
         assert_eq!(window.find_by_label("제목").value(), Some(TODO));
         assert!(enabled(window, "추가"));
         click_in(window, "page", "추가", cx);
     });
     harness
-        .until(cx, |window, _| todo(window, "오전 1:00 실험실 예약"))
+        .until(cx, |window, _| todo(window, "오후 1:00 실험실 예약"))
         .await;
     let todos = harness.core(async |app| app.calendar().todos(&day, &day).await);
     assert_eq!(todos.len(), 1);
     assert_eq!(todos[0].title, TODO);
-    assert_eq!(todos[0].time.as_deref(), Some("01:00"));
+    assert_eq!(todos[0].time.as_deref(), Some("13:00"));
     harness.finish(cx).await;
 }
 
@@ -290,6 +296,13 @@ async fn disabling_calendar_removes_its_page_and_the_reader_todo_action(cx: &mut
         .await;
     harness.read(cx, |window, cx| open_page(window, "받은 소식", cx));
     open_notice(&harness, cx).await;
+    harness
+        .until(cx, |window, _| {
+            window
+                .try_find("공지 속 날짜")
+                .is_some_and(|heading| heading.role() == Some(Role::Heading))
+        })
+        .await;
     harness.read(cx, |window, _| assert!(!action(window)));
     harness.finish(cx).await;
 }

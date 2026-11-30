@@ -123,6 +123,10 @@ async fn deleting_an_interest_can_be_cancelled_before_confirming(cx: &mut TestAp
             !shown(window, CHIP) && !shown(window, "별칭")
         })
         .await;
+    assert!(harness
+        .core(async |app| app.personalization().snapshot().await)
+        .interests
+        .is_empty());
     harness.finish(cx).await;
 }
 
@@ -162,8 +166,9 @@ async fn reset_requires_confirmation_and_clears_interests_and_the_draft(cx: &mut
         .until(cx, |window, _| window.try_find("ok").is_some())
         .await;
     {
-        // Hold the real store only while dispatching the confirmation and drawing
-        // the resulting frame. The runtime can finish the reset after this scope.
+        // The reset takes this std mutex in spawn_blocking. Hold it through
+        // confirmation and the pending frame, then drop it before awaiting
+        // completion so the reset can proceed.
         let _store = harness.app.store_for_test().lock().expect("profile store");
         harness.read(cx, |window, cx| window.click("ok", cx));
         cx.run_until_parked();

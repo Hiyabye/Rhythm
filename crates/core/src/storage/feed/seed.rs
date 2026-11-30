@@ -82,7 +82,8 @@ impl Store {
         Ok(id)
     }
 
-    /// Mirrors a menu week as a first sync does, without contacting the feed.
+    /// Mirrors a menu week through a full snapshot that replaces earlier feed
+    /// state. Use either this helper or `feed_notice_for_test` in a seed.
     pub fn meal_week_for_test(&self, week: rhythm_feed::record::MealWeek) -> Result<(), String> {
         self.feed_apply_snapshot(
             1,

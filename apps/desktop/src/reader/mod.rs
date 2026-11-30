@@ -1278,6 +1278,7 @@ impl NoticeReader {
             .child(
                 div()
                     .id(title)
+                    .test_support()
                     .role(Role::Heading)
                     .aria_level(2)
                     .aria_label(format!("{title} {count}"))
