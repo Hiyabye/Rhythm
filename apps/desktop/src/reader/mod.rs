@@ -1009,10 +1009,11 @@ impl Focusable for NoticeReader {
 
 impl NoticeReader {
     /// A note above the meta line, named by its text (it may hold buttons).
-    fn note(palette: &Palette, text: &'static str) -> Stateful<Div> {
+    fn note(palette: &Palette, text: &'static str) -> a11y::Node {
         // `.reader-trash`
         div()
             .id(text)
+            .test_support()
             .role(Role::Note)
             .aria_label(text)
             .w_full()

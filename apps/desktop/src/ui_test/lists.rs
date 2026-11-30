@@ -1,0 +1,441 @@
+//! The list pages (#353): paging, search, the empty states and the feed
+//! banner, after `tests/ui/archive.spec.ts` and `tests/ui/feed.spec.ts`.
+
+use super::*;
+use gpui_kit::{point, px, ScrollDelta};
+use rhythm_core::storage::feed::FeedResult;
+
+/// `count` notice titles, newest first.
+fn titles(count: usize) -> Vec<String> {
+    (1..=count).map(|n| format!("학사 공지 {n:02}")).collect()
+}
+
+/// Scrolls 다음 into view below a full page and clicks it once it can be
+/// pressed.
+async fn next_page(harness: &Harness, cx: &mut TestAppContext) {
+    harness.read(cx, |window, cx| {
+        window.scroll("page", ScrollDelta::Pixels(point(px(0.), px(-5000.))), cx)
+    });
+    harness
+        .until(cx, |window, _| {
+            // Disabled while the list reads its rows.
+            window
+                .try_find("page-next")
+                .is_some_and(|next| next.visible() && next.disabled() != Some(true))
+        })
+        .await;
+    harness.read(cx, |window, cx| window.click("page-next", cx));
+}
+
+fn range(window: &mut Window) -> Option<String> {
+    window
+        .try_find("page-range")
+        .and_then(|range| range.value().map(str::to_owned))
+}
+
+fn heading_label(window: &mut Window) -> Option<String> {
+    list_heading(window).and_then(|heading| heading.label().map(str::to_owned))
+}
+
+/// The empty state's title (`empty-title`, an `h3`).
+fn empty_title(window: &mut Window) -> Option<String> {
+    window
+        .try_find("empty-title")
+        .and_then(|title| title.label().map(str::to_owned))
+}
+
+/// The feed banner's name, when it shows.
+fn banner(window: &mut Window) -> Option<String> {
+    window
+        .try_find("feed-banner")
+        .and_then(|banner| banner.label().map(str::to_owned))
+}
+
+#[gpui_kit::test]
+async fn next_and_previous_page_through_and_focus_lands_on_the_heading(cx: &mut TestAppContext) {
+    let titles = titles(35);
+    let notices: Vec<&str> = titles.iter().map(String::as_str).collect();
+    let harness = Harness::open(
+        cx,
+        Start {
+            page: Page::Inbox,
+            extensions: &[extensions::NOTICES],
+            notices: &notices,
+            ..Start::default()
+        },
+    )
+    .await;
+    harness
+        .until(cx, |window, _| {
+            range(window).as_deref() == Some("1–30 / 35")
+        })
+        .await;
+    harness.read(cx, |window, _| {
+        assert_eq!(row_titles(window), titles[..30]);
+        assert_eq!(heading_label(window).as_deref(), Some("보관된 공지 35"));
+        assert_eq!(window.find("page-previous").disabled(), Some(true));
+    });
+    // 다음 is the window's last tab stop; Return activates it.
+    harness.press(cx, "shift-tab");
+    harness.read(cx, |window, _| assert!(focused(window.find("page-next"))));
+    harness.press(cx, "enter");
+    harness
+        .until(cx, |window, _| row_titles(window) == titles[30..])
+        .await;
+    harness.read(cx, |window, _| {
+        assert_eq!(range(window).as_deref(), Some("31–35 / 35"));
+        // The rows changed under the button: focus is on the list heading.
+        assert!(focused(list_heading(window).expect("the list heading")));
+        assert_eq!(window.find("page-next").disabled(), Some(true));
+    });
+    harness.read(cx, |window, cx| window.click("page-previous", cx));
+    harness
+        .until(cx, |window, _| row_titles(window) == titles[..30])
+        .await;
+    harness.read(cx, |window, _| {
+        assert_eq!(range(window).as_deref(), Some("1–30 / 35"));
+    });
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
+async fn the_last_page_falls_back_when_its_rows_go_to_the_trash(cx: &mut TestAppContext) {
+    let titles = titles(31);
+    let notices: Vec<&str> = titles.iter().map(String::as_str).collect();
+    let harness = Harness::open(
+        cx,
+        Start {
+            page: Page::Inbox,
+            extensions: &[extensions::NOTICES],
+            notices: &notices,
+            ..Start::default()
+        },
+    )
+    .await;
+    harness
+        .until(cx, |window, _| {
+            range(window).as_deref() == Some("1–30 / 31")
+        })
+        .await;
+    next_page(&harness, cx).await;
+    harness
+        .until(cx, |window, _| row_titles(window) == titles[30..])
+        .await;
+    let last = &titles[30];
+    harness.read(cx, |window, cx| {
+        click(window, &format!("{last} 휴지통으로 이동"), cx)
+    });
+    // Not an empty page 2: the list shows its last page with rows.
+    harness
+        .until(cx, |window, _| {
+            range(window).as_deref() == Some("1–30 / 30")
+        })
+        .await;
+    harness.read(cx, |window, _| {
+        assert_eq!(row_titles(window), titles[..30]);
+        assert_eq!(empty_title(window), None);
+    });
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
+async fn the_last_unread_page_falls_back_once_its_notice_is_read(cx: &mut TestAppContext) {
+    let titles = titles(31);
+    let notices: Vec<&str> = titles.iter().map(String::as_str).collect();
+    let harness = Harness::open(
+        cx,
+        Start {
+            page: Page::Inbox,
+            extensions: &[extensions::NOTICES],
+            notices: &notices,
+            ..Start::default()
+        },
+    )
+    .await;
+    harness
+        .until(cx, |window, _| {
+            range(window).as_deref() == Some("1–30 / 31")
+        })
+        .await;
+    harness.read(cx, |window, cx| click(window, "읽지 않은 공지만", cx));
+    next_page(&harness, cx).await;
+    harness
+        .until(cx, |window, _| row_titles(window) == titles[30..])
+        .await;
+    // Opening the notice marks it read, which the unread filter leaves out.
+    let last = titles[30].clone();
+    harness.read(cx, |window, cx| {
+        let target = row(window, &last);
+        click_on(window, &target, cx);
+    });
+    harness
+        .until(cx, |window, _| window.try_find("reader-title").is_some())
+        .await;
+    harness.press(cx, "escape");
+    harness
+        .until(cx, |window, _| {
+            range(window).as_deref() == Some("1–30 / 30")
+        })
+        .await;
+    harness.read(cx, |window, _| assert_eq!(row_titles(window), titles[..30]));
+    harness.finish(cx).await;
+}
+
+const SEARCHED: [&str; 3] = [
+    "장학금 신청 안내",
+    "수강신청 일정 공지",
+    "중앙도서관 휴관 안내",
+];
+
+/// Replaces the search field's text with `query` and submits it.
+fn search(harness: &Harness, cx: &mut TestAppContext, query: &str) {
+    harness.read(cx, |window, cx| {
+        click(window, "보관된 공지 검색", cx);
+        window.press("secondary-a", cx);
+        window.press("backspace", cx);
+        if !query.is_empty() {
+            window.input(query, cx);
+        }
+        window.press("enter", cx);
+    });
+}
+
+#[gpui_kit::test]
+async fn a_search_lists_only_its_matches_and_clearing_it_lists_everything(cx: &mut TestAppContext) {
+    let harness = Harness::open(
+        cx,
+        Start {
+            page: Page::Search,
+            extensions: &[extensions::NOTICES, extensions::SEARCH],
+            notices: &SEARCHED,
+            ..Start::default()
+        },
+    )
+    .await;
+    harness
+        .until(cx, |window, _| row_titles(window) == SEARCHED)
+        .await;
+    search(&harness, cx, "장학금");
+    harness
+        .until(cx, |window, _| {
+            heading_label(window).as_deref() == Some("검색 결과 1")
+        })
+        .await;
+    harness.read(cx, |window, _| {
+        assert_eq!(row_titles(window), [SEARCHED[0]]);
+    });
+    search(&harness, cx, "");
+    harness
+        .until(cx, |window, _| {
+            heading_label(window).as_deref() == Some("보관된 공지 3")
+        })
+        .await;
+    harness.read(cx, |window, _| assert_eq!(row_titles(window), SEARCHED));
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
+async fn a_search_without_matches_shows_the_filtered_empty_state(cx: &mut TestAppContext) {
+    let harness = Harness::open(
+        cx,
+        Start {
+            page: Page::Search,
+            extensions: &[extensions::NOTICES, extensions::SEARCH],
+            notices: &SEARCHED,
+            ..Start::default()
+        },
+    )
+    .await;
+    harness
+        .until(cx, |window, _| row_titles(window) == SEARCHED)
+        .await;
+    search(&harness, cx, "등록금");
+    harness
+        .until(cx, |window, _| {
+            empty_title(window).as_deref() == Some("조건에 맞는 공지가 없습니다")
+        })
+        .await;
+    harness.read(cx, |window, _| {
+        assert!(rows(window).is_empty());
+        assert_eq!(heading_label(window).as_deref(), Some("검색 결과 0"));
+        // Searching asks for no source settings.
+        assert!(window.try_find_by_label("정보원 설정하기").is_none());
+    });
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
+async fn each_empty_list_page_says_what_it_collects(cx: &mut TestAppContext) {
+    let harness = Harness::open(
+        cx,
+        Start {
+            page: Page::Inbox,
+            extensions: &[extensions::NOTICES, extensions::SEARCH, extensions::SAVED],
+            ..Start::default()
+        },
+    )
+    .await;
+    let pages = [
+        ("받은 소식", "아직 보관된 공지가 없습니다"),
+        ("검색", "아직 보관된 공지가 없습니다"),
+        ("보관함", "아직 저장한 공지가 없습니다"),
+        ("휴지통", "휴지통이 비어 있습니다"),
+    ];
+    for (entry_label, empty) in pages {
+        harness.read(cx, |window, cx| open_page(window, entry_label, cx));
+        harness
+            .until(cx, |window, _| {
+                title(window).as_deref() == Some(entry_label)
+                    && empty_title(window).as_deref() == Some(empty)
+            })
+            .await;
+        harness.read(cx, |window, _| {
+            assert!(rows(window).is_empty(), "{entry_label} lists nothing");
+            assert_eq!(window.try_find("page-range").map(|_| ()), None);
+        });
+    }
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
+async fn an_empty_inbox_leads_to_the_extension_settings(cx: &mut TestAppContext) {
+    let harness = Harness::open(
+        cx,
+        Start {
+            page: Page::Inbox,
+            extensions: &[extensions::NOTICES],
+            ..Start::default()
+        },
+    )
+    .await;
+    harness
+        .until(cx, |window, _| empty_title(window).is_some())
+        .await;
+    harness.read(cx, |window, cx| click(window, "정보원 설정하기", cx));
+    harness
+        .until(cx, |window, _| {
+            window
+                .try_find("settings-pane-title")
+                .is_some_and(|pane| pane.label() == Some("확장 기능") && focused(pane))
+        })
+        .await;
+    harness.read(cx, |window, _| {
+        assert_eq!(title(window).as_deref(), Some("설정"));
+    });
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
+async fn an_unreadable_feed_asks_for_an_app_update(cx: &mut TestAppContext) {
+    let harness = Harness::open(
+        cx,
+        Start {
+            page: Page::Inbox,
+            extensions: &[extensions::NOTICES],
+            notices: &["기존 공지"],
+            seed: Some(&|store, _| store.feed_record(FeedResult::UpdateRequired, None)),
+        },
+    )
+    .await;
+    harness
+        .until(cx, |window, _| banner(window).is_some())
+        .await;
+    harness.read(cx, |window, _| {
+        assert_eq!(
+            banner(window).as_deref(),
+            Some(
+                "공지 피드를 받으려면 앱을 업데이트하세요. 공지 피드 형식이 바뀌어 이 버전에서는 새 공지를 받을 수 없습니다. 받은 공지는 그대로 볼 수 있습니다."
+            )
+        );
+        // The notices already received stay listed.
+        assert_eq!(row_titles(window), ["기존 공지"]);
+    });
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
+async fn an_old_feed_seen_offline_says_how_old_the_notices_are(cx: &mut TestAppContext) {
+    let harness = Harness::open(
+        cx,
+        Start {
+            page: Page::Inbox,
+            extensions: &[extensions::NOTICES],
+            notices: &["기존 공지"],
+            seed: Some(&|store, _| {
+                store.feed_status_for_test("2026-11-01T00:00:00Z", FeedResult::Offline)
+            }),
+        },
+    )
+    .await;
+    harness
+        .until(cx, |window, _| banner(window).is_some())
+        .await;
+    harness.read(cx, |window, _| {
+        let banner = banner(window).expect("the feed banner");
+        let (title, detail) = banner.split_once(". ").expect("a title and a detail");
+        assert!(title.ends_with(" 기준 공지입니다"), "{title}");
+        assert_eq!(
+            detail,
+            "인터넷에 연결되지 않아 새 공지를 받지 못했습니다. 연결되면 자동으로 받습니다."
+        );
+    });
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
+async fn an_old_feed_says_it_has_not_been_updated(cx: &mut TestAppContext) {
+    let harness = Harness::open(
+        cx,
+        Start {
+            page: Page::Inbox,
+            extensions: &[extensions::NOTICES],
+            notices: &["기존 공지"],
+            seed: Some(&|store, _| {
+                store.feed_status_for_test("2026-11-01T00:00:00Z", FeedResult::Ok)
+            }),
+        },
+    )
+    .await;
+    harness
+        .until(cx, |window, _| banner(window).is_some())
+        .await;
+    harness.read(cx, |window, _| {
+        let banner = banner(window).expect("the feed banner");
+        assert!(banner.starts_with("공지 피드가 "), "{banner}");
+        assert!(
+            banner.ends_with(
+                " 이후 갱신되지 않았습니다. 서버에서 3시간 넘게 새 피드를 만들지 못했습니다. 받은 공지는 그대로 볼 수 있고, 갱신되면 자동으로 받습니다."
+            ),
+            "{banner}"
+        );
+    });
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
+async fn a_fresh_feed_shows_no_banner(cx: &mut TestAppContext) {
+    let now = chrono::Utc::now().to_rfc3339();
+    let harness = Harness::open(
+        cx,
+        Start {
+            page: Page::Inbox,
+            extensions: &[extensions::NOTICES],
+            notices: &["기존 공지"],
+            seed: Some(&|store, _| store.feed_status_for_test(&now, FeedResult::Ok)),
+        },
+    )
+    .await;
+    // The feed status has reached the window once the sidebar says when the
+    // feed was last checked.
+    harness
+        .until(cx, |window, _| {
+            window
+                .try_find("sync-line")
+                .and_then(|line| line.label().map(|label| label.starts_with("마지막 확인 ")))
+                .unwrap_or(false)
+                && row_titles(window) == ["기존 공지"]
+        })
+        .await;
+    harness.read(cx, |window, _| assert_eq!(banner(window), None));
+    harness.finish(cx).await;
+}
