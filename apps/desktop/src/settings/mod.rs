@@ -183,6 +183,7 @@ impl MainWindow {
                 // open pane is selected and says 현재 페이지.
                 div()
                     .id(("pane", index))
+                    .test_support()
                     .tab_index(0)
                     .role(Role::Button)
                     .aria_label(item.label)

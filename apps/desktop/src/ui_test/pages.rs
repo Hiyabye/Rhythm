@@ -1,0 +1,273 @@
+//! Offline flows for the meals, Cybercampus and Studium surfaces.
+
+use super::*;
+use crate::nav::Pane;
+use chrono::{Datelike as _, Days, Utc};
+use rhythm_core::storage::meals::{Meal, MealCell, MealDay, MealStatus, MealWeek};
+
+fn seed_week(store: &Store, _: &str) -> Result<(), String> {
+    let today = (Utc::now() + chrono::Duration::hours(9)).date_naive();
+    let monday = today - Days::new(today.weekday().num_days_from_monday().into());
+    let meal = |name: &str| Meal {
+        status: MealCell::Available,
+        items: vec![name.into()],
+        time: None,
+    };
+    let days = (0..7)
+        .map(|offset| MealDay {
+            day: (monday + Days::new(offset)).to_string(),
+            breakfast_korean: meal(&format!("김치찌개 {}", offset + 1)),
+            breakfast_simple: meal("샌드위치"),
+            cup_rice: meal("참치덮밥"),
+            dinner: meal("불고기"),
+        })
+        .collect();
+    store.meal_week_for_test(MealWeek {
+        week: monday.to_string(),
+        source_id: "dorm-menu".into(),
+        external_id: "ui-test-menu".into(),
+        image_url: "https://www.sogang.ac.kr/menu.jpg".into(),
+        status: MealStatus::Ok,
+        low_resolution: false,
+        days,
+        breakfast_common: Some(meal("시리얼")),
+        drinks: Some(meal("우유")),
+    })
+}
+
+#[gpui_kit::test]
+async fn meals_is_opt_in_and_explains_the_missing_menu_when_notices_are_off(
+    cx: &mut TestAppContext,
+) {
+    let harness = Harness::open(cx, Start::default()).await;
+    harness.read(cx, |window, cx| {
+        assert!(window.within("sidebar").try_find_by_label("식단").is_none());
+        open_page(window, "설정", cx);
+    });
+    harness.read(cx, |window, cx| {
+        click_in(window, "page", "식단 사용 설정", cx)
+    });
+    harness
+        .until(cx, |window, _| {
+            window.within("sidebar").try_find_by_label("식단").is_some()
+        })
+        .await;
+    harness.read(cx, |window, cx| open_page(window, "식단", cx));
+    harness
+        .until(cx, |window, _| {
+            window.try_find("meals-empty-title").is_some()
+        })
+        .await;
+    harness.read(cx, |window, _| {
+        let empty = window.find("meals-empty-title");
+        assert_eq!(empty.role(), Some(Role::Heading));
+        assert_eq!(empty.label(), Some("이번 주 식단이 아직 없습니다"));
+        assert_eq!(window.find("meals-note").role(), Some(Role::Note));
+        assert!(window.try_find("meal-days").is_none());
+    });
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
+async fn meal_tabs_open_on_today_and_follow_arrow_home_and_end_keys(cx: &mut TestAppContext) {
+    let harness = meals(cx).await;
+    let today = harness.core(async |app| app.meals().weeks().await).today;
+    let index = chrono::NaiveDate::parse_from_str(&today, "%Y-%m-%d")
+        .unwrap()
+        .weekday()
+        .num_days_from_monday() as usize;
+    harness.read(cx, |window, cx| {
+        let current = window.find(("meal-tab", index));
+        assert_eq!(current.role(), Some(Role::Tab));
+        assert_eq!(current.selected(), Some(true));
+        assert!(current.label().unwrap().ends_with(" (오늘)"));
+        click_on(window, &current, cx);
+    });
+    let next = (index + 1) % 7;
+    for (key, index) in [
+        ("right", next),
+        ("home", 0),
+        ("left", 6),
+        ("home", 0),
+        ("end", 6),
+    ] {
+        harness.press(cx, key);
+        harness.read(cx, |window, _| {
+            let tab = window.find(("meal-tab", index));
+            assert_eq!(tab.selected(), Some(true));
+            assert!(focused(tab.clone()));
+            assert_eq!(window.find("meal-panel").label(), tab.label());
+            let dish = format!("조식 · 한식: 김치찌개 {}", index + 1);
+            assert_eq!(
+                window.within("meal-panel").find_by_label(&dish).role(),
+                Some(Role::ListItem)
+            );
+        });
+    }
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
+async fn only_the_selected_meal_day_is_a_tab_stop(cx: &mut TestAppContext) {
+    let harness = meals(cx).await;
+    harness.read(cx, |window, cx| window.click(("meal-tab", 2_usize), cx));
+    harness.read(cx, |window, _| {
+        assert!(focused(window.find(("meal-tab", 2_usize))))
+    });
+    harness.press(cx, "tab");
+    harness.read(cx, |window, _| {
+        assert!(!window
+            .within("meal-days")
+            .find_all_by_role(Role::Tab)
+            .into_iter()
+            .any(focused));
+    });
+    harness.press(cx, "shift-tab");
+    harness.read(cx, |window, _| {
+        assert!(focused(window.find(("meal-tab", 2_usize))))
+    });
+    harness.finish(cx).await;
+}
+
+async fn meals(cx: &mut TestAppContext) -> Harness {
+    let harness = Harness::open(
+        cx,
+        Start {
+            page: Page::Meals,
+            extensions: &[extensions::MEALS],
+            seed: Some(&seed_week),
+            ..Start::default()
+        },
+    )
+    .await;
+    harness
+        .until(cx, |window, _| window.try_find("meal-panel").is_some())
+        .await;
+    harness.read(cx, |window, _| {
+        assert_eq!(
+            window.within("meal-days").find_all_by_role(Role::Tab).len(),
+            7
+        );
+    });
+    harness
+}
+
+#[gpui_kit::test]
+async fn cybercampus_blocks_a_hangul_password_before_submission(cx: &mut TestAppContext) {
+    let harness = Harness::open(
+        cx,
+        Start {
+            page: Page::Settings(Pane::Cybercampus),
+            extensions: &[extensions::CYBERCAMPUS],
+            ..Start::default()
+        },
+    )
+    .await;
+    harness
+        .until(cx, |window, _| enabled(window, "사이버캠퍼스 아이디(학번)"))
+        .await;
+    harness.read(cx, |window, cx| {
+        click(window, "사이버캠퍼스 아이디(학번)", cx);
+        window.input("20260000", cx);
+        click(window, "사이버캠퍼스 비밀번호", cx);
+        window.input("한글", cx);
+    });
+    harness.read(cx, |window, _| {
+        let alert = window.find("cybercampus-hangul");
+        assert_eq!(alert.role(), Some(Role::Alert));
+        assert_eq!(
+            alert.label(),
+            Some("비밀번호에 한글이 들어 있습니다. 영문 입력으로 바꿔 입력해 주세요.")
+        );
+        assert_eq!(window.find("cybercampus-save").disabled(), Some(true));
+    });
+    // Never activate the login button. A regression could make it submit.
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
+async fn studium_opens_with_targets_and_automatic_checks_off(cx: &mut TestAppContext) {
+    let harness = studium(cx).await;
+    let stored = harness.core(async |app| app.studium().snapshot().await);
+    harness.read(cx, |window, _| {
+        let group = window.find("studium-targets");
+        assert_eq!(group.role(), Some(Role::Group));
+        let targets = window
+            .within("studium-targets")
+            .find_all_by_role(Role::CheckBox);
+        assert_eq!(targets.len(), stored.rooms.len());
+        assert_eq!(
+            targets
+                .iter()
+                .filter(|room| room.checked() == Some(true))
+                .count(),
+            1
+        );
+        assert!(enabled(window, "자동 확인 시작"));
+        assert_eq!(window.find_by_label("간격 저장").disabled(), Some(true));
+    });
+    assert!(!stored.running);
+    assert!(!stored.automatic.active);
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
+async fn studium_rejects_an_invalid_interval_and_saves_a_valid_one_without_lookup(
+    cx: &mut TestAppContext,
+) {
+    let harness = studium(cx).await;
+    const FIELD: &str = "자동 확인 간격 (분)";
+    let select_all = harness.read(cx, |_, cx| {
+        if cx.platform_info().is_mac() {
+            "cmd-a"
+        } else {
+            "ctrl-a"
+        }
+    });
+    harness.read(cx, |window, cx| {
+        click_in(window, "page", FIELD, cx);
+        window.press(select_all, cx);
+        window.input("1", cx);
+    });
+    harness.read(cx, |window, _| {
+        assert!(shown(window, "2부터 60 사이의 정수를 입력해 주세요."));
+        assert_eq!(window.find_by_label("간격 저장").disabled(), Some(true));
+    });
+    harness.read(cx, |window, cx| {
+        window.press(select_all, cx);
+        window.input("17", cx);
+    });
+    harness.read(cx, |window, cx| {
+        assert_eq!(window.find_by_label(FIELD).value(), Some("17"));
+        assert!(enabled(window, "간격 저장"));
+        click_in(window, "page", "간격 저장", cx);
+    });
+    harness
+        .until(cx, |window, _| {
+            window.find_by_label(FIELD).value() == Some("17")
+                && window.find_by_label("간격 저장").disabled() == Some(true)
+                && enabled(window, "자동 확인 시작")
+        })
+        .await;
+    let stored = harness.core(async |app| app.studium().snapshot().await);
+    assert_eq!(stored.automatic.interval_minutes, 17);
+    assert!(!stored.running);
+    assert!(!stored.automatic.active);
+    harness.finish(cx).await;
+}
+
+async fn studium(cx: &mut TestAppContext) -> Harness {
+    let harness = Harness::open(
+        cx,
+        Start {
+            page: Page::Studium,
+            extensions: &[extensions::STUDIUM],
+            ..Start::default()
+        },
+    )
+    .await;
+    harness
+        .until(cx, |window, _| enabled(window, "자동 확인 간격 (분)"))
+        .await;
+    harness
+}

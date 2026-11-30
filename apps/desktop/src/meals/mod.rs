@@ -146,6 +146,7 @@ impl MealsPage {
     fn note(&self, palette: &Palette, cx: &mut Context<Self>) -> impl IntoElement {
         div()
             .id("meals-note")
+            .test_support()
             .role(Role::Note)
             .aria_label(NOTE)
             .h_flex()
@@ -247,6 +248,7 @@ impl MealsPage {
                     parts.push(
                         div()
                             .id("meal-panel")
+                            .test_support()
                             .role(Role::TabPanel)
                             .aria_label(name)
                             .child(
@@ -303,6 +305,7 @@ impl MealsPage {
     ) -> impl IntoElement {
         div()
             .id("meal-days")
+            .test_support()
             .role(Role::TabList)
             .aria_label("요일")
             .h_flex()
@@ -315,6 +318,7 @@ impl MealsPage {
                 let today = self.is_today(&entry.day, loaded);
                 div()
                     .id(("meal-tab", index))
+                    .test_support()
                     .role(Role::Tab)
                     .aria_selected(selected)
                     .aria_label(tab_label(index, &entry.day, today))
@@ -407,6 +411,7 @@ impl MealsPage {
         };
         div()
             .id(("meal-row", index))
+            .test_support()
             .role(Role::ListItem)
             .aria_label(row_label(row, self.clock))
             .map(|line| {
@@ -506,6 +511,7 @@ fn empty(
         .child(
             div()
                 .id("meals-empty-title")
+                .test_support()
                 .role(Role::Heading)
                 .aria_level(2)
                 .aria_label(title)

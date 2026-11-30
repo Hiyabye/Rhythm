@@ -1,0 +1,161 @@
+//! General settings, extension gating, background preferences and board chips.
+
+use super::*;
+use crate::nav::Pane;
+
+async fn settings(cx: &mut TestAppContext, pane: Pane, extensions: &[&str]) -> Harness {
+    Harness::open(
+        cx,
+        Start {
+            page: Page::Settings(pane),
+            extensions,
+            ..Start::default()
+        },
+    )
+    .await
+}
+
+#[gpui_kit::test]
+async fn choosing_a_theme_persists_when_general_is_reopened(cx: &mut TestAppContext) {
+    let harness = settings(cx, Pane::General, &[]).await;
+    harness.read(cx, |window, cx| click(window, "다크", cx));
+    harness
+        .until(cx, |window, _| {
+            window.find_by_label("다크").checked() == Some(true)
+        })
+        .await;
+    assert_eq!(
+        harness
+            .core(async |app| app.settings().snapshot().await)
+            .settings
+            .theme,
+        "dark"
+    );
+    harness.read(cx, |window, cx| click(window, "데이터 및 정보", cx));
+    harness.read(cx, |window, cx| click(window, "일반", cx));
+    harness.read(cx, |window, _| {
+        assert_eq!(window.find_by_label("다크").checked(), Some(true))
+    });
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
+async fn clock_format_can_be_changed_and_restored_through_general(cx: &mut TestAppContext) {
+    let harness = settings(cx, Pane::General, &[]).await;
+    for (label, value) in [("24시간", "24h"), ("12시간", "12h")] {
+        harness.read(cx, |window, cx| click(window, label, cx));
+        harness
+            .until(cx, |window, _| {
+                window.find_by_label(label).checked() == Some(true) && enabled(window, label)
+            })
+            .await;
+        assert_eq!(
+            harness
+                .core(async |app| app.settings().snapshot().await)
+                .settings
+                .clock_format,
+            value
+        );
+    }
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
+async fn quiet_hours_can_be_enabled_and_disabled_without_enabling_notifications(
+    cx: &mut TestAppContext,
+) {
+    let harness = settings(cx, Pane::Notifications, &[extensions::PROACTIVE]).await;
+    let quiet = |window: &Window| window.find("quiet-hours");
+    harness
+        .until(cx, |window, _| window.try_find("quiet-hours").is_some())
+        .await;
+    for checked in [true, false] {
+        harness.read(cx, |window, cx| {
+            assert_eq!(quiet(window).role(), Some(Role::Switch));
+            click_in(window, "page", "방해 금지 시간", cx);
+        });
+        harness
+            .until(cx, |window, _| {
+                quiet(window).checked() == Some(checked) && quiet(window).disabled() != Some(true)
+            })
+            .await;
+        let read = harness.core(async |app| app.proactive().snapshot().await);
+        assert_eq!(read.settings.quiet_hours.enabled, checked);
+        assert!(!read.settings.notifications_enabled);
+    }
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
+async fn changing_a_feature_switch_updates_the_sidebar(cx: &mut TestAppContext) {
+    let harness = settings(cx, Pane::Extensions, &[]).await;
+    const TOGGLE: &str = "검색 사용 설정";
+    harness.read(cx, |window, _| {
+        assert_eq!(window.find_by_label(TOGGLE).checked(), Some(false));
+        assert!(window.within("sidebar").try_find_by_label("검색").is_none());
+    });
+    for on in [true, false] {
+        harness.read(cx, |window, cx| click_in(window, "page", TOGGLE, cx));
+        harness
+            .until(cx, |window, _| {
+                window.find_by_label(TOGGLE).checked() == Some(on)
+                    && window.within("sidebar").try_find_by_label("검색").is_some() == on
+            })
+            .await;
+    }
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
+async fn board_chip_updates_core_subscription_and_keeps_keyboard_focus(cx: &mut TestAppContext) {
+    let harness = Harness::open(
+        cx,
+        Start {
+            page: Page::Settings(Pane::Boards),
+            extensions: &[extensions::NOTICES],
+            // Preparing a seed also subscribes the first supported board.
+            seed: Some(&|_, _| Ok(())),
+            ..Start::default()
+        },
+    )
+    .await;
+    let sources = harness.core(async |app| app.archive().sources().await);
+    let id = sources
+        .iter()
+        .find(|source| source.selected && source.definition.supported)
+        .expect("the seeded subscribed board")
+        .definition
+        .id
+        .clone();
+    let chip = format!("chip-b-{id}");
+    harness
+        .until(cx, |window, _| window.try_find(chip.clone()).is_some())
+        .await;
+    harness.read(cx, |window, cx| {
+        let label = window
+            .find(chip.clone())
+            .label()
+            .expect("board chip name")
+            .to_owned();
+        click_in(window, "page", &label, cx);
+    });
+    for (index, selected) in [false, true, false].into_iter().enumerate() {
+        harness
+            .until(cx, |window, _| {
+                let toggle = window.find(chip.clone());
+                toggle.checked() == Some(selected) && toggle.disabled() != Some(true)
+            })
+            .await;
+        harness.read(cx, |window, _| assert!(focused(window.find(chip.clone()))));
+        let persisted = harness.core(async |app| app.archive().sources().await);
+        let source = persisted
+            .iter()
+            .find(|source| source.definition.id == id)
+            .unwrap();
+        assert_eq!(source.subscribed, selected);
+        if index < 2 {
+            harness.press(cx, "space");
+        }
+    }
+    harness.finish(cx).await;
+}
