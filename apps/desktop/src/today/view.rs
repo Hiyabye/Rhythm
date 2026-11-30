@@ -501,6 +501,7 @@ impl Today {
                         .id("week-loading")
                         .role(Role::Status)
                         .aria_label(WEEK_LOADING)
+                        .test_support()
                         .live(accesskit::Live::Polite)
                         .mt_2(),
                 )

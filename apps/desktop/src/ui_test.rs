@@ -1,0 +1,601 @@
+//! Headless view tests (#353): the real main window over a real core app on
+//! a temporary profile, driven with keys and clicks on GPUI's test platform.
+//!
+//! The tests read accessibility labels, roles and focus, not painted text:
+//! the test platform's text system draws nothing. Only elements marked with
+//! `.test_support()` (the `a11y` helpers' nodes, and the custom tab stops a
+//! test needs) can be found, and an element's focus can be read only when
+//! the marker comes before its `track_focus`.
+//!
+//! No `use gpui_kit::*` here: with `test-support` on, the glob brings in
+//! GPUI's `test` attribute, which shadows the built-in `#[test]`.
+
+use crate::{
+    a11y, backend::Backend, dialog, fonts, nav::Page, reader, shell, theme, window,
+    window::MainWindow,
+};
+use gpui_kit::{
+    test::{ElementSnapshot, TestAppContextExt as _, TestWindowExt as _},
+    AnyWindowHandle, App, AppContext as _, Role, TestAppContext, WeakEntity, Window,
+};
+use rhythm_core::{
+    app::{App as Rhythm, Config},
+    archive::{model::ArticleInput, sync::with_store},
+    extensions,
+};
+use std::{
+    path::PathBuf,
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Arc,
+    },
+    time::Duration,
+};
+use tokio::runtime::Runtime;
+
+/// How long a test waits for core's answers and the frames they bring.
+const WAIT: Duration = Duration::from_secs(5);
+
+/// A data directory of its own for each test, removed afterwards.
+struct Profile(PathBuf);
+
+impl Profile {
+    fn new() -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let path = std::env::temp_dir().join(format!(
+            "rhythm-desktop-ui-test-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        // Left by an earlier run that stopped halfway.
+        let _ = std::fs::remove_dir_all(&path);
+        std::fs::create_dir_all(&path).expect("a temporary profile directory");
+        Self(path)
+    }
+}
+
+impl Drop for Profile {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// What a test starts from.
+pub(crate) struct Start<'a> {
+    pub(crate) page: Page,
+    /// The extensions turned on before the window opens (a new profile
+    /// starts with all off).
+    pub(crate) extensions: &'a [&'a str],
+    /// Notice titles stored in one subscribed board, newest first.
+    pub(crate) notices: &'a [&'a str],
+}
+
+/// The open main window and the core app under it.
+pub(crate) struct Harness {
+    pub(crate) window: AnyWindowHandle,
+    pub(crate) view: WeakEntity<MainWindow>,
+    pub(crate) app: Arc<Rhythm>,
+    runtime: Arc<Runtime>,
+    profile: Option<Profile>,
+}
+
+impl Harness {
+    /// Opens core on a fresh profile (onboarding done, `start`'s
+    /// extensions on, its notices stored), runs `main.rs`'s UI setup with
+    /// the light theme and opens the main window at 1180×800 on
+    /// `start.page`, once its settings have loaded. Core's background work
+    /// (`App::start`) never runs, so nothing touches the network.
+    pub(crate) async fn open(cx: &mut TestAppContext, start: Start<'_>) -> Self {
+        // Core's calls run on a tokio runtime, which the test scheduler
+        // cannot drive: it has to wait for them in real time.
+        cx.executor().allow_parking();
+        let profile = Profile::new();
+        let runtime = Arc::new(
+            tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(2)
+                .enable_all()
+                .build()
+                .expect("a tokio runtime"),
+        );
+        let (shell, commands) = shell::GpuiShell::new();
+        let app = Rhythm::open_in_dir(
+            profile.0.join("data"),
+            &profile.0.join("resources"),
+            Config {
+                identifier: "io.github.hiyabye.rhythm.gpui.test".into(),
+                user_agent: "Rhythm/test",
+                runtime: runtime.handle().clone(),
+                shell: Arc::new(shell),
+            },
+        )
+        .expect("core opens on a temporary profile");
+        let app = Arc::new(app);
+        runtime
+            .block_on(prepare(&app, &start))
+            .expect("the profile is prepared");
+        let events = app.events();
+        let backend = Backend {
+            app: app.clone(),
+            runtime: runtime.clone(),
+        };
+        let (window, view) = cx.update(|cx| {
+            gpui_kit::init(cx);
+            dialog::init(cx);
+            a11y::init(cx);
+            reader::init(cx);
+            fonts::register(cx);
+            theme::set("light".into(), cx);
+            shell::serve(commands, cx);
+            shell::forward_events(events, cx);
+            cx.set_global(backend);
+            window::open_on(start.page, cx)
+        });
+        let harness = Self {
+            window,
+            view,
+            app,
+            runtime,
+            profile: Some(profile),
+        };
+        let view = harness.view.clone();
+        cx.wait_for(window, WAIT, move |_, cx| {
+            view.upgrade()
+                .is_some_and(|view| view.read(cx).snapshot.is_some())
+        })
+        .await;
+        harness
+    }
+
+    /// Runs `check` on the window after a fresh frame.
+    pub(crate) fn read<R>(
+        &self,
+        cx: &mut TestAppContext,
+        check: impl FnOnce(&mut Window, &mut App) -> R,
+    ) -> R {
+        cx.update_window(self.window, |_, window, cx| {
+            window.render_frame(cx);
+            check(window, cx)
+        })
+        .expect("the main window is open")
+    }
+
+    /// Presses `key` in the window.
+    pub(crate) fn press(&self, cx: &mut TestAppContext, key: &str) {
+        self.read(cx, |window, cx| window.press(key, cx));
+    }
+
+    /// Waits until `ready` holds, redrawing the window between checks.
+    pub(crate) async fn until(
+        &self,
+        cx: &mut TestAppContext,
+        ready: impl FnMut(&mut Window, &mut App) -> bool,
+    ) {
+        cx.wait_for(self.window, WAIT, ready).await;
+    }
+
+    /// Has the window read the settings again, as it does after a change
+    /// it makes itself (an extension switch, say).
+    pub(crate) fn reload(&self, cx: &mut TestAppContext) {
+        let view = self.view.upgrade().expect("the main window is open");
+        cx.update(|cx| view.update(cx, |view, cx| view.load(None, cx)));
+    }
+
+    /// Runs a core call to its end.
+    pub(crate) fn core<T>(&self, call: impl AsyncFnOnce(&Rhythm) -> Result<T, String>) -> T {
+        self.runtime
+            .block_on(call(&self.app))
+            .expect("the core call succeeds")
+    }
+
+    /// Closes the window and stops core as the app does at quit, so no
+    /// task, lock or file outlives the test.
+    pub(crate) async fn finish(mut self, cx: &mut TestAppContext) {
+        cx.update_window(self.window, |_, window, _| window.remove_window())
+            .expect("the main window is open");
+        let mut waited = Duration::ZERO;
+        loop {
+            cx.run_until_parked();
+            if self.view.upgrade().is_none() {
+                break;
+            }
+            assert!(waited < WAIT, "the main window was dropped");
+            cx.executor().timer(Duration::from_millis(10)).await;
+            waited += Duration::from_millis(10);
+        }
+        self.runtime.block_on(self.app.shutdown());
+        // The last references to core and its runtime: core's lock and store
+        // close before the profile is removed.
+        let Backend { app, runtime } = cx.update(|cx| cx.remove_global::<Backend>());
+        drop(app);
+        drop(self.app);
+        drop(runtime);
+        if let Ok(runtime) = Arc::try_unwrap(self.runtime) {
+            runtime.shutdown_timeout(WAIT);
+        }
+        drop(self.profile.take());
+    }
+}
+
+/// Onboarding done, the extensions on and the notices stored, through
+/// core's own calls; the notices go into the first public board, which is
+/// subscribed with its group.
+async fn prepare(app: &Rhythm, start: &Start<'_>) -> Result<(), String> {
+    app.settings().complete_onboarding().await?;
+    for id in start.extensions {
+        app.settings().set_extension(id, true).await?;
+    }
+    if start.notices.is_empty() {
+        return Ok(());
+    }
+    let board = app
+        .archive()
+        .sources()
+        .await?
+        .into_iter()
+        .find(|source| source.definition.supported && source.definition.family != "cybercampus")
+        .ok_or("a public board")?
+        .definition;
+    if let Some(group) = &board.group {
+        app.archive().set_group(group, true).await?;
+    }
+    app.archive().subscribe(&board.id, true).await?;
+    let board = board.id;
+    with_store(app.store_for_test(), |store| {
+        for (index, title) in start.notices.iter().enumerate() {
+            store.upsert_article(&board, &notice(index, title), false)?;
+        }
+        Ok(())
+    })
+}
+
+/// A complete notice, published `index` days before 2026-11-20.
+fn notice(index: usize, title: &str) -> ArticleInput {
+    let external_id = format!("ui-test-{index}");
+    ArticleInput {
+        canonical_url: format!("https://www.sogang.ac.kr/ko/detail/{external_id}"),
+        external_id,
+        title: title.into(),
+        author: Some("학사지원팀".into()),
+        category: Some("학사".into()),
+        published_at: format!("2026-11-{:02}", 20 - index),
+        modified_at: None,
+        original: "{\"body\":\"본문\"}".into(),
+        unsupported_body: false,
+        body_html: "<p>본문</p>".into(),
+        body_text: "본문".into(),
+        resources: vec![],
+        etag: None,
+        last_modified: None,
+    }
+}
+
+/// The sidebar entry named `label`.
+fn entry(window: &mut Window, label: &str) -> ElementSnapshot {
+    window.within("sidebar").find_by_label(label)
+}
+
+fn focused(snapshot: ElementSnapshot) -> bool {
+    snapshot.focused() == Some(true)
+}
+
+/// The notice rows of the open list, top to bottom.
+fn rows(window: &mut Window) -> Vec<ElementSnapshot> {
+    window
+        .within("page")
+        .find_all_by_role(Role::Button)
+        .into_iter()
+        .filter(|button| {
+            button
+                .path()
+                .last()
+                .is_some_and(|id| format!("{id:?}").contains("notice-open"))
+        })
+        .collect()
+}
+
+/// The page title (`page-title`, an `h1`).
+fn title(window: &mut Window) -> Option<String> {
+    window
+        .try_find("page-title")
+        .and_then(|title| title.label().map(str::to_owned))
+}
+
+#[gpui_kit::test]
+async fn the_first_tab_reaches_the_skip_link_and_enter_moves_into_the_page(
+    cx: &mut TestAppContext,
+) {
+    let harness = Harness::open(
+        cx,
+        Start {
+            page: Page::Today,
+            extensions: &[],
+            notices: &[],
+        },
+    )
+    .await;
+    harness.read(cx, |window, _| {
+        let link = window.find("skip-link");
+        assert_eq!(link.label(), Some("본문으로 건너뛰기"));
+        assert_eq!(link.focused(), Some(false));
+        // Out of sight until it has focus.
+        assert!(!link.visible());
+    });
+    harness.press(cx, "tab");
+    harness.read(cx, |window, _| {
+        let link = window.find("skip-link");
+        assert!(focused(link.clone()));
+        assert!(link.visible());
+    });
+    harness.press(cx, "enter");
+    harness.read(cx, |window, _| {
+        assert!(focused(window.find("page")));
+        assert!(!focused(window.find("skip-link")));
+    });
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
+async fn tab_and_shift_tab_walk_the_sidebar_in_its_order(cx: &mut TestAppContext) {
+    let harness = Harness::open(
+        cx,
+        Start {
+            page: Page::Today,
+            extensions: &[extensions::SEARCH, extensions::SAVED, extensions::CALENDAR],
+            notices: &[],
+        },
+    )
+    .await;
+    let order = ["오늘", "검색", "보관함", "캘린더", "설정"];
+    harness.press(cx, "tab");
+    for label in order {
+        harness.press(cx, "tab");
+        harness.read(cx, |window, _| {
+            assert!(focused(entry(window, label)), "Tab reaches {label}");
+        });
+    }
+    for label in order.iter().rev().skip(1) {
+        harness.press(cx, "shift-tab");
+        harness.read(cx, |window, _| {
+            assert!(focused(entry(window, label)), "Shift-Tab reaches {label}");
+        });
+    }
+    harness.press(cx, "shift-tab");
+    harness.read(cx, |window, _| assert!(focused(window.find("skip-link"))));
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
+async fn the_open_page_s_entry_is_marked_current(cx: &mut TestAppContext) {
+    let harness = Harness::open(
+        cx,
+        Start {
+            page: Page::Search,
+            extensions: &[extensions::SEARCH],
+            notices: &[],
+        },
+    )
+    .await;
+    harness.read(cx, |window, _| {
+        let search = entry(window, "검색");
+        assert_eq!(search.description(), Some(a11y::CURRENT));
+        assert_eq!(search.selected(), Some(true));
+        let today = entry(window, "오늘");
+        assert_eq!(today.description(), None);
+        assert_eq!(today.selected(), Some(false));
+        assert_eq!(title(window).as_deref(), Some("검색"));
+    });
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
+async fn enter_on_a_sidebar_entry_opens_its_page_with_focus_on_the_page(cx: &mut TestAppContext) {
+    let harness = Harness::open(
+        cx,
+        Start {
+            page: Page::Today,
+            extensions: &[extensions::SEARCH, extensions::SAVED],
+            notices: &[],
+        },
+    )
+    .await;
+    // The skip link, 오늘, 검색, 보관함.
+    for _ in 0..4 {
+        harness.press(cx, "tab");
+    }
+    harness.read(cx, |window, _| assert!(focused(entry(window, "보관함"))));
+    harness.press(cx, "enter");
+    harness
+        .until(cx, |window, _| title(window).as_deref() == Some("보관함"))
+        .await;
+    harness.read(cx, |window, _| {
+        assert!(focused(window.find("page")));
+        assert_eq!(entry(window, "보관함").description(), Some(a11y::CURRENT));
+        assert_eq!(entry(window, "오늘").description(), None);
+    });
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
+async fn a_click_on_a_sidebar_entry_opens_its_page(cx: &mut TestAppContext) {
+    let harness = Harness::open(
+        cx,
+        Start {
+            page: Page::Today,
+            extensions: &[extensions::CALENDAR],
+            notices: &[],
+        },
+    )
+    .await;
+    harness.read(cx, |window, cx| {
+        let id = entry(window, "캘린더").path().last().cloned().unwrap();
+        window.within("sidebar").click(id, cx);
+    });
+    harness
+        .until(cx, |window, _| title(window).as_deref() == Some("캘린더"))
+        .await;
+    harness.read(cx, |window, _| {
+        assert_eq!(entry(window, "캘린더").description(), Some(a11y::CURRENT));
+    });
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
+async fn a_page_leaves_the_sidebar_with_its_extension_and_comes_back(cx: &mut TestAppContext) {
+    let harness = Harness::open(
+        cx,
+        Start {
+            page: Page::Today,
+            extensions: &[extensions::CALENDAR],
+            notices: &[],
+        },
+    )
+    .await;
+    harness.read(cx, |window, _| {
+        assert!(window
+            .within("sidebar")
+            .try_find_by_label("캘린더")
+            .is_some());
+    });
+    for enabled in [false, true] {
+        harness.core(async |app| {
+            app.settings()
+                .set_extension(extensions::CALENDAR, enabled)
+                .await
+        });
+        harness.reload(cx);
+        harness
+            .until(cx, |window, _| {
+                window
+                    .within("sidebar")
+                    .try_find_by_label("캘린더")
+                    .is_some()
+                    == enabled
+            })
+            .await;
+    }
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
+async fn an_extension_turned_off_on_its_page_leaves_it_for_today(cx: &mut TestAppContext) {
+    let harness = Harness::open(
+        cx,
+        Start {
+            page: Page::Calendar,
+            extensions: &[extensions::CALENDAR],
+            notices: &[],
+        },
+    )
+    .await;
+    harness.read(cx, |window, _| {
+        assert_eq!(title(window).as_deref(), Some("캘린더"))
+    });
+    harness.core(async |app| {
+        app.settings()
+            .set_extension(extensions::CALENDAR, false)
+            .await
+    });
+    harness.reload(cx);
+    harness
+        .until(cx, |window, _| title(window).as_deref() == Some("오늘"))
+        .await;
+    harness.read(cx, |window, _| {
+        assert!(focused(window.find("page")));
+        assert_eq!(entry(window, "오늘").description(), Some(a11y::CURRENT));
+    });
+    harness.finish(cx).await;
+}
+
+const NOTICES: [&str; 3] = [
+    "2027학년도 1학기 수강신청 안내",
+    "겨울 계절학기 등록 안내",
+    "중앙도서관 휴관 안내",
+];
+
+#[gpui_kit::test]
+async fn the_inbox_lists_one_named_row_per_notice(cx: &mut TestAppContext) {
+    let harness = Harness::open(
+        cx,
+        Start {
+            page: Page::Inbox,
+            extensions: &[extensions::NOTICES],
+            notices: &NOTICES,
+        },
+    )
+    .await;
+    harness
+        .until(cx, |window, _| rows(window).len() == NOTICES.len())
+        .await;
+    harness.read(cx, |window, _| {
+        let labels: Vec<_> = rows(window)
+            .iter()
+            .map(|row| row.label().unwrap_or_default().to_owned())
+            .collect();
+        let expected: Vec<_> = NOTICES
+            .iter()
+            .map(|title| format!("{title} 읽지 않음"))
+            .collect();
+        assert_eq!(labels, expected);
+    });
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
+async fn a_row_opens_the_reader_and_escape_returns_focus_to_it(cx: &mut TestAppContext) {
+    let harness = Harness::open(
+        cx,
+        Start {
+            page: Page::Inbox,
+            extensions: &[extensions::NOTICES],
+            notices: &NOTICES,
+        },
+    )
+    .await;
+    harness
+        .until(cx, |window, _| rows(window).len() == NOTICES.len())
+        .await;
+    // Into the page, then Tab through the list's controls to its first row.
+    harness.press(cx, "tab");
+    harness.press(cx, "enter");
+    let mut presses = 0;
+    while !harness.read(cx, |window, _| {
+        rows(window).iter().any(|row| focused(row.clone()))
+    }) {
+        presses += 1;
+        assert!(presses <= 40, "Tab reaches a notice row");
+        harness.press(cx, "tab");
+    }
+    let first = harness.read(cx, |window, _| {
+        let rows = rows(window);
+        assert!(focused(rows[0].clone()), "the first row is reached first");
+        rows[0].path().to_vec()
+    });
+    harness.press(cx, "enter");
+    harness
+        .until(cx, |window, _| {
+            window
+                .try_find("reader-title")
+                .is_some_and(|title| title.label() == Some(NOTICES[0]))
+        })
+        .await;
+    harness.read(cx, |window, _| {
+        // The reader takes the page title's place.
+        assert!(window.try_find("page-title").is_none());
+        assert!(rows(window).is_empty());
+    });
+    harness.press(cx, "escape");
+    harness
+        .until(cx, |window, _| {
+            rows(window)
+                .iter()
+                .any(|row| row.path() == first.as_slice() && focused(row.clone()))
+        })
+        .await;
+    harness.read(cx, |window, _| {
+        assert!(window.try_find("reader-title").is_none());
+        // Opening it marked the notice read.
+        let label = rows(window)[0].label().unwrap_or_default().to_owned();
+        assert_eq!(label, format!("{} 읽음", NOTICES[0]));
+    });
+    harness.finish(cx).await;
+}

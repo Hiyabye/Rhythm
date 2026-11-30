@@ -35,6 +35,8 @@ mod tasks;
 mod theme;
 mod today;
 mod tray;
+#[cfg(test)]
+mod ui_test;
 mod window;
 mod window_level;
 

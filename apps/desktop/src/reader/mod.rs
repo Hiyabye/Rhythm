@@ -1914,7 +1914,7 @@ fn danger(id: &'static str, palette: &Palette, text: String) -> a11y::Live {
         .text_color(palette.danger)
 }
 
-fn footnote(palette: &Palette, text: impl Into<SharedString>) -> Stateful<Div> {
+fn footnote(palette: &Palette, text: impl Into<SharedString>) -> a11y::Node {
     a11y::text_node(
         div()
             .mt(px(12.))

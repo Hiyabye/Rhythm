@@ -379,6 +379,7 @@ impl Render for BackupPane {
                 .id("backup-busy")
                 .role(Role::Status)
                 .aria_label(message)
+                .test_support()
                 .live(accesskit::Live::Polite)
                 .h_flex()
                 .items_center()

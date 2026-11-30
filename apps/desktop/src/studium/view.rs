@@ -61,6 +61,7 @@ impl Render for StudiumPage {
                     "열람실 설정을 불러오는 중입니다…",
                     &palette,
                 )
+                .test_support()
                 .live(accesskit::Live::Polite),
             );
         }
@@ -668,7 +669,7 @@ pub(super) fn heading(id: &'static str, label: &'static str, size: f32) -> State
 }
 
 /// An explanation line, read as a label.
-pub(super) fn help(line: impl Into<SharedString>, palette: &Palette) -> Stateful<Div> {
+pub(super) fn help(line: impl Into<SharedString>, palette: &Palette) -> a11y::Node {
     a11y::text_node(help_style(palette), line)
 }
 
@@ -712,5 +713,6 @@ pub(super) fn validation(
 ) -> a11y::Live {
     status(id, line, palette)
         .text_color(palette.danger)
+        .test_support()
         .live(accesskit::Live::Polite)
 }

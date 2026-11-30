@@ -662,6 +662,7 @@ impl Render for MiniView {
         let phase = phase(self.loading, self.snapshot.is_some(), self.enabled);
         let body = match phase {
             Phase::Loading => status("mini-loading", "좌석 현황을 불러오는 중입니다…", palette)
+                .test_support()
                 .live(accesskit::Live::Polite)
                 .into_any_element(),
             Phase::Reload => button("mini-reload", "다시 불러오기")
