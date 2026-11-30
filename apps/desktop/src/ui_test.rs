@@ -15,10 +15,7 @@ use crate::{
     window::MainWindow,
 };
 use gpui_kit::{
-    test::{
-        ElementSnapshot, TestAppContextExt as _, TestEventExt as _, TestQueryExt as _,
-        TestWindowExt as _,
-    },
+    test::{ElementSnapshot, TestEventExt as _, TestQueryExt as _, TestWindowExt as _},
     AnyWindowHandle, App, AppContext as _, AsyncApp, MouseButton, Role, TestAppContext, WeakEntity,
     Window,
 };
@@ -34,7 +31,7 @@ use std::{
         atomic::{AtomicU64, Ordering},
         Arc,
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 use tokio::runtime::Runtime;
 
@@ -181,11 +178,12 @@ impl Harness {
             _profile: profile,
         };
         let view = harness.view.clone();
-        cx.wait_for(window, WAIT, move |_, cx| {
-            view.upgrade()
-                .is_some_and(|view| view.read(cx).snapshot.is_some())
-        })
-        .await;
+        harness
+            .until(cx, move |_, cx| {
+                view.upgrade()
+                    .is_some_and(|view| view.read(cx).snapshot.is_some())
+            })
+            .await;
         harness
     }
 
@@ -207,13 +205,21 @@ impl Harness {
         self.read(cx, |window, cx| window.press(key, cx));
     }
 
-    /// Waits until `ready` holds, redrawing the window between checks.
+    /// Waits until `ready` holds on a fresh frame; fails after `WAIT`.
     pub(crate) async fn until(
         &self,
         cx: &mut TestAppContext,
-        ready: impl FnMut(&mut Window, &mut App) -> bool,
+        mut ready: impl FnMut(&mut Window, &mut App) -> bool,
     ) {
-        cx.wait_for(self.window, WAIT, ready).await;
+        let window = self.window;
+        settle(cx, "the window did not reach the expected state", |cx| {
+            cx.update_window(window, |_, window, cx| {
+                window.render_frame(cx);
+                ready(window, cx)
+            })
+            .expect("the main window is open")
+        })
+        .await;
     }
 
     /// Has the window read the settings again, as it does after a change
@@ -236,7 +242,7 @@ impl Harness {
         cx.update_window(self.window, |_, window, _| window.remove_window())
             .expect("the main window is open");
         let view = self.view.clone();
-        settle(cx, "the main window was not dropped in time", || {
+        settle(cx, "the main window was not dropped in time", |_| {
             view.upgrade().is_none()
         })
         .await;
@@ -246,7 +252,7 @@ impl Harness {
         // flight have ended: the harness's own references are the last, so
         // core's lock and store close before the profile is removed (`Drop`).
         let (app, runtime) = (self.app.clone(), self.runtime.clone());
-        settle(cx, "something still holds core or its runtime", || {
+        settle(cx, "something still holds core or its runtime", |_| {
             Arc::strong_count(&app) == 2 && Arc::strong_count(&runtime) == 2
         })
         .await;
@@ -254,18 +260,23 @@ impl Harness {
 }
 
 /// Waits until `done` holds, running GPUI's tasks in between; fails with
-/// `failure` after `WAIT`.
-async fn settle(cx: &mut TestAppContext, failure: &str, mut done: impl FnMut() -> bool) {
+/// `failure` once `WAIT` has passed in real time (core answers in real
+/// time, and a frame of a long list takes much longer than a test-clock
+/// step, so counting steps would let a failing wait run for minutes).
+async fn settle(
+    cx: &mut TestAppContext,
+    failure: &str,
+    mut done: impl FnMut(&mut TestAppContext) -> bool,
+) {
     const STEP: Duration = Duration::from_millis(10);
-    let mut waited = Duration::ZERO;
+    let deadline = Instant::now() + WAIT;
     loop {
         cx.run_until_parked();
-        if done() {
+        if done(cx) {
             return;
         }
-        assert!(waited < WAIT, "{failure}");
+        assert!(Instant::now() < deadline, "{failure} within {WAIT:?}");
         cx.executor().timer(STEP).await;
-        waited += STEP;
     }
 }
 
@@ -706,6 +717,12 @@ async fn a_row_opens_the_reader_and_escape_returns_focus_to_it(cx: &mut TestAppC
         assert!(window.try_find("page-title").is_none());
         assert!(rows(window).is_empty());
     });
+    // Opening marks the notice read; the reader shows it once stored.
+    harness
+        .until(cx, |window, _| {
+            window.try_find_by_label("읽지 않음으로 표시").is_some()
+        })
+        .await;
     harness.press(cx, "escape");
     harness
         .until(cx, |window, _| {
@@ -716,7 +733,6 @@ async fn a_row_opens_the_reader_and_escape_returns_focus_to_it(cx: &mut TestAppC
         .await;
     harness.read(cx, |window, _| {
         assert!(window.try_find("reader-title").is_none());
-        // Opening it marked the notice read.
         let label = rows(window)[0].label().unwrap_or_default().to_owned();
         assert_eq!(label, format!("{} 읽음", NOTICES[0]));
     });

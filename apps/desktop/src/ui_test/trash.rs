@@ -298,10 +298,13 @@ async fn the_reader_deletes_a_trashed_notice_for_good(cx: &mut TestAppContext) {
     harness.read(cx, |window, cx| window.click("reader-purge", cx));
     confirming(&harness, cx).await;
     harness.read(cx, |window, cx| window.click("ok", cx));
-    // The reader closes on the notice it deleted.
+    // The reader closes on the notice it deleted; its row is gone, so focus
+    // falls back to the list's heading.
     harness
         .until(cx, |window, _| {
-            window.try_find("reader-title").is_none() && row_titles(window) == [NOTICES[1]]
+            window.try_find("reader-title").is_none()
+                && row_titles(window) == [NOTICES[1]]
+                && list_heading(window).is_some_and(focused)
         })
         .await;
     harness.finish(cx).await;

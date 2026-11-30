@@ -98,9 +98,10 @@ async fn next_and_previous_page_through_and_focus_lands_on_the_heading(cx: &mut 
     harness.finish(cx).await;
 }
 
-#[gpui_kit::test]
-async fn the_last_page_falls_back_when_its_rows_go_to_the_trash(cx: &mut TestAppContext) {
-    let titles = titles(31);
+/// Opens 받은 소식 on 61 notices and goes to their third page, which holds
+/// the 61st alone: a fall-back to the last page with rows (the second)
+/// then differs from a reset to the first.
+async fn third_of_61(cx: &mut TestAppContext, titles: &[String], unread_only: bool) -> Harness {
     let notices: Vec<&str> = titles.iter().map(String::as_str).collect();
     let harness = Harness::open(
         cx,
@@ -114,25 +115,39 @@ async fn the_last_page_falls_back_when_its_rows_go_to_the_trash(cx: &mut TestApp
     .await;
     harness
         .until(cx, |window, _| {
-            range(window).as_deref() == Some("1–30 / 31")
+            range(window).as_deref() == Some("1–30 / 61")
         })
+        .await;
+    if unread_only {
+        harness.read(cx, |window, cx| click(window, "읽지 않은 공지만", cx));
+    }
+    next_page(&harness, cx).await;
+    harness
+        .until(cx, |window, _| row_titles(window) == titles[30..60])
         .await;
     next_page(&harness, cx).await;
     harness
-        .until(cx, |window, _| row_titles(window) == titles[30..])
+        .until(cx, |window, _| row_titles(window) == titles[60..])
         .await;
-    let last = &titles[30];
+    harness
+}
+
+#[gpui_kit::test]
+async fn the_last_page_falls_back_when_its_rows_go_to_the_trash(cx: &mut TestAppContext) {
+    let titles = titles(61);
+    let harness = third_of_61(cx, &titles, false).await;
+    let last = &titles[60];
     harness.read(cx, |window, cx| {
         click(window, &format!("{last} 휴지통으로 이동"), cx)
     });
-    // Not an empty page 2: the list shows its last page with rows.
+    // Not an empty third page, nor the first: the last page with rows.
     harness
         .until(cx, |window, _| {
-            range(window).as_deref() == Some("1–30 / 30")
+            range(window).as_deref() == Some("31–60 / 60")
         })
         .await;
     harness.read(cx, |window, _| {
-        assert_eq!(row_titles(window), titles[..30]);
+        assert_eq!(row_titles(window), titles[30..60]);
         assert_eq!(empty_title(window), None);
     });
     harness.finish(cx).await;
@@ -140,44 +155,28 @@ async fn the_last_page_falls_back_when_its_rows_go_to_the_trash(cx: &mut TestApp
 
 #[gpui_kit::test]
 async fn the_last_unread_page_falls_back_once_its_notice_is_read(cx: &mut TestAppContext) {
-    let titles = titles(31);
-    let notices: Vec<&str> = titles.iter().map(String::as_str).collect();
-    let harness = Harness::open(
-        cx,
-        Start {
-            page: Page::Inbox,
-            extensions: &[extensions::NOTICES],
-            notices: &notices,
-            ..Start::default()
-        },
-    )
-    .await;
-    harness
-        .until(cx, |window, _| {
-            range(window).as_deref() == Some("1–30 / 31")
-        })
-        .await;
-    harness.read(cx, |window, cx| click(window, "읽지 않은 공지만", cx));
-    next_page(&harness, cx).await;
-    harness
-        .until(cx, |window, _| row_titles(window) == titles[30..])
-        .await;
+    let titles = titles(61);
+    let harness = third_of_61(cx, &titles, true).await;
     // Opening the notice marks it read, which the unread filter leaves out.
-    let last = titles[30].clone();
+    let last = titles[60].clone();
     harness.read(cx, |window, cx| {
         let target = row(window, &last);
         click_on(window, &target, cx);
     });
     harness
-        .until(cx, |window, _| window.try_find("reader-title").is_some())
+        .until(cx, |window, _| {
+            window.try_find_by_label("읽지 않음으로 표시").is_some()
+        })
         .await;
     harness.press(cx, "escape");
     harness
         .until(cx, |window, _| {
-            range(window).as_deref() == Some("1–30 / 30")
+            range(window).as_deref() == Some("31–60 / 60")
         })
         .await;
-    harness.read(cx, |window, _| assert_eq!(row_titles(window), titles[..30]));
+    harness.read(cx, |window, _| {
+        assert_eq!(row_titles(window), titles[30..60])
+    });
     harness.finish(cx).await;
 }
 
