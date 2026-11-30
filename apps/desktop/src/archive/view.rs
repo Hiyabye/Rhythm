@@ -268,7 +268,7 @@ impl ArchiveList {
         )
     }
 
-    fn feed_banner(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
+    fn feed_banner(&self, cx: &mut Context<Self>) -> Option<a11y::Node> {
         if self.page != Page::Inbox || !self.enabled.contains(&extensions::NOTICES) {
             return None;
         }
@@ -300,6 +300,7 @@ impl ArchiveList {
         Some(
             div()
                 .id("feed-banner")
+                .test_support()
                 .role(Role::Status)
                 .aria_label(format!("{title}. {detail}"))
                 .h_flex()
@@ -379,6 +380,7 @@ impl ArchiveList {
                         text::HEADLINE
                             .apply(div())
                             .id("list-heading")
+                            .test_support()
                             .track_focus(&self.heading_focus)
                             .role(Role::Heading)
                             .aria_level(2)

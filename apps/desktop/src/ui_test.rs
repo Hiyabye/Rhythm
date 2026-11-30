@@ -15,13 +15,15 @@ use crate::{
     window::MainWindow,
 };
 use gpui_kit::{
-    test::{ElementSnapshot, TestAppContextExt as _, TestWindowExt as _},
-    AnyWindowHandle, App, AppContext as _, AsyncApp, Role, TestAppContext, WeakEntity, Window,
+    test::{ElementSnapshot, TestEventExt as _, TestQueryExt as _, TestWindowExt as _},
+    AnyWindowHandle, App, AppContext as _, AsyncApp, MouseButton, Role, TestAppContext, WeakEntity,
+    Window,
 };
 use rhythm_core::{
     app::{App as Rhythm, Config},
     archive::{model::ArticleInput, sync::with_store},
     extensions,
+    storage::Store,
 };
 use std::{
     path::PathBuf,
@@ -29,7 +31,7 @@ use std::{
         atomic::{AtomicU64, Ordering},
         Arc,
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 use tokio::runtime::Runtime;
 
@@ -61,6 +63,10 @@ impl Drop for Profile {
     }
 }
 
+/// Seeds the store before the window opens, through `Store`'s own API;
+/// it is given the subscribed board's ID.
+pub(crate) type Seed<'a> = &'a dyn Fn(&Store, &str) -> Result<(), String>;
+
 /// What a test starts from.
 pub(crate) struct Start<'a> {
     pub(crate) page: Page,
@@ -69,6 +75,19 @@ pub(crate) struct Start<'a> {
     pub(crate) extensions: &'a [&'a str],
     /// Notice titles stored in one subscribed board, newest first.
     pub(crate) notices: &'a [&'a str],
+    /// More seeding, after the notices.
+    pub(crate) seed: Option<Seed<'a>>,
+}
+
+impl Default for Start<'_> {
+    fn default() -> Self {
+        Self {
+            page: Page::Today,
+            extensions: &[],
+            notices: &[],
+            seed: None,
+        }
+    }
 }
 
 /// The open main window and the core app under it.
@@ -159,11 +178,12 @@ impl Harness {
             _profile: profile,
         };
         let view = harness.view.clone();
-        cx.wait_for(window, WAIT, move |_, cx| {
-            view.upgrade()
-                .is_some_and(|view| view.read(cx).snapshot.is_some())
-        })
-        .await;
+        harness
+            .until(cx, move |_, cx| {
+                view.upgrade()
+                    .is_some_and(|view| view.read(cx).snapshot.is_some())
+            })
+            .await;
         harness
     }
 
@@ -185,13 +205,21 @@ impl Harness {
         self.read(cx, |window, cx| window.press(key, cx));
     }
 
-    /// Waits until `ready` holds, redrawing the window between checks.
+    /// Waits until `ready` holds on a fresh frame; fails after `WAIT`.
     pub(crate) async fn until(
         &self,
         cx: &mut TestAppContext,
-        ready: impl FnMut(&mut Window, &mut App) -> bool,
+        mut ready: impl FnMut(&mut Window, &mut App) -> bool,
     ) {
-        cx.wait_for(self.window, WAIT, ready).await;
+        let window = self.window;
+        settle(cx, "the window did not reach the expected state", |cx| {
+            cx.update_window(window, |_, window, cx| {
+                window.render_frame(cx);
+                ready(window, cx)
+            })
+            .expect("the main window is open")
+        })
+        .await;
     }
 
     /// Has the window read the settings again, as it does after a change
@@ -214,7 +242,7 @@ impl Harness {
         cx.update_window(self.window, |_, window, _| window.remove_window())
             .expect("the main window is open");
         let view = self.view.clone();
-        settle(cx, "the main window was not dropped in time", || {
+        settle(cx, "the main window was not dropped in time", |_| {
             view.upgrade().is_none()
         })
         .await;
@@ -224,7 +252,7 @@ impl Harness {
         // flight have ended: the harness's own references are the last, so
         // core's lock and store close before the profile is removed (`Drop`).
         let (app, runtime) = (self.app.clone(), self.runtime.clone());
-        settle(cx, "something still holds core or its runtime", || {
+        settle(cx, "something still holds core or its runtime", |_| {
             Arc::strong_count(&app) == 2 && Arc::strong_count(&runtime) == 2
         })
         .await;
@@ -232,30 +260,35 @@ impl Harness {
 }
 
 /// Waits until `done` holds, running GPUI's tasks in between; fails with
-/// `failure` after `WAIT`.
-async fn settle(cx: &mut TestAppContext, failure: &str, mut done: impl FnMut() -> bool) {
+/// `failure` once `WAIT` has passed in real time (core answers in real
+/// time, and a frame of a long list takes much longer than a test-clock
+/// step, so counting steps would let a failing wait run for minutes).
+async fn settle(
+    cx: &mut TestAppContext,
+    failure: &str,
+    mut done: impl FnMut(&mut TestAppContext) -> bool,
+) {
     const STEP: Duration = Duration::from_millis(10);
-    let mut waited = Duration::ZERO;
+    let deadline = Instant::now() + WAIT;
     loop {
         cx.run_until_parked();
-        if done() {
+        if done(cx) {
             return;
         }
-        assert!(waited < WAIT, "{failure}");
+        assert!(Instant::now() < deadline, "{failure} within {WAIT:?}");
         cx.executor().timer(STEP).await;
-        waited += STEP;
     }
 }
 
 /// Onboarding done, the extensions on and the notices stored, through
 /// core's own calls; the notices go into the first public board, which is
-/// subscribed with its group.
+/// subscribed with its group while `sogang_notices` is on.
 async fn prepare(app: &Rhythm, start: &Start<'_>) -> Result<(), String> {
     app.settings().complete_onboarding().await?;
     for id in start.extensions {
         app.settings().set_extension(id, true).await?;
     }
-    if start.notices.is_empty() {
+    if start.notices.is_empty() && start.seed.is_none() {
         return Ok(());
     }
     let board = app
@@ -266,29 +299,37 @@ async fn prepare(app: &Rhythm, start: &Start<'_>) -> Result<(), String> {
         .find(|source| source.definition.supported && source.definition.family != "cybercampus")
         .ok_or("a public board")?
         .definition;
-    if let Some(group) = &board.group {
-        app.archive().set_group(group, true).await?;
+    if start.extensions.contains(&extensions::NOTICES) {
+        if let Some(group) = &board.group {
+            app.archive().set_group(group, true).await?;
+        }
+        app.archive().subscribe(&board.id, true).await?;
     }
-    app.archive().subscribe(&board.id, true).await?;
     let board = board.id;
     with_store(app.store_for_test(), |store| {
         for (index, title) in start.notices.iter().enumerate() {
             store.upsert_article(&board, &notice(index, title), false)?;
         }
-        Ok(())
+        match start.seed {
+            Some(seed) => seed(store, &board),
+            None => Ok(()),
+        }
     })
 }
 
 /// A complete notice, published `index` days before 2026-11-20.
 fn notice(index: usize, title: &str) -> ArticleInput {
     let external_id = format!("ui-test-{index}");
+    let published = chrono::NaiveDate::from_ymd_opt(2026, 11, 20)
+        .and_then(|day| day.checked_sub_days(chrono::Days::new(index as u64)))
+        .expect("a publication day");
     ArticleInput {
         canonical_url: format!("https://www.sogang.ac.kr/ko/detail/{external_id}"),
         external_id,
         title: title.into(),
         author: Some("학사지원팀".into()),
         category: Some("학사".into()),
-        published_at: format!("2026-11-{:02}", 20 - index),
+        published_at: published.format("%Y-%m-%d").to_string(),
         modified_at: None,
         original: "{\"body\":\"본문\"}".into(),
         unsupported_body: false,
@@ -309,21 +350,72 @@ fn focused(snapshot: ElementSnapshot) -> bool {
     snapshot.focused() == Some(true)
 }
 
-/// The rows of `NOTICES` in the open list, top to bottom: the buttons named
-/// by a notice's title and its read state (`archive::format::read_state`).
+/// The notice rows of the open list, top to bottom: the buttons named by a
+/// notice's title and its read state (`archive::format::read_state`).
 fn rows(window: &mut Window) -> Vec<ElementSnapshot> {
     window
         .within("page")
         .find_all_by_role(Role::Button)
         .into_iter()
         .filter(|button| {
-            button.label().is_some_and(|label| {
-                NOTICES.iter().any(|title| {
-                    label == format!("{title} 읽지 않음") || label == format!("{title} 읽음")
-                })
-            })
+            button
+                .label()
+                .is_some_and(|label| label.ends_with(" 읽지 않음") || label.ends_with(" 읽음"))
         })
         .collect()
+}
+
+/// The titles of the listed rows, top to bottom.
+fn row_titles(window: &mut Window) -> Vec<String> {
+    rows(window)
+        .iter()
+        .filter_map(|row| {
+            let label = row.label()?;
+            let title = label
+                .strip_suffix(" 읽지 않음")
+                .or_else(|| label.strip_suffix(" 읽음"))?;
+            Some(title.to_owned())
+        })
+        .collect()
+}
+
+/// The row of the notice titled `title`.
+fn row(window: &mut Window, title: &str) -> ElementSnapshot {
+    rows(window)
+        .into_iter()
+        .find(|row| {
+            row.label().is_some_and(|label| {
+                label
+                    .strip_prefix(title)
+                    .is_some_and(|rest| rest.starts_with(' '))
+            })
+        })
+        .unwrap_or_else(|| panic!("no row titled {title}"))
+}
+
+/// Clicks the element named `label` at its centre, with real hit testing.
+fn click(window: &mut Window, label: &str, cx: &mut App) {
+    let target = window.find_by_label(label);
+    click_on(window, &target, cx);
+}
+
+/// Opens the page of the sidebar entry named `label` with a click.
+fn open_page(window: &mut Window, label: &str, cx: &mut App) {
+    let target = entry(window, label);
+    click_on(window, &target, cx);
+}
+
+fn click_on(window: &mut Window, target: &ElementSnapshot, cx: &mut App) {
+    assert!(target.visible(), "{:?} is visible", target.label());
+    let at = target.bounds().center();
+    window.pointer_move(at, None, cx);
+    window.pointer_down(at, MouseButton::Left, cx);
+    window.pointer_up(at, MouseButton::Left, cx);
+}
+
+/// The list's heading (`list-heading`, an `h2` named with its count).
+fn list_heading(window: &mut Window) -> Option<ElementSnapshot> {
+    window.try_find("list-heading")
 }
 
 /// The page title (`page-title`, an `h1`).
@@ -343,6 +435,7 @@ async fn the_first_tab_reaches_the_skip_link_and_enter_moves_into_the_page(
             page: Page::Today,
             extensions: &[],
             notices: &[],
+            ..Start::default()
         },
     )
     .await;
@@ -375,6 +468,7 @@ async fn tab_and_shift_tab_walk_the_sidebar_in_its_order(cx: &mut TestAppContext
             page: Page::Today,
             extensions: &[extensions::SEARCH, extensions::SAVED, extensions::CALENDAR],
             notices: &[],
+            ..Start::default()
         },
     )
     .await;
@@ -405,6 +499,7 @@ async fn the_open_page_s_entry_is_marked_current(cx: &mut TestAppContext) {
             page: Page::Search,
             extensions: &[extensions::SEARCH],
             notices: &[],
+            ..Start::default()
         },
     )
     .await;
@@ -428,6 +523,7 @@ async fn enter_on_a_sidebar_entry_opens_its_page_with_focus_on_the_page(cx: &mut
             page: Page::Today,
             extensions: &[extensions::SEARCH, extensions::SAVED],
             notices: &[],
+            ..Start::default()
         },
     )
     .await;
@@ -456,6 +552,7 @@ async fn a_click_on_a_sidebar_entry_opens_its_page(cx: &mut TestAppContext) {
             page: Page::Today,
             extensions: &[extensions::CALENDAR],
             notices: &[],
+            ..Start::default()
         },
     )
     .await;
@@ -480,6 +577,7 @@ async fn a_page_leaves_the_sidebar_with_its_extension_and_comes_back(cx: &mut Te
             page: Page::Today,
             extensions: &[extensions::CALENDAR],
             notices: &[],
+            ..Start::default()
         },
     )
     .await;
@@ -517,6 +615,7 @@ async fn an_extension_turned_off_on_its_page_leaves_it_for_today(cx: &mut TestAp
             page: Page::Calendar,
             extensions: &[extensions::CALENDAR],
             notices: &[],
+            ..Start::default()
         },
     )
     .await;
@@ -553,6 +652,7 @@ async fn the_inbox_lists_one_named_row_per_notice(cx: &mut TestAppContext) {
             page: Page::Inbox,
             extensions: &[extensions::NOTICES],
             notices: &NOTICES,
+            ..Start::default()
         },
     )
     .await;
@@ -581,6 +681,7 @@ async fn a_row_opens_the_reader_and_escape_returns_focus_to_it(cx: &mut TestAppC
             page: Page::Inbox,
             extensions: &[extensions::NOTICES],
             notices: &NOTICES,
+            ..Start::default()
         },
     )
     .await;
@@ -616,6 +717,12 @@ async fn a_row_opens_the_reader_and_escape_returns_focus_to_it(cx: &mut TestAppC
         assert!(window.try_find("page-title").is_none());
         assert!(rows(window).is_empty());
     });
+    // Opening marks the notice read; the reader shows it once stored.
+    harness
+        .until(cx, |window, _| {
+            window.try_find_by_label("읽지 않음으로 표시").is_some()
+        })
+        .await;
     harness.press(cx, "escape");
     harness
         .until(cx, |window, _| {
@@ -626,9 +733,12 @@ async fn a_row_opens_the_reader_and_escape_returns_focus_to_it(cx: &mut TestAppC
         .await;
     harness.read(cx, |window, _| {
         assert!(window.try_find("reader-title").is_none());
-        // Opening it marked the notice read.
         let label = rows(window)[0].label().unwrap_or_default().to_owned();
         assert_eq!(label, format!("{} 읽음", NOTICES[0]));
     });
     harness.finish(cx).await;
 }
+
+mod lists;
+mod notice_reader;
+mod trash;

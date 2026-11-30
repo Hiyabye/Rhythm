@@ -25,6 +25,8 @@ use rhythm_feed::{
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
 use std::collections::HashSet;
 
+#[cfg(any(test, feature = "test-support"))]
+mod seed;
 pub mod state;
 pub use state::FeedResult;
 pub use state::FeedStatus;

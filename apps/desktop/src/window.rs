@@ -1400,6 +1400,7 @@ impl MainWindow {
                         this.child(
                             div()
                                 .id("sync-line")
+                                .test_support()
                                 .role(Role::Status)
                                 .aria_label(line.clone())
                                 .h_flex()
