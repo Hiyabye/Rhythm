@@ -23,7 +23,7 @@ impl Shell for NoWindow {
 /// The feed loop starts with the notices extension; its first sync is put
 /// off so that no test sends a request.
 fn open(root: &Path) -> Result<App, OpenError> {
-    let app = App::open_in(
+    let app = App::open_in_dir(
         root.join("data"),
         &root.join("resources"),
         Config {

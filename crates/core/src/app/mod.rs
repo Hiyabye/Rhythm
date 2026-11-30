@@ -198,13 +198,34 @@ impl App {
     pub fn open(config: Config) -> Result<Self, OpenError> {
         let data_root = paths::data_root(&config.identifier).map_err(OpenError::Failed)?;
         let resources = paths::resource_dir().map_err(OpenError::Failed)?;
-        Self::open_in(data_root, &resources, config)
+        // Tests never reach the operating system's credential store.
+        #[cfg(not(test))]
+        let archive = sync::Controller::for_identifier(&config.identifier);
+        #[cfg(test)]
+        let archive =
+            sync::Controller::with_connector(crate::archive::cybercampus::Connector::memory());
+        Self::open_in(data_root, &resources, config, archive)
+    }
+
+    /// [`App::open`] in `data_root`, with `resources` as the resource
+    /// directory and the in-memory eClass login instead of the OS credential
+    /// store, for tests: it reads no environment variable and no keychain.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn open_in_dir(
+        data_root: PathBuf,
+        resources: &Path,
+        config: Config,
+    ) -> Result<Self, OpenError> {
+        let archive =
+            sync::Controller::with_connector(crate::archive::cybercampus::Connector::memory());
+        Self::open_in(data_root, resources, config, archive)
     }
 
     fn open_in(
         data_root: PathBuf,
-        resources: &std::path::Path,
+        resources: &Path,
         config: Config,
+        archive: Arc<sync::Controller>,
     ) -> Result<Self, OpenError> {
         let failed = |error: String| OpenError::Failed(error);
         let instance_lock = lock_data_dir(&data_root).map_err(OpenError::Locked)?;
@@ -218,12 +239,6 @@ impl App {
         let store = Arc::new(Mutex::new(store));
         let ui = Ui::new(config.shell);
         let operation_gate = Arc::new(AdmissionGate::default());
-        // Tests never reach the operating system's credential store.
-        #[cfg(not(test))]
-        let archive = sync::Controller::for_identifier(&config.identifier);
-        #[cfg(test)]
-        let archive =
-            sync::Controller::with_connector(crate::archive::cybercampus::Connector::memory());
         let studium = crate::studium::controller::Controller::new();
         let studium_notifications = crate::studium::notification::Notifications::new(
             store.clone(),
@@ -374,6 +389,13 @@ impl App {
     /// The narrower handle for the Studium mini window.
     pub fn studium_mini(&self) -> StudiumMini<'_> {
         StudiumMini(self)
+    }
+
+    /// The store, for tests that seed it through its own API (notices the
+    /// feed would bring, say).
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn store_for_test(&self) -> &sync::SharedStore {
+        &self.store
     }
 
     /// The data directory this app opened.
