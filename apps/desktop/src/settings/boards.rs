@@ -572,6 +572,7 @@ pub(crate) struct SourcesPane {
     /// The person's own opening and closing of categories.
     open: HashMap<String, bool>,
     unsupported_open: bool,
+    board_focus: a11y::Handles<String>,
     generation: Generation,
     entering: CardChips,
     login: Option<Entity<LoginForm>>,
@@ -598,6 +599,7 @@ impl SourcesPane {
             error: None,
             open: HashMap::new(),
             unsupported_open: false,
+            board_focus: a11y::Handles::default(),
             generation: Generation::default(),
             entering: CardChips::default(),
             login: None,
@@ -1320,6 +1322,7 @@ impl SourcesPane {
                         "chip-b-{}",
                         source.definition.id
                     )))
+                    .test_support()
                     .role(Role::Button)
                     .aria_toggled(if on { Toggled::True } else { Toggled::False })
                     .aria_label(format!("{} {} 구독", chip.parent, source.definition.name))
@@ -1348,7 +1351,7 @@ impl SourcesPane {
                     })
                     .when(supported, |toggle| {
                         toggle
-                            .tab_index(0)
+                            .track_focus(&self.board_focus.get(source.definition.id.clone(), cx))
                             .focus_visible(|toggle| a11y::focus_ring(toggle, palette.accent))
                             .when(!locked, |toggle| toggle.cursor_pointer())
                             .on_press(cx.listener(move |this, _: &ClickEvent, _, cx| {
@@ -1741,6 +1744,7 @@ fn skipped(body: Div, source: &SourceInfo, look: Look, pane: &WeakEntity<Sources
 
 impl Render for SourcesPane {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.board_focus.prune(window);
         let palette = *theme::palette(cx);
         let look = Look {
             palette,

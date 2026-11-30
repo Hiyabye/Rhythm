@@ -125,6 +125,14 @@ impl Harness {
     /// `start.page`, once its settings have loaded. Core's background work
     /// (`App::start`) never runs, so nothing touches the network.
     pub(crate) async fn open(cx: &mut TestAppContext, start: Start<'_>) -> Self {
+        Self::open_profile(cx, start, true).await
+    }
+
+    async fn open_first_run(cx: &mut TestAppContext) -> Self {
+        Self::open_profile(cx, Start::default(), false).await
+    }
+
+    async fn open_profile(cx: &mut TestAppContext, start: Start<'_>, onboarded: bool) -> Self {
         // Core's calls run on a tokio runtime, which the test scheduler
         // cannot drive: it has to wait for them in real time.
         cx.executor().allow_parking();
@@ -150,7 +158,7 @@ impl Harness {
         .expect("core opens on a temporary profile");
         let app = Arc::new(app);
         runtime
-            .block_on(prepare(&app, &start))
+            .block_on(prepare(&app, &start, onboarded))
             .expect("the profile is prepared");
         let events = app.events();
         let backend = Backend {
@@ -280,11 +288,13 @@ async fn settle(
     }
 }
 
-/// Onboarding done, the extensions on and the notices stored, through
-/// core's own calls; the notices go into the first public board, which is
-/// subscribed with its group while `sogang_notices` is on.
-async fn prepare(app: &Rhythm, start: &Start<'_>) -> Result<(), String> {
-    app.settings().complete_onboarding().await?;
+/// Optionally completes onboarding, then turns on the extensions and stores
+/// notices through core's own calls. The notices go into the first public
+/// board, which is subscribed with its group while `sogang_notices` is on.
+async fn prepare(app: &Rhythm, start: &Start<'_>, onboarded: bool) -> Result<(), String> {
+    if onboarded {
+        app.settings().complete_onboarding().await?;
+    }
     for id in start.extensions {
         app.settings().set_extension(id, true).await?;
     }
@@ -411,6 +421,35 @@ fn click_on(window: &mut Window, target: &ElementSnapshot, cx: &mut App) {
     window.pointer_move(at, None, cx);
     window.pointer_down(at, MouseButton::Left, cx);
     window.pointer_up(at, MouseButton::Left, cx);
+}
+
+/// Clicks an accessible control, scrolling the given column when necessary.
+fn click_in(window: &mut Window, column: &'static str, label: &str, cx: &mut App) {
+    use gpui_kit::{point, px, ScrollDelta};
+
+    window.render_frame(cx);
+    let mut target = window.find_by_label(label);
+    let view = window.find(column);
+    let bounds = view.bounds();
+    let y = target.bounds().center().y;
+    if !target.visible() || y < bounds.origin.y || y >= bounds.origin.y + bounds.size.height {
+        let offset = bounds.center().y - y;
+        window.scroll(column, ScrollDelta::Pixels(point(px(0.), offset)), cx);
+        window.render_frame(cx);
+        target = window.find_by_label(label);
+    }
+    click_on(window, &target, cx);
+}
+
+fn shown(window: &Window, label: &str) -> bool {
+    window.try_find_by_label(label).is_some()
+}
+
+/// Whether the named control is present and exposes no disabled flag.
+fn enabled(window: &Window, label: &str) -> bool {
+    window
+        .try_find_by_label(label)
+        .is_some_and(|node| node.disabled() != Some(true))
 }
 
 /// The list's heading (`list-heading`, an `h2` named with its count).
@@ -739,6 +778,11 @@ async fn a_row_opens_the_reader_and_escape_returns_focus_to_it(cx: &mut TestAppC
     harness.finish(cx).await;
 }
 
+mod calendar;
 mod lists;
 mod notice_reader;
+mod pages;
+mod personalization;
+mod settings;
+mod setup;
 mod trash;

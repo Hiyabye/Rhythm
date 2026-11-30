@@ -1,0 +1,279 @@
+//! Interests, confirmations and reversible recommendation feedback.
+
+use super::*;
+use crate::nav::Pane;
+use rhythm_core::storage::personalization::PersonalInterestInput;
+
+const TOPIC: &str = "로봇 설계";
+const CHIP: &str = "로봇 설계 관심 수정";
+
+async fn personalization(cx: &mut TestAppContext, seed: Option<Seed<'_>>) -> Harness {
+    let harness = Harness::open(
+        cx,
+        Start {
+            page: Page::Settings(Pane::Personalization),
+            extensions: &[extensions::RECOMMENDATIONS],
+            seed,
+            ..Start::default()
+        },
+    )
+    .await;
+    harness
+        .until(cx, |window, _| enabled(window, "관심 주제 추가"))
+        .await;
+    harness
+}
+
+fn seed_interest(store: &Store, _: &str) -> Result<(), String> {
+    store
+        .personalization_save_interest(&PersonalInterestInput {
+            id: None,
+            name: TOPIC.into(),
+            aliases: Vec::new(),
+            priority: 3,
+            polarity: "positive".into(),
+        })
+        .map(drop)
+}
+
+#[gpui_kit::test]
+async fn an_explicit_interest_survives_reopening_the_settings_pane(cx: &mut TestAppContext) {
+    let harness = personalization(cx, None).await;
+    harness.read(cx, |window, cx| {
+        click_in(window, "page", "연구", cx);
+    });
+    harness
+        .until(cx, |window, _| shown(window, "연구 관심 수정"))
+        .await;
+    harness.read(cx, |window, cx| click(window, "일반", cx));
+    harness.read(cx, |window, cx| click(window, "개인화", cx));
+    harness
+        .until(cx, |window, _| shown(window, "연구 관심 수정"))
+        .await;
+    let data = harness.core(async |app| app.personalization().snapshot().await);
+    assert_eq!(data.interests.len(), 1);
+    assert_eq!(data.interests[0].origin, "explicit");
+    assert_eq!(data.interests[0].name, "연구");
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
+async fn editing_an_interest_changes_its_direction_and_aliases_in_place(cx: &mut TestAppContext) {
+    let harness = personalization(cx, Some(&seed_interest)).await;
+    let id = harness
+        .core(async |app| app.personalization().snapshot().await)
+        .interests[0]
+        .id;
+    harness.read(cx, |window, cx| click_in(window, "page", CHIP, cx));
+    harness.until(cx, |window, _| shown(window, "별칭")).await;
+    harness.read(cx, |window, cx| {
+        click(window, "별칭", cx);
+        window.input("robotics", cx);
+        click(window, "관심 없음", cx);
+    });
+    harness.read(cx, |window, cx| {
+        assert_eq!(window.find_by_label("관심 없음").checked(), Some(true));
+        assert_eq!(window.find_by_label("별칭").value(), Some("robotics"));
+        window.click("interest-save", cx);
+    });
+    harness
+        .until(cx, |window, _| {
+            shown(window, "로봇 설계 관심 없음 수정") && !shown(window, "별칭")
+        })
+        .await;
+    let data = harness.core(async |app| app.personalization().snapshot().await);
+    assert_eq!(data.interests.len(), 1);
+    let interest = &data.interests[0];
+    assert_eq!(interest.id, id);
+    assert_eq!(interest.polarity, "negative");
+    assert_eq!(interest.aliases, ["robotics"]);
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
+async fn deleting_an_interest_can_be_cancelled_before_confirming(cx: &mut TestAppContext) {
+    let harness = personalization(cx, Some(&seed_interest)).await;
+    harness.read(cx, |window, cx| click_in(window, "page", CHIP, cx));
+    for answer in ["cancel", "ok"] {
+        harness
+            .until(cx, |window, _| enabled(window, "로봇 설계 삭제"))
+            .await;
+        harness.read(cx, |window, cx| click(window, "로봇 설계 삭제", cx));
+        harness
+            .until(cx, |window, _| window.try_find(answer).is_some())
+            .await;
+        harness.read(cx, |window, cx| {
+            assert!(window
+                .find("confirm-message")
+                .value()
+                .unwrap()
+                .starts_with("관심사 '로봇 설계'"));
+            window.click(answer, cx);
+        });
+        if answer == "cancel" {
+            assert!(harness
+                .core(async |app| app.personalization().snapshot().await)
+                .interests
+                .iter()
+                .any(|interest| interest.name == TOPIC));
+        }
+    }
+    harness
+        .until(cx, |window, _| {
+            !shown(window, CHIP) && !shown(window, "별칭")
+        })
+        .await;
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
+async fn reset_requires_confirmation_and_clears_interests_and_the_draft(cx: &mut TestAppContext) {
+    let harness = personalization(cx, Some(&seed_interest)).await;
+    harness.read(cx, |window, cx| {
+        click_in(window, "page", "관심 주제 추가", cx);
+        window.input("미저장 주제", cx);
+        click_in(window, "page", "개인화 데이터 초기화", cx);
+    });
+    harness
+        .until(cx, |window, _| window.try_find("cancel").is_some())
+        .await;
+    harness.read(cx, |window, cx| {
+        assert!(window
+            .find("confirm-message")
+            .value()
+            .unwrap()
+            .contains("관심사, 학습된 기억"));
+        window.click("cancel", cx);
+    });
+    harness
+        .until(cx, |window, _| {
+            window.try_find("cancel").is_none() && enabled(window, "개인화 데이터 초기화")
+        })
+        .await;
+    harness.read(cx, |window, cx| {
+        assert!(shown(window, CHIP));
+        assert_eq!(
+            window.find_by_label("관심 주제 추가").value(),
+            Some("미저장 주제")
+        );
+        click_in(window, "page", "개인화 데이터 초기화", cx);
+    });
+    harness
+        .until(cx, |window, _| window.try_find("ok").is_some())
+        .await;
+    {
+        // Hold the real store only while dispatching the confirmation and drawing
+        // the resulting frame. The runtime can finish the reset after this scope.
+        let _store = harness.app.store_for_test().lock().expect("profile store");
+        harness.read(cx, |window, cx| window.click("ok", cx));
+        cx.run_until_parked();
+        harness.read(cx, |window, cx| {
+            assert_eq!(
+                window.find("personalization-status").role(),
+                Some(Role::Status)
+            );
+            assert_eq!(window.find_by_label("프로필 저장").disabled(), Some(true));
+            assert_eq!(window.find_by_label(CHIP).disabled(), Some(true));
+            for (label, value) in [("관심 주제 추가", "미저장 주제"), ("대학교", "")]
+            {
+                click_in(window, "page", label, cx);
+                window.input("입력 시도", cx);
+                assert_eq!(
+                    window.find_by_label(label).value().unwrap_or_default(),
+                    value
+                );
+            }
+        });
+    }
+    harness
+        .until(cx, |window, _| {
+            !shown(window, CHIP) && enabled(window, "관심 주제 추가")
+        })
+        .await;
+    harness.read(cx, |window, _| {
+        assert!(window
+            .find_by_label("관심 주제 추가")
+            .value()
+            .is_none_or(str::is_empty));
+    });
+    assert!(harness
+        .core(async |app| app.personalization().snapshot().await)
+        .interests
+        .is_empty());
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
+async fn suggesting_an_interest_opens_its_children_and_keeps_focus(cx: &mut TestAppContext) {
+    let harness = personalization(cx, None).await;
+    harness.read(cx, |window, _| assert!(!shown(window, "교내 장학금")));
+    for _ in 0..30 {
+        if harness.read(cx, |window, _| focused(window.find_by_label("장학금"))) {
+            break;
+        }
+        harness.press(cx, "tab");
+    }
+    harness.read(cx, |window, _| {
+        assert!(focused(window.find_by_label("장학금")))
+    });
+    harness.press(cx, "enter");
+    harness
+        .until(cx, |window, _| shown(window, "교내 장학금"))
+        .await;
+    harness.read(cx, |window, _| {
+        let category = window.find_by_label("장학금");
+        assert_eq!(category.expanded(), Some(true));
+        assert!(focused(category));
+    });
+    harness.press(cx, "tab");
+    harness.read(cx, |window, _| {
+        assert!(focused(window.find_by_label("교내 장학금")))
+    });
+    harness.press(cx, "enter");
+    harness
+        .until(cx, |window, _| {
+            let item = window.find_by_label("교내 장학금");
+            item.checked() == Some(true) && focused(item)
+        })
+        .await;
+    assert!(harness
+        .core(async |app| app.personalization().snapshot().await)
+        .interests
+        .iter()
+        .any(|interest| interest.name == "교내 장학금"));
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
+async fn today_pick_feedback_can_be_reversed_without_opening_the_reader(cx: &mut TestAppContext) {
+    const NOTICE: &str = "새 장학금 안내";
+    let harness = Harness::open(
+        cx,
+        Start {
+            extensions: &[extensions::NOTICES, extensions::RECOMMENDATIONS],
+            seed: Some(&|store, board| {
+                let mut item = notice(0, NOTICE);
+                item.published_at = chrono::Local::now().date_naive().to_string();
+                store.upsert_article(board, &item, false).map(drop)
+            }),
+            ..Start::default()
+        },
+    )
+    .await;
+    let label = format!("{NOTICE} 관심 없어요");
+    harness.until(cx, |window, _| enabled(window, &label)).await;
+    for on in [true, false] {
+        harness.read(cx, |window, cx| click_in(window, "page", &label, cx));
+        harness
+            .until(cx, |window, _| {
+                window.try_find_by_label(&label).is_some_and(|button| {
+                    button.checked() == Some(on) && button.disabled() != Some(true)
+                })
+            })
+            .await;
+    }
+    harness.read(cx, |window, _| {
+        assert!(window.try_find("reader-title").is_none())
+    });
+    harness.finish(cx).await;
+}

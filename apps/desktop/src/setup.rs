@@ -736,6 +736,7 @@ impl MainWindow {
         let flow = text::BODY
             .apply(div())
             .id("setup-flow")
+            .test_support()
             .track_scroll(&scroll)
             .size_full()
             .overflow_y_scroll()
@@ -782,6 +783,7 @@ impl MainWindow {
                                         text::DISPLAY
                                             .apply(div())
                                             .id("setup-title")
+                                            .test_support()
                                             .track_focus(&heading)
                                             .role(Role::Heading)
                                             .aria_level(1)

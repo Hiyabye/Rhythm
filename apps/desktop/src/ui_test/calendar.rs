@@ -1,0 +1,295 @@
+//! Calendar keyboard navigation and the todo form, backed by the real store.
+
+use super::*;
+use chrono::{Datelike as _, Local, NaiveDate};
+use rhythm_core::storage::calendar::TodoInput;
+
+const TODO: &str = "실험실 예약";
+const DATED_NOTICE: &str = "신청 마감: 2026년 11월 23일까지";
+
+async fn calendar(cx: &mut TestAppContext, seed: Option<Seed<'_>>) -> Harness {
+    Harness::open(
+        cx,
+        Start {
+            page: Page::Calendar,
+            extensions: &[extensions::CALENDAR],
+            seed,
+            ..Start::default()
+        },
+    )
+    .await
+}
+
+fn today() -> NaiveDate {
+    Local::now().date_naive()
+}
+
+fn seed_todo(store: &Store, _: &str) -> Result<(), String> {
+    store
+        .calendar_create_todo(&TodoInput {
+            title: TODO.into(),
+            day: today().to_string(),
+            time: Some("15:30".into()),
+            ..TodoInput::default()
+        })
+        .map(drop)
+}
+
+fn todo(window: &mut Window, name: &str) -> bool {
+    window
+        .try_find_by_label(name)
+        .is_some_and(|row| row.role() == Some(Role::ListItem))
+}
+
+async fn add_form(harness: &Harness, cx: &mut TestAppContext) {
+    harness
+        .until(cx, |window, _| enabled(window, "할 일 추가"))
+        .await;
+    harness.read(cx, |window, cx| click_in(window, "page", "할 일 추가", cx));
+    harness.until(cx, |window, _| shown(window, "제목")).await;
+}
+
+#[gpui_kit::test]
+async fn a_todo_is_added_on_the_selected_day_with_its_time(cx: &mut TestAppContext) {
+    let harness = calendar(cx, None).await;
+    let now = today();
+    let day = now
+        .with_day(if now.day() == 1 { 2 } else { 1 })
+        .unwrap()
+        .to_string();
+    harness.read(cx, |window, cx| window.click(day.clone(), cx));
+    add_form(&harness, cx).await;
+    harness.read(cx, |window, cx| {
+        click_in(window, "page", "제목", cx);
+        window.input(TODO, cx);
+        click_in(window, "page", "시", cx);
+    });
+    harness.press(cx, "down");
+    harness.press(cx, "enter");
+    harness.read(cx, |window, _| {
+        assert_eq!(window.find_by_label("시").value(), Some("1시"));
+    });
+    harness.read(cx, |window, cx| {
+        assert_eq!(window.find_by_label("제목").value(), Some(TODO));
+        assert!(enabled(window, "추가"));
+        click_in(window, "page", "추가", cx);
+    });
+    harness
+        .until(cx, |window, _| todo(window, "오전 1:00 실험실 예약"))
+        .await;
+    let todos = harness.core(async |app| app.calendar().todos(&day, &day).await);
+    assert_eq!(todos.len(), 1);
+    assert_eq!(todos[0].title, TODO);
+    assert_eq!(todos[0].time.as_deref(), Some("01:00"));
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
+async fn a_todo_completes_and_reopens_with_the_checkbox(cx: &mut TestAppContext) {
+    let harness = calendar(cx, Some(&seed_todo)).await;
+    let open = format!("{TODO} 완료 표시");
+    let done = format!("{TODO} 완료함");
+    harness.until(cx, |window, _| enabled(window, &open)).await;
+    harness.read(cx, |window, cx| click_in(window, "page", &open, cx));
+    harness
+        .until(cx, |window, _| {
+            todo(window, "오후 3:30 실험실 예약, 완료함")
+        })
+        .await;
+    harness.read(cx, |window, cx| click_in(window, "page", &done, cx));
+    harness.until(cx, |window, _| enabled(window, &open)).await;
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
+async fn deleting_a_todo_requires_confirmation(cx: &mut TestAppContext) {
+    let harness = calendar(cx, Some(&seed_todo)).await;
+    let delete = format!("{TODO} 삭제");
+    harness
+        .until(cx, |window, _| enabled(window, &delete))
+        .await;
+    harness.read(cx, |window, cx| click_in(window, "page", &delete, cx));
+    harness
+        .until(cx, |window, _| window.try_find("confirm-message").is_some())
+        .await;
+    harness.read(cx, |window, cx| {
+        assert_eq!(
+            window.find("confirm-message").value(),
+            Some("'실험실 예약' 할 일을 삭제할까요?")
+        );
+        window.click("cancel", cx);
+    });
+    harness
+        .until(cx, |window, _| {
+            window.try_find("cancel").is_none() && enabled(window, &delete)
+        })
+        .await;
+    assert_eq!(
+        harness
+            .core(async |app| app
+                .calendar()
+                .todos(&today().to_string(), &today().to_string())
+                .await)
+            .len(),
+        1
+    );
+    harness.read(cx, |window, cx| click_in(window, "page", &delete, cx));
+    harness
+        .until(cx, |window, _| window.try_find("ok").is_some())
+        .await;
+    harness.read(cx, |window, cx| window.click("ok", cx));
+    harness
+        .until(cx, |window, _| {
+            shown(window, "할 일을 삭제했습니다.") && !shown(window, &delete)
+        })
+        .await;
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
+async fn arrow_and_page_keys_cross_months_and_keep_grid_focus(cx: &mut TestAppContext) {
+    let harness = calendar(cx, None).await;
+    let first = today().with_day(1).unwrap();
+    harness.read(cx, |window, cx| window.click(first.to_string(), cx));
+    let previous = first.pred_opt().unwrap();
+    let earlier = previous.checked_sub_months(chrono::Months::new(1)).unwrap();
+    fn selected(window: &Window, day: NaiveDate) {
+        let grid = window.find("calendar-grid");
+        assert_eq!(grid.role(), Some(Role::Grid));
+        assert_eq!(
+            grid.label(),
+            Some(format!("{}년 {}월", day.year(), day.month()).as_str())
+        );
+        let cell = window.find(day.to_string());
+        assert_eq!(cell.role(), Some(Role::GridCell));
+        assert_eq!(cell.selected(), Some(true));
+        assert!(focused(cell));
+    }
+    harness.read(cx, |window, _| {
+        selected(window, first);
+        assert_eq!(
+            window.find("calendar-day-heading").role(),
+            Some(Role::Heading)
+        );
+    });
+    for (key, day) in [
+        ("left", previous),
+        ("pageup", earlier),
+        (
+            "pagedown",
+            earlier.checked_add_months(chrono::Months::new(1)).unwrap(),
+        ),
+    ] {
+        harness.press(cx, key);
+        harness.read(cx, |window, _| selected(window, day));
+    }
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
+async fn changing_the_month_discards_the_open_todo_form(cx: &mut TestAppContext) {
+    let harness = calendar(cx, None).await;
+    add_form(&harness, cx).await;
+    harness.read(cx, |window, cx| {
+        click_in(window, "page", "제목", cx);
+        window.input(TODO, cx);
+        click_in(window, "page", "다음 달", cx);
+    });
+    harness
+        .until(cx, |window, _| {
+            !shown(window, "제목") && enabled(window, "할 일 추가")
+        })
+        .await;
+    add_form(&harness, cx).await;
+    harness.read(cx, |window, _| {
+        assert_eq!(window.find_by_label("제목").value(), Some(""))
+    });
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
+async fn twenty_four_hour_setting_changes_todo_rows_and_the_time_editor(cx: &mut TestAppContext) {
+    let harness = calendar(cx, Some(&seed_todo)).await;
+    harness
+        .until(cx, |window, _| todo(window, "오후 3:30 실험실 예약"))
+        .await;
+    harness.read(cx, |window, cx| open_page(window, "설정", cx));
+    harness.read(cx, |window, cx| click(window, "일반", cx));
+    harness.read(cx, |window, cx| click(window, "24시간", cx));
+    harness
+        .until(cx, |window, _| {
+            window.find_by_label("24시간").checked() == Some(true)
+        })
+        .await;
+    harness.read(cx, |window, cx| open_page(window, "캘린더", cx));
+    harness
+        .until(cx, |window, _| todo(window, "15:30 실험실 예약"))
+        .await;
+    harness.read(cx, |window, cx| {
+        click_in(window, "page", "실험실 예약 수정", cx)
+    });
+    harness.read(cx, |window, _| {
+        assert!(!shown(window, "오전"));
+        assert!(!shown(window, "오후"));
+        assert_eq!(window.find_by_label("시").value(), Some("15시"));
+        assert_eq!(window.find_by_label("분").value(), Some("30분"));
+    });
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
+async fn disabling_calendar_removes_its_page_and_the_reader_todo_action(cx: &mut TestAppContext) {
+    let harness = Harness::open(
+        cx,
+        Start {
+            page: Page::Inbox,
+            extensions: &[extensions::NOTICES, extensions::CALENDAR],
+            notices: &[DATED_NOTICE],
+            ..Start::default()
+        },
+    )
+    .await;
+    async fn open_notice(harness: &Harness, cx: &mut TestAppContext) {
+        harness
+            .until(cx, |window, _| row_titles(window) == [DATED_NOTICE])
+            .await;
+        harness.read(cx, |window, cx| {
+            let notice = row(window, DATED_NOTICE);
+            click_on(window, &notice, cx);
+        });
+        harness
+            .until(cx, |window, _| window.try_find("reader-title").is_some())
+            .await;
+    }
+    open_notice(&harness, cx).await;
+    let action = |window: &mut Window| {
+        window
+            .within("page")
+            .find_all_by_role(Role::Button)
+            .into_iter()
+            .any(|button| {
+                button
+                    .label()
+                    .is_some_and(|label| label.ends_with(" 할 일로 추가"))
+            })
+    };
+    harness.until(cx, |window, _| action(window)).await;
+    harness.press(cx, "escape");
+    harness.read(cx, |window, cx| open_page(window, "설정", cx));
+    harness.read(cx, |window, cx| {
+        click_in(window, "page", "캘린더 사용 설정", cx)
+    });
+    harness
+        .until(cx, |window, _| {
+            window.find_by_label("캘린더 사용 설정").checked() == Some(false)
+                && window
+                    .within("sidebar")
+                    .try_find_by_label("캘린더")
+                    .is_none()
+        })
+        .await;
+    harness.read(cx, |window, cx| open_page(window, "받은 소식", cx));
+    open_notice(&harness, cx).await;
+    harness.read(cx, |window, _| assert!(!action(window)));
+    harness.finish(cx).await;
+}

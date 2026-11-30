@@ -134,10 +134,11 @@ impl Calendar {
         })
     }
 
-    fn grid(&self, narrow: bool, cx: &mut Context<Self>) -> Stateful<Div> {
+    fn grid(&self, narrow: bool, cx: &mut Context<Self>) -> a11y::Node {
         let palette = theme::palette(cx);
         div()
             .id("calendar-grid")
+            .test_support()
             .role(Role::Grid)
             .aria_label(format!(
                 "{}년 {}월",
@@ -200,7 +201,7 @@ impl Calendar {
         narrow: bool,
         palette: &Palette,
         cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
+    ) -> a11y::Node {
         let selected = day == self.selected;
         let today = day == self.today;
         let items = self.items(day);
@@ -228,6 +229,7 @@ impl Calendar {
             );
         div()
             .id(SharedString::from(day.to_string()))
+            .test_support()
             .role(Role::GridCell)
             .aria_selected(selected)
             .aria_label(items.cell_label(day, self.today))
@@ -351,6 +353,7 @@ impl Calendar {
                     .child(
                         div()
                             .id("calendar-day-heading")
+                            .test_support()
                             .track_focus(&self.day_heading)
                             .role(Role::Heading)
                             .aria_level(2)
@@ -617,6 +620,7 @@ impl Calendar {
         div().child(
             div()
                 .id(("calendar-todo", id as u64))
+                .test_support()
                 .role(Role::ListItem)
                 .aria_label(name)
                 .when(!about.is_empty(), |row| row.aria_description(about))

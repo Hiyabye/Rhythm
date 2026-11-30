@@ -173,6 +173,7 @@ impl StudiumPage {
         let empty = self.drafts.targets.is_empty();
         let rooms = div()
             .id("studium-targets")
+            .test_support()
             .role(Role::Group)
             .aria_label("확인할 열람실 선택")
             .v_flex()

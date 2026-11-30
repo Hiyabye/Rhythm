@@ -1,6 +1,6 @@
 //! Seeding through the feed's own apply paths, for the desktop view tests
-//! (#353): a feed notice and a sync's outcome are stored the way a sync
-//! stores them, with no network.
+//! (#353): feed notices, meal weeks, and sync outcomes are stored the way
+//! a sync stores them, with no network.
 use super::{FeedResult, Store};
 use rhythm_feed::{
     manifest::{EmbeddingInfo, Snapshot},
@@ -80,6 +80,19 @@ impl Store {
             )?;
         }
         Ok(id)
+    }
+
+    /// Mirrors a menu week as a first sync does, without contacting the feed.
+    pub fn meal_week_for_test(&self, week: rhythm_feed::record::MealWeek) -> Result<(), String> {
+        self.feed_apply_snapshot(
+            1,
+            &[Entry {
+                seq: 1,
+                record: Some(Record::MealWeek(Box::new(week))),
+            }],
+            &[],
+        )?;
+        Ok(())
     }
 
     /// Records a sync that accepted a manifest generated at `generated_at`
