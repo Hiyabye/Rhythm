@@ -339,7 +339,7 @@ impl FeedPane {
 }
 
 /// `.footnote`, without the top margin of a pane's closing note.
-fn footnote_line(text: impl Into<SharedString>, cx: &App) -> Stateful<Div> {
+fn footnote_line(text: impl Into<SharedString>, cx: &App) -> a11y::Node {
     super::widgets::footnote(text, cx).mt(px(4.))
 }
 

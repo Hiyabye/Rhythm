@@ -392,6 +392,7 @@ impl Calendar {
                         .id("calendar-feedback")
                         .role(Role::Status)
                         .aria_label(message)
+                        .test_support()
                         .live(accesskit::Live::Polite),
                 )
             })

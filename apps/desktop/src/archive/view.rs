@@ -672,7 +672,7 @@ impl ArchiveList {
         member: bool,
         today: NaiveDate,
         cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
+    ) -> a11y::Node {
         let palette = theme::palette(cx);
         let id = item.id;
         let unread = !item.is_read || hidden_unread > 0;
@@ -752,6 +752,7 @@ impl ArchiveList {
         about.extend(missing.map(str::to_owned));
         div()
             .id(("notice-open", id as u64))
+            .test_support()
             .track_focus(&self.row_focus.get(id, cx))
             .role(Role::Button)
             .aria_label(format!(
@@ -1098,6 +1099,7 @@ impl Render for ArchiveList {
                         .id("list-error")
                         .role(Role::Alert)
                         .aria_label(error.clone())
+                        .test_support()
                         .live(accesskit::Live::Assertive)
                         .h_flex()
                         .flex_wrap()
@@ -1188,7 +1190,7 @@ fn highlighted(text: &str, query: &str, palette: &Palette) -> StyledText {
     )
 }
 
-fn footnote(palette: &Palette, text: String) -> Stateful<Div> {
+fn footnote(palette: &Palette, text: String) -> a11y::Node {
     a11y::text_node(
         div()
             .mt(px(12.))

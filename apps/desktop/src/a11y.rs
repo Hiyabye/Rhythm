@@ -14,6 +14,9 @@
 //!
 //! Presses (`Press`): a custom clickable div with a role answers the
 //! accessibility Click action itself.
+//!
+//! View tests (#353): every helper's node is a [`Node`], which the GPUI
+//! test API can query; outside test builds the marker does nothing.
 
 use gpui_kit::{accesskit, component::WindowExt as _, *};
 use std::{
@@ -25,6 +28,12 @@ use std::{
 };
 
 actions!(a11y, [LeaveField, LeaveFieldBack]);
+
+/// A node the view tests can find by its id, label or role: a div with
+/// `.test_support()`, which is the div itself unless gpui-kit's
+/// `test-support` feature is on (test builds only). The marker goes before
+/// `track_focus`, so the tests can read the node's focus too.
+pub(crate) type Node = gpui_kit::base::ObservedElement<Stateful<Div>>;
 
 /// The key context of [`multi_line`]'s wrapper.
 const MULTI_LINE: &str = "MultiLineField";
@@ -57,17 +66,18 @@ pub(crate) fn heading(
     id: impl Into<ElementId>,
     level: usize,
     text: impl Into<SharedString>,
-) -> Stateful<Div> {
+) -> Node {
     named(id, Role::Heading, text).aria_level(level)
 }
 
 /// A text label. accesskit reads a `Label`'s text from its value
 /// (`label_comes_from_value`: VoiceOver's static text, Narrator's name), so
 /// the text goes there and nowhere else, or it would be read twice.
-pub(crate) fn label(id: impl Into<ElementId>, text: impl Into<SharedString>) -> Stateful<Div> {
+pub(crate) fn label(id: impl Into<ElementId>, text: impl Into<SharedString>) -> Node {
     let text = text.into();
     div()
         .id(id)
+        .test_support()
         .role(Role::Label)
         .aria_value(text.clone())
         .child(text)
@@ -76,10 +86,11 @@ pub(crate) fn label(id: impl Into<ElementId>, text: impl Into<SharedString>) -> 
 /// Text the page shows on its own (a note, footnote or empty state) as a
 /// `Label` node on the caller's styled div. The text is its id too: the
 /// same sentence twice under one parent would be a bug of its own.
-pub(crate) fn text_node(element: Div, text: impl Into<SharedString>) -> Stateful<Div> {
+pub(crate) fn text_node(element: Div, text: impl Into<SharedString>) -> Node {
     let text = text.into();
     element
         .id(text.clone())
+        .test_support()
         .role(Role::Label)
         .aria_value(text.clone())
         .child(text)
@@ -87,7 +98,7 @@ pub(crate) fn text_node(element: Div, text: impl Into<SharedString>) -> Stateful
 
 /// A status line that is read but never announced on its own (periodic or
 /// standing text).
-pub(crate) fn status(id: impl Into<ElementId>, text: impl Into<SharedString>) -> Stateful<Div> {
+pub(crate) fn status(id: impl Into<ElementId>, text: impl Into<SharedString>) -> Node {
     named(id, Role::Status, text)
 }
 
@@ -101,9 +112,14 @@ pub(crate) fn alert(id: impl Into<ElementId>, text: impl Into<SharedString>) -> 
     named(id, Role::Alert, text).live(accesskit::Live::Assertive)
 }
 
-fn named(id: impl Into<ElementId>, role: Role, text: impl Into<SharedString>) -> Stateful<Div> {
+fn named(id: impl Into<ElementId>, role: Role, text: impl Into<SharedString>) -> Node {
     let text = text.into();
-    div().id(id).role(role).aria_label(text.clone()).child(text)
+    div()
+        .id(id)
+        .test_support()
+        .role(role)
+        .aria_label(text.clone())
+        .child(text)
 }
 
 /// Said for the open page or pane: GPUI has no `aria-current`, and macOS
@@ -148,12 +164,13 @@ pub(crate) trait Press: StatefulInteractiveElement {
 impl<E: StatefulInteractiveElement> Press for E {}
 
 /// Marks a node as a live region, for nodes whose role and label the caller
-/// sets itself (a banner with an icon, say).
+/// sets itself (a banner with an icon, say). It takes a [`Node`], so such a
+/// div gets `.test_support()` first.
 pub(crate) trait LiveRegion {
     fn live(self, mode: accesskit::Live) -> Live;
 }
 
-impl LiveRegion for Stateful<Div> {
+impl LiveRegion for Node {
     fn live(self, mode: accesskit::Live) -> Live {
         Live {
             element: self,
@@ -172,7 +189,7 @@ impl LiveRegion for Stateful<Div> {
 /// as the value. Keep the id stable while the text changes: an unchanged
 /// value on a re-render announces nothing.
 pub(crate) struct Live {
-    element: Stateful<Div>,
+    element: Node,
     mode: accesskit::Live,
 }
 
@@ -197,8 +214,8 @@ impl ParentElement for Live {
 }
 
 impl Element for Live {
-    type RequestLayoutState = <Stateful<Div> as Element>::RequestLayoutState;
-    type PrepaintState = <Stateful<Div> as Element>::PrepaintState;
+    type RequestLayoutState = <Node as Element>::RequestLayoutState;
+    type PrepaintState = <Node as Element>::PrepaintState;
 
     fn id(&self) -> Option<ElementId> {
         Element::id(&self.element)
@@ -1160,7 +1177,7 @@ mod tests {
     };
     use gpui_kit::{
         accesskit, div, px, rgb, Element, Hsla, InteractiveElement as _, ParentElement as _, Role,
-        StatefulInteractiveElement as _, StyleRefinement, Styled as _,
+        StatefulInteractiveElement as _, StyleRefinement, Styled as _, TestSupportExt as _,
     };
 
     fn node_of(element: &impl Element) -> accesskit::Node {
@@ -1238,6 +1255,7 @@ mod tests {
             .role(Role::Status)
             .aria_label("설정을 저장했습니다")
             .child("✓")
+            .test_support()
             .live(accesskit::Live::Polite);
         let node = node_of(&element);
         assert_eq!(node.value(), Some("설정을 저장했습니다"));

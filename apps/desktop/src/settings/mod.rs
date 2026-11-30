@@ -438,6 +438,7 @@ pub(crate) fn save_notice(notice: SharedString, key: u64, cx: &App) -> impl Into
         .id("save-notice")
         .role(Role::Status)
         .aria_label(notice.clone())
+        .test_support()
         .live(accesskit::Live::Polite)
         .absolute()
         .right(px(28.))

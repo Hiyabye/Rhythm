@@ -147,6 +147,15 @@ fn open_main(focus: bool, cx: &mut App) {
     }
 }
 
+/// Opens the main window on `page`, for the view tests (`ui_test.rs`).
+#[cfg(test)]
+pub(crate) fn open_on(page: Page, cx: &mut App) -> (AnyWindowHandle, WeakEntity<MainWindow>) {
+    cx.set_global(LastPage(page));
+    show_main(cx);
+    let main = cx.global::<MainWindowRef>();
+    (main.window, main.view.clone())
+}
+
 /// The main window's close button (and Alt+F4 on Windows). With 창을 닫아도
 /// 계속 실행 on and a tray to come back from, only the window closes;
 /// otherwise closing it quits, as in the Tauri app.
@@ -334,6 +343,10 @@ pub(crate) struct MainWindow {
     scroll: ScrollHandle,
     /// The sidebar's entry list, scrolled to the entry keyboard focus reaches.
     sidebar_scroll: ScrollHandle,
+    /// The sidebar entries' tab stops, by entry id.
+    sidebar_focus: a11y::Handles<ElementId>,
+    /// The skip link's tab stop, the window's first.
+    skip_focus: FocusHandle,
     /// The page column (`<main tabindex="-1">`): focusable, never a tab
     /// stop; the skip link and every page change move keyboard focus here.
     main_focus: FocusHandle,
@@ -427,6 +440,10 @@ impl MainWindow {
             page_offset: None,
             scroll,
             sidebar_scroll: ScrollHandle::new(),
+            sidebar_focus: a11y::Handles::default(),
+            // Its negative index sorts it before every other tab stop (GPUI
+            // orders tab stops by index, then by paint order).
+            skip_focus: cx.focus_handle().tab_index(-1).tab_stop(true),
             main_focus: cx.focus_handle(),
             pane_title_focus: cx.focus_handle(),
             focus_to: None,
@@ -1242,15 +1259,17 @@ impl MainWindow {
         active: bool,
         target: (Page, String, String),
         cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
+    ) -> a11y::Node {
         let palette = theme::palette(cx);
         let board = matches!(lead, Lead::Swatch(_));
         let label = label.into();
+        let id = id.into();
         // Named like Svelte's buttons (`aria-label`, the count read with
         // what it counts); a board's caller replaces the name.
         div()
-            .id(id)
-            .tab_index(0)
+            .id(id.clone())
+            .test_support()
+            .track_focus(&self.sidebar_focus.get(id, cx))
             .role(Role::Button)
             .aria_label(label.clone())
             .aria_selected(active)
@@ -2035,6 +2054,7 @@ impl Render for MainWindow {
             Some(reader) => format!("reader-{}", reader.entity_id()),
             None => format!("page-{:?}", self.page),
         };
+        self.sidebar_focus.prune(window);
         let palette = theme::palette(cx);
         text::BODY
             .apply(div())
@@ -2049,6 +2069,7 @@ impl Render for MainWindow {
                 &self.scroll,
                 div()
                     .id("page")
+                    .test_support()
                     .role(Role::Main)
                     .track_focus(&self.main_focus)
                     .track_scroll(&self.scroll)
@@ -2098,13 +2119,13 @@ impl Render for MainWindow {
 impl MainWindow {
     /// 「본문으로 건너뛰기」 (`.skip-link`): out of sight above the window
     /// until it has focus, then at the top left. It comes last so it paints
-    /// over the sidebar, and its negative tab index sorts it before every
-    /// other tab stop (GPUI orders tab stops by index, then by paint order),
-    /// so it is the window's first stop.
-    fn skip_link(&self, palette: &Palette, cx: &mut Context<Self>) -> Stateful<Div> {
+    /// over the sidebar, and its tab stop (`skip_focus`) is the window's
+    /// first.
+    fn skip_link(&self, palette: &Palette, cx: &mut Context<Self>) -> a11y::Node {
         div()
             .id("skip-link")
-            .tab_index(-1)
+            .test_support()
+            .track_focus(&self.skip_focus)
             .role(Role::Button)
             .aria_label(SKIP_LINK)
             .absolute()
