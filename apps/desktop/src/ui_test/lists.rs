@@ -149,7 +149,12 @@ async fn the_last_page_falls_back_when_its_rows_go_to_the_trash(cx: &mut TestApp
     harness.read(cx, |window, _| {
         assert_eq!(row_titles(window), titles[30..60]);
         assert_eq!(empty_title(window), None);
+        assert!(window.try_find("reader-back").is_none());
     });
+    harness.read(cx, |window, cx| open_page(window, "휴지통", cx));
+    harness
+        .until(cx, |window, _| row_titles(window) == titles[60..])
+        .await;
     harness.finish(cx).await;
 }
 
