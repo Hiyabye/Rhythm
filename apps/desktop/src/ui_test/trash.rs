@@ -3,6 +3,7 @@
 //! `tests/ui/trash.spec.ts`.
 
 use super::*;
+use gpui_kit::{point, px, ScrollDelta};
 
 const NOTICES: [&str; 3] = [
     "2027학년도 1학기 수강신청 안내",
@@ -97,6 +98,75 @@ async fn a_row_s_trash_button_moves_it_and_focus_goes_to_the_next_row(cx: &mut T
             Some("1개 공지를 휴지통으로 옮겼습니다. 휴지통에서 언제든 복원할 수 있습니다.")
         );
     });
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
+async fn a_mouse_trash_click_keeps_the_search_page_in_place(cx: &mut TestAppContext) {
+    let titles: Vec<_> = (1..=61).map(|n| format!("학사 공지 {n:02}")).collect();
+    let notices: Vec<_> = titles.iter().map(String::as_str).collect();
+    let harness = Harness::open(
+        cx,
+        Start {
+            page: Page::Search,
+            extensions: &[extensions::SEARCH],
+            notices: &notices,
+            ..Start::default()
+        },
+    )
+    .await;
+    harness
+        .until(cx, |window, _| row_titles(window) == titles[..30])
+        .await;
+    let view = harness.view.upgrade().expect("the main window is open");
+    harness.read(cx, |window, cx| {
+        assert!(!row(window, &titles[29]).visible());
+        assert_eq!(view.read(cx).page_scroll_offset().y, px(0.));
+    });
+
+    for index in [0, 12] {
+        let removed = &titles[index];
+        let next = &titles[index + 1];
+        let before = harness.read(cx, |window, cx| {
+            if index != 0 {
+                let shift = window.find("page").bounds().center().y
+                    - row(window, removed).bounds().center().y;
+                window.scroll("page", ScrollDelta::Pixels(point(px(0.), shift)), cx);
+                window.render_frame(cx);
+            }
+            assert!(row(window, next).visible());
+            let before = view.read(cx).page_scroll_offset();
+            if index != 0 {
+                assert!(before.y < px(0.));
+            }
+            click(window, &format!("{removed} 휴지통으로 이동"), cx);
+            before
+        });
+        harness
+            .until(cx, |window, cx| {
+                window.simulate_next_frame(cx);
+                let titles = row_titles(window);
+                window.try_find("list-loading").is_none()
+                    && titles.len() == 30
+                    && !titles.contains(removed)
+            })
+            .await;
+        // The test platform has no frame loop to deliver the reveal callbacks.
+        for _ in 0..3 {
+            harness.read(cx, |window, cx| window.simulate_next_frame(cx));
+        }
+        harness.read(cx, |window, cx| {
+            assert_eq!(
+                view.read(cx).page_scroll_offset(),
+                before,
+                "after trashing {removed}"
+            );
+            let next_row = row(window, next);
+            assert!(next_row.visible());
+            assert!(focused(next_row), "focus should move to {next}");
+        });
+    }
+    drop(view);
     harness.finish(cx).await;
 }
 

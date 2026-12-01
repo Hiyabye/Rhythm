@@ -1067,16 +1067,18 @@ impl Render for ArchiveList {
             })
             .map(|counts| counts.unclassified);
         let has_rows = !self.result.items.is_empty();
-        // Every part is scrolled into view as keyboard focus reaches it.
-        a11y::sections()
+        // Reveal reads focus containment from the previous frame. Keep the
+        // unit keys stable when feedback, loading, or the bulk bar comes
+        // and goes, so a focused row's unit cannot turn into pagination.
+        div()
             .v_flex()
             .w_full()
             .when(self.page == Page::Search, |this| {
                 this.child(a11y::reveal("search-unit", self.search_form(cx)))
             })
             .child(a11y::reveal("toolbar-unit", self.toolbar(cx)))
-            .children(self.feed_banner(cx))
-            .child(self.list_heading(cx))
+            .children(self.feed_banner(cx).map(|banner| a11y::reveal("feed-unit", banner)))
+            .child(a11y::reveal("heading-unit", self.list_heading(cx)))
             .when_some(unclassified, |this, unclassified| {
                 this.child(footnote(
                     palette,
@@ -1100,7 +1102,8 @@ impl Render for ArchiveList {
             })
             .when_some(self.error.clone(), |this, error| {
                 // `.archive-error` (`role="alert"`)
-                this.child(
+                this.child(a11y::reveal(
+                    "error-unit",
                     div()
                         .id("list-error")
                         .role(Role::Alert)
@@ -1123,7 +1126,7 @@ impl Render for ArchiveList {
                                 .label("다시 시도")
                                 .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.refresh(cx))),
                         ),
-                )
+                ))
             })
             .when_some(self.feedback.clone(), |this, feedback| {
                 this.child(
@@ -1144,14 +1147,15 @@ impl Render for ArchiveList {
             })
             .map(|this| {
                 if has_rows {
-                    this.child(
+                    this.child(a11y::reveal(
+                        "rows-unit",
                         div()
                             .v_flex()
                             .children(self.rows(window, cx)),
-                    )
+                    ))
                     .child(a11y::reveal("pagination-unit", self.pagination(cx)))
                 } else if !self.loading && self.error.is_none() {
-                    this.child(self.empty(cx))
+                    this.child(a11y::reveal("empty-unit", self.empty(cx)))
                 } else {
                     this
                 }
