@@ -195,6 +195,7 @@ pub(crate) mod spacing {
     pub(crate) const CONTENT_X: Pixels = px(32.);
     pub(crate) const BLOCK_GAP: Pixels = px(28.);
     pub(crate) const SETTINGS_NAV: Pixels = px(176.);
+    pub(crate) const SETTINGS_NAV_COMPACT: Pixels = px(150.);
     pub(crate) const SETTINGS_PANE: Pixels = px(680.);
 }
 

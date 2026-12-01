@@ -135,7 +135,7 @@ impl RenderOnce for Group {
 }
 
 /// One `.settings-row`: the label with its explanation and detail lines,
-/// then the controls beside it, or under it when stacked.
+/// then the controls beside it, or under it when stacked or out of room.
 #[derive(IntoElement)]
 pub(crate) struct Row {
     lead: Option<AnyElement>,
@@ -236,12 +236,14 @@ impl RenderOnce for Row {
                     .children(controls)
             } else {
                 row.h_flex()
+                    .flex_wrap()
                     .items_center()
                     .gap(px(10.))
                     .min_h(px(46.))
                     .py(px(8.))
                     .children(self.lead)
-                    .child(label)
+                    // Reserve space for the label when choosing which controls fit.
+                    .child(label.flex_basis(px(160.)).max_w_full())
                     .children(controls)
             }
         })
