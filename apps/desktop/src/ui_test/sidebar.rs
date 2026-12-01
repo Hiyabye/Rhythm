@@ -1,5 +1,5 @@
 use super::*;
-use gpui_kit::{px, size};
+use gpui_kit::{px, size, VisualTestContext};
 use rhythm_core::storage::cybercampus::CourseInput;
 
 #[gpui_kit::test]
@@ -59,6 +59,8 @@ async fn icon_sidebar_preserves_entry_semantics_and_keyboard_navigation(cx: &mut
     harness
         .until(cx, |window, _| window.try_find("feed-sogang").is_some())
         .await;
+    harness.read(cx, |window, _| window.activate_window());
+    cx.run_until_parked();
     let buttons = |window: &mut Window| {
         window
             .within("sidebar")
@@ -137,7 +139,9 @@ async fn icon_sidebar_preserves_entry_semantics_and_keyboard_navigation(cx: &mut
                         .unwrap_or(description)
                 });
             let hint = count.map_or_else(|| label.clone(), |count| format!("{label} · {count}"));
-            let tooltip = window.find("sidebar-tooltip");
+            let tooltips = window.find_all("sidebar-tooltip");
+            assert_eq!(tooltips.len(), 1, "{label} has one focus tooltip");
+            let tooltip = &tooltips[0];
             assert_eq!(tooltip.value(), Some(hint.as_str()));
             assert!(tooltip.visible());
             assert!(tooltip.bounds().left() >= window.find("page").bounds().left());
@@ -162,6 +166,40 @@ async fn icon_sidebar_preserves_entry_semantics_and_keyboard_navigation(cx: &mut
 }
 
 #[gpui_kit::test]
+async fn the_focus_tooltip_requires_an_active_window_and_sidebar_focus(cx: &mut TestAppContext) {
+    let harness = Harness::open(cx, Start::default()).await;
+    harness.read(cx, |window, _| window.activate_window());
+    cx.run_until_parked();
+    cx.simulate_window_resize(harness.window, size(px(640.), px(800.)));
+    harness.press(cx, "tab");
+    harness.press(cx, "tab");
+    harness.read(cx, |window, _| {
+        assert!(window.is_window_active());
+        assert!(focused(entry(window, "오늘")));
+        assert_eq!(window.find_all("sidebar-tooltip").len(), 1);
+    });
+
+    VisualTestContext::from_window(harness.window, cx).deactivate_window();
+    harness.read(cx, |window, _| {
+        assert!(!window.is_window_active());
+        assert!(focused(entry(window, "오늘")));
+        assert!(window.find_all("sidebar-tooltip").is_empty());
+        window.activate_window();
+    });
+    cx.run_until_parked();
+    harness.read(cx, |window, _| {
+        assert!(window.is_window_active());
+        assert_eq!(window.find_all("sidebar-tooltip").len(), 1);
+    });
+    harness.press(cx, "enter");
+    harness.read(cx, |window, _| {
+        assert!(focused(window.find("page")));
+        assert!(window.find_all("sidebar-tooltip").is_empty());
+    });
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
 async fn a_board_and_its_courses_can_be_opened_from_the_icon_sidebar(cx: &mut TestAppContext) {
     let harness = Harness::open(
         cx,
@@ -177,10 +215,18 @@ async fn a_board_and_its_courses_can_be_opened_from_the_icon_sidebar(cx: &mut Te
             window.try_find("board-cybercampus").is_some()
         })
         .await;
+    harness.read(cx, |window, _| {
+        assert_eq!(window.viewport_size().width, px(1180.));
+        assert_eq!(
+            window.find("board-cybercampus").label(),
+            Some("사이버캠퍼스 강의 공지")
+        );
+    });
     cx.simulate_window_resize(harness.window, size(px(640.), px(800.)));
     harness.read(cx, |window, cx| {
         let board = window.find("board-cybercampus");
         assert_eq!(board.role(), Some(Role::Button));
+        assert_eq!(board.label(), Some("사이버캠퍼스 강의 공지"));
         assert!(
             board.bounds().right() <= px(60.),
             "board fits in the icon column"

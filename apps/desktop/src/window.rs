@@ -1373,7 +1373,8 @@ impl MainWindow {
                     move |window, cx| sidebar_tooltip(hint.clone(), window, cx)
                 })
                 .on_prepaint(move |bounds, window, cx| {
-                    if focus.is_focused(window)
+                    if window.is_window_active()
+                        && focus.is_focused(window)
                         && window.last_input_was_keyboard()
                         && !bounds.intersect(&window.content_mask().bounds).is_empty()
                     {
