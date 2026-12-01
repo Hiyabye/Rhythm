@@ -189,10 +189,14 @@ pub(crate) mod spacing {
     #![allow(dead_code)]
     use gpui_kit::{px, Pixels};
 
+    pub(crate) const COMPACT_WIDTH: Pixels = px(1100.);
+    pub(crate) const NARROW_WIDTH: Pixels = px(800.);
     pub(crate) const SIDEBAR: Pixels = px(232.);
     pub(crate) const SIDEBAR_COMPACT: Pixels = px(200.);
     pub(crate) const SIDEBAR_ICON: Pixels = px(60.);
     pub(crate) const CONTENT_X: Pixels = px(32.);
+    pub(crate) const CONTENT_X_COMPACT: Pixels = px(26.);
+    pub(crate) const CONTENT_X_NARROW: Pixels = px(20.);
     pub(crate) const BLOCK_GAP: Pixels = px(28.);
     pub(crate) const SETTINGS_NAV: Pixels = px(176.);
     pub(crate) const SETTINGS_NAV_COMPACT: Pixels = px(150.);
