@@ -3,6 +3,7 @@
 //! holds (복원할 백업 확인), confirm and stage the restore, after which Rhythm
 //! quits without relaunching and the next launch finishes it.
 
+use crate::a11y::RevealExt as _;
 use crate::{
     a11y::{self, LiveRegion as _},
     archive::count,
@@ -435,19 +436,23 @@ impl Render for BackupPane {
                         ),
                 )
         });
-        a11y::sections()
+        div()
             .v_flex()
-            .child(group_title(
-                "백업 및 복원",
-                Some(Hint::new("백업 및 복원", HINT)),
-            ))
+            .section(
+                "backup-title",
+                group_title("백업 및 복원", Some(Hint::new("백업 및 복원", HINT))),
+            )
             .when(self.restored, |pane| {
-                pane.child(a11y::text_node(
-                    div().pb_2().text_color(palette.secondary),
-                    "지난번에 준비한 복원을 마쳤습니다.",
-                ))
+                pane.section(
+                    "backup-restored",
+                    a11y::text_node(
+                        div().pb_2().text_color(palette.secondary),
+                        "지난번에 준비한 복원을 마쳤습니다.",
+                    ),
+                )
             })
-            .child(
+            .section(
+                "backup-controls",
                 Group::new("backup")
                     .row(
                         Row::new("백업 만들기").control(
@@ -471,7 +476,8 @@ impl Render for BackupPane {
             )
             // `.archive-error` and `.archive-feedback`
             .when_some(self.error.clone(), |pane, error| {
-                pane.child(
+                pane.section(
+                    "backup-error",
                     div()
                         .py(px(10.))
                         .text_size(px(12.))
@@ -481,7 +487,8 @@ impl Render for BackupPane {
                 )
             })
             .when_some(self.notice.clone(), |pane, notice| {
-                pane.child(
+                pane.section(
+                    "backup-notice",
                     div()
                         .my(px(8.))
                         .text_size(px(12.))

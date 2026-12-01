@@ -17,6 +17,7 @@ pub(crate) mod personalization;
 pub(crate) mod proactive;
 pub(crate) mod widgets;
 
+use crate::a11y::RevealExt as _;
 use crate::{
     a11y::{self, LiveRegion as _, Press as _},
     clock::ClockFormat,
@@ -181,7 +182,7 @@ impl MainWindow {
                 let target = Page::Settings(item.id);
                 // `.pane-item`: a button; GPUI has no `aria-current`, so the
                 // open pane is selected and says 현재 페이지.
-                div()
+                let pane = div()
                     .id(("pane", index))
                     .test_support()
                     .tab_index(0)
@@ -218,7 +219,8 @@ impl MainWindow {
                     .on_press(cx.listener(move |this, _: &ClickEvent, _, cx| {
                         this.page = target;
                         cx.notify();
-                    }))
+                    }));
+                a11y::reveal(item.label, pane)
             })
             .collect();
         let body = match current {
@@ -244,7 +246,7 @@ impl MainWindow {
             // Both columns are scrolled into view part by part as keyboard
             // focus reaches them.
             .child(
-                a11y::sections()
+                div()
                     .v_flex()
                     .w(spacing::SETTINGS_NAV)
                     .flex_shrink_0()
@@ -252,15 +254,19 @@ impl MainWindow {
                     .children(panes),
             )
             .child(
-                a11y::sections()
+                div()
                     .v_flex()
                     .flex_1()
                     .min_w_0()
                     .max_w(spacing::SETTINGS_PANE)
-                    .child(pane_title(pane_label(current), &self.pane_title_focus))
+                    .section(
+                        "settings-title",
+                        pane_title(pane_label(current), &self.pane_title_focus),
+                    )
                     .when(loading, |pane| {
                         // `.loading`
-                        pane.child(
+                        pane.section(
+                            "settings-loading",
                             a11y::live_status(
                                 "settings-loading",
                                 "저장된 설정을 불러오는 중입니다…",
@@ -270,7 +276,7 @@ impl MainWindow {
                             .text_color(palette.secondary),
                         )
                     })
-                    .child(body),
+                    .section("settings-body", body),
             )
     }
 
@@ -290,13 +296,13 @@ impl MainWindow {
     /// 확장 기능; `compact` (the setup flow's) leaves out the footnote.
     pub(crate) fn extensions(&self, compact: bool, cx: &mut Context<Self>) -> impl IntoElement {
         let Some(snapshot) = &self.snapshot else {
-            return a11y::sections();
+            return div();
         };
         let busy = self.busy;
-        a11y::sections()
+        div()
             .v_flex()
             .when(!compact, |pane| {
-                pane.child(footnote(
+                pane.section("extensions-note", footnote(
                     "켠 기능만 메뉴, 오늘 화면, 설정에 나타납니다. 꺼도 공지와 설정은 지워지지 않습니다.",
                     cx,
                 ))
@@ -325,8 +331,8 @@ impl MainWindow {
                             )
                         });
                         [
-                            group_title(title, None).into_any_element(),
-                            Group::new(title).rows(rows).into_any_element(),
+                            a11y::reveal(format!("extension-title-{title}"), group_title(title, None)),
+                            a11y::reveal(format!("extension-group-{title}"), Group::new(title).rows(rows)),
                         ]
                     })
                     .into_iter()
@@ -393,11 +399,12 @@ impl MainWindow {
                     )),
             );
         // 초기 설정 is a group of its own, as in `App.svelte`.
-        a11y::sections()
+        div()
             .v_flex()
-            .child(choices)
+            .section("general-choices", choices)
             .when(rerun, |pane| {
-                pane.child(
+                pane.section(
+                    "general-setup",
                     div().mt(px(14.)).child(
                         Group::new("general-setup").row(
                             Row::new("초기 설정")
@@ -420,12 +427,12 @@ impl MainWindow {
 
     /// 알림·백그라운드: its two parts, each loading on its own.
     fn notifications(&self) -> impl IntoElement {
-        a11y::sections().v_flex().children(
-            self.proactive_panes()
-                .map(|panes| [panes.background.clone(), panes.notifications.clone()])
-                .into_iter()
-                .flatten(),
-        )
+        div()
+            .v_flex()
+            .when_some(self.proactive_panes(), |pane, panes| {
+                pane.section("background-settings", panes.background.clone())
+                    .section("notification-settings", panes.notifications.clone())
+            })
     }
 }
 

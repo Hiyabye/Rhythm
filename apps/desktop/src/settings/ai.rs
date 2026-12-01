@@ -10,6 +10,7 @@
 //! only from the 분류 모델 설치 button.
 
 use super::widgets::{disclosure, error_line, footnote, group_title, Group, Hint, Row};
+use crate::a11y::RevealExt as _;
 use crate::{
     a11y,
     archive::count,
@@ -829,12 +830,7 @@ impl AiPane {
     }
 
     /// 고급: this device and the model folder.
-    fn advanced(
-        &self,
-        data: &AiSnapshot,
-        palette: &Palette,
-        cx: &mut Context<Self>,
-    ) -> a11y::Sections {
+    fn advanced(&self, data: &AiSnapshot, palette: &Palette, cx: &mut Context<Self>) -> Div {
         let busy = self.controls_busy();
         let storage = &data.model_storage;
         let open = self.advanced_open;
@@ -883,11 +879,12 @@ impl AiPane {
         );
         let hardware = &data.hardware;
         // `.advanced`
-        a11y::sections()
+        div()
             .v_flex()
             .items_start()
             .mt(px(28.))
-            .child(
+            .section(
+                "ai-advanced-toggle",
                 // `.advanced>summary`
                 disclosure(
                     "ai-advanced",
@@ -903,7 +900,8 @@ impl AiPane {
                 .px(px(4.))
                 .when(open, |summary| summary.mb(px(10.))),
             )
-            .child(
+            .section(
+                "ai-advanced-content",
                 Collapsible::new().w_full().open(open).content(
                     div()
                         .v_flex()
@@ -948,10 +946,11 @@ impl Render for AiPane {
         let loading = self.data.is_none() && self.fetch_error.is_none();
         let body = self.data.as_ref().map(|data| {
             let retired = retired_models(&data.models);
-            a11y::sections()
+            div()
                 .v_flex()
-                .child(group_title("공지 분류", None))
-                .child(
+                .section("ai-classification-title", group_title("공지 분류", None))
+                .section(
+                    "ai-classification",
                     Group::new("ai-classification")
                         .row(self.classification_row(data, &palette, cx)),
                 )
@@ -960,21 +959,26 @@ impl Render for AiPane {
                         .iter()
                         .map(|model| self.retired_row(model, &palette, cx))
                         .collect();
-                    body.child(group_title("더 이상 제공하지 않는 모델", None))
-                        .child(
-                            Group::new("ai-retired")
-                                .list("더 이상 제공하지 않는 모델")
-                                .rows(rows),
-                        )
+                    body.section(
+                        "ai-retired-title",
+                        group_title("더 이상 제공하지 않는 모델", None),
+                    )
+                    .section(
+                        "ai-retired",
+                        Group::new("ai-retired")
+                            .list("더 이상 제공하지 않는 모델")
+                            .rows(rows),
+                    )
                 })
-                .child(self.advanced(data, &palette, cx))
+                .section("ai-advanced", self.advanced(data, &palette, cx))
         });
-        a11y::sections()
+        div()
             .id("ai-settings")
             .v_flex()
             .when(loading, |pane| {
                 // `.loading`
-                pane.child(
+                pane.section(
+                    "ai-loading",
                     a11y::live_status("ai-loading", LOADING)
                         .pb(px(25.))
                         .text_size(px(12.))
@@ -982,24 +986,28 @@ impl Render for AiPane {
                 )
             })
             .when_some(self.error.clone(), |pane, error| {
-                pane.child(error_line("ai-error", error, &palette))
+                pane.section("ai-error", error_line("ai-error", error, &palette))
             })
             .when_some(self.fetch_error.clone(), |pane, error| {
-                pane.child(error_line("ai-fetch-error", error, &palette))
-                    .child(
-                        div().h_flex().child(
-                            Button::new("ai-refetch")
-                                .link()
-                                .role(Role::Button)
-                                .label("모델 정보 다시 확인")
-                                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                                    this.refresh(cx);
-                                    cx.notify();
-                                })),
-                        ),
-                    )
+                pane.section(
+                    "ai-fetch-error",
+                    error_line("ai-fetch-error", error, &palette),
+                )
+                .section(
+                    "ai-retry",
+                    div().h_flex().child(
+                        Button::new("ai-refetch")
+                            .link()
+                            .role(Role::Button)
+                            .label("모델 정보 다시 확인")
+                            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                                this.refresh(cx);
+                                cx.notify();
+                            })),
+                    ),
+                )
             })
-            .children(body)
+            .when_some(body, |pane, body| pane.section("ai-body", body))
     }
 }
 
@@ -1014,6 +1022,78 @@ mod tests {
         Variant,
     };
     use rhythm_core::intelligence::models::catalog;
+
+    #[gpui_kit::test]
+    async fn an_ai_error_above_the_focused_folder_button_does_not_steal_its_reveal(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use crate::{
+            a11y,
+            nav::{Page, Pane},
+            ui_test::{Harness, Start},
+        };
+        use gpui_kit::{point, px, size, test::TestWindowExt as _, ScrollDelta};
+        use rhythm_core::extensions;
+
+        const BUTTON: &str = "ai-choose-folder";
+        let harness = Harness::open(
+            cx,
+            Start {
+                page: Page::Settings(Pane::Ai),
+                extensions: &[extensions::AI],
+                ..Start::default()
+            },
+        )
+        .await;
+        let view = harness.view.upgrade().expect("the main window is open");
+        let pane = harness.read(cx, |_, cx| view.read(cx).ai_pane().unwrap().clone());
+        harness.read(cx, |_, cx| {
+            pane.update(cx, |pane, cx| {
+                pane.advanced_open = true;
+                cx.notify();
+            });
+        });
+        harness
+            .until(cx, |window, _| window.try_find(BUTTON).is_some())
+            .await;
+        for _ in 0..24 {
+            if harness.read(cx, |window, _| window.find(BUTTON).focused() == Some(true)) {
+                break;
+            }
+            harness.press(cx, "tab");
+        }
+        cx.simulate_window_resize(harness.window, size(px(1180.), px(180.)));
+        harness.read(cx, |window, cx| {
+            window.scroll("page", ScrollDelta::Pixels(point(px(0.), px(1000.))), cx);
+            window.render_frame(cx);
+            let button = window.find(BUTTON);
+            assert_eq!(button.focused(), Some(true));
+            assert!(!button.visible());
+            assert_eq!(view.read(cx).page_scroll_offset().y, px(0.));
+
+            // Deliver the error and request reveal before either is drawn.
+            pane.update(cx, |pane, cx| {
+                pane.error = Some("설정을 저장하지 못했습니다.".into());
+                cx.notify();
+            });
+            let handle = window.focused(cx).expect("the folder button has focus");
+            a11y::reveal_focus(&handle, window, cx);
+        });
+        for _ in 0..3 {
+            harness.read(cx, |window, cx| window.simulate_next_frame(cx));
+        }
+        harness.read(cx, |window, _| {
+            assert_eq!(window.find("ai-error").role(), Some(gpui_kit::Role::Alert));
+            let button = window.find(BUTTON);
+            assert_eq!(button.focused(), Some(true));
+            assert!(
+                button.visible(),
+                "reveal should scroll to the folder button"
+            );
+        });
+        drop((pane, view));
+        harness.finish(cx).await;
+    }
 
     fn model(id: &str, kind: &str, status: &str, ownership: &str) -> AiModel {
         AiModel {

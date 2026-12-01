@@ -8,6 +8,7 @@
 //! while it is off). Only 지금 받기 syncs, on its click.
 
 use super::widgets::{error_line, Hint};
+use crate::a11y::RevealExt as _;
 use crate::{
     a11y,
     backend::Backend,
@@ -353,13 +354,14 @@ impl Render for FeedPane {
             .feed
             .as_ref()
             .and_then(|feed| self.notes(feed, &palette, cx));
-        a11y::sections()
+        div()
             .id("feed-settings")
             .role(Role::Group)
             .aria_label("공지 피드")
             .v_flex()
             .mb(px(20.))
-            .child(
+            .section(
+                "feed-toolbar",
                 // `.feed-bar`
                 div()
                     .h_flex()
@@ -412,9 +414,9 @@ impl Render for FeedPane {
                     ),
             )
             .when_some(error, |pane, error| {
-                pane.child(error_line("feed-error", error, &palette))
+                pane.section("feed-error", error_line("feed-error", error, &palette))
             })
-            .children(notes)
+            .when_some(notes, |pane, notes| pane.section("feed-notes", notes))
     }
 }
 

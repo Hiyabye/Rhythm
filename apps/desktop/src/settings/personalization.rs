@@ -16,6 +16,7 @@ use super::{
     interest_picker::{self, Entering, Picks, Toggle},
     widgets::{group_heading, group_title, segmented, Group, Hint, Row, Segment},
 };
+use crate::a11y::RevealExt as _;
 use crate::{
     a11y,
     backend::Backend,
@@ -1153,18 +1154,25 @@ impl Render for PersonalizationPane {
                 .update(rows.into_iter().map(|row| row.node.label));
         }
         let body = match self.data.clone() {
-            Some(data) => a11y::sections()
+            Some(data) => div()
                 .v_flex()
-                .child(group_title("프로필", None))
-                .child(self.profile_group(&palette, cx))
-                .child(group_heading(
-                    "관심 분야",
-                    Some(Hint::new("관심 분야", INTERESTS_HINT)),
-                    Some(&self.interests_heading),
-                ))
-                .child(self.interests_group(&data, &palette, window, cx))
+                .section("personalization-profile-title", group_title("프로필", None))
+                .section("personalization-profile", self.profile_group(&palette, cx))
+                .section(
+                    "personalization-interests-title",
+                    group_heading(
+                        "관심 분야",
+                        Some(Hint::new("관심 분야", INTERESTS_HINT)),
+                        Some(&self.interests_heading),
+                    ),
+                )
+                .section(
+                    "personalization-interests",
+                    self.interests_group(&data, &palette, window, cx),
+                )
                 .when(!self.compact, |body| {
-                    body.child(
+                    body.section(
+                        "personalization-learning",
                         div()
                             .mt(px(14.))
                             .child(self.learning_group(&data, &palette, cx)),
@@ -1193,11 +1201,12 @@ impl Render for PersonalizationPane {
                 )
                 .into_any_element(),
         };
-        a11y::sections()
+        div()
             .v_flex()
             // `.archive-error` (`role="alert"`)
             .when_some(self.error.clone(), |pane, error| {
-                pane.child(
+                pane.section(
+                    "personalization-error",
                     a11y::alert("personalization-error", error)
                         .py(px(10.))
                         .text_size(px(12.))
@@ -1206,13 +1215,14 @@ impl Render for PersonalizationPane {
                 )
             })
             .when(self.reset_pending, |pane| {
-                pane.child(
+                pane.section(
+                    "personalization-status",
                     a11y::live_status("personalization-status", RESETTING)
                         .text_size(px(12.))
                         .text_color(palette.secondary),
                 )
             })
-            .child(body)
+            .section("personalization-body", body)
     }
 }
 

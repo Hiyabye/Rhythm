@@ -8,6 +8,7 @@ use super::{
     model::{stale, studium_state_label},
     view::{actions, button, help, status},
 };
+use crate::a11y::RevealExt as _;
 use crate::{
     a11y::{self, LiveRegion as _},
     backend::Backend,
@@ -488,12 +489,7 @@ impl MiniView {
         }
     }
 
-    fn content(
-        &self,
-        value: &Snapshot,
-        palette: &Palette,
-        cx: &mut Context<Self>,
-    ) -> a11y::Sections {
+    fn content(&self, value: &Snapshot, palette: &Palette, cx: &mut Context<Self>) -> Div {
         let room = value.rooms.iter().find(|room| room.id == self.view_room);
         let result = value
             .results
@@ -618,7 +614,7 @@ impl MiniView {
                         })),
                 )
             });
-        a11y::sections()
+        div()
             .v_flex()
             .gap(px(12.))
             .child(a11y::reveal(
@@ -637,17 +633,17 @@ impl MiniView {
                     ),
             ))
             .child(a11y::reveal("mini-detail-unit", detail))
-            .child(summary)
+            .section("mini-summary", summary)
             .child(a11y::reveal("mini-start-unit", action_row))
-            .child(status(
+            .section("mini-automatic", status(
                 "mini-automatic",
                 automatic_line(value, self.clock),
                 palette,
             ))
             .when_some(value.automatic.error.clone(), |content, error| {
-                content.child(danger("mini-automatic-error", error, palette))
+                content.section("mini-automatic-error", danger("mini-automatic-error", error, palette))
             })
-            .child(help(
+            .section("mini-help", help(
                 "창을 열거나 표시를 바꿔도 새로 조회하지 않습니다. 자동 확인 설정은 기본 창에서 바꿀 수 있습니다.",
                 palette,
             ))
@@ -690,11 +686,12 @@ impl Render for MiniView {
             .bg(palette.bg)
             .text_color(palette.text)
             .child(
-                a11y::sections()
+                div()
                     .v_flex()
                     .gap(px(12.))
                     .p(px(16.))
-                    .child(
+                    .section(
+                        "mini-title",
                         div()
                             .v_flex()
                             .gap(px(4.))
@@ -711,7 +708,9 @@ impl Render for MiniView {
                     )
                     .when_some(
                         self.error.clone().or_else(|| self.event_error.clone()),
-                        |main, error| main.child(error_line("mini-error", error, palette)),
+                        |main, error| {
+                            main.section("mini-error", error_line("mini-error", error, palette))
+                        },
                     )
                     .child(a11y::reveal(
                         "mini-actions-unit",
@@ -741,7 +740,7 @@ impl Render for MiniView {
                                 this.set_on_top(*checked, window, cx)
                             })),
                     ))
-                    .child(body)
+                    .section("mini-body", body)
                     .with_animation(
                         "mini-entry",
                         motion::ease_out(motion::ENTRY_FADE),

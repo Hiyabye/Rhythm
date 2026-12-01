@@ -7,6 +7,7 @@
 
 mod format;
 
+use crate::a11y::RevealExt as _;
 use crate::{
     a11y::{self, Press as _},
     backend::Backend,
@@ -180,7 +181,12 @@ impl MealsPage {
             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.open_image(&url, cx)))
     }
 
-    fn loaded(&self, loaded: &Loaded, window: &Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    fn loaded(
+        &self,
+        loaded: &Loaded,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<a11y::Reveal> {
         let palette = theme::palette(cx);
         let (current, next) = weeks(&loaded.meals, loaded.today);
         let this_monday = monday(loaded.today);
@@ -217,35 +223,39 @@ impl MealsPage {
                     cx,
                 ))
             });
-        let mut parts = vec![toolbar.into_any_element()];
+        let mut parts = vec![a11y::reveal("meals-toolbar", toolbar)];
         let week = if self.show_next { next } else { current };
         match week {
-            None => parts.push(
+            None => parts.push(a11y::reveal(
+                "meals-empty",
                 empty(
                     Name::Meals,
                     "이번 주 식단이 아직 없습니다",
                     "기숙사 게시판에 이번 주 메뉴표가 올라오면 다음 동기화 때 받아 옵니다.".into(),
                     None,
                     palette,
-                )
-                .into_any_element(),
-            ),
-            Some(week) if week.status == MealStatus::Unreadable => parts.push(
+                ),
+            )),
+            Some(week) if week.status == MealStatus::Unreadable => parts.push(a11y::reveal(
+                "meals-unreadable",
                 empty(
                     Name::Warning,
                     "메뉴표를 글자로 읽지 못했습니다",
                     unreadable(self.show_next),
                     Some(self.image_button(&week.image_url, cx).into_any_element()),
                     palette,
-                )
-                .into_any_element(),
-            ),
+                ),
+            )),
             Some(week) => {
-                parts.push(self.day_tabs(week, loaded, palette, cx).into_any_element());
+                parts.push(a11y::reveal(
+                    "meals-day-tabs",
+                    self.day_tabs(week, loaded, palette, cx),
+                ));
                 if let Some(day) = week.days.get(self.selected) {
                     let narrow = window.viewport_size().width < px(560.);
                     let name = tab_label(self.selected, &day.day, self.is_today(&day.day, loaded));
-                    parts.push(
+                    parts.push(a11y::reveal(
+                        "meals-panel",
                         div()
                             .id("meal-panel")
                             .test_support()
@@ -262,12 +272,12 @@ impl MealsPage {
                                             self.row(index, row, narrow, palette)
                                         }),
                                     ),
-                            )
-                            .into_any_element(),
-                    );
+                            ),
+                    ));
                 }
                 let note = footnote(week.low_resolution);
-                parts.push(
+                parts.push(a11y::reveal(
+                    "meals-footnote",
                     div()
                         .v_flex()
                         .items_start()
@@ -282,9 +292,8 @@ impl MealsPage {
                                 .text_color(palette.muted)
                                 .child(note),
                         )
-                        .child(self.image_button(&week.image_url, cx))
-                        .into_any_element(),
-                );
+                        .child(self.image_button(&week.image_url, cx)),
+                ));
             }
         }
         parts
@@ -458,17 +467,20 @@ impl Render for MealsPage {
             _ => self.open_error.clone(),
         };
         // Every part is scrolled into view as keyboard focus reaches it.
-        let mut page = a11y::sections()
+        let mut page = div()
             .v_flex()
             .max_w(px(820.))
             .gap(px(14.))
-            .when(!self.notices, |page| page.child(self.note(palette, cx)))
+            .when(!self.notices, |page| {
+                page.section("meals-notice-note", self.note(palette, cx))
+            })
             .when_some(error, |page, error| {
-                page.child(error_line("meals-error", error, palette))
+                page.section("meals-error", error_line("meals-error", error, palette))
             });
         match &self.result {
             None => {
-                page = page.child(
+                page = page.section(
+                    "meals-loading",
                     div()
                         .id("meals-loading")
                         .role(Role::Status)

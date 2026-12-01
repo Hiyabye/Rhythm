@@ -10,6 +10,7 @@
 //! and owns its pane entities, so their saves, notices and clicks take the
 //! window's usual paths.
 
+use crate::a11y::RevealExt as _;
 use crate::{
     a11y,
     archive::count,
@@ -748,13 +749,14 @@ impl MainWindow {
             .child(
                 // `.setup-column`; every part is scrolled into view as
                 // keyboard focus reaches it.
-                a11y::sections()
+                div()
                     .v_flex()
                     .w_full()
                     .max_w(px(600.))
                     .min_h_full()
                     .mx_auto()
-                    .child(
+                    .section(
+                        "setup-brand",
                         // `.brand`
                         div()
                             .h_flex()
@@ -768,8 +770,12 @@ impl MainWindow {
                             .child(beat(palette.accent))
                             .child("Rhythm"),
                     )
-                    .child(step_indicator(&steps, index, &palette))
-                    .child(
+                    .section(
+                        "setup-step-indicator",
+                        step_indicator(&steps, index, &palette),
+                    )
+                    .section(
+                        "setup-body",
                         // `.setup-body`
                         div()
                             .id("setup-body")
@@ -906,25 +912,32 @@ impl MainWindow {
     }
 
     /// The AI step: its own model tile and the footnote.
-    fn setup_ai(&self, cx: &mut Context<Self>) -> a11y::Sections {
+    fn setup_ai(&self, cx: &mut Context<Self>) -> Div {
         let palette = *theme::palette(cx);
         let Some(setup) = &self.setup else {
-            return a11y::sections();
+            return div();
         };
         let tile_view = setup.ai.as_ref().and_then(|ai| {
             let (entry, model) = setup_model(&ai.catalog, &ai.models);
             entry.map(|entry| (ai, entry, model))
         });
-        a11y::sections()
+        div()
             .v_flex()
             .when_some(setup.ai_error.clone(), |step, error| {
-                step.child(error_line("setup-ai-error", error, &palette))
+                step.section(
+                    "setup-ai-error",
+                    error_line("setup-ai-error", error, &palette),
+                )
             })
             .map(|step| match tile_view {
                 Some((ai, entry, model)) => step
-                    .child(self.model_tile(entry, model, ai.busy, &palette, cx))
-                    .child(footnote(AI_FOOTNOTE, cx).mx(px(4.))),
-                None if setup.ai_error.is_none() => step.child(
+                    .section(
+                        "setup-model",
+                        self.model_tile(entry, model, ai.busy, &palette, cx),
+                    )
+                    .section("setup-ai-note", footnote(AI_FOOTNOTE, cx).mx(px(4.))),
+                None if setup.ai_error.is_none() => step.section(
+                    "setup-ai-loading",
                     a11y::live_status("setup-ai-loading", AI_LOADING)
                         .text_size(px(12.))
                         .text_color(palette.secondary),
