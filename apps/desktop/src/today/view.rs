@@ -179,7 +179,7 @@ impl Today {
         cx: &mut Context<Self>,
     ) -> a11y::Sections {
         let palette = theme::palette(cx);
-        let now = Local::now();
+        let now = crate::clock::local_now();
         a11y::sections()
             .v_flex()
             .child(
@@ -465,7 +465,7 @@ fn first_run(palette: &Palette, cx: &mut Context<Today>) -> Div {
 impl Today {
     fn week_pane(&self, cx: &mut Context<Self>) -> a11y::Sections {
         let palette = theme::palette(cx);
-        let now = Local::now();
+        let now = crate::clock::local_now();
         let today = now.date_naive();
         let days = format::week_days(today);
         let last = days[6];

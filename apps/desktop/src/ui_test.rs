@@ -35,6 +35,9 @@ use std::{
 };
 use tokio::runtime::Runtime;
 
+#[cfg(target_os = "macos")]
+mod screenshots;
+
 /// How long a test waits for core's answers and the frames they bring; it
 /// bounds only a failing test, so it leaves room for slow CI machines.
 const WAIT: Duration = Duration::from_secs(20);
@@ -136,45 +139,11 @@ impl Harness {
         // Core's calls run on a tokio runtime, which the test scheduler
         // cannot drive: it has to wait for them in real time.
         cx.executor().allow_parking();
-        let profile = Profile::new();
-        let runtime = Arc::new(
-            tokio::runtime::Builder::new_multi_thread()
-                .worker_threads(2)
-                .enable_all()
-                .build()
-                .expect("a tokio runtime"),
-        );
-        let (shell, commands) = shell::GpuiShell::new();
-        let app = Rhythm::open_in_dir(
-            profile.0.join("data"),
-            &profile.0.join("resources"),
-            Config {
-                identifier: "io.github.hiyabye.rhythm.gpui.test".into(),
-                user_agent: "Rhythm/test",
-                runtime: runtime.handle().clone(),
-                shell: Arc::new(shell),
-            },
-        )
-        .expect("core opens on a temporary profile");
-        let app = Arc::new(app);
-        runtime
-            .block_on(prepare(&app, &start, onboarded))
-            .expect("the profile is prepared");
-        let events = app.events();
-        let backend = Backend {
-            app: app.clone(),
-            runtime: runtime.clone(),
-        };
+        let (profile, backend, commands) = test_profile(&start, onboarded);
+        let app = backend.app.clone();
+        let runtime = backend.runtime.clone();
         let (window, view) = cx.update(|cx| {
-            gpui_kit::init(cx);
-            dialog::init(cx);
-            a11y::init(cx);
-            reader::init(cx);
-            fonts::register(cx);
-            theme::set("light".into(), cx);
-            shell::serve(commands, cx);
-            shell::forward_events(events, cx);
-            cx.set_global(backend);
+            init_ui(backend, commands, cx);
             window::open_on(start.page, cx)
         });
         let harness = Self {
@@ -265,6 +234,46 @@ impl Harness {
         })
         .await;
     }
+}
+
+fn test_profile(start: &Start<'_>, onboarded: bool) -> (Profile, Backend, shell::Commands) {
+    let profile = Profile::new();
+    let runtime = Arc::new(
+        tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .expect("a tokio runtime"),
+    );
+    let (shell, commands) = shell::GpuiShell::new();
+    let app = Rhythm::open_in_dir(
+        profile.0.join("data"),
+        &profile.0.join("resources"),
+        Config {
+            identifier: "io.github.hiyabye.rhythm.gpui.test".into(),
+            user_agent: "Rhythm/test",
+            runtime: runtime.handle().clone(),
+            shell: Arc::new(shell),
+        },
+    )
+    .expect("core opens on a temporary profile");
+    let app = Arc::new(app);
+    runtime
+        .block_on(prepare(&app, start, onboarded))
+        .expect("the profile is prepared");
+    (profile, Backend { app, runtime }, commands)
+}
+
+fn init_ui(backend: Backend, commands: shell::Commands, cx: &mut App) {
+    gpui_kit::init(cx);
+    dialog::init(cx);
+    a11y::init(cx);
+    reader::init(cx);
+    fonts::register(cx);
+    theme::set("light".into(), cx);
+    shell::serve(commands, cx);
+    shell::forward_events(backend.app.events(), cx);
+    cx.set_global(backend);
 }
 
 /// Waits until `done` holds, running GPUI's tasks in between; fails with

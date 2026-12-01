@@ -12,7 +12,7 @@ use crate::{
     nav::Pane,
     reader::archive_error,
 };
-use chrono::{Days, Local, NaiveDate};
+use chrono::{Days, NaiveDate};
 use format::{WeekData, WeekLoad};
 use gpui_kit::*;
 use rhythm_core::{
@@ -181,7 +181,7 @@ impl Today {
         if !self.week {
             return;
         }
-        let now = Local::now();
+        let now = crate::clock::local_now();
         let day_changed = self.week_day != Some(now.date_naive());
         if day_changed {
             self.load_week(cx);
@@ -194,7 +194,7 @@ impl Today {
     }
 
     fn load_week(&mut self, cx: &mut Context<Self>) {
-        let today = Local::now().date_naive();
+        let today = crate::clock::local_now().date_naive();
         self.week_day = Some(today);
         self.week_generation += 1;
         let generation = self.week_generation;
@@ -236,7 +236,7 @@ impl Today {
                 if generation != this.week_generation {
                     return;
                 }
-                let Some(data) = load.for_day(Local::now().date_naive()) else {
+                let Some(data) = load.for_day(crate::clock::local_now().date_naive()) else {
                     return;
                 };
                 this.week_all_deadlines = data.all_deadlines(this.week_all_deadlines);

@@ -71,14 +71,14 @@ impl TasksPage {
             history_open: false,
             calendar,
             clock,
-            now: Utc::now(),
+            now: crate::clock::utc_now(),
             _load: load,
             _clock: timer,
         }
     }
 
     pub(crate) fn tick(&mut self, cx: &mut Context<Self>) {
-        self.now = Utc::now();
+        self.now = crate::clock::utc_now();
         cx.notify();
     }
 
@@ -266,24 +266,25 @@ impl Render for TasksPage {
         page.child(upcoming_heading)
             .child(upcoming)
             .when(!rest.is_empty(), |page| {
+                let history = disclosure(
+                    "task-history",
+                    heading(HISTORY, rest.len()),
+                    self.history_open,
+                    cx.listener(|this, _: &ClickEvent, _, cx| {
+                        this.history_open = !this.history_open;
+                        cx.notify();
+                    }),
+                    cx,
+                )
+                .py_2()
+                .text_size(px(13.));
+                #[cfg(test)]
+                let history = gpui_kit::test::TestSupportExt::test_support(history);
                 page.child(
                     div()
                         .v_flex()
                         .items_start()
-                        .child(
-                            disclosure(
-                                "task-history",
-                                heading(HISTORY, rest.len()),
-                                self.history_open,
-                                cx.listener(|this, _: &ClickEvent, _, cx| {
-                                    this.history_open = !this.history_open;
-                                    cx.notify();
-                                }),
-                                cx,
-                            )
-                            .py_2()
-                            .text_size(px(13.)),
-                        )
+                        .child(history)
                         .when(self.history_open, |history| {
                             history.child(self.list(rest, false, palette, cx))
                         }),
