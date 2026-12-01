@@ -1,7 +1,7 @@
 //! Opt-in README screenshots using the real GPUI window and a synthetic profile.
 
 use super::*;
-use chrono::{Days, NaiveDate};
+use chrono::{Days, Local, NaiveDate};
 use gpui_apple::AppleTextSystem;
 use gpui_kit::{font, platform, HeadlessAppContext, PlatformTextSystem};
 use rhythm_core::storage::{
@@ -10,6 +10,8 @@ use rhythm_core::storage::{
 };
 use std::path::Path;
 
+// Core ranking freshness and due_today use the real clock. The fixture
+// dates are more than 30 days old, so those results stay stable.
 const DAY: NaiveDate = NaiveDate::from_ymd_opt(2026, 10, 1).unwrap();
 const SCHOLARSHIP: &str = "2026학년도 2학기 교내 장학금 신청 안내";
 const HACKATHON: &str = "교내 AI 해커톤 참가팀 모집";
@@ -67,8 +69,15 @@ const NOTICES: [(&str, &str, &str, &str, &str); 6] = [
 fn generate() {
     let Some(output) = std::env::var_os("RHYTHM_GPUI_SCREENSHOTS").filter(|out| !out.is_empty())
     else {
+        eprintln!("GPUI screenshot generator skipped. Set RHYTHM_GPUI_SCREENSHOTS=1 to enable it.");
         return;
     };
+    let now = DAY.and_hms_opt(3, 0, 0).unwrap().and_utc();
+    assert_eq!(
+        now.with_timezone(&Local).offset().local_minus_utc(),
+        9 * 3600,
+        "GPUI screenshots require Asia/Seoul. Run with TZ=Asia/Seoul."
+    );
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let output = if output == "1" {
         root.join("target/gpui-screenshots")
@@ -76,7 +85,8 @@ fn generate() {
         root.join(output)
     };
     std::fs::create_dir_all(&output).expect("the screenshot output directory");
-    crate::clock::SCREENSHOT_TIME.set(Some(DAY.and_hms_opt(3, 0, 0).unwrap().and_utc()));
+    let _reset_clock = ResetScreenshotTime;
+    crate::clock::SCREENSHOT_TIME.set(Some(now));
     let (profile, backend, commands) = test_profile(
         &Start {
             extensions: &[
@@ -209,6 +219,14 @@ fn generate() {
     backend.runtime.block_on(backend.app.shutdown());
     drop(backend);
     drop(profile);
+}
+
+struct ResetScreenshotTime;
+
+impl Drop for ResetScreenshotTime {
+    fn drop(&mut self) {
+        crate::clock::SCREENSHOT_TIME.set(None);
+    }
 }
 
 fn open(cx: &mut HeadlessAppContext, page: Page) -> AnyWindowHandle {

@@ -155,6 +155,7 @@ pub(crate) fn open_on(page: Page, cx: &mut App) -> (AnyWindowHandle, WeakEntity<
     (main.window, main.view.clone())
 }
 
+/// Opens a static capture window without a MainWindowRef, so core events do not reach it.
 #[cfg(all(test, target_os = "macos"))]
 pub(crate) fn open_for_screenshot(page: Page, cx: &mut App) -> AnyWindowHandle {
     let options = WindowOptions {

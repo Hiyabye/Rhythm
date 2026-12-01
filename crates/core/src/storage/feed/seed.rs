@@ -84,7 +84,8 @@ impl Store {
     }
 
     /// Mirrors classified notices with their bodies already cached, as if
-    /// they had been opened offline after a sync.
+    /// they had been opened offline after a sync. Applies a full snapshot
+    /// that replaces earlier feed notices.
     pub fn cached_feed_notices_for_test(
         &self,
         notices: &[(&str, ArticleInput, &str)],
@@ -154,7 +155,8 @@ impl Store {
     }
 
     /// Mirrors a menu week through a full snapshot that replaces earlier feed
-    /// state. Use either this helper or `feed_notice_for_test` in a seed.
+    /// state. Use only one snapshot helper in a seed (`meal_week_for_test`,
+    /// `feed_notice_for_test` or `cached_feed_notices_for_test`).
     pub fn meal_week_for_test(&self, week: rhythm_feed::record::MealWeek) -> Result<(), String> {
         self.feed_apply_snapshot(
             1,

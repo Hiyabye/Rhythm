@@ -278,7 +278,7 @@ impl Render for TasksPage {
                 )
                 .py_2()
                 .text_size(px(13.));
-                #[cfg(all(test, target_os = "macos"))]
+                #[cfg(test)]
                 let history = gpui_kit::test::TestSupportExt::test_support(history);
                 page.child(
                     div()
