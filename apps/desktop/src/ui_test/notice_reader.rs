@@ -357,6 +357,12 @@ const REVISED: &str =
     "원문이 수정됨 · 학교 사이트의 본문이 받아 둔 요약과 달라서 현재 본문을 보관했습니다.";
 const CONNECTION_ERROR: &str = "학교 서버에 연결하지 못했습니다.";
 
+async fn wait_for_reply(gate: &Notify) -> Result<(), FetchError> {
+    tokio::time::timeout(WAIT * 3, gate.notified())
+        .await
+        .map_err(|_| CONNECTION_ERROR.into())
+}
+
 #[derive(Clone, Default)]
 struct School {
     requests: Arc<Mutex<Vec<String>>>,
@@ -393,7 +399,7 @@ impl School {
                     ROBOTS => (b"User-agent: *\nAllow: /\n".to_vec(), "text/plain"),
                     BODY => {
                         if let Some(gate) = &school.body_gate {
-                            gate.notified().await;
+                            wait_for_reply(gate).await?;
                         }
                         if school.fail_first_body && attempt == 1 {
                             return Err(CONNECTION_ERROR.into());
@@ -406,7 +412,7 @@ impl School {
                     }
                     IMAGE if school.files => {
                         if let Some(gate) = &school.image_gate {
-                            gate.notified().await;
+                            wait_for_reply(gate).await?;
                         }
                         let mut png = Cursor::new(Vec::new());
                         image::DynamicImage::new_rgb8(1, 1)
@@ -493,6 +499,8 @@ async fn open_feed_notice(cx: &mut TestAppContext, school: &School) -> Harness {
     harness
 }
 
+// The headless window builds no accessibility tree for RichText, so these
+// checks cover the regions. The core App test checks the stored body text.
 fn assert_summary(window: &mut Window) {
     let summary = window.find("reader-summary");
     assert_eq!(summary.role(), Some(Role::Region));
