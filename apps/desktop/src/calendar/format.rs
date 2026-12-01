@@ -9,6 +9,7 @@ use rhythm_core::storage::{
     cybercampus::CybercampusTask,
     notice_dates::{CalendarEvent, NoticeDate},
 };
+use std::{collections::HashMap, fmt::Write as _};
 
 pub(crate) const WEEKDAYS: [&str; 7] = ["일", "월", "화", "수", "목", "금", "토"];
 
@@ -80,8 +81,48 @@ pub(crate) fn notice_date_on(date: &NoticeDate, day: &str) -> bool {
     date.day.as_str() <= day && day <= date.end_day.as_deref().unwrap_or(&date.day)
 }
 
+/// An extraction can renumber ordinals after a revision. Count occurrences
+/// within each identical signature so unrelated dates cannot change a key.
+pub(crate) fn keyed_notice_dates<'a>(
+    dates: impl IntoIterator<Item = &'a NoticeDate>,
+) -> impl Iterator<Item = (&'a NoticeDate, String)> {
+    let mut seen = HashMap::new();
+    dates.into_iter().map(move |date| {
+        let mut signature = format!("notice-{}:", date.document_id);
+        for field in [
+            Some(date.day.as_str()),
+            date.time.as_deref(),
+            date.end_day.as_deref(),
+            date.end_time.as_deref(),
+            Some(date.kind.as_str()),
+            Some(date.label.as_str()),
+        ] {
+            match field {
+                Some(value) => write!(signature, "{}:{value}", value.len()).unwrap(),
+                None => signature.push_str("-:"),
+            }
+        }
+
+        let occurrence = seen.entry(signature.clone()).or_insert(0);
+        *occurrence += 1;
+        let key = if *occurrence == 1 {
+            signature
+        } else {
+            format!("{signature}:{occurrence}")
+        };
+        (date, key)
+    })
+}
+
 pub(crate) fn calendar_event_on(event: &CalendarEvent, day: &str) -> bool {
     event.start_day.as_str() <= day && day <= event.end_day.as_str()
+}
+
+pub(crate) fn calendar_event_key(event: &CalendarEvent) -> String {
+    let CalendarEvent {
+        calendar_id, uid, ..
+    } = event;
+    format!("academic-{}:{calendar_id}{uid}", calendar_id.len())
 }
 
 pub(crate) fn notice_date_meta(date: &NoticeDate, clock: ClockFormat) -> String {
@@ -288,6 +329,43 @@ mod tests {
             label: "제출 기간".into(),
             kind: "date".into(),
         }
+    }
+
+    #[test]
+    fn notice_date_keys_survive_ordinal_changes_and_distinguish_duplicates() {
+        let original = notice();
+        let inserted = NoticeDate {
+            time: Some("09:00".into()),
+            ..original.clone()
+        };
+        let surviving = NoticeDate {
+            ordinal: 1,
+            ..original.clone()
+        };
+        let duplicate = NoticeDate {
+            ordinal: 2,
+            ..original.clone()
+        };
+        let (_, original_key) = keyed_notice_dates([&original]).next().unwrap();
+        let revised: Vec<_> = keyed_notice_dates([&inserted, &surviving, &duplicate])
+            .map(|(_, key)| key)
+            .collect();
+        assert_eq!(revised[1], original_key);
+        assert_ne!(revised[0], original_key);
+        assert_ne!(revised[2], original_key);
+    }
+
+    #[test]
+    fn academic_event_keys_keep_the_calendar_and_uid_boundaries() {
+        let mut first = event("2026-12-02");
+        first.calendar_id = "a-b".into();
+        first.uid = "c".into();
+        let second = CalendarEvent {
+            calendar_id: "a".into(),
+            uid: "b-c".into(),
+            ..first.clone()
+        };
+        assert_ne!(calendar_event_key(&first), calendar_event_key(&second));
     }
 
     fn task(due: &str) -> CybercampusTask {

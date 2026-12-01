@@ -10,7 +10,10 @@ use crate::{
     archive::PAGE_SIZE,
     calendar::{
         entry::{EntryKind, EntryRow},
-        format::{calendar_event_meta, notice_date_meta, task_time, timed_mark},
+        format::{
+            calendar_event_key, calendar_event_meta, keyed_notice_dates, notice_date_meta,
+            task_time, timed_mark,
+        },
     },
     clock::ClockFormat,
     icon::{icon, Name},
@@ -579,9 +582,9 @@ impl Today {
                         .v_flex()
                         .min_w_0()
                         .gap(px(2.))
-                        .children(later_dates.map(|date| {
+                        .children(keyed_notice_dates(later_dates).map(|(date, key)| {
                             let prefix = date.day.parse().ok().map(format::short_day);
-                            week_notice_date(self, date, prefix.as_deref(), clock, cx)
+                            week_notice_date(self, date, format!("week-later-{key}"), prefix.as_deref(), clock, cx)
                         })),
                 )
             })
@@ -622,7 +625,8 @@ impl Today {
                 TodayEvent::CalendarDay(day.to_string()),
             ),
             DayEntry::Academic(event) => (
-                format!("week-academic-{}-{}", event.calendar_id, event.uid),
+                // An event spanning several days shows on each of them.
+                format!("week-{day}-{}", calendar_event_key(event)),
                 EntryRow {
                     kind: EntryKind::Academic,
                     mark: Some("학사".into()),
@@ -660,11 +664,13 @@ impl Today {
                     .text_color(palette.secondary),
                 );
             }
-            DayEntry::Date(date) => {
+            DayEntry::Date(date, key) => {
+                // A ranged date shows on each of its days.
+                let id = format!("week-{day}-{key}");
                 return a11y::reveal(
-                    week_notice_key(date),
-                    week_notice_date(self, date, None, clock, cx),
-                )
+                    id.clone(),
+                    week_notice_date(self, date, id, None, clock, cx),
+                );
             }
         };
         let element = entry_button(self, id.clone(), row, event, cx);
@@ -685,13 +691,10 @@ fn entry_button(
         .on_press(cx.listener(move |_, _, _, cx| cx.emit(event.clone())))
 }
 
-fn week_notice_key(date: &NoticeDate) -> String {
-    format!("week-notice-{}-{}", date.document_id, date.ordinal)
-}
-
 fn week_notice_date(
     today: &Today,
     date: &NoticeDate,
+    id: String,
     prefix: Option<&str>,
     clock: ClockFormat,
     cx: &mut Context<Today>,
@@ -703,7 +706,7 @@ fn week_notice_date(
     };
     entry_button(
         today,
-        week_notice_key(date),
+        id,
         EntryRow {
             kind: EntryKind::Notice,
             mark: Some(mark),

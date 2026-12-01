@@ -2,8 +2,9 @@ use super::time_field::Choice;
 use super::{
     entry::{EntryKind, EntryRow},
     format::{
-        calendar_event_meta, calendar_event_todo, day_label, month_weeks, notice_date_meta,
-        reminder_label, reminder_options, shift_month, task_time, task_todo, timed_mark, WEEKDAYS,
+        calendar_event_key, calendar_event_meta, calendar_event_todo, day_label,
+        keyed_notice_dates, month_weeks, notice_date_meta, reminder_label, reminder_options,
+        shift_month, task_time, task_todo, timed_mark, WEEKDAYS,
     },
     notice_date_todo, Calendar, CalendarEvent, Form, Layer, TodoPrefill,
 };
@@ -469,11 +470,9 @@ impl Calendar {
             .events
             .iter()
             .map(|event| {
-                let id =
-                    SharedString::from(format!("academic-{}-{}", event.calendar_id, event.uid));
                 source_row(
                     self,
-                    id,
+                    calendar_event_key(event).into(),
                     SourceRow {
                         entry: EntryRow {
                             kind: EntryKind::Academic,
@@ -491,15 +490,11 @@ impl Calendar {
                 )
             })
             .collect::<Vec<_>>();
-        let notices = items
-            .dates
-            .iter()
-            .map(|notice| {
-                let id =
-                    SharedString::from(format!("notice-{}-{}", notice.document_id, notice.ordinal));
+        let notices = keyed_notice_dates(items.dates.iter().copied())
+            .map(|(notice, id)| {
                 source_row(
                     self,
-                    id,
+                    id.into(),
                     SourceRow {
                         entry: EntryRow {
                             kind: EntryKind::Notice,
