@@ -1497,6 +1497,10 @@ impl NoticeReader {
                 div().into_any_element()
             };
             return div()
+                .id("reader-summary")
+                .test_support()
+                .role(Role::Region)
+                .aria_label("공지 요약")
                 .v_flex()
                 .gap_2()
                 .when(!detail.body_text.is_empty(), |this| {
@@ -1527,6 +1531,7 @@ impl NoticeReader {
         };
         div()
             .id("reader-body")
+            .test_support()
             .role(Role::Region)
             .aria_label(BODY_LABEL)
             .track_focus(&self.body_focus)
@@ -1644,7 +1649,10 @@ impl NoticeReader {
             .filter(|name| !name.is_empty());
         // GPUI's `img` takes no text alternative, so the wrapper is the
         // image node, named by the alt text (or the file name).
-        let wrapper = div().id(("reader-image", order as usize)).role(Role::Image);
+        let wrapper = div()
+            .id(("reader-image", order as usize))
+            .test_support()
+            .role(Role::Image);
         if let Some(picture) = resource.and_then(|r| self.pictures.get(&r.id)) {
             return wrapper
                 .aria_label(
@@ -1710,6 +1718,7 @@ impl NoticeReader {
             }
             row(palette)
                 .id(("reader-resource", id as u64))
+                .test_support()
                 .role(Role::ListItem)
                 .aria_label(label)
                 .child(

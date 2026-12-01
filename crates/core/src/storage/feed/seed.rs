@@ -25,7 +25,10 @@ impl Store {
         excerpt: &str,
         removed: bool,
     ) -> Result<i64, String> {
-        let canonical_url = format!("https://www.sogang.ac.kr/ko/detail/{external_id}");
+        let canonical_url = match crate::archive::parser::main_board(source_id) {
+            Some(board) => crate::archive::parser::main_canonical(board, external_id).into(),
+            None => format!("https://www.sogang.ac.kr/ko/detail/{external_id}"),
+        };
         let published_at = "2026-11-20";
         let revised_at = "2026-11-20T01:00:00.000Z";
         let notice = Notice {

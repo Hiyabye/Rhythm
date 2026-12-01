@@ -20,7 +20,7 @@ use gpui_kit::{
     Window,
 };
 use rhythm_core::{
-    app::{App as Rhythm, Config},
+    app::{App as Rhythm, Config, TestNetwork},
     archive::{model::ArticleInput, sync::with_store},
     extensions,
     storage::Store,
@@ -80,6 +80,8 @@ pub(crate) struct Start<'a> {
     pub(crate) notices: &'a [&'a str],
     /// More seeding, after the notices.
     pub(crate) seed: Option<Seed<'a>>,
+    /// Scripted replies for archive and seat requests, offline by default.
+    pub(crate) network: Option<TestNetwork>,
 }
 
 impl Default for Start<'_> {
@@ -89,6 +91,7 @@ impl Default for Start<'_> {
             extensions: &[],
             notices: &[],
             seed: None,
+            network: None,
         }
     }
 }
@@ -126,7 +129,7 @@ impl Harness {
     /// extensions on, its notices stored), runs `main.rs`'s UI setup with
     /// the light theme and opens the main window at 1180×800 on
     /// `start.page`, once its settings have loaded. Core's background work
-    /// (`App::start`) never runs, so nothing touches the network.
+    /// (`App::start`) never runs. Archive and seat requests stay local.
     pub(crate) async fn open(cx: &mut TestAppContext, start: Start<'_>) -> Self {
         Self::open_profile(cx, start, true).await
     }
@@ -246,7 +249,7 @@ fn test_profile(start: &Start<'_>, onboarded: bool) -> (Profile, Backend, shell:
             .expect("a tokio runtime"),
     );
     let (shell, commands) = shell::GpuiShell::new();
-    let app = Rhythm::open_in_dir(
+    let app = Rhythm::open_in_dir_with_network(
         profile.0.join("data"),
         &profile.0.join("resources"),
         Config {
@@ -255,6 +258,7 @@ fn test_profile(start: &Start<'_>, onboarded: bool) -> (Profile, Backend, shell:
             runtime: runtime.handle().clone(),
             shell: Arc::new(shell),
         },
+        start.network.clone().unwrap_or_else(TestNetwork::offline),
     )
     .expect("core opens on a temporary profile");
     let app = Arc::new(app);
