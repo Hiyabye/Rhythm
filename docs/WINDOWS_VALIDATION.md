@@ -8,11 +8,12 @@ What has actually been observed on Windows 11 x64. Build setup is in [Windows](W
 - **Contributor PC, PR #63 (`llama-server`), 2026-11-03.** The same PC. Model, socket and installed-app runs used commit `bb14e24`; workspace Clippy and tests were re-run on `8354512`, which only restricts one Metal test to macOS.
 - **Contributor PC, #36 (in-app update), 2026-11-04.** The same PC (NVIDIA driver 31.0.15.5244), commit `fa86dad`, a fresh clone with `core.autocrlf=false`. Builds used a validation identifier, a disposable updater key and a loopback manifest; the evidence archive is attached to issue #36.
 - **Contributor PC, #271 (v2 feed, CPU classifier, release build), 2026-11-20.** The same PC (Intel Core i5-10300H, 16 GB RAM, Windows 11 x64). A debug `--no-bundle` build with validation identifier `io.github.hiyabye.rhythm.validation` and an isolated `RHYTHM_VALIDATION_DATA_DIR` (fresh profile, not a copied v1 profile), plus inspection of the published `Rhythm_2.0.0_x64-setup.exe` release artifact against `v1.12.0`.
+- **School PC, #465 (GPUI app), 2026-11-30.** A second PC: Windows 11 Education 25H2 (build 26200.9974), Intel Core i5-14400, NVIDIA GeForce RTX 4060 (driver 32.0.16.1088), one 1920×1080 monitor at 100 %. A debug `cargo build --locked -p rhythm-desktop` of commit `f8d6500` (Rust 1.100.1, installed for the run and removed afterwards) with the GPUI validation identifier and `RHYTHM_VALIDATION_DATA_DIR` (fresh profile); the full report is in issue #465.
 - **GitHub CI (`windows-latest`).** Every pull request and push to `main` that touches Rust runs Clippy and tests for the workspace on a hosted Windows Server runner, including supervision tests against a fake `llama-server` and a lifecycle test of the staged real CPU build without model weights. `main` also builds the NSIS installer when packaging inputs change. These tests check supervision, not inference.
 
 **v2 (feed and CPU classifier) on Windows (#271).** On 2026-11-20, the live feed sync, cursor update, body and files on open, feed health, categories, similar notices, CPU `llama-server` Cybercampus classification and UI semantic search ran natively on a fresh isolated profile on the contributor PC (see [v2 feed, CPU classifier and release build](#v2-feed-cpu-classifier-and-release-build-271)). Upgrading a populated v1 profile on Windows and running the installed v2 app remain unobserved.
 
-No second PC or VM has been tested. The only installed runs of the current codebase are the PR #63 and #36 builds under validation identifiers (see [AI on Windows](#ai-on-windows) and [In-app update](#in-app-update)).
+Apart from the GPUI debug build on the school PC (#465), no second PC or VM has been tested. The only installed runs of the current codebase are the PR #63 and #36 builds under validation identifiers (see [AI on Windows](#ai-on-windows) and [In-app update](#in-app-update)).
 
 ## Automated checks on the contributor PC (PR #2, shared identifier)
 
@@ -106,6 +107,33 @@ Observed on 2026-11-20 on the contributor PC (Intel Core i5-10300H, 16 GB RAM, W
 | Release `rhythm.exe` `strings` check | Extracted `rhythm.exe` (33,082,368 bytes) from `Rhythm_2.0.0_x64-setup.exe` had zero matches for builder home/checkout paths (`C:\Users\`, `runneradmin`, `D:\a\Rhythm`, `/Users/`); only remapped neutral prefixes (`C:\cargo\...`) appeared |
 
 Not verified: upgrading a copied populated v1 profile on Windows (this run used a fresh isolated profile), installed-app v2 execution, other Windows PCs or CPUs, and Windows Credential Manager cleanup of retired remote AI keys.
+
+## GPUI app (#465)
+
+Observed on 2026-11-30 on the school PC (see [Sources of evidence](#sources-of-evidence)) with a debug build of the GPUI app (`apps/desktop`, not shipped yet), validation identifier `io.github.hiyabye.rhythm.gpui.validation` and a fresh `RHYTHM_VALIDATION_DATA_DIR`. The tester was Claude Code on that PC, with the maintainer confirming what was on screen.
+
+| Check | Observed |
+| --- | --- |
+| Build | First debug build in 3.6 minutes, exit 0, no warnings |
+| First window | Sidebar and 오늘 shown; Korean text renders without missing glyphs or mixed fonts; no flicker on open or resize; title "Rhythm"; taskbar shows the app icon |
+| Theme | 라이트 and 다크 switch in 설정 → 일반, both readable. Following a live Windows theme switch was not tried (Windows not activated, Personalization locked) |
+| Scaling (100 %, one monitor) | Window DPI 96. Text is slightly soft next to ClearType apps (grayscale antialiasing; #475). Below about 772 px window width, rows in 설정 → 일반 and 데이터 및 정보 overlap their titles and buttons (#473); maximized is fine |
+| Pages | Every sidebar page and 설정 pane at normal and maximized width: nothing empty, clipped or slow |
+| Feed (live, approved) | After 서강대학교 공지 was turned on, the board list appeared in about a minute and notices reached 받은 소식 2–3 s after the 공지사항 board was subscribed; 검색 worked. The first sync's notices are stored read, so no sidebar count appeared. `rhythm.sqlite3` was about 302 MB (WAL about 305 MB during the sync, checkpointed on quit) |
+| Korean IME (Microsoft Korean IME) | 검색 and the 캘린더 todo form: syllables committed correctly, no lost or doubled syllables, `.` and Space after a composing syllable kept it |
+| Reader | Paragraphs, tables (wide ones scroll sideways) and images laid out; attachments listed; selection and Ctrl+C pasted the exact Korean text into Notepad |
+| Links | A body link and 원문 열기 each opened the default browser once at the right address |
+| Keyboard | At launch the first Tab focuses 본문으로 건너뛰기; Tab and Shift+Tab move through the sidebar and rows with a visible focus ring; Enter opens a row and Escape returns focus to it. After the window is reactivated, Tab continues from the last focused element |
+| Dialogs | 휴지통 비우기 opens with 취소 focused and Escape cancels; 백업 만들기 opened the Korean save dialog with `Rhythm-backup.rhythm-backup` and wrote a 136.7 MB backup. Restore was not run |
+| Row actions | Hovering a row's trash button hides it; clicking still moves the notice to 휴지통 (#474) |
+| Calendar and 식단 | A todo with a time showed at that time; the 12/24-hour setting changed displayed times; 식단 loaded |
+| Close and tray | With default settings the title-bar X quits (창을 닫아도 계속 실행 is off by default, as in the Tauri app). The tray menu has Rhythm 열기 and Rhythm 종료, plus 열람실 현황 while 열람실 is on; with close to background on, X hides the window and Rhythm 열기 restores it |
+| Single instance | A second launch while the first ran (window minimized) timed out: the existing window stayed minimized and the second process showed its start error window until closed; the data lock held (#472) |
+| Login item (registry, approved) | Turning it on wrote the HKCU `Run` value with `--autostart`; turning it off removed it. The `StartupApproved\Run` value Windows wrote stayed behind (harmless; removed by hand). Task Manager listed the debug build as `rhythm-desktop.exe` without a publisher |
+| Mini window | 열람실 지금 확인 loaded seat status; the mini window with 항상 위에 표시 stayed above other apps and reopened at the same position |
+| Quit and relaunch | Rhythm 종료 from the tray exited with code 0 and checkpointed the WAL; a relaunch showed the synced notices at once |
+
+Not verified: a live Windows theme switch, other scales or a second monitor, a real login launch (the `Run` command line does not carry `RHYTHM_VALIDATION_DATA_DIR`), restore, AI and notifications, and the packaged app (#354).
 
 ## Restore boundaries
 
