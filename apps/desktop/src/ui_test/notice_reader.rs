@@ -4,6 +4,8 @@
 
 use super::*;
 use gpui_kit::{point, px, ScrollDelta};
+use rhythm_core::archive::model::ArchiveQuery;
+use tokio::sync::oneshot;
 
 const NOTICES: [&str; 3] = [
     "2027학년도 1학기 수강신청 안내",
@@ -101,6 +103,59 @@ async fn the_back_control_returns_focus_to_the_row_in_view(cx: &mut TestAppConte
             }
         })
         .await;
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
+async fn closing_the_reader_during_the_read_mark_refreshes_the_list(cx: &mut TestAppContext) {
+    let notice = NOTICES[0];
+    let harness = Harness::open(
+        cx,
+        Start {
+            page: Page::Inbox,
+            extensions: &[extensions::NOTICES],
+            notices: &[notice],
+            ..Start::default()
+        },
+    )
+    .await;
+    harness
+        .until(cx, |window, _| row_titles(window) == [notice])
+        .await;
+    let (resume, pending) = oneshot::channel();
+    let (finished, mut completion) = oneshot::channel();
+    cx.update(|cx| {
+        cx.set_global(reader::ReadMarkGate {
+            resume: pending,
+            finished,
+        });
+    });
+    open_row(&harness, cx, notice).await;
+    harness.press(cx, "escape");
+    // Let the close-time refresh finish while the write is still pending.
+    let unread = format!("{notice} 읽지 않음");
+    harness
+        .until(cx, |window, _| {
+            window.try_find_by_label(&unread).is_some() && window.try_find("list-loading").is_none()
+        })
+        .await;
+    resume.send(()).expect("opening queued the read mark");
+    settle(cx, "the read mark did not finish", |_| {
+        completion.try_recv().is_ok()
+    })
+    .await;
+    let page = harness.core(async |app| app.archive().query(ArchiveQuery::default()).await);
+    assert!(page.items[0].is_read, "the store saved the read mark");
+    harness
+        .until(cx, |window, _| window.try_find("list-loading").is_none())
+        .await;
+    harness.read(cx, |window, _| {
+        assert_eq!(
+            row(window, notice).label(),
+            Some(format!("{notice} 읽음").as_str()),
+            "the list reflects the stored read mark after the reader closes"
+        );
+    });
     harness.finish(cx).await;
 }
 
