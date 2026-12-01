@@ -80,7 +80,7 @@ impl Render for Today {
 
 fn week_width(window: &Window) -> Option<Pixels> {
     let width = window.viewport_size().width;
-    (width > px(1100.)).then(|| (width * 0.34).clamp(px(360.), px(520.)))
+    (width > spacing::COMPACT_WIDTH).then(|| (width * 0.34).clamp(px(360.), px(520.)))
 }
 
 impl Today {
@@ -490,6 +490,8 @@ impl Today {
             .section(
                 "week-title",
                 div()
+                    .id("week-title-row")
+                    .test_support()
                     .h_flex()
                     .items_baseline()
                     .flex_wrap()

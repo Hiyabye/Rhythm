@@ -34,7 +34,8 @@ use crate::{
     today::{Today, TodayEvent},
 };
 use gpui_kit::{
-    component::{spinner::Spinner, Sizable as _, StyledExt as _},
+    base::ElementExt as _,
+    component::{spinner::Spinner, tooltip::Tooltip, Sizable as _, StyledExt as _},
     prelude::FluentBuilder as _,
     *,
 };
@@ -1283,35 +1284,40 @@ impl MainWindow {
         badge: Option<(u64, &'static str)>,
         active: bool,
         target: (Page, String, String),
+        icon_column: bool,
         cx: &mut Context<Self>,
     ) -> a11y::Node {
         let palette = theme::palette(cx);
-        let board = matches!(lead, Lead::Swatch(_));
+        let board = matches!(lead, Lead::Swatch(..));
         let label = label.into();
+        let name = match lead {
+            Lead::Swatch(_, Some(organization)) => format!("{organization} {label}").into(),
+            _ => label.clone(),
+        };
+        let description = badge.map(|(value, counted)| sidebar::count_description(counted, value));
         let id = id.into();
-        // Named like Svelte's buttons (`aria-label`, the count read with
-        // what it counts); a board's caller replaces the name.
+        let focus = self.sidebar_focus.get(id.clone(), cx);
         div()
-            .id(id.clone())
+            .id(id)
             .test_support()
-            .track_focus(&self.sidebar_focus.get(id, cx))
+            .track_focus(&focus)
             .role(Role::Button)
-            .aria_label(label.clone())
+            .aria_label(name.clone())
             .aria_selected(active)
             .when_some(
-                a11y::current_description(
-                    active,
-                    badge.map(|(value, counted)| sidebar::count_description(counted, value)),
-                ),
+                a11y::current_description(active, description.clone()),
                 |item, description| item.aria_description(description),
             )
             .min_h(px(30.))
             .h_flex()
             .items_center()
-            .gap(px(9.))
-            .py(px(5.))
-            .pl(px(if board { 20. } else { 10. }))
-            .pr(px(10.))
+            .when(icon_column, |item| item.justify_center().py(px(7.)))
+            .when(!icon_column, |item| {
+                item.gap(px(9.))
+                    .py(px(5.))
+                    .pl(px(if board { 20. } else { 10. }))
+                    .pr(px(10.))
+            })
             .rounded(radius::ROW)
             .cursor_pointer()
             .text_size(px(13.))
@@ -1327,7 +1333,7 @@ impl MainWindow {
                         .flex_shrink_0()
                         .text_color(palette.accent),
                 ),
-                Lead::Swatch(color) => item.child(
+                Lead::Swatch(color, _) => item.child(
                     div()
                         .mx(px(4.))
                         .size(px(8.))
@@ -1336,22 +1342,56 @@ impl MainWindow {
                         .bg(color),
                 ),
             })
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .overflow_hidden()
-                    .text_ellipsis()
-                    .whitespace_nowrap()
-                    .child(label),
-            )
-            .when_some(badge, |item, (value, _)| {
+            .when(!icon_column, |item| {
                 item.child(
                     div()
-                        .text_size(px(12.))
-                        .text_color(palette.secondary)
-                        .child(count(value)),
+                        .id("source-label")
+                        .test_support()
+                        .flex_1()
+                        .min_w_0()
+                        .overflow_hidden()
+                        .text_ellipsis()
+                        .whitespace_nowrap()
+                        .child(label),
                 )
+                .when_some(badge, |item, (value, _)| {
+                    item.child(
+                        div()
+                            .text_size(px(12.))
+                            .text_color(palette.secondary)
+                            .child(count(value)),
+                    )
+                })
+            })
+            .when(icon_column, |item| {
+                let hint = match description {
+                    Some(description) => format!("{name} · {description}").into(),
+                    None => name,
+                };
+                item.tooltip({
+                    let hint = hint.clone();
+                    move |window, cx| sidebar_tooltip(hint.clone(), window, cx)
+                })
+                .on_prepaint(move |bounds, window, cx| {
+                    if focus.is_focused(window)
+                        && window.last_input_was_keyboard()
+                        && !bounds.intersect(&window.content_mask().bounds).is_empty()
+                    {
+                        // The hover tooltip is mouse-only. Anchor the same
+                        // tooltip to the focused row and draw above the page.
+                        let mut tooltip = anchored()
+                            .attach(bounds, Anchor::TopRight)
+                            .snap_to_window()
+                            .child(sidebar_tooltip(hint, window, cx))
+                            .into_any_element();
+                        tooltip.layout_as_root(
+                            size(AvailableSpace::MaxContent, AvailableSpace::MaxContent),
+                            window,
+                            cx,
+                        );
+                        window.defer_draw(tooltip, point(px(0.), px(0.)), 0, None);
+                    }
+                })
             })
             .on_press(cx.listener(move |this, _: &ClickEvent, _, cx| {
                 let (page, scope, category) = target.clone();
@@ -1359,7 +1399,12 @@ impl MainWindow {
             }))
     }
 
-    fn sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn sidebar(
+        &self,
+        width: Pixels,
+        icon_column: bool,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let enabled = self.enabled();
         let palette = theme::palette(cx);
         let open_tasks = {
@@ -1383,22 +1428,27 @@ impl MainWindow {
                             .map(|value| (value, sidebar::count_label(item.id))),
                         self.page == item.id && self.scope.is_empty(),
                         (item.id, String::new(), String::new()),
+                        icon_column,
                         cx,
                     ),
                 )
             })
             .collect();
-        entries.extend(self.board_entries(&enabled, palette, cx));
+        entries.extend(self.board_entries(&enabled, palette, icon_column, cx));
         let settings = matches!(self.page, Page::Settings(_));
         div()
             .id("sidebar")
+            .test_support()
             .role(Role::Navigation)
             .aria_label("주 메뉴")
             .v_flex()
-            .w(spacing::SIDEBAR)
+            .w(width)
             .h_full()
             .flex_shrink_0()
             .p_2()
+            .when(icon_column, |sidebar| {
+                sidebar.pt(px(16.)).px(px(8.)).pb(px(12.))
+            })
             .border_r_1()
             .border_color(palette.line)
             .bg(palette.sidebar)
@@ -1434,18 +1484,21 @@ impl MainWindow {
                                 .items_center()
                                 .gap(px(6.))
                                 .min_h(px(18.))
-                                .px(px(10.))
+                                .when(icon_column, |line| line.justify_center())
+                                .when(!icon_column, |line| line.px(px(10.)))
                                 .text_size(px(11.))
                                 .text_color(palette.secondary)
                                 .when(running, |this| this.child(Spinner::new().xsmall()))
-                                .child(
-                                    div()
-                                        .min_w_0()
-                                        .overflow_hidden()
-                                        .text_ellipsis()
-                                        .whitespace_nowrap()
-                                        .child(line),
-                                ),
+                                .when(!icon_column, |status| {
+                                    status.child(
+                                        div()
+                                            .min_w_0()
+                                            .overflow_hidden()
+                                            .text_ellipsis()
+                                            .whitespace_nowrap()
+                                            .child(line),
+                                    )
+                                }),
                         )
                     })
                     .child(self.source_item(
@@ -1459,6 +1512,7 @@ impl MainWindow {
                             String::new(),
                             String::new(),
                         ),
+                        icon_column,
                         cx,
                     )),
             )
@@ -1471,6 +1525,7 @@ impl MainWindow {
         &self,
         enabled: &[&str],
         palette: &Palette,
+        icon_column: bool,
         cx: &mut Context<Self>,
     ) -> Vec<a11y::Reveal> {
         let courses: Vec<&str> = self
@@ -1496,30 +1551,33 @@ impl MainWindow {
                 .map_or(section.extension, |extension| extension.display_name);
             // `.source-group-heading`, a heading so VoiceOver can jump
             // between sections.
-            entries.push(a11y::reveal(
-                format!("group-{}", section.extension),
-                a11y::heading(
-                    SharedString::from(format!("group-{}", section.extension)),
-                    2,
-                    name.to_owned(),
-                )
-                .mt(px(18.))
-                .mb(px(4.))
-                .mx(px(10.))
-                .text_size(px(11.))
-                .font_weight(crate::fonts::weight(600))
-                .text_color(palette.secondary),
-            ));
+            if !icon_column {
+                entries.push(a11y::reveal(
+                    format!("group-{}", section.extension),
+                    a11y::heading(
+                        SharedString::from(format!("group-{}", section.extension)),
+                        2,
+                        name.to_owned(),
+                    )
+                    .mt(px(18.))
+                    .mb(px(4.))
+                    .mx(px(10.))
+                    .text_size(px(11.))
+                    .font_weight(crate::fonts::weight(600))
+                    .text_color(palette.secondary),
+                ));
+            }
             for feed in &section.feeds {
                 entries.push(a11y::reveal(
                     format!("feed-{}", feed.group.id),
                     self.source_item(
                         SharedString::from(format!("feed-{}", feed.group.id)),
                         feed.group.name.clone(),
-                        Lead::Swatch(palette.family_color(feed.family)),
+                        Lead::Swatch(palette.family_color(feed.family), None),
                         (feed.unread > 0).then_some((feed.unread, sidebar::UNREAD)),
                         scoped.feed() == Some(feed.group.id.as_str()),
                         (Page::Inbox, group_scope(&feed.group.id), String::new()),
+                        icon_column,
                         cx,
                     ),
                 ));
@@ -1527,7 +1585,7 @@ impl MainWindow {
             for (organization, boards) in &section.organizations {
                 // An organization named like its section (사이버캠퍼스) would
                 // only repeat the heading.
-                if *organization != name {
+                if !icon_column && *organization != name {
                     // `.board-organization`, not read (`aria-hidden`): each
                     // board's name carries it.
                     entries.push(a11y::reveal(
@@ -1553,7 +1611,7 @@ impl MainWindow {
                                 self.source_item(
                                     SharedString::from(format!("course-{}", course.course_key)),
                                     course.name.clone(),
-                                    Lead::Swatch(swatch),
+                                    Lead::Swatch(swatch, None),
                                     (course.unread > 0).then_some((course.unread, sidebar::UNREAD)),
                                     scoped.course == Some(course.name.as_str()),
                                     (
@@ -1561,6 +1619,7 @@ impl MainWindow {
                                         board.definition.id.clone(),
                                         course.name.clone(),
                                     ),
+                                    icon_column,
                                     cx,
                                 ),
                             ));
@@ -1572,23 +1631,17 @@ impl MainWindow {
                         self.source_item(
                             SharedString::from(format!("board-{}", board.definition.id)),
                             board.definition.name.clone(),
-                            Lead::Swatch(swatch),
+                            Lead::Swatch(swatch, Some(organization)),
                             (board.unread > 0).then_some((board.unread, sidebar::UNREAD)),
                             self.page == Page::Inbox && self.scope == board.definition.id,
                             (Page::Inbox, board.definition.id.clone(), String::new()),
+                            icon_column,
                             cx,
-                        )
-                        // The organization label is not read (`aria-hidden`
-                        // in Svelte); the name carries it.
-                        .aria_label(format!(
-                            "{} {}",
-                            organization_label(&board.definition.organization),
-                            board.definition.name
-                        )),
+                        ),
                     ));
                 }
             }
-            if section.feeds.is_empty() && section.organizations.is_empty() {
+            if !icon_column && section.feeds.is_empty() && section.organizations.is_empty() {
                 let pane = section.pane;
                 entries.push(a11y::reveal(
                     format!("no-boards-{}", section.extension),
@@ -1597,6 +1650,7 @@ impl MainWindow {
                             "no-boards-{}",
                             section.extension
                         )))
+                        .test_support()
                         .tab_index(0)
                         .role(Role::Button)
                         .aria_label("구독한 게시판 없음 · 설정")
@@ -1688,9 +1742,15 @@ impl MainWindow {
 
 /// What leads a sidebar entry: a page's icon or a board's family swatch.
 #[derive(Clone, Copy)]
-enum Lead {
+enum Lead<'a> {
     Icon(Name),
-    Swatch(Rgba),
+    Swatch(Rgba, Option<&'a str>),
+}
+
+fn sidebar_tooltip(hint: SharedString, window: &mut Window, cx: &mut App) -> AnyView {
+    Tooltip::element(move |_, _| a11y::label("sidebar-tooltip", hint.clone()))
+        .max_w(px(360.))
+        .build(window, cx)
 }
 
 fn page_icon(page: Page) -> Name {
@@ -2084,6 +2144,15 @@ impl Render for MainWindow {
         };
         self.sidebar_focus.prune(window);
         let palette = theme::palette(cx);
+        let width = window.viewport_size().width;
+        let icon_column = width <= spacing::NARROW_WIDTH;
+        let (sidebar_width, content_x) = if icon_column {
+            (spacing::SIDEBAR_ICON, spacing::CONTENT_X_NARROW)
+        } else if width <= spacing::COMPACT_WIDTH {
+            (spacing::SIDEBAR_COMPACT, spacing::CONTENT_X_COMPACT)
+        } else {
+            (spacing::SIDEBAR, spacing::CONTENT_X)
+        };
         text::BODY
             .apply(div())
             .relative()
@@ -2091,7 +2160,7 @@ impl Render for MainWindow {
             .size_full()
             .bg(palette.bg)
             .text_color(palette.text)
-            .child(self.sidebar(cx))
+            .child(self.sidebar(sidebar_width, icon_column, cx))
             .child(a11y::reveal_scope(
                 "page-scope",
                 &self.scroll,
@@ -2107,8 +2176,9 @@ impl Render for MainWindow {
                     .min_w_0()
                     .h_full()
                     .overflow_y_scroll()
-                    .px(spacing::CONTENT_X)
-                    .py_6()
+                    .px(content_x)
+                    .when(icon_column, |page| page.pt(px(22.)).pb(px(32.)))
+                    .when(!icon_column, |page| page.py_6())
                     .gap_4()
                     // The reader shows the notice's own title instead.
                     .when(reader.is_none(), |page| {

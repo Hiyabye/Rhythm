@@ -175,8 +175,8 @@ impl MainWindow {
         let enabled = self.enabled();
         let palette = theme::palette(cx);
         let width = window.viewport_size().width;
-        let compact = width <= px(1100.);
-        let narrow = width <= px(800.);
+        let compact = width <= spacing::COMPACT_WIDTH;
+        let narrow = width <= spacing::NARROW_WIDTH;
         let panes: Vec<_> = nav::panes(&enabled)
             .into_iter()
             .enumerate()

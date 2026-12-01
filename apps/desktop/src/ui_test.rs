@@ -794,4 +794,5 @@ mod pages;
 mod personalization;
 mod settings;
 mod setup;
+mod sidebar;
 mod trash;
