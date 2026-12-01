@@ -222,6 +222,7 @@ async fn a_notice_restored_from_the_trash_is_back_in_the_inbox(cx: &mut TestAppC
             extensions: &[extensions::NOTICES],
             notices: &NOTICES,
             seed: Some(&|store, board| trash_first(store, board, 1)),
+            ..Start::default()
         },
     )
     .await;
@@ -258,6 +259,7 @@ async fn emptying_the_trash_asks_first_and_cancel_keeps_everything(cx: &mut Test
             extensions: &[extensions::NOTICES],
             notices: &NOTICES,
             seed: Some(&|store, board| trash_first(store, board, 2)),
+            ..Start::default()
         },
     )
     .await;
@@ -312,6 +314,7 @@ async fn one_notice_is_deleted_for_good_after_confirming(cx: &mut TestAppContext
             extensions: &[extensions::NOTICES],
             notices: &NOTICES,
             seed: Some(&|store, board| trash_first(store, board, 2)),
+            ..Start::default()
         },
     )
     .await;
@@ -348,6 +351,7 @@ async fn the_reader_deletes_a_trashed_notice_for_good(cx: &mut TestAppContext) {
             extensions: &[extensions::NOTICES],
             notices: &NOTICES,
             seed: Some(&|store, board| trash_first(store, board, 2)),
+            ..Start::default()
         },
     )
     .await;
