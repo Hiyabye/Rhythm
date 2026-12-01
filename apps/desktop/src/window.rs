@@ -33,7 +33,6 @@ use crate::{
     theme::{self, radius, spacing, text, Palette},
     today::{Today, TodayEvent},
 };
-use chrono::{Local, Utc};
 use gpui_kit::{
     component::{spinner::Spinner, Sizable as _, StyledExt as _},
     prelude::FluentBuilder as _,
@@ -154,6 +153,24 @@ pub(crate) fn open_on(page: Page, cx: &mut App) -> (AnyWindowHandle, WeakEntity<
     show_main(cx);
     let main = cx.global::<MainWindowRef>();
     (main.window, main.view.clone())
+}
+
+#[cfg(all(test, target_os = "macos"))]
+pub(crate) fn open_for_screenshot(page: Page, cx: &mut App) -> AnyWindowHandle {
+    let options = WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(Bounds {
+            origin: Default::default(),
+            size: size(px(1280.), px(800.)),
+        })),
+        focus: false,
+        show: false,
+        ..Default::default()
+    };
+    gpui_kit::open_window(options, cx, |window, cx| {
+        cx.new(|cx| MainWindow::new(page, window, cx))
+    })
+    .expect("the screenshot window opens")
+    .0
 }
 
 /// The main window's close button (and Alt+F4 on Windows). With 창을 닫아도
@@ -1055,7 +1072,7 @@ impl MainWindow {
             .filter(|_| self.enabled().contains(&extensions::NOTICES))
             .and_then(|feed| feed.checked_at.as_deref());
         if let Some(checked) = sidebar::last_checked(&self.sources, feed_checked) {
-            let label = sidebar::checked_label(checked, &Local::now(), self.clock());
+            let label = sidebar::checked_label(checked, &crate::clock::local_now(), self.clock());
             return Some((false, format!("마지막 확인 {label}")));
         }
         sidebar::boards(&self.sources)
@@ -1338,7 +1355,7 @@ impl MainWindow {
         let enabled = self.enabled();
         let palette = theme::palette(cx);
         let open_tasks = {
-            let now = Utc::now();
+            let now = crate::clock::utc_now();
             self.tasks
                 .iter()
                 .filter(|task| sidebar::open_task(task, now))
@@ -1627,7 +1644,7 @@ impl MainWindow {
                 organization_label(&board.definition.organization)
             ))
         } else if self.page == Page::Today {
-            let mut line = sidebar::header_date(Local::now().naive_local());
+            let mut line = sidebar::header_date(crate::clock::local_now().naive_local());
             if let Some(summary) = &self.summary {
                 line.push_str(&format!(" · 읽지 않은 공지 {}", count(summary.unread)));
                 if summary.new_since_sync > 0 {

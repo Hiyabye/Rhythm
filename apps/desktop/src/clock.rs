@@ -9,6 +9,24 @@ use chrono::{
     Utc,
 };
 
+#[cfg(all(test, target_os = "macos"))]
+std::thread_local! {
+    // The screenshot generator owns this test thread and its GPUI executor.
+    pub(crate) static SCREENSHOT_TIME: std::cell::Cell<Option<DateTime<Utc>>> = const { std::cell::Cell::new(None) };
+}
+
+pub(crate) fn utc_now() -> DateTime<Utc> {
+    #[cfg(all(test, target_os = "macos"))]
+    if let Some(now) = SCREENSHOT_TIME.get() {
+        return now;
+    }
+    Utc::now()
+}
+
+pub(crate) fn local_now() -> DateTime<Local> {
+    utc_now().with_timezone(&Local)
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ClockFormat {
     /// `오후 9:30`, the default.

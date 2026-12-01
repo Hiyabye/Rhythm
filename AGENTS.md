@@ -65,6 +65,7 @@ npm run check                        # Svelte/TypeScript diagnostics
 npm run build                        # frontend production build only
 npm run test:ui                      # compiled frontend + mocked IPC, Chromium/WebKit
 npm run screenshots                  # opt-in: regenerate docs/screenshots/*.png from synthetic data (tests/ui/screenshots.spec.ts, playwright.screenshots.config.ts, port 4179); not part of test:ui
+RHYTHM_GPUI_SCREENSHOTS=1 cargo test --locked -p rhythm-desktop ui_test::screenshots::generate -- --ignored --exact  # macOS with Metal, opt-in, writes target/gpui-screenshots/; set the variable to a path to override
 npm run test:desktop                 # macOS script stubs (POSIX) and Windows build orchestration (any host)
 npm run test:release                 # updater signature/manifest verifier and generator (disposable Tauri-signer keys), release preflight, release/CI workflow rules
 python3 -m unittest discover -s crates/collector/meal-ocr -p 'test_*.py'  # menu OCR step; geometry tests skip without its lockfile installed (crates/collector/AGENTS.md)

@@ -15,7 +15,7 @@ use crate::{
     nav::{Page, Pane},
     theme::{self, radius, text, Palette},
 };
-use chrono::{Days, Local, NaiveDate};
+use chrono::{Days, NaiveDate};
 use gpui_kit::{
     base::Disableable as _,
     component::{
@@ -550,7 +550,7 @@ impl ArchiveList {
             .collect();
         // Read when the list renders, so a page left open past midnight
         // relabels on its next refresh.
-        let today = Local::now().date_naive();
+        let today = crate::clock::local_now().date_naive();
         fold_rows(&ids, &duplicates, &self.expanded)
             .into_iter()
             .filter_map(|row| {
