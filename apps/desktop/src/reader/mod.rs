@@ -19,6 +19,7 @@ use crate::{
     clock::{self, ClockFormat},
     dialog,
     theme::{self, Palette},
+    window::MainWindow,
 };
 use body::Body;
 use format::resource_status;
@@ -71,15 +72,22 @@ pub(crate) fn init(cx: &mut App) {
 pub(crate) enum ReaderEvent {
     /// 목록으로 돌아가기 or Escape.
     Close,
-    /// Read, saved or trashed state, feedback, a fetched body or files
-    /// changed what lists show.
-    Changed,
     /// 읽기 on a similar notice.
     Open(i64),
     Calendar(TodoPrefill),
 }
 
 impl EventEmitter<ReaderEvent> for NoticeReader {}
+
+/// Lets the close-race test control when the pending read mark reaches the store.
+#[cfg(test)]
+pub(crate) struct ReadMarkGate {
+    pub(crate) resume: tokio::sync::oneshot::Receiver<()>,
+    pub(crate) finished: tokio::sync::oneshot::Sender<()>,
+}
+
+#[cfg(test)]
+impl Global for ReadMarkGate {}
 
 /// A decoded image and its size in image pixels, drawn at that size in
 /// points (as the WebView draws CSS pixels) unless the page is narrower.
@@ -126,6 +134,8 @@ struct Fetch {
 }
 
 pub(crate) struct NoticeReader {
+    /// Writes can finish after the reader is gone.
+    owner: WeakEntity<MainWindow>,
     id: i64,
     detail: Option<DocumentDetail>,
     document: Rc<Document>,
@@ -194,11 +204,13 @@ impl NoticeReader {
         enabled: Vec<&'static str>,
         clock: ClockFormat,
         page_scroll: ScrollHandle,
+        owner: WeakEntity<MainWindow>,
         cx: &mut Context<Self>,
     ) -> Self {
         let focus = cx.focus_handle();
         cx.on_release(|this, cx| this.drop_pictures(cx)).detach();
         let mut this = Self {
+            owner,
             id,
             detail: None,
             document: Rc::default(),
@@ -417,11 +429,24 @@ impl NoticeReader {
         }
         let id = self.id;
         self.busy = true;
-        let task = cx
-            .global::<Backend>()
-            .run(move |app| async move { app.archive().set_state(id, Some(true), None).await });
+        #[cfg(test)]
+        let (resume, finished) = if cx.has_global::<ReadMarkGate>() {
+            let gate = cx.remove_global::<ReadMarkGate>();
+            (Some(gate.resume), Some(gate.finished))
+        } else {
+            (None, None)
+        };
+        let task = cx.global::<Backend>().run(move |app| async move {
+            #[cfg(test)]
+            if let Some(resume) = resume {
+                let _ = resume.await;
+            }
+            app.archive().set_state(id, Some(true), None).await
+        });
+        let owner = self.owner.clone();
         cx.spawn(async move |this, cx| {
             let result = task.await;
+            let changed = result.is_ok();
             let _ = this.update(cx, |this, cx| {
                 this.busy = false;
                 match result {
@@ -429,13 +454,18 @@ impl NoticeReader {
                         if let Some(detail) = &mut this.detail {
                             detail.item.is_read = true;
                         }
-                        // Lists refresh even when the reader has moved on.
-                        cx.emit(ReaderEvent::Changed);
                     }
                     Err(error) => this.error = Some(archive_error(&error)),
                 }
                 cx.notify();
             });
+            if changed {
+                let _ = owner.update(cx, MainWindow::refresh_after_reader_write);
+            }
+            #[cfg(test)]
+            if let Some(finished) = finished {
+                let _ = finished.send(());
+            }
         })
         .detach();
     }
@@ -475,8 +505,10 @@ impl NoticeReader {
         let task = cx
             .global::<Backend>()
             .run(move |app| async move { app.archive().fetch_body(id).await });
+        let owner = self.owner.clone();
         cx.spawn(async move |this, cx| {
             let result = task.await;
+            let changed = result.is_ok();
             let _ = this.update(cx, |this, cx| {
                 this.body.busy = false;
                 match result {
@@ -485,12 +517,14 @@ impl NoticeReader {
                         // Filled in place, so the open revision now holds it.
                         this.load(this.revision(), false, true, cx);
                         this.load_dates(cx);
-                        cx.emit(ReaderEvent::Changed);
                     }
                     Err(error) => this.body.error = Some(archive_error(&error)),
                 }
                 cx.notify();
             });
+            if changed {
+                let _ = owner.update(cx, MainWindow::refresh_after_reader_write);
+            }
         })
         .detach();
     }
@@ -502,6 +536,7 @@ impl NoticeReader {
         let task = cx
             .global::<Backend>()
             .run(move |app| async move { app.archive().fetch_resources(id).await });
+        let owner = self.owner.clone();
         cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |this, cx| {
@@ -511,9 +546,9 @@ impl NoticeReader {
                 }
                 // Files finished before a failure are stored; show them.
                 this.load(this.revision(), false, true, cx);
-                cx.emit(ReaderEvent::Changed);
                 cx.notify();
             });
+            let _ = owner.update(cx, MainWindow::refresh_after_reader_write);
         })
         .detach();
     }
@@ -527,62 +562,58 @@ impl NoticeReader {
         let task = cx
             .global::<Backend>()
             .run(move |app| async move { app.archive().retry_resource(resource).await });
+        let owner = self.owner.clone();
         cx.spawn(async move |this, cx| {
             let started = task.await;
-            let running = this
-                .update(cx, |this, cx| {
-                    let running = match started {
-                        Ok(status) => {
-                            this.feedback = Some(status.message);
-                            status.running
-                        }
-                        Err(error) => {
-                            this.error = Some(archive_error(&error));
-                            false
-                        }
-                    };
-                    this.retrying = running;
-                    if !running {
-                        this.load(this.revision(), false, false, cx);
-                    }
-                    cx.notify();
-                    running
-                })
-                .unwrap_or(false);
+            let running = started.as_ref().is_ok_and(|status| status.running);
+            let finished = started.is_ok() && !running;
+            let _ = this.update(cx, |this, cx| {
+                match started {
+                    Ok(status) => this.feedback = Some(status.message),
+                    Err(error) => this.error = Some(archive_error(&error)),
+                }
+                this.retrying = running;
+                if !running {
+                    this.load(this.revision(), false, false, cx);
+                }
+                cx.notify();
+            });
             if !running {
+                if finished {
+                    let _ = owner.update(cx, MainWindow::refresh_after_reader_write);
+                }
                 return;
             }
             loop {
                 cx.background_executor().timer(Duration::from_secs(1)).await;
-                let Ok(poll) = this.update(cx, |_, cx| {
+                let Ok(poll) = owner.update(cx, |_, cx| {
                     cx.global::<Backend>()
                         .run(|app| async move { app.archive().status().await })
                 }) else {
                     return;
                 };
                 let status = poll.await;
-                let done = this.update(cx, |this, cx| match status {
-                    Ok(status) if status.running => false,
-                    Ok(status) => {
-                        this.retrying = false;
-                        this.feedback = Some(archive_error(&status.message));
-                        this.load(this.revision(), false, false, cx);
-                        // A downloaded PDF can become the body and bring dates.
-                        this.load_dates(cx);
-                        cx.emit(ReaderEvent::Changed);
-                        cx.notify();
-                        true
-                    }
-                    Err(error) => {
-                        this.retrying = false;
-                        this.error = Some(archive_error(&error));
-                        cx.notify();
-                        true
-                    }
-                });
-                if done.unwrap_or(true) {
-                    return;
+                if status.as_ref().is_ok_and(|status| status.running) {
+                    continue;
                 }
+                let finished = status.is_ok();
+                let _ = this.update(cx, |this, cx| {
+                    this.retrying = false;
+                    match status {
+                        Ok(status) => {
+                            this.feedback = Some(archive_error(&status.message));
+                            this.load(this.revision(), false, false, cx);
+                            // A downloaded PDF can become the body and bring dates.
+                            this.load_dates(cx);
+                        }
+                        Err(error) => this.error = Some(archive_error(&error)),
+                    }
+                    cx.notify();
+                });
+                if finished {
+                    let _ = owner.update(cx, MainWindow::refresh_after_reader_write);
+                }
+                return;
             }
         })
         .detach();
@@ -688,17 +719,19 @@ impl NoticeReader {
         self.busy = true;
         self.error = None;
         let task = call(cx.global::<Backend>());
+        let owner = self.owner.clone();
         cx.spawn(async move |this, cx| {
             let result = task.await;
+            if result.is_ok() {
+                // Refresh before `done`, which may close the reader after a purge.
+                let _ = owner.update(cx, MainWindow::refresh_after_reader_write);
+            }
             let _ = this.update(cx, |this, cx| {
                 this.busy = false;
                 // Writes run one at a time, so no feedback write is left.
                 this.interest_pending = false;
                 match result {
-                    Ok(value) => {
-                        cx.emit(ReaderEvent::Changed);
-                        done(this, value, cx);
-                    }
+                    Ok(value) => done(this, value, cx),
                     Err(error) => this.error = Some(archive_error(&error)),
                 }
                 cx.notify();

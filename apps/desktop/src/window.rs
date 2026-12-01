@@ -584,7 +584,9 @@ impl MainWindow {
         let enabled = self.enabled();
         let clock = self.clock();
         let scroll = self.scroll.clone();
-        let reader = cx.new(|cx| NoticeReader::new(id, revision, enabled, clock, scroll, cx));
+        let owner = cx.weak_entity();
+        let reader =
+            cx.new(|cx| NoticeReader::new(id, revision, enabled, clock, scroll, owner, cx));
         let subscription = cx.subscribe(&reader, |this, _, event, cx| match event {
             ReaderEvent::Close => {
                 this.reader = None;
@@ -597,16 +599,8 @@ impl MainWindow {
                 // starts its page at the top.
                 this.scroll
                     .set_offset(this.page_offset.take().unwrap_or_default());
-                this.refresh_context(cx);
-                this.refresh_list(cx);
-                this.calendar.update(cx, |calendar, cx| calendar.reload(cx));
+                this.refresh_after_reader_write(cx);
                 cx.notify();
-            }
-            // The sidebar and the page under the reader follow its writes.
-            ReaderEvent::Changed => {
-                this.refresh_context(cx);
-                this.refresh_list(cx);
-                this.calendar.update(cx, |calendar, cx| calendar.reload(cx));
             }
             ReaderEvent::Open(id) => {
                 this.route = None;
@@ -621,6 +615,14 @@ impl MainWindow {
         self.reader_return = Some((opener, id));
         // A notice starts at its top, as in the WebView.
         self.scroll.set_offset(point(px(0.), px(0.)));
+    }
+
+    /// Rereads the sidebar, list and calendar when a reader write finishes,
+    /// even when the reader has closed.
+    pub(crate) fn refresh_after_reader_write(&mut self, cx: &mut Context<Self>) {
+        self.refresh_context(cx);
+        self.refresh_list(cx);
+        self.calendar.update(cx, |calendar, cx| calendar.reload(cx));
     }
 
     fn refresh_list(&mut self, cx: &mut Context<Self>) {
