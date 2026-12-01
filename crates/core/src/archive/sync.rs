@@ -397,11 +397,13 @@ impl Controller {
     }
     /// Downloads one resource again: an eClass file through `http` and the
     /// session, anything else through `client` under its source's robots.
+    /// App's test seam replaces the archive and seat client only. Feed, model
+    /// downloads and Cybercampus HTTP use their own transports.
     pub fn retry_admitted<H: Http + 'static>(
         self: &Arc<Self>,
         store: SharedStore,
         root: PathBuf,
-        client: network::Client,
+        client: impl Transport + 'static,
         http: Arc<H>,
         id: i64,
         lease: crate::operation_gate::AdmissionLease,

@@ -1,11 +1,20 @@
 //! The notice reader over a list (#353): opening, closing, its read, save
-//! and trash controls, and the feed notice states it shows without a body,
+//! and trash controls, and fetching the body and files of a feed notice,
 //! after `tests/ui/archive.spec.ts` and `tests/ui/feed-reader.spec.ts`.
 
 use super::*;
 use gpui_kit::{point, px, ScrollDelta};
-use rhythm_core::archive::model::ArchiveQuery;
-use tokio::sync::oneshot;
+use rhythm_core::archive::{
+    model::ArchiveQuery,
+    network::{Access, Fetch, FetchError, RATE_LIMITED},
+    parser::main_board,
+};
+use serde_json::{json, Value};
+use std::{
+    io::Cursor,
+    sync::{Mutex, OnceLock},
+};
+use tokio::sync::{oneshot, Notify};
 
 const NOTICES: [&str; 3] = [
     "2027학년도 1학기 수강신청 안내",
@@ -332,5 +341,349 @@ async fn a_saved_feed_notice_the_school_deleted_says_so(cx: &mut TestAppContext)
         // A deleted notice is never fetched.
         assert!(window.try_find("reader-body-loading").is_none());
     });
+    harness.finish(cx).await;
+}
+
+const FEED_TITLE: &str = "기숙사 입사 안내";
+const FEED_EXCERPT: &str = "기숙사 입사 신청 안내입니다.";
+const ROBOTS: &str = "https://www.sogang.ac.kr/robots.txt";
+const BODY_LABEL: &str = "공지 본문 · 넓은 표는 좌우로 이동할 수 있습니다";
+const BODY: &str = "https://www.sogang.ac.kr/api/api/v1/mainKo/BbsData?pkId=551637";
+const IMAGE: &str = "https://www.sogang.ac.kr/file-fe-prd/editor/reader-test.png";
+const PDF: &str = "https://www.sogang.ac.kr/file-fe-prd/board/2/reader-test.pdf?sg=reader-test.pdf";
+const IMAGE_RETRY: &str = "reader-test.png 다시 내려받기";
+const PDF_RETRY: &str = "reader-test.pdf 다시 내려받기";
+const REVISED: &str =
+    "원문이 수정됨 · 학교 사이트의 본문이 받아 둔 요약과 달라서 현재 본문을 보관했습니다.";
+const CONNECTION_ERROR: &str = "학교 서버에 연결하지 못했습니다.";
+
+async fn wait_for_reply(gate: &Notify) -> Result<(), FetchError> {
+    tokio::time::timeout(WAIT * 3, gate.notified())
+        .await
+        .map_err(|_| CONNECTION_ERROR.into())
+}
+
+#[derive(Clone, Default)]
+struct School {
+    requests: Arc<Mutex<Vec<String>>>,
+    board_config: Arc<OnceLock<u64>>,
+    body_gate: Option<Arc<Notify>>,
+    image_gate: Option<Arc<Notify>>,
+    fail_first_body: bool,
+    revised: bool,
+    files: bool,
+    fail_files: bool,
+}
+
+impl School {
+    fn network(&self) -> TestNetwork {
+        let school = self.clone();
+        TestNetwork::new(move |request| {
+            let school = school.clone();
+            Box::pin(async move {
+                let url = request.url.as_str();
+                let attempt = {
+                    let mut requests = school.requests.lock().unwrap();
+                    requests.push(url.to_owned());
+                    requests.iter().filter(|seen| seen.as_str() == url).count()
+                };
+                assert_eq!(
+                    request.access,
+                    if url == IMAGE {
+                        Access::EmbeddedImage
+                    } else {
+                        Access::Source
+                    }
+                );
+                let (bytes, mime) = match url {
+                    ROBOTS => (b"User-agent: *\nAllow: /\n".to_vec(), "text/plain"),
+                    BODY => {
+                        if let Some(gate) = &school.body_gate {
+                            wait_for_reply(gate).await?;
+                        }
+                        if school.fail_first_body && attempt == 1 {
+                            return Err(CONNECTION_ERROR.into());
+                        }
+                        (school.detail(), "application/json")
+                    }
+                    PDF if school.fail_files => return Err(CONNECTION_ERROR.into()),
+                    IMAGE if school.fail_files => {
+                        return Err(FetchError::http(429, RATE_LIMITED.into()));
+                    }
+                    IMAGE if school.files => {
+                        if let Some(gate) = &school.image_gate {
+                            wait_for_reply(gate).await?;
+                        }
+                        let mut png = Cursor::new(Vec::new());
+                        image::DynamicImage::new_rgb8(1, 1)
+                            .write_to(&mut png, image::ImageFormat::Png)
+                            .unwrap();
+                        (png.into_inner(), "image/png")
+                    }
+                    PDF if school.files => (
+                        b"%PDF-1.4\nreader test\n%%EOF\n".to_vec(),
+                        "application/pdf",
+                    ),
+                    _ => return Err(format!("Unexpected test request: {url}").into()),
+                };
+                assert!(bytes.len() <= request.limit);
+                Ok(Fetch::Body {
+                    bytes,
+                    mime: Some(mime.into()),
+                    etag: None,
+                    last_modified: None,
+                })
+            })
+        })
+    }
+
+    fn detail(&self) -> Vec<u8> {
+        let mut reply: Value = serde_json::from_str(include_str!(
+            "../../../../crates/sources/src/fixtures/main-detail.json"
+        ))
+        .unwrap();
+        let data = &mut reply["data"];
+        data["configPkId"] = json!(self.board_config.get().expect("the feed board was seeded"));
+        data["title"] = json!(FEED_TITLE);
+        data["displayName"] = Value::Null;
+        data["userName"] = Value::Null;
+        data["introTitleList"] = Value::Null;
+        data["regDate"] = json!("20261120120000");
+        let body = if self.revised {
+            "기숙사 입사 신청 기간이 수정되었습니다."
+        } else {
+            FEED_EXCERPT
+        };
+        data["content"] = if self.files {
+            data["fileValue1"] = json!(PDF);
+            json!(format!(
+                "<p>{body}</p><img src='{IMAGE}' alt='안내 이미지'>"
+            ))
+        } else {
+            json!(format!("<p>{body}</p>"))
+        };
+        serde_json::to_vec(&reply).unwrap()
+    }
+
+    fn assert_requests(&self, expected: &[&str]) {
+        assert_eq!(*self.requests.lock().unwrap(), expected);
+    }
+
+    fn requested(&self, url: &str) -> bool {
+        self.requests.lock().unwrap().iter().any(|seen| seen == url)
+    }
+}
+
+async fn open_feed_notice(cx: &mut TestAppContext, school: &School) -> Harness {
+    let harness = Harness::open(
+        cx,
+        Start {
+            page: Page::Inbox,
+            extensions: &[extensions::NOTICES],
+            seed: Some(&|store, board| {
+                let config = main_board(board).expect("a main-site board").config;
+                school.board_config.set(config).expect("one feed notice");
+                store
+                    .feed_notice_for_test(board, "551637", FEED_TITLE, FEED_EXCERPT, false)
+                    .map(drop)
+            }),
+            network: Some(school.network()),
+            ..Start::default()
+        },
+    )
+    .await;
+    harness
+        .until(cx, |window, _| row_titles(window) == [FEED_TITLE])
+        .await;
+    open_row(&harness, cx, FEED_TITLE).await;
+    harness
+}
+
+// The headless window builds no accessibility tree for RichText, so these
+// checks cover the regions. The core App test checks the stored body text.
+fn assert_summary(window: &mut Window) {
+    let summary = window.find("reader-summary");
+    assert_eq!(summary.role(), Some(Role::Region));
+    assert_eq!(summary.label(), Some("공지 요약"));
+    assert!(summary.visible());
+    assert_eq!(
+        window.find("reader-local-status").value(),
+        Some("아직 공지 요약만 있습니다. 본문은 학교 사이트에서 가져와 이 기기에 보관합니다.")
+    );
+    assert!(!shown(window, BODY_LABEL));
+}
+
+async fn expect_full_body(harness: &Harness, cx: &mut TestAppContext) {
+    harness
+        .until(cx, |window, _| shown(window, BODY_LABEL))
+        .await;
+    harness.read(cx, |window, _| {
+        assert_eq!(window.find_by_label(BODY_LABEL).role(), Some(Role::Region));
+        assert!(window.try_find("reader-summary").is_none());
+    });
+}
+
+#[gpui_kit::test]
+async fn a_feed_notice_shows_its_summary_until_the_body_arrives(cx: &mut TestAppContext) {
+    let gate = Arc::new(Notify::new());
+    let school = School {
+        body_gate: Some(gate.clone()),
+        ..School::default()
+    };
+    let harness = open_feed_notice(cx, &school).await;
+    harness
+        .until(cx, |window, _| {
+            shown(window, "학교 사이트에서 본문을 가져오는 중입니다…")
+                && focused(window.find("reader-title"))
+                && school.requested(BODY)
+        })
+        .await;
+    harness.read(cx, |window, _| {
+        assert_summary(window);
+        let status = window.find("reader-body-loading");
+        assert_eq!(status.role(), Some(Role::Status));
+        assert_eq!(
+            status.label(),
+            Some("학교 사이트에서 본문을 가져오는 중입니다…")
+        );
+    });
+    school.assert_requests(&[ROBOTS, BODY]);
+    gate.notify_one();
+    expect_full_body(&harness, cx).await;
+    harness.read(cx, |window, _| {
+        assert!(focused(window.find("reader-title")));
+        assert!(!shown(window, REVISED));
+    });
+    school.assert_requests(&[ROBOTS, BODY]);
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
+async fn a_failed_feed_body_keeps_the_summary_and_can_be_retried(cx: &mut TestAppContext) {
+    let school = School {
+        fail_first_body: true,
+        ..School::default()
+    };
+    let harness = open_feed_notice(cx, &school).await;
+    reader_button(&harness, cx, "다시 시도").await;
+    harness.read(cx, |window, cx| {
+        assert_summary(window);
+        let alert = window.find("reader-body-error");
+        assert_eq!(alert.role(), Some(Role::Alert));
+        assert_eq!(
+            alert.label(),
+            Some("본문을 가져오지 못했습니다. 학교 서버에 연결하지 못했습니다.")
+        );
+        let retry = window.find_by_label("다시 시도");
+        assert_eq!(retry.role(), Some(Role::Button));
+        click_on(window, &retry, cx);
+    });
+    expect_full_body(&harness, cx).await;
+    school.assert_requests(&[ROBOTS, BODY, BODY]);
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
+async fn a_revised_feed_body_is_labeled(cx: &mut TestAppContext) {
+    let school = School {
+        revised: true,
+        ..School::default()
+    };
+    let harness = open_feed_notice(cx, &school).await;
+    expect_full_body(&harness, cx).await;
+    harness.read(cx, |window, _| {
+        assert_eq!(window.find_by_label(REVISED).role(), Some(Role::Note));
+    });
+    school.assert_requests(&[ROBOTS, BODY]);
+    harness.finish(cx).await;
+}
+
+fn resource_has_status(window: &mut Window, filename: &str, status: &str) -> bool {
+    let prefix = format!("{filename}, {status} · ");
+    window
+        .find_all_by_role(Role::ListItem)
+        .iter()
+        .any(|row| row.label().is_some_and(|label| label.starts_with(&prefix)))
+}
+
+#[gpui_kit::test]
+async fn a_feed_notice_stores_its_image_and_attachment_after_its_body(cx: &mut TestAppContext) {
+    let gate = Arc::new(Notify::new());
+    let school = School {
+        image_gate: Some(gate.clone()),
+        files: true,
+        ..School::default()
+    };
+    let harness = open_feed_notice(cx, &school).await;
+    expect_full_body(&harness, cx).await;
+    harness
+        .until(cx, |window, _| {
+            window.try_find("reader-files-loading").is_some() && school.requested(IMAGE)
+        })
+        .await;
+    harness.read(cx, |window, _| {
+        let status = window.find("reader-files-loading");
+        assert_eq!(status.role(), Some(Role::Status));
+        assert_eq!(
+            status.label(),
+            Some("학교 사이트에서 이미지와 첨부 파일을 내려받는 중입니다…")
+        );
+        assert_eq!(window.find_by_label(IMAGE_RETRY).disabled(), Some(true));
+        assert_eq!(window.find_by_label(PDF_RETRY).disabled(), Some(true));
+    });
+    school.assert_requests(&[ROBOTS, BODY, PDF, IMAGE]);
+    gate.notify_one();
+    harness
+        .until(cx, |window, _| shown(window, "안내 이미지"))
+        .await;
+    harness.read(cx, |window, _| {
+        assert_eq!(
+            window.find_by_label("안내 이미지").role(),
+            Some(Role::Image)
+        );
+        assert!(resource_has_status(
+            window,
+            "reader-test.png",
+            "로컬 저장됨"
+        ));
+        assert!(resource_has_status(
+            window,
+            "reader-test.pdf",
+            "로컬 저장됨"
+        ));
+        assert!(window.try_find("reader-files-loading").is_none());
+        assert!(focused(window.find("reader-title")));
+    });
+    school.assert_requests(&[ROBOTS, BODY, PDF, IMAGE]);
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
+async fn failed_feed_files_show_the_error_and_leave_retry_available(cx: &mut TestAppContext) {
+    let school = School {
+        files: true,
+        fail_files: true,
+        ..School::default()
+    };
+    let harness = open_feed_notice(cx, &school).await;
+    expect_full_body(&harness, cx).await;
+    harness
+        .until(cx, |window, _| {
+            window.try_find("reader-files-error").is_some()
+                && resource_has_status(window, "reader-test.pdf", "다운로드 실패")
+        })
+        .await;
+    harness.read(cx, |window, _| {
+        let alert = window.find("reader-files-error");
+        assert_eq!(alert.role(), Some(Role::Alert));
+        assert_eq!(
+            alert.label(),
+            Some(format!("자료를 내려받지 못했습니다. {RATE_LIMITED}").as_str())
+        );
+        assert_eq!(window.find_by_label(PDF_RETRY).role(), Some(Role::Button));
+        assert!(enabled(window, PDF_RETRY));
+        assert!(enabled(window, IMAGE_RETRY));
+    });
+    school.assert_requests(&[ROBOTS, BODY, PDF, IMAGE]);
     harness.finish(cx).await;
 }

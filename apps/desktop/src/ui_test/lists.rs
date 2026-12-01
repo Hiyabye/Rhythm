@@ -338,6 +338,7 @@ async fn an_unreadable_feed_asks_for_an_app_update(cx: &mut TestAppContext) {
             extensions: &[extensions::NOTICES],
             notices: &["기존 공지"],
             seed: Some(&|store, _| store.feed_record(FeedResult::UpdateRequired, None)),
+            ..Start::default()
         },
     )
     .await;
@@ -368,6 +369,7 @@ async fn an_old_feed_seen_offline_says_how_old_the_notices_are(cx: &mut TestAppC
             seed: Some(&|store, _| {
                 store.feed_status_for_test("2026-11-01T00:00:00Z", FeedResult::Offline)
             }),
+            ..Start::default()
         },
     )
     .await;
@@ -397,6 +399,7 @@ async fn an_old_feed_says_it_has_not_been_updated(cx: &mut TestAppContext) {
             seed: Some(&|store, _| {
                 store.feed_status_for_test("2026-11-01T00:00:00Z", FeedResult::Ok)
             }),
+            ..Start::default()
         },
     )
     .await;
@@ -426,6 +429,7 @@ async fn a_fresh_feed_shows_no_banner(cx: &mut TestAppContext) {
             extensions: &[extensions::NOTICES],
             notices: &["기존 공지"],
             seed: Some(&|store, _| store.feed_status_for_test(&now, FeedResult::Ok)),
+            ..Start::default()
         },
     )
     .await;
