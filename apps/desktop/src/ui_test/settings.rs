@@ -187,6 +187,44 @@ async fn quiet_hours_can_be_enabled_and_disabled_without_enabling_notifications(
     harness.finish(cx).await;
 }
 
+#[cfg(target_os = "macos")]
+#[gpui_kit::test]
+async fn notification_permission_controls_stay_together_at_640_px(cx: &mut TestAppContext) {
+    let harness = settings(cx, Pane::Notifications, &[extensions::PROACTIVE]).await;
+    cx.simulate_window_resize(harness.window, size(px(640.), px(800.)));
+    let request = "운영체제 알림 권한 요청";
+    let refresh = "알림 권한 상태 새로고침";
+    harness.until(cx, |window, _| shown(window, request)).await;
+    harness.read(cx, |window, _| {
+        // Settings rows fill the pane horizontally.
+        let row = window.find("settings-pane-title").bounds();
+        let mut group = window.within("group-proactive-notifications");
+        let permission = group.within(("row", 1_usize));
+        let title = permission.find("row-label");
+        assert_eq!(title.role(), Some(Role::Label));
+        assert_eq!(title.value(), Some("운영체제 알림 권한"));
+        let center = permission.find_by_label(request).bounds().center().y;
+        for control in [request, refresh] {
+            let button = permission.find_by_label(control);
+            assert_eq!(button.role(), Some(Role::Button));
+            let bounds = button.bounds();
+            assert!(
+                (bounds.center().y - center).abs() <= px(1.),
+                "{control} should share a line with the other permission controls at 640 px"
+            );
+            assert!(
+                !title.bounds().intersects(&bounds),
+                "{control} overlaps the title"
+            );
+            assert!(
+                bounds.left() >= row.left() && bounds.right() <= row.right(),
+                "{control} exceeds the notification permission row"
+            );
+        }
+    });
+    harness.finish(cx).await;
+}
+
 #[gpui_kit::test]
 async fn changing_a_feature_switch_updates_the_sidebar(cx: &mut TestAppContext) {
     let harness = settings(cx, Pane::Extensions, &[]).await;

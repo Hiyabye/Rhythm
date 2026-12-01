@@ -244,7 +244,18 @@ impl RenderOnce for Row {
                     .children(self.lead)
                     // Reserve space for the label when choosing which controls fit.
                     .child(label.flex_basis(px(160.)).max_w_full())
-                    .children(controls)
+                    // Move the controls together before wrapping them individually.
+                    .when(!controls.is_empty(), |row| {
+                        row.child(
+                            div()
+                                .h_flex()
+                                .items_center()
+                                .gap(px(10.))
+                                .max_w_full()
+                                .flex_wrap()
+                                .children(controls),
+                        )
+                    })
             }
         })
     }
