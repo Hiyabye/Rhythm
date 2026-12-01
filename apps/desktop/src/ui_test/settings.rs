@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::nav::Pane;
+use gpui_kit::{px, size};
 
 async fn settings(cx: &mut TestAppContext, pane: Pane, extensions: &[&str]) -> Harness {
     Harness::open(
@@ -13,6 +14,106 @@ async fn settings(cx: &mut TestAppContext, pane: Pane, extensions: &[&str]) -> H
         },
     )
     .await
+}
+
+#[gpui_kit::test]
+async fn settings_navigation_moves_above_the_pane_at_narrow_widths(cx: &mut TestAppContext) {
+    let harness = settings(cx, Pane::General, &[]).await;
+    for width in [1180., 801., 800., 772., 640.] {
+        cx.simulate_window_resize(harness.window, size(px(width), px(800.)));
+        harness.read(cx, |window, _| {
+            let nav = window
+                .find_all_by_label("일반")
+                .into_iter()
+                .find(|node| node.role() == Some(Role::Button))
+                .expect("the 일반 pane button");
+            let pane = window.find("settings-pane-title");
+            assert_eq!(pane.role(), Some(Role::Heading));
+            if width <= 800. {
+                assert!(
+                    nav.bounds().bottom() <= pane.bounds().top(),
+                    "Settings navigation should be above the pane at {width} px"
+                );
+            } else {
+                assert!(
+                    nav.bounds().right() <= pane.bounds().left(),
+                    "Settings navigation should be to the left of the pane at {width} px"
+                );
+            }
+        });
+    }
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
+async fn general_settings_rows_fit_at_narrow_widths(cx: &mut TestAppContext) {
+    narrow_rows(
+        cx,
+        Pane::General,
+        &[
+            ("화면 테마", &["라이트", "다크", "시스템"]),
+            ("시간 표시", &["12시간", "24시간"]),
+            ("전원 모드", &["전원 모드 설명", "절전", "균형", "성능"]),
+            ("초기 설정", &["초기 설정 설명", "다시 실행"]),
+        ],
+    )
+    .await;
+}
+
+#[gpui_kit::test]
+async fn data_settings_rows_fit_at_narrow_widths(cx: &mut TestAppContext) {
+    narrow_rows(
+        cx,
+        Pane::Data,
+        &[
+            (
+                "오래된 공지 정리",
+                &["오래된 공지 정리 설명", "오래된 공지 정리"],
+            ),
+            ("백업 만들기", &["백업 파일 저장"]),
+            ("백업에서 복원", &["백업 파일 선택"]),
+        ],
+    )
+    .await;
+}
+
+async fn narrow_rows(cx: &mut TestAppContext, pane: Pane, rows: &[(&str, &[&str])]) {
+    let harness = settings(cx, pane, &[]).await;
+    for width in [640., 772., 801.] {
+        cx.simulate_window_resize(harness.window, size(px(width), px(800.)));
+        harness.read(cx, |window, _| {
+            let pane = window.find("settings-pane-title").bounds();
+            let page = window.find("page").bounds();
+            assert!(
+                pane.left() >= page.left() && pane.right() <= page.right(),
+                "Settings pane should fit inside the page at {width} px"
+            );
+            let labels = window.within("page").find_all_by_role(Role::Label);
+            for &(title, controls) in rows {
+                let label = labels
+                    .iter()
+                    .find(|label| label.value() == Some(title))
+                    .unwrap_or_else(|| panic!("Missing settings label {title}"))
+                    .bounds();
+                assert!(
+                    label.left() >= pane.left() && label.right() <= pane.right(),
+                    "{title} label should fit inside the pane at {width} px"
+                );
+                for control in controls {
+                    let bounds = window.find_by_label(control).bounds();
+                    assert!(
+                        !label.intersects(&bounds),
+                        "{title} label overlaps {control} at {width} px"
+                    );
+                    assert!(
+                        bounds.left() >= pane.left() && bounds.right() <= pane.right(),
+                        "{title} control {control} should fit inside the pane at {width} px"
+                    );
+                }
+            }
+        });
+    }
+    harness.finish(cx).await;
 }
 
 #[gpui_kit::test]
@@ -83,6 +184,44 @@ async fn quiet_hours_can_be_enabled_and_disabled_without_enabling_notifications(
         assert_eq!(read.settings.quiet_hours.enabled, checked);
         assert!(!read.settings.notifications_enabled);
     }
+    harness.finish(cx).await;
+}
+
+#[cfg(target_os = "macos")]
+#[gpui_kit::test]
+async fn notification_permission_controls_stay_together_at_640_px(cx: &mut TestAppContext) {
+    let harness = settings(cx, Pane::Notifications, &[extensions::PROACTIVE]).await;
+    cx.simulate_window_resize(harness.window, size(px(640.), px(800.)));
+    let request = "운영체제 알림 권한 요청";
+    let refresh = "알림 권한 상태 새로고침";
+    harness.until(cx, |window, _| shown(window, request)).await;
+    harness.read(cx, |window, _| {
+        // Settings rows fill the pane horizontally.
+        let row = window.find("settings-pane-title").bounds();
+        let mut group = window.within("group-proactive-notifications");
+        let permission = group.within(("row", 1_usize));
+        let title = permission.find("row-label");
+        assert_eq!(title.role(), Some(Role::Label));
+        assert_eq!(title.value(), Some("운영체제 알림 권한"));
+        let center = permission.find_by_label(request).bounds().center().y;
+        for control in [request, refresh] {
+            let button = permission.find_by_label(control);
+            assert_eq!(button.role(), Some(Role::Button));
+            let bounds = button.bounds();
+            assert!(
+                (bounds.center().y - center).abs() <= px(1.),
+                "{control} should share a line with the other permission controls at 640 px"
+            );
+            assert!(
+                !title.bounds().intersects(&bounds),
+                "{control} overlaps the title"
+            );
+            assert!(
+                bounds.left() >= row.left() && bounds.right() <= row.right(),
+                "{control} exceeds the notification permission row"
+            );
+        }
+    });
     harness.finish(cx).await;
 }
 

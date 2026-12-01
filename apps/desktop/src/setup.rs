@@ -883,7 +883,7 @@ impl MainWindow {
         match step {
             // 화면 테마, 시간 표시 and 전원 모드, as in 일반; no automatic
             // update check until this app has an updater (#355).
-            StepId::Start => self.general(false, cx).into_any_element(),
+            StepId::Start => self.general(false, false, cx).into_any_element(),
             StepId::Extensions => self.extensions(true, cx).into_any_element(),
             StepId::Boards | StepId::Cybercampus => div()
                 .children(

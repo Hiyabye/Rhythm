@@ -174,6 +174,9 @@ impl MainWindow {
     ) -> impl IntoElement {
         let enabled = self.enabled();
         let palette = theme::palette(cx);
+        let width = window.viewport_size().width;
+        let compact = width <= px(1100.);
+        let narrow = width <= px(800.);
         let panes: Vec<_> = nav::panes(&enabled)
             .into_iter()
             .enumerate()
@@ -225,7 +228,7 @@ impl MainWindow {
             .collect();
         let body = match current {
             Pane::Extensions => self.extensions(false, cx).into_any_element(),
-            Pane::General => self.general(true, cx).into_any_element(),
+            Pane::General => self.general(true, compact, cx).into_any_element(),
             Pane::Notifications => self.notifications().into_any_element(),
             Pane::Personalization => div()
                 .children(self.personalization_pane().cloned())
@@ -240,25 +243,35 @@ impl MainWindow {
         };
         let loading = self.snapshot.is_none() && self.error.is_none();
         div()
-            .h_flex()
-            .items_start()
-            .gap_6()
-            // Both columns are scrolled into view part by part as keyboard
-            // focus reaches them.
+            .when(narrow, |layout| layout.v_flex().gap(px(18.)))
+            .when(!narrow, |layout| layout.h_flex().items_start().gap_6())
+            // Keyboard focus scrolls each part of the pane list and body into view.
             .child(
                 div()
-                    .v_flex()
-                    .w(spacing::SETTINGS_NAV)
                     .flex_shrink_0()
-                    .gap_0p5()
+                    .when(narrow, |nav| {
+                        nav.h_flex()
+                            .flex_wrap()
+                            .gap_x_1()
+                            .gap_y_0p5()
+                            .pb_3()
+                            .border_b_1()
+                            .border_color(palette.line)
+                    })
+                    .when(!narrow, |nav| {
+                        nav.v_flex().gap_0p5().w(if compact {
+                            spacing::SETTINGS_NAV_COMPACT
+                        } else {
+                            spacing::SETTINGS_NAV
+                        })
+                    })
                     .children(panes),
             )
             .child(
                 div()
                     .v_flex()
-                    .flex_1()
                     .min_w_0()
-                    .max_w(spacing::SETTINGS_PANE)
+                    .when(!narrow, |pane| pane.flex_1().max_w(spacing::SETTINGS_PANE))
                     .section(
                         "settings-title",
                         pane_title(pane_label(current), &self.pane_title_focus),
@@ -342,9 +355,18 @@ impl MainWindow {
 
     /// 일반: theme, clock format, power mode and, with `rerun` (not in the
     /// setup flow's first step), 초기 설정.
-    pub(crate) fn general(&self, rerun: bool, cx: &mut Context<Self>) -> impl IntoElement {
+    pub(crate) fn general(
+        &self,
+        rerun: bool,
+        hide_segment_icons: bool,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let settings = self.snapshot.as_ref().map(|snapshot| &snapshot.settings);
         let disabled = settings.is_none() || self.settings_locked(cx);
+        let themes = THEMES.map(|theme| Segment {
+            icon: theme.icon.filter(|_| !hide_segment_icons),
+            ..theme
+        });
         let current = |value: Option<&String>, segments: &[Segment<&'static str>]| {
             value.and_then(|value| {
                 segments
@@ -357,8 +379,8 @@ impl MainWindow {
             .row(Row::new("화면 테마").control(segmented(
                 "theme",
                 "화면 테마",
-                &THEMES,
-                current(settings.map(|s| &s.theme), &THEMES),
+                &themes,
+                current(settings.map(|s| &s.theme), &themes),
                 disabled,
                 cx.listener(|this, theme: &&str, _, cx| {
                     let theme = (*theme).to_owned();

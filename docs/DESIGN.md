@@ -320,7 +320,7 @@ Popovers use the native `popover` attribute (`Popover.svelte`), positioned under
 - **Interest chips.** 관심 and 관심 없음 rows hold explicit interests as pill buttons, each followed by a dashed "+ 추가" field (Enter adds with priority 3). 학습됨 holds learned interests as dashed pills. A chip opens its editor popover: name, aliases, a 1–5 priority and direction segmented control, then **저장** (learned: **직접 입력으로 저장**) and **삭제**. A draft typed while a save is in flight is kept.
 - The profile is one row of three fields with placeholder labels and screen-reader labels.
 
-At 640 px and narrower, row controls wrap below their title when they do not fit.
+In GPUI, row controls wrap below their title whenever they do not fit. In the WebView, this rule applies at 640 px and narrower.
 
 ## Typography and layout
 
