@@ -4,6 +4,7 @@ use super::{
     model::stale,
     view::{actions, button, heading, help, status, validation, warning},
 };
+use crate::a11y::RevealExt as _;
 use crate::{
     a11y,
     clock::{self, ClockFormat},
@@ -377,13 +378,13 @@ impl Render for SeatMap {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = *theme::palette(cx);
         let Some(observation) = &self.observation else {
-            return a11y::sections();
+            return div();
         };
         let issue = observation.issue.clone();
         let open = self.view.open && issue.is_none();
         // Every line (the toggle, the controls, the viewport) is scrolled
         // into view as keyboard focus reaches it.
-        let mut map = a11y::sections()
+        let mut map = div()
             .min_w_0()
             .v_flex()
             .gap(px(10.))
@@ -391,7 +392,8 @@ impl Render for SeatMap {
             .border_t_1()
             .border_b_1()
             .border_color(palette.line)
-            .child(
+            .section(
+                "studium-map-header",
                 actions()
                     .justify_between()
                     .child(heading("studium-map-title", "좌석 배치도", 13.))
@@ -417,7 +419,10 @@ impl Render for SeatMap {
                     ),
             );
         if let Some(issue) = issue {
-            return map.child(validation("studium-map-issue", issue, &palette));
+            return map.section(
+                "studium-map-issue",
+                validation("studium-map-issue", issue, &palette),
+            );
         }
         if !open {
             return map;
@@ -454,7 +459,8 @@ impl Render for SeatMap {
             self.stale,
         );
         let labels = legend(self.search.is_some());
-        map = map.child(
+        map = map.section(
+            "studium-map-content",
             div()
                 .id("studium-map-content")
                 .track_focus(&self.content_focus)

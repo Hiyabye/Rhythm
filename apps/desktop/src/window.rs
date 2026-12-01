@@ -1369,21 +1369,23 @@ impl MainWindow {
                 .filter(|task| sidebar::open_task(task, now))
                 .count() as u64
         };
-        let mut entries: Vec<AnyElement> = nav::primary(&enabled, self.trashed())
+        let mut entries: Vec<_> = nav::primary(&enabled, self.trashed())
             .into_iter()
             .enumerate()
             .map(|(index, item)| {
-                self.source_item(
-                    ("nav", index),
+                a11y::reveal(
                     item.label,
-                    Lead::Icon(page_icon(item.id)),
-                    sidebar::nav_count(item.id, self.summary.as_ref(), open_tasks)
-                        .map(|value| (value, sidebar::count_label(item.id))),
-                    self.page == item.id && self.scope.is_empty(),
-                    (item.id, String::new(), String::new()),
-                    cx,
+                    self.source_item(
+                        ("nav", index),
+                        item.label,
+                        Lead::Icon(page_icon(item.id)),
+                        sidebar::nav_count(item.id, self.summary.as_ref(), open_tasks)
+                            .map(|value| (value, sidebar::count_label(item.id))),
+                        self.page == item.id && self.scope.is_empty(),
+                        (item.id, String::new(), String::new()),
+                        cx,
+                    ),
                 )
-                .into_any_element()
             })
             .collect();
         entries.extend(self.board_entries(&enabled, palette, cx));
@@ -1411,7 +1413,7 @@ impl MainWindow {
                     .min_h_0()
                     .gap(px(1.))
                     .overflow_y_scroll()
-                    .children(a11y::reveal_each("sidebar-unit", entries)),
+                    .children(entries),
             ))
             .child(
                 // `.sidebar-bottom`
@@ -1470,7 +1472,7 @@ impl MainWindow {
         enabled: &[&str],
         palette: &Palette,
         cx: &mut Context<Self>,
-    ) -> Vec<AnyElement> {
+    ) -> Vec<a11y::Reveal> {
         let courses: Vec<&str> = self
             .courses
             .iter()
@@ -1494,7 +1496,8 @@ impl MainWindow {
                 .map_or(section.extension, |extension| extension.display_name);
             // `.source-group-heading`, a heading so VoiceOver can jump
             // between sections.
-            entries.push(
+            entries.push(a11y::reveal(
+                format!("group-{}", section.extension),
                 a11y::heading(
                     SharedString::from(format!("group-{}", section.extension)),
                     2,
@@ -1505,11 +1508,11 @@ impl MainWindow {
                 .mx(px(10.))
                 .text_size(px(11.))
                 .font_weight(crate::fonts::weight(600))
-                .text_color(palette.secondary)
-                .into_any_element(),
-            );
+                .text_color(palette.secondary),
+            ));
             for feed in &section.feeds {
-                entries.push(
+                entries.push(a11y::reveal(
+                    format!("feed-{}", feed.group.id),
                     self.source_item(
                         SharedString::from(format!("feed-{}", feed.group.id)),
                         feed.group.name.clone(),
@@ -1518,9 +1521,8 @@ impl MainWindow {
                         scoped.feed() == Some(feed.group.id.as_str()),
                         (Page::Inbox, group_scope(&feed.group.id), String::new()),
                         cx,
-                    )
-                    .into_any_element(),
-                );
+                    ),
+                ));
             }
             for (organization, boards) in &section.organizations {
                 // An organization named like its section (사이버캠퍼스) would
@@ -1528,7 +1530,8 @@ impl MainWindow {
                 if *organization != name {
                     // `.board-organization`, not read (`aria-hidden`): each
                     // board's name carries it.
-                    entries.push(
+                    entries.push(a11y::reveal(
+                        format!("organization-{}-{organization}", section.extension),
                         div()
                             .pt(px(6.))
                             .pb(px(1.))
@@ -1536,9 +1539,8 @@ impl MainWindow {
                             .pr(px(10.))
                             .text_size(px(11.))
                             .text_color(palette.muted)
-                            .child(organization.to_string())
-                            .into_any_element(),
-                    );
+                            .child(organization.to_string()),
+                    ));
                 }
                 for board in boards {
                     let swatch = palette.family_color(&board.definition.family);
@@ -1546,7 +1548,8 @@ impl MainWindow {
                         // Cybercampus is one board; each course is its own
                         // feed (its notices' category).
                         for course in &self.courses {
-                            entries.push(
+                            entries.push(a11y::reveal(
+                                format!("course-{}", course.course_key),
                                 self.source_item(
                                     SharedString::from(format!("course-{}", course.course_key)),
                                     course.name.clone(),
@@ -1559,13 +1562,13 @@ impl MainWindow {
                                         course.name.clone(),
                                     ),
                                     cx,
-                                )
-                                .into_any_element(),
-                            );
+                                ),
+                            ));
                         }
                         continue;
                     }
-                    entries.push(
+                    entries.push(a11y::reveal(
+                        format!("board-{}", board.definition.id),
                         self.source_item(
                             SharedString::from(format!("board-{}", board.definition.id)),
                             board.definition.name.clone(),
@@ -1581,14 +1584,14 @@ impl MainWindow {
                             "{} {}",
                             organization_label(&board.definition.organization),
                             board.definition.name
-                        ))
-                        .into_any_element(),
-                    );
+                        )),
+                    ));
                 }
             }
             if section.feeds.is_empty() && section.organizations.is_empty() {
                 let pane = section.pane;
-                entries.push(
+                entries.push(a11y::reveal(
+                    format!("no-boards-{}", section.extension),
                     div()
                         .id(SharedString::from(format!(
                             "no-boards-{}",
@@ -1610,9 +1613,8 @@ impl MainWindow {
                         .child("구독한 게시판 없음 · 설정")
                         .on_press(cx.listener(move |this, _: &ClickEvent, _, cx| {
                             this.open_settings(pane, cx)
-                        }))
-                        .into_any_element(),
-                );
+                        })),
+                ));
             }
         }
         entries

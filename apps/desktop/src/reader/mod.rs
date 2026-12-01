@@ -12,6 +12,7 @@ mod body;
 mod format;
 mod text;
 
+use crate::a11y::RevealExt as _;
 use crate::{
     a11y,
     backend::Backend,
@@ -1986,7 +1987,7 @@ impl Render for NoticeReader {
         let show_dates = self.latest() && !self.dates.is_empty();
         let show_similar = self.ai_on() && !self.similar.is_empty();
         // Every part is scrolled into view as keyboard focus reaches it.
-        a11y::sections()
+        div()
             .key_context(CONTEXT)
             .track_focus(&self.focus)
             .on_action(cx.listener(|_, _: &CloseReader, _, cx| cx.emit(ReaderEvent::Close)))
@@ -2015,10 +2016,11 @@ impl Render for NoticeReader {
                     ),
             ))
             .when_some(self.error.clone(), |this, error| {
-                this.child(danger("reader-error", palette, error))
+                this.section("reader-error", danger("reader-error", palette, error))
             })
             .when_some(self.feedback.clone(), |this, feedback| {
-                this.child(
+                this.section(
+                    "reader-cached",
                     a11y::live_status("reader-feedback", feedback)
                         .my(px(8.))
                         .text_size(px(12.))
@@ -2026,17 +2028,16 @@ impl Render for NoticeReader {
                 )
             })
             .when(self.loading, |this| {
-                this.child(status(
+                this.section(
                     "reader-loading",
-                    palette,
-                    "로컬 공지를 불러오는 중입니다…",
-                ))
+                    status("reader-loading", palette, "로컬 공지를 불러오는 중입니다…"),
+                )
             })
             .when_some(detail, |this, detail| {
                 // Every part is a unit that keyboard focus scrolls into
                 // view; the body's links are units of their own (`text.rs`).
                 this.child(a11y::reveal("reader-header-unit", self.header(&detail, cx)))
-                    .child(self.body(&detail, cx))
+                    .section("reader-body", self.body(&detail, cx))
                     .when(!detail.resources.is_empty(), |this| {
                         this.child(a11y::reveal(
                             "reader-resources-unit",

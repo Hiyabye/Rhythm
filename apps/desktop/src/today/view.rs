@@ -4,12 +4,16 @@ use super::{
     format::{self, DayEntry},
     Today, TodayEvent,
 };
+use crate::a11y::RevealExt as _;
 use crate::{
     a11y::{self, LiveRegion as _, Press as _},
     archive::PAGE_SIZE,
     calendar::{
         entry::{EntryKind, EntryRow},
-        format::{calendar_event_meta, notice_date_meta, task_time, timed_mark},
+        format::{
+            calendar_event_key, calendar_event_meta, keyed_notice_dates, notice_date_meta,
+            task_time, timed_mark,
+        },
     },
     clock::ClockFormat,
     icon::{icon, Name},
@@ -46,29 +50,29 @@ impl Render for Today {
             return self.blank(cx).into_any_element();
         }
         // Every part is scrolled into view as keyboard focus reaches it.
-        a11y::sections()
+        div()
             .v_flex()
             .min_w_0()
             .gap(spacing::BLOCK_GAP)
             .when(self.archive_empty, |this| {
-                this.child(first_run(palette, cx))
+                this.section("today-first-run", first_run(palette, cx))
             })
             .when(self.recommendations, |this| {
                 this.when_some(self.error.clone(), |this, error| {
-                    this.child(div().text_color(palette.danger).child(error))
+                    this.section("today-error", div().text_color(palette.danger).child(error))
                 })
                 .when_some(self.picks.as_ref(), |this, picks| {
                     if picks.items.is_empty() {
                         this.when(self.error.is_none(), |this| {
-                            this.child(self.empty(picks.has_preferences, cx))
+                            this.section("today-empty", self.empty(picks.has_preferences, cx))
                         })
                     } else {
-                        this.child(self.picks(picks, window, cx))
+                        this.section("today-picks", self.picks(picks, window, cx))
                     }
                 })
             })
             .when(self.week && week_width(window).is_none(), |page| {
-                page.child(self.week_pane(cx))
+                page.section("today-week", self.week_pane(cx))
             })
             .into_any_element()
     }
@@ -115,32 +119,35 @@ impl Today {
             .map_or("other", |source| source.definition.family.as_str())
     }
 
-    fn blank(&self, cx: &mut Context<Self>) -> a11y::Sections {
+    fn blank(&self, cx: &mut Context<Self>) -> Div {
         let palette = theme::palette(cx);
-        a11y::sections()
+        div()
             .v_flex()
             .items_center()
             .justify_center()
             .min_h(px(430.))
             .px_6()
             .text_center()
-            .child(
+            .section(
+                "today-blank-mark",
                 div()
                     .mb_4()
                     .text_color(palette.secondary)
                     .child(icon(Name::Extensions).size(px(30.))),
             )
-            .child(
+            .section(
+                "today-blank-title",
                 text::HEADLINE
                     .apply(a11y::heading("today-blank-heading", 2, "오늘을 채울 확장 기능을 켜 보세요"))
                     .track_focus(&self.heading_focus)
                     .mb_2(),
             )
-            .child(a11y::text_node(
+            .section("today-blank-note", a11y::text_node(
                 div().max_w(px(360.)).text_color(palette.secondary),
                 "Rhythm은 필요한 기능만 켜서 씁니다. 학교 공지나 사이버캠퍼스를 연결하고, 나를 위한 소식이나 앞으로 7일을 켜면 이곳에 나타납니다.",
             ))
-            .child(
+            .section(
+                "today-blank-action",
                 Button::new("open-extensions")
                     .mt_6()
                     .outline()
@@ -177,12 +184,13 @@ impl Today {
         picks: &PersonalizationRecommendations,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> a11y::Sections {
+    ) -> Div {
         let palette = theme::palette(cx);
         let now = crate::clock::local_now();
-        a11y::sections()
+        div()
             .v_flex()
-            .child(
+            .section(
+                "picks-title",
                 div()
                     .h_flex()
                     .flex_wrap()
@@ -463,7 +471,7 @@ fn first_run(palette: &Palette, cx: &mut Context<Today>) -> Div {
 }
 
 impl Today {
-    fn week_pane(&self, cx: &mut Context<Self>) -> a11y::Sections {
+    fn week_pane(&self, cx: &mut Context<Self>) -> Div {
         let palette = theme::palette(cx);
         let now = crate::clock::local_now();
         let today = now.date_naive();
@@ -476,10 +484,11 @@ impl Today {
         let tasks = self.tasks.as_deref().unwrap_or_default();
         let mut later_dates = data.later_dates(last).peekable();
 
-        a11y::sections()
+        div()
             .v_flex()
             .min_w_0()
-            .child(
+            .section(
+                "week-title",
                 div()
                     .h_flex()
                     .items_baseline()
@@ -496,7 +505,8 @@ impl Today {
                     )),
             )
             .when(current.is_none(), |pane| {
-                pane.child(
+                pane.section(
+                    "week-loading",
                     week_note(palette, WEEK_LOADING)
                         .id("week-loading")
                         .role(Role::Status)
@@ -509,8 +519,9 @@ impl Today {
             .children(days.into_iter().map(|day| {
                 let items = data.items(day, &now, tasks, self.calendar);
                 let empty = current.is_some() && items.is_empty();
-                div()
-                    .id(SharedString::from(format!("week-day-{day}")))
+                let id = SharedString::from(format!("week-day-{day}"));
+                let row = div()
+                    .id(id.clone())
                     .h_flex()
                     .items_start()
                     .gap(px(6.))
@@ -536,16 +547,17 @@ impl Today {
                                         .child("일정 없음"),
                                 )
                             })
-                            .children(a11y::reveal_each(
-                                "week-entry-unit",
+                            .children(
                                 items
                                     .into_iter()
                                     .map(|entry| self.week_entry(entry, day, clock, cx)),
-                            )),
-                    )
+                            ),
+                    );
+                a11y::reveal(id, row)
             }))
             .when(data.truncated(&now), |pane| {
-                pane.child(
+                pane.section(
+                    "week-truncated",
                     a11y::text_node(week_note_style(palette), format!(
                         "오늘 공지가 많아 최근 {PAGE_SIZE}건만 표시합니다. 전체는 받은 소식에서 볼 수 있습니다."
                     ))
@@ -553,7 +565,7 @@ impl Today {
                 )
             })
             .when(later_dates.peek().is_some(), |pane| {
-                pane.child(
+                pane.section("week-later-title",
                     a11y::heading("week-later-heading", 3, "이후 공지 날짜")
                         .mt_3()
                         .pt_3()
@@ -564,19 +576,19 @@ impl Today {
                         .font_weight(crate::fonts::weight(650))
                         .text_color(palette.secondary),
                 )
-                .child(
+                .section("week-later-dates",
                     div()
                         .id("week-later-dates")
                         .v_flex()
                         .min_w_0()
                         .gap(px(2.))
-                        .children(later_dates.map(|date| {
+                        .children(keyed_notice_dates(later_dates).map(|(date, key)| {
                             let prefix = date.day.parse().ok().map(format::short_day);
-                            week_notice_date(self, date, prefix.as_deref(), clock, cx)
+                            week_notice_date(self, date, format!("week-later-{key}"), prefix.as_deref(), clock, cx)
                         })),
                 )
             })
-            .child(a11y::text_node(week_note_style(palette), data.footnote(self.tasks.is_some(), self.calendar, self.week_all_deadlines)).mt_3())
+            .section("week-note", a11y::text_node(week_note_style(palette), data.footnote(self.tasks.is_some(), self.calendar, self.week_all_deadlines)).mt_3())
     }
 
     fn week_entry(
@@ -585,7 +597,7 @@ impl Today {
         day: NaiveDate,
         clock: ClockFormat,
         cx: &mut Context<Self>,
-    ) -> AnyElement {
+    ) -> a11y::Reveal {
         let (id, row, event) = match entry {
             DayEntry::Task(task, state) => (
                 format!(
@@ -613,7 +625,8 @@ impl Today {
                 TodayEvent::CalendarDay(day.to_string()),
             ),
             DayEntry::Academic(event) => (
-                format!("week-academic-{}-{}", event.calendar_id, event.uid),
+                // An event spanning several days shows on each of them.
+                format!("week-{day}-{}", calendar_event_key(event)),
                 EntryRow {
                     kind: EntryKind::Academic,
                     mark: Some("학사".into()),
@@ -638,22 +651,30 @@ impl Today {
             ),
             DayEntry::More(count) => {
                 let palette = theme::palette(cx);
-                return a11y::text_node(
-                    week_note_style(palette),
-                    format!("외 {count}건 · 받은 소식에서 모두 보기"),
-                )
-                .pl(px(17.))
-                .pr(px(6.))
-                .pt(px(2.))
-                .pb_1()
-                .text_color(palette.secondary)
-                .into_any_element();
+                return a11y::reveal(
+                    "week-more",
+                    a11y::text_node(
+                        week_note_style(palette),
+                        format!("외 {count}건 · 받은 소식에서 모두 보기"),
+                    )
+                    .pl(px(17.))
+                    .pr(px(6.))
+                    .pt(px(2.))
+                    .pb_1()
+                    .text_color(palette.secondary),
+                );
             }
-            DayEntry::Date(date) => {
-                return week_notice_date(self, date, None, clock, cx).into_any_element()
+            DayEntry::Date(date, key) => {
+                // A ranged date shows on each of its days.
+                let id = format!("week-{day}-{key}");
+                return a11y::reveal(
+                    id.clone(),
+                    week_notice_date(self, date, id, None, clock, cx),
+                );
             }
         };
-        entry_button(self, id, row, event, cx).into_any_element()
+        let element = entry_button(self, id.clone(), row, event, cx);
+        a11y::reveal(id, element)
     }
 }
 
@@ -673,6 +694,7 @@ fn entry_button(
 fn week_notice_date(
     today: &Today,
     date: &NoticeDate,
+    id: String,
     prefix: Option<&str>,
     clock: ClockFormat,
     cx: &mut Context<Today>,
@@ -684,7 +706,7 @@ fn week_notice_date(
     };
     entry_button(
         today,
-        format!("week-notice-{}-{}", date.document_id, date.ordinal),
+        id,
         EntryRow {
             kind: EntryKind::Notice,
             mark: Some(mark),

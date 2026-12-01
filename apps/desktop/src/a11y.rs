@@ -24,7 +24,6 @@ use std::{
     collections::{HashMap, HashSet},
     hash::Hash,
     rc::Rc,
-    sync::Arc,
 };
 
 actions!(a11y, [LeaveField, LeaveFieldBack]);
@@ -657,133 +656,14 @@ pub(crate) fn recheck_reveal(window: &Window) {
     window.on_next_frame(|window, _| window.refresh());
 }
 
-/// A div whose every child is a [`reveal`] unit, keyed by position. Used for
-/// the root of each page, pane and section list inside a scrolling
-/// container, so every tab stop in it lies in some unit whatever control it
-/// is (a hint button, a toolbar button, a field) without wrapping each one;
-/// finer units inside (rows, chips) still win, as the smallest unit holding
-/// focus is the one revealed.
-/// Its units are keyed by the call site and position, so sibling
-/// containers (a nav column beside a pane) never share a key.
-#[track_caller]
-pub(crate) fn sections() -> Sections {
-    Sections {
-        inner: div(),
-        site: Arc::new(ElementId::CodeLocation(*core::panic::Location::caller())),
-        count: 0,
+/// Adds a reveal unit with a stable key that is unique among its siblings.
+pub(crate) trait RevealExt: ParentElement + Sized {
+    fn section(self, key: impl Into<ElementId>, child: impl IntoElement) -> Self {
+        self.child(reveal(key, child))
     }
 }
 
-/// See [`sections`].
-pub(crate) struct Sections {
-    inner: Div,
-    site: Arc<ElementId>,
-    count: usize,
-}
-
-impl Styled for Sections {
-    fn style(&mut self) -> &mut StyleRefinement {
-        self.inner.style()
-    }
-}
-
-impl InteractiveElement for Sections {
-    fn interactivity(&mut self) -> &mut Interactivity {
-        self.inner.interactivity()
-    }
-}
-
-impl ParentElement for Sections {
-    fn extend(&mut self, elements: impl IntoIterator<Item = AnyElement>) {
-        for element in elements {
-            self.inner.extend([reveal(
-                ElementId::NamedChild(self.site.clone(), self.count.to_string().into()),
-                element,
-            )
-            .into_any_element()]);
-            self.count += 1;
-        }
-    }
-}
-
-impl Element for Sections {
-    type RequestLayoutState = <Div as Element>::RequestLayoutState;
-    type PrepaintState = <Div as Element>::PrepaintState;
-
-    fn id(&self) -> Option<ElementId> {
-        Element::id(&self.inner)
-    }
-
-    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
-        Element::source_location(&self.inner)
-    }
-
-    fn request_layout(
-        &mut self,
-        id: Option<&GlobalElementId>,
-        inspector_id: Option<&InspectorElementId>,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> (LayoutId, Self::RequestLayoutState) {
-        self.inner.request_layout(id, inspector_id, window, cx)
-    }
-
-    fn prepaint(
-        &mut self,
-        id: Option<&GlobalElementId>,
-        inspector_id: Option<&InspectorElementId>,
-        bounds: Bounds<Pixels>,
-        layout: &mut Self::RequestLayoutState,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> Self::PrepaintState {
-        self.inner
-            .prepaint(id, inspector_id, bounds, layout, window, cx)
-    }
-
-    fn paint(
-        &mut self,
-        id: Option<&GlobalElementId>,
-        inspector_id: Option<&InspectorElementId>,
-        bounds: Bounds<Pixels>,
-        layout: &mut Self::RequestLayoutState,
-        prepaint: &mut Self::PrepaintState,
-        window: &mut Window,
-        cx: &mut App,
-    ) {
-        self.inner
-            .paint(id, inspector_id, bounds, layout, prepaint, window, cx)
-    }
-
-    // The root's own role and name (a labelled group, say) are the inner
-    // div's; without these the root would add no accessibility node.
-    fn a11y_role(&self) -> Option<Role> {
-        self.inner.a11y_role()
-    }
-
-    fn write_a11y_info(&self, node: &mut accesskit::Node) {
-        self.inner.write_a11y_info(node);
-    }
-
-    fn a11y_synthetic_children(
-        &mut self,
-        prepaint: &mut Self::PrepaintState,
-        builder: &mut A11ySubtreeBuilder,
-    ) {
-        self.inner.a11y_synthetic_children(prepaint, builder);
-    }
-}
-
-/// Each of `children` as a [`reveal`] unit, keyed by `prefix` and position.
-pub(crate) fn reveal_each(
-    prefix: &'static str,
-    children: impl IntoIterator<Item = impl IntoElement>,
-) -> impl Iterator<Item = Reveal> {
-    children
-        .into_iter()
-        .enumerate()
-        .map(move |(index, child)| reveal((prefix, index), child))
-}
+impl<T: ParentElement> RevealExt for T {}
 
 /// See [`reveal`].
 pub(crate) struct Reveal {
@@ -1172,8 +1052,8 @@ pub(crate) fn reveal_delta(
 mod tests {
     use super::{
         after_removal, alert, current_description, focus_ring, heading, label, live_status,
-        press_shift, reveal_delta, sections, status, AfterRemoval, LiveRegion as _, Opener,
-        Removal,
+        press_shift, reveal_delta, status, AfterRemoval, LiveRegion as _, Opener, Removal,
+        RevealExt as _,
     };
     use gpui_kit::{
         accesskit, div, px, rgb, Element, Hsla, InteractiveElement as _, ParentElement as _, Role,
@@ -1421,12 +1301,12 @@ mod tests {
     }
 
     #[test]
-    fn a_sections_root_keeps_its_role_and_name() {
-        let root = sections()
+    fn a_root_with_a_keyed_section_keeps_its_role_and_name() {
+        let root = div()
             .id("feed-settings")
             .role(Role::Group)
             .aria_label("공지 피드")
-            .child("피드");
+            .section("feed-status", "피드");
         let node = node_of(&root);
         assert_eq!(node.role(), Role::Group);
         assert_eq!(node.label(), Some("공지 피드"));

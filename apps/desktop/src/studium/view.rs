@@ -1,4 +1,5 @@
 use super::{model::*, seat_map::MapInput, Action, Field, StudiumEvent, StudiumPage};
+use crate::a11y::RevealExt as _;
 use crate::{
     a11y::{self, LiveRegion as _},
     archive::count,
@@ -23,7 +24,7 @@ impl Render for StudiumPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = *theme::palette(cx);
         // Every part is scrolled into view as keyboard focus reaches it.
-        let mut page = a11y::sections()
+        let mut page = div()
             .w_full()
             .max_w(px(860.))
             .v_flex()
@@ -35,9 +36,13 @@ impl Render for StudiumPage {
             .or(self.poll_error.as_ref())
             .or(self.event_error.as_ref())
         {
-            page = page.child(error_line("studium-error", error.clone(), &palette));
+            page = page.section(
+                "studium-error",
+                error_line("studium-error", error.clone(), &palette),
+            );
         }
-        page = page.child(
+        page = page.section(
+            "studium-mini-actions",
             actions()
                 .gap(px(10.))
                 .text_size(px(12.))
@@ -52,10 +57,14 @@ impl Render for StudiumPage {
                 }),
         );
         if let Some(error) = &self.mini_error {
-            page = page.child(error_line("studium-mini-error", error.clone(), &palette));
+            page = page.section(
+                "studium-mini-error",
+                error_line("studium-mini-error", error.clone(), &palette),
+            );
         }
         if self.loading {
-            return page.child(
+            return page.section(
+                "studium-loading",
                 status(
                     "studium-loading",
                     "열람실 설정을 불러오는 중입니다…",
@@ -66,7 +75,8 @@ impl Render for StudiumPage {
             );
         }
         if self.snapshot.is_none() {
-            return page.child(
+            return page.section(
+                "studium-empty",
                 button("studium-retry", "다시 불러오기")
                     .on_click(cx.listener(|this, _, _, cx| this.load(false, cx))),
             );
@@ -162,12 +172,7 @@ impl StudiumPage {
         }
     }
 
-    fn targets(
-        &self,
-        value: &Snapshot,
-        palette: &Palette,
-        cx: &mut Context<Self>,
-    ) -> a11y::Sections {
+    fn targets(&self, value: &Snapshot, palette: &Palette, cx: &mut Context<Self>) -> Div {
         let disabled = self.busy || value.running;
         let dirty = self.drafts.targets_dirty(value);
         let empty = self.drafts.targets.is_empty();
@@ -213,9 +218,9 @@ impl StudiumPage {
                     )
             }));
         section()
-            .child(header("studium-target-title", "확인할 열람실", Some("저장한 열람실을 지금 확인 버튼으로 한 번에 확인합니다. 선택을 바꾸기만 해서는 학교에 요청하지 않습니다. 조회 결과는 앱을 종료하면 지워집니다.")))
-            .child(rooms)
-            .child(actions()
+            .section("studium-target-title", header("studium-target-title", "확인할 열람실", Some("저장한 열람실을 지금 확인 버튼으로 한 번에 확인합니다. 선택을 바꾸기만 해서는 학교에 요청하지 않습니다. 조회 결과는 앱을 종료하면 지워집니다.")))
+            .section("studium-target-rooms", rooms)
+            .section("studium-target-actions", actions()
                 .child(button("studium-target-save", "선택 저장").disabled(disabled || !dirty || empty)
                     .on_click(cx.listener(|this, _, _, cx| {
                         let Some(value) = &this.snapshot else { return; };
@@ -234,33 +239,30 @@ impl StudiumPage {
                 .when(dirty && !empty, |row| row.child(help("아직 저장하지 않은 선택입니다.", palette))))
     }
 
-    fn automatic(
-        &self,
-        value: &Snapshot,
-        palette: &Palette,
-        cx: &mut Context<Self>,
-    ) -> a11y::Sections {
+    fn automatic(&self, value: &Snapshot, palette: &Palette, cx: &mut Context<Self>) -> Div {
         let active = value.automatic.active;
         let invalid = self.drafts.interval_value().is_none();
         section()
-            .child(header("studium-auto-title", "자동 확인", Some("시작하면 저장한 열람실을 바로 확인합니다. 이미 확인 중이면 그 확인이 끝난 뒤 저장한 간격만큼 기다립니다. 일시정지하면 진행 중인 자동 확인은 취소되고, 직접 시작한 확인은 계속됩니다.")))
-            .child(actions()
+            .section("studium-auto-title", header("studium-auto-title", "자동 확인", Some("시작하면 저장한 열람실을 바로 확인합니다. 이미 확인 중이면 그 확인이 끝난 뒤 저장한 간격만큼 기다립니다. 일시정지하면 진행 중인 자동 확인은 취소되고, 직접 시작한 확인은 계속됩니다.")))
+            .section("studium-auto-interval", actions()
                 .child("자동 확인 간격 (분)")
                 .child(div().w(px(64.)).child(self.input(Field::Interval, "자동 확인 간격 (분)")))
                 .child(self.save_button(Field::Interval, "studium-interval-save", "간격 저장", invalid || !self.drafts.interval_dirty(value), cx))
                 .child(self.cancel_button(Field::Interval, "studium-interval-cancel", "간격 변경 취소", !self.drafts.interval_editing, cx)))
-            .child(help(format!("2–60분 · 저장한 간격 {}분. 간격 저장만으로 확인을 시작하지 않습니다. 변경한 간격은 다음 확인이 끝난 뒤 적용됩니다.", value.automatic.interval_minutes), palette))
-            .when(invalid, |section| section.child(validation("studium-interval-invalid", "2부터 60 사이의 정수를 입력해 주세요.", palette)))
-            .child(actions().child(button("studium-automatic-toggle", if active { "자동 확인 일시정지" } else { "자동 확인 시작" })
+            .section("studium-auto-interval-note", help(format!("2–60분 · 저장한 간격 {}분. 간격 저장만으로 확인을 시작하지 않습니다. 변경한 간격은 다음 확인이 끝난 뒤 적용됩니다.", value.automatic.interval_minutes), palette))
+            .when(invalid, |section| section.section("studium-auto-interval-invalid", validation("studium-interval-invalid", "2부터 60 사이의 정수를 입력해 주세요.", palette)))
+            .section("studium-auto-toggle", actions().child(button("studium-automatic-toggle", if active { "자동 확인 일시정지" } else { "자동 확인 시작" })
                 .track_focus(&self.automatic_focus)
                 .disabled(self.busy)
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.keep_automatic_focus = this.automatic_focus.is_focused(window);
                     this.act(if active { Action::AutomaticPause } else { Action::AutomaticStart }, cx);
                 }))))
-            .child(status("studium-automatic-status", automatic_status(value, self.clock), palette))
-            .children(value.automatic.error.as_ref().map(|error| error_line("studium-automatic-error", error.clone(), palette)))
-            .child(help("앱 실행 중에만 동작하며, 앱을 다시 실행하면 자동 확인은 꺼집니다. 간격만 저장됩니다.", palette))
+            .section("studium-auto-status", status("studium-automatic-status", automatic_status(value, self.clock), palette))
+            .when_some(value.automatic.error.as_ref(), |section, error| {
+                section.section("studium-automatic-error", error_line("studium-automatic-error", error.clone(), palette))
+            })
+            .section("studium-auto-note", help("앱 실행 중에만 동작하며, 앱을 다시 실행하면 자동 확인은 꺼집니다. 간격만 저장됩니다.", palette))
     }
 
     fn results(
@@ -269,7 +271,7 @@ impl StudiumPage {
         palette: &Palette,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> a11y::Sections {
+    ) -> Div {
         let room = value
             .rooms
             .iter()
@@ -340,12 +342,15 @@ impl StudiumPage {
                     .child(header("studium-results-title", "좌석 현황", None))
                     .child(action_row),
             ))
-            .child(status(
-                "studium-cycle-status",
-                cycle_status(value, self.notice),
-                palette,
-            ))
-            .child(summaries)
+            .section(
+                "studium-results-status",
+                status(
+                    "studium-cycle-status",
+                    cycle_status(value, self.notice),
+                    palette,
+                ),
+            )
+            .section("studium-results-rooms", summaries)
             .child(a11y::reveal(
                 "studium-room-unit",
                 actions().child("표시할 열람실").child(trailing_select(
@@ -355,7 +360,10 @@ impl StudiumPage {
                     self.busy,
                 )),
             ))
-            .child(self.room_detail(value, room, palette, window, cx))
+            .section(
+                "studium-room-detail",
+                self.room_detail(value, room, palette, window, cx),
+            )
     }
 
     fn room_detail(
@@ -365,7 +373,7 @@ impl StudiumPage {
         palette: &Palette,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Stateful<a11y::Sections> {
+    ) -> Stateful<Div> {
         let label = room.map_or("열람실", |room| room.label);
         let capacity = room.map_or(0, |room| room.capacity);
         let result = value
@@ -396,7 +404,7 @@ impl StudiumPage {
         });
         // Every line (the search field and 검색 해제 among them) is scrolled
         // into view as keyboard focus reaches it.
-        let detail = a11y::sections()
+        let detail = div()
             .id("studium-room-detail")
             .role(Role::Group)
             .aria_label(format!("{label} 좌석 정보"))
@@ -407,7 +415,8 @@ impl StudiumPage {
             .border_color(palette.line)
             .rounded(radius::CARD)
             .bg(palette.pane)
-            .child(
+            .section(
+                "studium-room-title",
                 heading("studium-room-title", label, 14.)
                     .track_focus(&self.map.read(cx).room_heading),
             )
@@ -419,7 +428,8 @@ impl StudiumPage {
                 "studium-alert-unit",
                 self.alert_editor(value, capacity, favorites, palette, cx),
             ))
-            .child(
+            .section(
+                "studium-seat-search",
                 actions()
                     .child("빈 좌석 번호 검색")
                     .child(
@@ -436,11 +446,14 @@ impl StudiumPage {
                     )),
             )
             .when(search == Search::Invalid, |detail| {
-                detail.child(validation(
-                    "studium-search-invalid",
-                    format!("1부터 {capacity} 사이의 번호 하나를 입력해 주세요."),
-                    palette,
-                ))
+                detail.section(
+                    "studium-seat-search-invalid",
+                    validation(
+                        "studium-search-invalid",
+                        format!("1부터 {capacity} 사이의 번호 하나를 입력해 주세요."),
+                        palette,
+                    ),
+                )
             });
         if let Some(data) = data {
             let old = stale(&data.source_time, self.now);
@@ -448,37 +461,45 @@ impl StudiumPage {
             let checked = result.and_then(|state| state.checked_at.as_deref());
             let error = result.and_then(|state| state.error.as_ref());
             detail
-                .child(actions().id("studium-remaining").role(Role::Label)
+                .section("studium-remaining", actions().id("studium-remaining").role(Role::Label)
                     .aria_value(format!("빈 좌석 {}석 / 전체 {}석", count(u64::from(data.remaining)), count(u64::from(data.total))))
                     .child("빈 좌석")
                     .child(div().text_size(px(20.)).font_weight(fonts::weight(650)).child(format!("{}석", count(u64::from(data.remaining)))))
                     .child(help_style(palette).child(format!("/ 전체 {}석", count(u64::from(data.total))))))
-                .when(old, |detail| detail.child(warning("studium-stale", "오래되었거나 PC 시계와 맞지 않는 정보입니다. 지금 확인을 눌러 다시 확인해 주세요.", palette)))
-                .when_some(search_count, |detail, matches| detail.child(status("studium-search-count",
+                .when(old, |detail| detail.section("studium-stale", warning("studium-stale", "오래되었거나 PC 시계와 맞지 않는 정보입니다. 지금 확인을 눌러 다시 확인해 주세요.", palette)))
+                .when_some(search_count, |detail, matches| detail.section("studium-search-count", status("studium-search-count",
                     format!("전체 빈 좌석 {}석 · 검색 결과 {matches}개{}", data.remaining, if old { " · 이전 조회 기준" } else { "" }), palette)))
-                .child(div().id("studium-numbers").role(Role::Label).aria_value(format!("빈 좌석 번호: {line}"))
+                .section("studium-numbers", div().id("studium-numbers").role(Role::Label).aria_value(format!("빈 좌석 번호: {line}"))
                     .v_flex().gap(px(6.)).child(help_style(palette).child("빈 좌석 번호"))
                     .child(div().line_height(relative(1.8)).font_weight(fonts::weight(500)).child(preferred_numbers(line, palette))))
-                .when(search != Search::Empty && data.seat_numbers.is_none(), |detail| detail.child(help("좌석 번호를 확인하지 못해 검색할 수 없습니다.", palette)))
+                .when(search != Search::Empty && data.seat_numbers.is_none(), |detail| detail.section("studium-search-unavailable", help("좌석 번호를 확인하지 못해 검색할 수 없습니다.", palette)))
                 .child(a11y::reveal("studium-map-unit", self.map.clone()))
-                .children(error.map(|error| error_line("studium-result-error", error.clone(), palette)))
-                .child(div().v_flex().gap(px(7.))
+                .when_some(error, |detail, error| {
+                    detail.section("studium-result-error", error_line("studium-result-error", error.clone(), palette))
+                })
+                .section("studium-result-ages", div().v_flex().gap(px(7.))
                     .child(help(format!("원본 기준 시각 · 한국시간  {}", seoul_time(Some(&data.source_time), self.clock)), palette))
                     .child(help(format!("조회 시각 · 한국시간  {}", seoul_time(checked, self.clock)), palette)))
         } else {
             detail
-                .child(status(
+                .section(
                     "studium-empty-result",
-                    studium_state_label(result),
-                    palette,
-                ))
+                    status("studium-empty-result", studium_state_label(result), palette),
+                )
                 .when(search != Search::Empty, |detail| {
-                    detail.child(help("좌석 번호를 확인한 뒤 검색할 수 있습니다.", palette))
+                    detail.section(
+                        "studium-search-needs-result",
+                        help("좌석 번호를 확인한 뒤 검색할 수 있습니다.", palette),
+                    )
                 })
-                .children(
-                    result
-                        .and_then(|state| state.error.as_ref())
-                        .map(|error| error_line("studium-result-error", error.clone(), palette)),
+                .when_some(
+                    result.and_then(|state| state.error.as_ref()),
+                    |detail, error| {
+                        detail.section(
+                            "studium-result-error",
+                            error_line("studium-result-error", error.clone(), palette),
+                        )
+                    },
                 )
         }
     }
@@ -629,11 +650,9 @@ fn preferred_numbers(line: String, palette: &Palette) -> StyledText {
     StyledText::new(line).with_highlights(ranges)
 }
 
-/// A section whose every line is scrolled into view as keyboard focus
-/// reaches it. `track_caller`, so each caller keys its units apart.
-#[track_caller]
-fn section() -> a11y::Sections {
-    a11y::sections().v_flex().gap(px(10.))
+/// The shared layout for the target, automatic check and result sections.
+fn section() -> Div {
+    div().v_flex().gap(px(10.))
 }
 
 fn editor(palette: &Palette) -> Div {

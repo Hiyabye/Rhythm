@@ -12,6 +12,7 @@
 use super::widgets::{
     group_heading, group_title, sync_select, trailing_select, Choice, Group, Hint, Row,
 };
+use crate::a11y::RevealExt as _;
 use crate::{
     a11y,
     backend::Backend,
@@ -860,7 +861,7 @@ impl ProactivePane {
         [start, end]
     }
 
-    fn background(&mut self, window: &mut Window, cx: &mut Context<Self>) -> a11y::Sections {
+    fn background(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let windows = cfg!(windows);
         let tray = crate::lifecycle::tray_available(cx);
         let tray_name = tray_name(windows);
@@ -868,7 +869,7 @@ impl ProactivePane {
         let palette = *theme::palette(cx);
         let busy = self.busy;
         let (Some(data), Some(lifecycle)) = (&self.data, &self.lifecycle) else {
-            return a11y::sections();
+            return div();
         };
         let settings = &data.settings;
         let stored = &lifecycle.stored;
@@ -976,25 +977,25 @@ impl ProactivePane {
                 cx,
             )));
         }
-        a11y::sections()
+        div()
             .v_flex()
-            .child(group_title("시작과 종료", None))
-            .child(lifecycle_group)
-            .child(group_title(
-                "자동 동기화",
-                Some(Hint::new("자동 동기화", SYNC_HINT)),
-            ))
-            .child(sync_group)
+            .section("lifecycle-title", group_title("시작과 종료", None))
+            .section("lifecycle-controls", lifecycle_group)
+            .section(
+                "scheduler-title",
+                group_title("자동 동기화", Some(Hint::new("자동 동기화", SYNC_HINT))),
+            )
+            .section("scheduler-controls", sync_group)
     }
 
-    fn notifications(&mut self, window: &mut Window, cx: &mut Context<Self>) -> a11y::Sections {
+    fn notifications(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let windows = cfg!(windows);
         let Some(quiet) = self
             .data
             .as_ref()
             .map(|data| data.settings.quiet_hours.clone())
         else {
-            return a11y::sections();
+            return div();
         };
         let sensitivity = self.sensitivity_select(window, cx);
         let [start, end] = self.quiet_fields(&quiet, window, cx);
@@ -1003,7 +1004,7 @@ impl ProactivePane {
         let authorization = self.authorization;
         let status = status(authorization);
         let Some(data) = &self.data else {
-            return a11y::sections();
+            return div();
         };
         let settings = &data.settings;
         let mut notifications = Row::new("알림").hint(Hint::new(
@@ -1124,15 +1125,17 @@ impl ProactivePane {
                             })),
                     ),
             );
-        a11y::sections()
+        div()
             .v_flex()
             .mt(px(14.))
-            .child(group)
-            .when(!self.compact, |part| part.child(self.history(window, cx)))
+            .section("notification-controls", group)
+            .when(!self.compact, |part| {
+                part.section("notification-history", self.history(window, cx))
+            })
     }
 
     /// 알림 기록 (`#notification-history-title` and its list).
-    fn history(&mut self, window: &mut Window, cx: &mut Context<Self>) -> a11y::Sections {
+    fn history(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let palette = *theme::palette(cx);
         let mut title = group_heading(
             "알림 기록",
@@ -1142,13 +1145,16 @@ impl ProactivePane {
         if std::mem::take(&mut self.reveal) {
             title = title.relative().child(self.reveal_target(window));
         }
-        let mut part = a11y::sections().v_flex().child(title);
+        let mut part = div().v_flex().section("history-title", title);
         if self.history.is_empty() {
             // `.group-empty`
-            return part.child(a11y::text_node(
-                div().px(px(4.)).py(px(2.)).text_color(palette.muted),
-                "알림 기록이 없습니다.",
-            ));
+            return part.section(
+                "history-empty",
+                a11y::text_node(
+                    div().px(px(4.)).py(px(2.)).text_color(palette.muted),
+                    "알림 기록이 없습니다.",
+                ),
+            );
         }
         let shown = if self.show_all_history {
             self.history.len()
@@ -1181,11 +1187,15 @@ impl ProactivePane {
                     })),
             )
         });
-        part = part.child(Group::new("proactive-history").list("알림 기록").rows(rows));
+        part = part.section(
+            "history-list",
+            Group::new("proactive-history").list("알림 기록").rows(rows),
+        );
         let total = self.history.len();
         let all = self.show_all_history;
         // `.group-footer`
-        part.child(
+        part.section(
+            "history-footer",
             div()
                 .h_flex()
                 .justify_end()
@@ -1322,11 +1332,12 @@ impl Render for ProactivePane {
                 )
                 .into_any_element()
         };
-        a11y::sections()
+        div()
             .v_flex()
             // `.archive-error` (`role="alert"`)
             .when_some(self.error.clone(), |part, error| {
-                part.child(
+                part.section(
+                    "proactive-error",
                     a11y::alert(("proactive-error", self.part as usize), error)
                         .py(px(10.))
                         .text_size(px(12.))
@@ -1334,7 +1345,7 @@ impl Render for ProactivePane {
                         .text_color(palette.danger),
                 )
             })
-            .child(body)
+            .section("proactive-body", body)
     }
 }
 

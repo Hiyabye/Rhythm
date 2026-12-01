@@ -19,6 +19,7 @@ use super::{
     interest_picker::Entering,
     widgets::{a11y_disabled, disclosure, error_line, footnote, group_title, popover, Hint},
 };
+use crate::a11y::RevealExt as _;
 use crate::{
     a11y::{self, Press as _},
     archive::organization_label,
@@ -1211,13 +1212,16 @@ impl SourcesPane {
         look: Look,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        let tiles: Vec<AnyElement> = members
+        let tiles = members
             .iter()
             .map(|member| {
                 let index = position(catalog, member);
-                self.tile(catalog, index, organization, look, cx)
+                a11y::reveal(
+                    member.definition.id.clone(),
+                    self.tile(catalog, index, organization, look, cx),
+                )
             })
-            .collect();
+            .collect::<Vec<_>>();
         div()
             .id(SharedString::from(format!("{prefix}-{organization}")))
             .role(Role::List)
@@ -1226,7 +1230,7 @@ impl SourcesPane {
             .flex_wrap()
             .items_stretch()
             .gap(px(8.))
-            .children(a11y::reveal_each("tile-unit", tiles))
+            .children(tiles)
             .children((0..3).map(|_| {
                 div()
                     .flex_grow(1.)
@@ -1774,25 +1778,35 @@ impl Render for SourcesPane {
         }
         let (supported, unsupported) = ungrouped(&sources);
         let unsupported_count: usize = unsupported.iter().map(|(_, members)| members.len()).sum();
-        let cards: Vec<AnyElement> = tree
+        let cards: Vec<_> = tree
             .iter()
             .enumerate()
-            .map(|(index, node)| self.group_card(node, &catalog, index == 0, look, cx))
+            .map(|(index, node)| {
+                a11y::reveal(
+                    format!("source-card-{}", node.group.id),
+                    self.group_card(node, &catalog, index == 0, look, cx),
+                )
+            })
             .collect();
-        let organizations: Vec<AnyElement> = supported
+        let organizations: Vec<_> = supported
             .iter()
             .enumerate()
             .flat_map(|(index, (organization, members))| {
                 let tiles = [
-                    group_title(organization_label(organization).to_owned(), None)
-                        // `.board-group + .settings-group-title`
-                        .when(index == 0 && !cards.is_empty(), |title| title.mt(px(22.)))
-                        .into_any_element(),
-                    self.grid(&catalog, members, organization, "board-grid", look, cx)
-                        .into_any_element(),
+                    a11y::reveal(
+                        format!("source-title-{organization}"),
+                        group_title(organization_label(organization).to_owned(), None)
+                            // `.board-group + .settings-group-title`
+                            .when(index == 0 && !cards.is_empty(), |title| title.mt(px(22.))),
+                    ),
+                    a11y::reveal(
+                        format!("source-grid-{organization}"),
+                        self.grid(&catalog, members, organization, "board-grid", look, cx),
+                    ),
                 ];
                 let login = collected(members).then(|| {
-                    self.login
+                    let login = self
+                        .login
                         .get_or_insert_with(|| {
                             let sources = cx.entity();
                             let login = cx.new(|cx| LoginForm::new(&sources, window, cx));
@@ -1802,8 +1816,8 @@ impl Render for SourcesPane {
                             .detach();
                             login
                         })
-                        .clone()
-                        .into_any_element()
+                        .clone();
+                    a11y::reveal(format!("source-login-{organization}"), login)
                 });
                 tiles.into_iter().chain(login)
             })
@@ -1832,7 +1846,7 @@ impl Render for SourcesPane {
         };
         let collect_bar = collected(&sources).then(|| self.collect_bar(&sources, look, cx));
         let unsupported_open = self.unsupported_open;
-        a11y::sections()
+        div()
             .id(SharedString::from(format!(
                 "source-manager-{}",
                 self.extension
@@ -1840,13 +1854,14 @@ impl Render for SourcesPane {
             .role(Role::Group)
             .aria_label("정보원 관리")
             .v_flex()
-            .children(collect_bar)
+            .when_some(collect_bar, |pane, bar| pane.section("source-collect", bar))
             .when_some(self.error.clone(), |pane, error| {
-                pane.child(error_line("source-error", error, &palette))
+                pane.section("source-error", error_line("source-error", error, &palette))
             })
             .when(self.loading && sources.is_empty(), |pane| {
                 // `.loading`
-                pane.child(
+                pane.section(
+                    "source-loading",
                     a11y::live_status("source-loading", LOADING)
                         .pb(px(25.))
                         .text_size(px(12.))
@@ -1857,7 +1872,8 @@ impl Render for SourcesPane {
             .children(organizations)
             .when(unsupported_count > 0, |pane| {
                 // `.board-unsupported`
-                pane.child(
+                pane.section(
+                    "source-unsupported",
                     div()
                         .v_flex()
                         .items_start()

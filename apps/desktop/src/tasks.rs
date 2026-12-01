@@ -1,5 +1,6 @@
 //! The 과제·마감 page, ported from CybercampusTasks.svelte.
 
+use crate::a11y::RevealExt as _;
 use crate::{
     a11y,
     backend::Backend,
@@ -109,13 +110,11 @@ impl TasksPage {
             .aria_label(label)
             .v_flex()
             .w_full()
-            .children(a11y::reveal_each(
-                "task-unit",
+            .children(
                 tasks
                     .into_iter()
-                    .map(|task| self.row(task, open, palette, cx))
-                    .collect::<Vec<_>>(),
-            ))
+                    .map(|task| self.row(task, open, palette, cx)),
+            )
     }
 
     fn row(
@@ -124,7 +123,7 @@ impl TasksPage {
         open: bool,
         palette: &Palette,
         cx: &mut Context<Self>,
-    ) -> impl IntoElement {
+    ) -> a11y::Reveal {
         let left = task
             .due_at
             .as_deref()
@@ -135,11 +134,12 @@ impl TasksPage {
             palette.text
         };
         let meta = Meta::of(task, open, self.now, self.clock);
-        div()
-            .id(SharedString::from(format!(
-                "{}-{}-{}",
-                task.course_key, task.category, task.item_id
-            )))
+        let id = SharedString::from(format!(
+            "{}-{}-{}",
+            task.course_key, task.category, task.item_id
+        ));
+        let row = div()
+            .id(id.clone())
             .role(Role::ListItem)
             .aria_label(meta.name(task))
             .aria_description(meta.description())
@@ -219,7 +219,8 @@ impl TasksPage {
                             })),
                     )
                 },
-            )
+            );
+        a11y::reveal(id, row)
     }
 }
 
@@ -227,14 +228,15 @@ impl Render for TasksPage {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = theme::palette(cx);
         // Every part is scrolled into view as keyboard focus reaches it.
-        let page = a11y::sections()
+        let page = div()
             .v_flex()
             .max_w(px(820.))
             .gap(px(12.))
-            .child(footnote("사이버캠퍼스에서 마지막으로 가져온 과제와 할 일입니다. 제출은 사이버캠퍼스에서 해 주세요. 새로고침하면 최신 상태로 바뀝니다.", cx));
+            .section("tasks-note", footnote("사이버캠퍼스에서 마지막으로 가져온 과제와 할 일입니다. 제출은 사이버캠퍼스에서 해 주세요. 새로고침하면 최신 상태로 바뀝니다.", cx));
         let tasks = match &self.result {
             None => {
-                return page.child(
+                return page.section(
+                    "tasks-loading",
                     a11y::live_status("tasks-loading", "과제와 마감을 불러오는 중입니다…")
                         .pb(px(25.))
                         .text_size(px(12.))
@@ -243,10 +245,15 @@ impl Render for TasksPage {
             }
             Some(Err(error)) => {
                 return page
-                    .child(error_line("tasks-error", error.clone(), palette))
-                    .child(empty(palette, cx))
+                    .section(
+                        "tasks-error",
+                        error_line("tasks-error", error.clone(), palette),
+                    )
+                    .section("tasks-empty", empty(palette, cx))
             }
-            Some(Ok(tasks)) if tasks.is_empty() => return page.child(empty(palette, cx)),
+            Some(Ok(tasks)) if tasks.is_empty() => {
+                return page.section("tasks-empty", empty(palette, cx))
+            }
             Some(Ok(tasks)) => tasks,
         };
         let (upcoming, rest) = split(tasks, self.now);
@@ -263,8 +270,8 @@ impl Render for TasksPage {
         } else {
             self.list(upcoming, true, palette, cx).into_any_element()
         };
-        page.child(upcoming_heading)
-            .child(upcoming)
+        page.section("tasks-upcoming-title", upcoming_heading)
+            .section("tasks-upcoming", upcoming)
             .when(!rest.is_empty(), |page| {
                 let history = disclosure(
                     "task-history",
@@ -280,7 +287,8 @@ impl Render for TasksPage {
                 .text_size(px(13.));
                 #[cfg(test)]
                 let history = gpui_kit::test::TestSupportExt::test_support(history);
-                page.child(
+                page.section(
+                    "tasks-history",
                     div()
                         .v_flex()
                         .items_start()

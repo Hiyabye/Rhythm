@@ -3,7 +3,8 @@
 use crate::{
     archive::PAGE_SIZE,
     calendar::format::{
-        calendar_event_on, deadline_state, notice_date_on, task_day, DeadlineState, WEEKDAYS,
+        calendar_event_on, deadline_state, keyed_notice_dates, notice_date_on, task_day,
+        DeadlineState, WEEKDAYS,
     },
     clock::{archive_date, local_time},
 };
@@ -109,7 +110,7 @@ pub(super) enum DayEntry<'a> {
     Academic(&'a CalendarEvent),
     Notice(&'a DocumentItem),
     More(usize),
-    Date(&'a NoticeDate),
+    Date(&'a NoticeDate, String),
 }
 
 impl WeekData {
@@ -163,9 +164,11 @@ impl WeekData {
             items.push(DayEntry::More(remainder));
         }
         items.extend(
-            self.notice_dates()
-                .filter(|date| notice_date_on(date, &key))
-                .map(DayEntry::Date),
+            keyed_notice_dates(
+                self.notice_dates()
+                    .filter(|date| notice_date_on(date, &key)),
+            )
+            .map(|(date, id)| DayEntry::Date(date, id)),
         );
         items
     }
@@ -490,7 +493,7 @@ mod tests {
                     DayEntry::Academic(event) => format!("academic {}", event.uid),
                     DayEntry::Notice(notice) => format!("notice {}", notice.id),
                     DayEntry::More(count) => format!("more {count}"),
-                    DayEntry::Date(date) => format!("date {}", date.document_id),
+                    DayEntry::Date(date, _) => format!("date {}", date.document_id),
                 })
                 .collect::<Vec<_>>()
         };

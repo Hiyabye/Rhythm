@@ -6,6 +6,7 @@
 use super::widgets::{
     disclosure, footnote, group_title, sync_select, trailing_select, Choice, Group, Hint, Row,
 };
+use crate::a11y::RevealExt as _;
 use crate::{
     a11y,
     reader::tenths,
@@ -168,9 +169,10 @@ impl MainWindow {
         let open = self.update_steps_open;
         let (steps, steps_footnote) = update_steps();
         // Every part is scrolled into view as keyboard focus reaches it.
-        a11y::sections()
+        div()
             .v_flex()
-            .child(
+            .section(
+                "data-trash",
                 Group::new("data-trash").row(
                     Row::new("오래된 공지 정리")
                         .hint(Hint::new("오래된 공지 정리", AUTO_TRASH_HINT))
@@ -182,7 +184,8 @@ impl MainWindow {
                         )),
                 ),
             )
-            .child(
+            .section(
+                "data-local",
                 div().mt(px(14.)).child(
                     Group::new("data-local").row(
                         Row::new("로컬 데이터").hint(local_hint).control(
@@ -201,9 +204,10 @@ impl MainWindow {
                     ),
                 ),
             )
-            .child(self.backup.clone())
-            .child(group_title("정보", None))
-            .child(
+            .section("data-backup", self.backup.clone())
+            .section("data-about-title", group_title("정보", None))
+            .section(
+                "data-about",
                 Group::new("data-about")
                     .row(
                         Row::new("Rhythm")

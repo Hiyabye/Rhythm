@@ -2,11 +2,13 @@ use super::time_field::Choice;
 use super::{
     entry::{EntryKind, EntryRow},
     format::{
-        calendar_event_meta, calendar_event_todo, day_label, month_weeks, notice_date_meta,
-        reminder_label, reminder_options, shift_month, task_time, task_todo, timed_mark, WEEKDAYS,
+        calendar_event_key, calendar_event_meta, calendar_event_todo, day_label,
+        keyed_notice_dates, month_weeks, notice_date_meta, reminder_label, reminder_options,
+        shift_month, task_time, task_todo, timed_mark, WEEKDAYS,
     },
     notice_date_todo, Calendar, CalendarEvent, Form, Layer, TodoPrefill,
 };
+use crate::a11y::RevealExt as _;
 use crate::{
     a11y::{self, LiveRegion as _, Opener, Press as _},
     clock,
@@ -101,7 +103,7 @@ impl Calendar {
             }))
     }
 
-    fn layer_options(&self, cx: &mut Context<Self>) -> impl IntoIterator<Item = Div> {
+    fn layer_options(&self, cx: &mut Context<Self>) -> impl IntoIterator<Item = a11y::Reveal> {
         let palette = theme::palette(cx);
         let deadline_note = if self.dates.all_deadlines {
             "저장한 공지의 날짜와 모든 공지의 마감을 표시합니다."
@@ -126,11 +128,12 @@ impl Calendar {
                 }.into(),
             ),
         ].map(|(layer, label, checked, note)| {
-            div().h_flex().w_full().min_w_0().flex_wrap().items_center().gap_x_3().gap_y_1()
+            let option = div().h_flex().w_full().min_w_0().flex_wrap().items_center().gap_x_3().gap_y_1()
                 .child(Checkbox::new(label).label(label).checked(checked).disabled(self.busy())
                     .flex_none()
                     .on_click(cx.listener(move |this, checked, _, cx| this.set_layer(layer, *checked, cx))))
-                .child(a11y::text_node(footnote_style(palette), note))
+                .child(a11y::text_node(footnote_style(palette), note));
+            a11y::reveal(label, option)
         })
     }
 
@@ -171,13 +174,13 @@ impl Calendar {
             )
             // Each week row is scrolled into view as the grid's roving
             // focus reaches it.
-            .children(a11y::reveal_each(
-                "calendar-week-unit",
+            .children(
                 month_weeks(self.selected)
                     .into_iter()
                     .enumerate()
                     .map(|(i, week)| {
-                        div()
+                        let start = week[0];
+                        let row = div()
                             .id(("calendar-week", i))
                             .role(Role::Row)
                             .flex()
@@ -188,10 +191,11 @@ impl Calendar {
                                 week.into_iter()
                                     .enumerate()
                                     .map(|(j, day)| self.cell(day, j > 0, narrow, palette, cx)),
-                            )
+                            );
+                        a11y::reveal(format!("calendar-week-{start}"), row)
                     })
                     .collect::<Vec<_>>(),
-            ))
+            )
     }
 
     fn cell(
@@ -329,7 +333,7 @@ impl Calendar {
             )
     }
 
-    fn day_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) -> a11y::Sections {
+    fn day_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let palette = theme::palette(cx);
         let busy = self.busy();
         let form = self
@@ -341,10 +345,11 @@ impl Calendar {
         let items = self.items(self.selected);
         let disabled = busy || self.form.is_some();
         // Every part is scrolled into view as keyboard focus reaches it.
-        let mut panel = a11y::sections()
+        let mut panel = div()
             .v_flex()
             .gap_2()
-            .child(
+            .section(
+                "day-header",
                 div()
                     .h_flex()
                     .justify_between()
@@ -390,7 +395,8 @@ impl Calendar {
                     }),
             )
             .when_some(self.feedback.clone(), |panel, message| {
-                panel.child(
+                panel.section(
+                    "day-feedback",
                     footnote(palette, message.clone())
                         .id("calendar-feedback")
                         .role(Role::Status)
@@ -405,7 +411,8 @@ impl Calendar {
                     .or_else(|| self.load_error.clone())
                     .or_else(|| self.tasks_error.clone()),
                 |panel, error| {
-                    panel.child(
+                    panel.section(
+                        "day-error",
                         a11y::alert("calendar-error", error)
                             .min_w_0()
                             .max_w_full()
@@ -451,21 +458,21 @@ impl Calendar {
             .todos
             .iter()
             .map(|todo| {
-                if editing == Some(todo.id) {
-                    return div().children(form.take());
-                }
-                self.todo_row(todo, cx)
+                let row = if editing == Some(todo.id) {
+                    div().children(form.take())
+                } else {
+                    self.todo_row(todo, cx)
+                };
+                a11y::reveal(("day-todo", todo.id as u64), row)
             })
             .collect::<Vec<_>>();
         let academic = items
             .events
             .iter()
             .map(|event| {
-                let id =
-                    SharedString::from(format!("academic-{}-{}", event.calendar_id, event.uid));
                 source_row(
                     self,
-                    id,
+                    calendar_event_key(event).into(),
                     SourceRow {
                         entry: EntryRow {
                             kind: EntryKind::Academic,
@@ -483,15 +490,11 @@ impl Calendar {
                 )
             })
             .collect::<Vec<_>>();
-        let notices = items
-            .dates
-            .iter()
-            .map(|notice| {
-                let id =
-                    SharedString::from(format!("notice-{}-{}", notice.document_id, notice.ordinal));
+        let notices = keyed_notice_dates(items.dates.iter().copied())
+            .map(|(notice, id)| {
                 source_row(
                     self,
-                    id,
+                    id.into(),
                     SourceRow {
                         entry: EntryRow {
                             kind: EntryKind::Notice,
@@ -509,14 +512,15 @@ impl Calendar {
                 )
             })
             .collect::<Vec<_>>();
-        panel.child(
+        panel.section(
+            "day-entries",
             div()
                 .v_flex()
                 .gap(px(2.))
-                .children(a11y::reveal_each("day-task-unit", tasks))
-                .children(a11y::reveal_each("day-todo-unit", todos))
-                .children(a11y::reveal_each("day-academic-unit", academic))
-                .children(a11y::reveal_each("day-notice-unit", notices))
+                .children(tasks)
+                .children(todos)
+                .children(academic)
+                .children(notices)
                 .when(items.len() == 0 && !adding && !self.loading, |list| {
                     list.child(
                         a11y::text_node(footnote_style(palette), "일정 없음")
@@ -682,17 +686,14 @@ impl Render for Calendar {
             // The anchor changes the offset after prepaint, so draw that offset as well.
             window.on_next_frame(|window, _| window.refresh());
         }
-        let month = a11y::sections()
+        let month = div()
             .v_flex()
             .min_w_0()
             .gap(px(10.))
             .when(!narrow, |month| month.flex_1())
             .child(a11y::reveal("calendar-toolbar-unit", self.toolbar(cx)))
-            .children(a11y::reveal_each(
-                "calendar-layer-unit",
-                self.layer_options(cx),
-            ))
-            .child(self.grid(narrow, cx));
+            .children(self.layer_options(cx))
+            .section("calendar-grid", self.grid(narrow, cx));
         let panel = self
             .day_panel(window, cx)
             .id("calendar-day-panel")
@@ -723,15 +724,15 @@ fn source_row(
     disabled: bool,
     palette: &Palette,
     cx: &mut Context<Calendar>,
-) -> Stateful<Div> {
+) -> a11y::Reveal {
     let title = row.entry.title.to_owned();
     let open = row
         .open
         .is_some()
         .then(|| calendar.control(format!("{id}:open"), cx));
     let todo_key = SharedString::from(format!("{id}:todo"));
-    div()
-        .id(id)
+    let element = div()
+        .id(id.clone())
         .h_flex()
         .items_start()
         .gap_1()
@@ -754,7 +755,8 @@ fn source_row(
                         this.prefill_from(prefill.clone(), Some(todo_key.clone()), cx)
                     })),
             )
-        })
+        });
+    a11y::reveal(id, element)
 }
 
 fn render_form(
@@ -763,7 +765,7 @@ fn render_form(
     busy: bool,
     window: &mut Window,
     cx: &mut Context<Calendar>,
-) -> a11y::Sections {
+) -> Div {
     let palette = theme::palette(cx);
     let timed = form.draft.time.is_some();
     let reminder_choices = std::iter::once(Choice::new(None, "알림 없음"))
@@ -779,13 +781,13 @@ fn render_form(
         .update(cx, |time, cx| time.configure(clock, busy, cx));
     let title_blank = form.title.read(cx).value().trim().is_empty();
     // Every field is scrolled into view as keyboard focus reaches it.
-    a11y::sections().v_flex().gap_2().p(px(10.)).border_1().border_color(palette.line)
+    div().v_flex().gap_2().p(px(10.)).border_1().border_color(palette.line)
         .rounded(radius::PANEL).bg(palette.surface)
         .when_some(form.caution, |form, caution| {
-            form.child(a11y::text_node(footnote_style(palette), caution).p_2().rounded(radius::ROW).bg(palette.soft))
+            form.section("todo-caution", a11y::text_node(footnote_style(palette), caution).p_2().rounded(radius::ROW).bg(palette.soft))
         })
-        .child(field("제목", Input::new(&form.title).small().aria_label("제목").disabled(busy), palette))
-        .child(div().h_flex().flex_wrap().items_start().gap_2()
+        .section("todo-title", field("제목", Input::new(&form.title).small().aria_label("제목").disabled(busy), palette))
+        .section("todo-schedule", div().h_flex().flex_wrap().items_start().gap_2()
             .when_some(form.date.as_ref(), |row, date| {
                 // gpui-component's DatePicker takes no accessible name, so a
                 // labelled group carries it.
@@ -797,10 +799,10 @@ fn render_form(
             .child(field("알림", Select::new(&form.reminder.state).small().w(px(138.))
                 .accessibility_label("알림").disabled(busy), palette).flex_none()))
         .when(form.draft.reminder_minutes.is_some(), |form| {
-            form.child(a11y::text_node(footnote_style(palette), "알림·백그라운드에서 알림을 켜 두고 Rhythm이 열려 있는 동안 보냅니다. 앱이 꺼져 있던 사이의 알림은 할 일 시간 전이면 다음 실행 때 보냅니다."))
+            form.section("todo-reminder-note", a11y::text_node(footnote_style(palette), "알림·백그라운드에서 알림을 켜 두고 Rhythm이 열려 있는 동안 보냅니다. 앱이 꺼져 있던 사이의 알림은 할 일 시간 전이면 다음 실행 때 보냅니다."))
         })
-        .child(field("메모 (선택)", a11y::multi_line(Textarea::new(&form.memo).aria_label("메모 (선택)").disabled(busy)), palette))
-        .child(div().h_flex().justify_end().gap(px(6.))
+        .section("todo-memo", field("메모 (선택)", a11y::multi_line(Textarea::new(&form.memo).aria_label("메모 (선택)").disabled(busy)), palette))
+        .section("todo-actions", div().h_flex().justify_end().gap(px(6.))
             .child(Button::new("calendar-cancel").small().outline().label("취소").disabled(busy)
                 .on_click(cx.listener(|this, _, window, cx| {
                     this.end_form(Opener::record(window, cx));
