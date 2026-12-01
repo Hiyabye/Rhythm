@@ -15,6 +15,7 @@ mod calendar;
 mod cybercampus;
 mod feed;
 mod meals;
+mod network;
 mod personalization;
 mod proactive;
 mod settings;
@@ -29,6 +30,8 @@ pub use calendar::Calendar;
 pub use cybercampus::Cybercampus;
 pub use feed::Feed;
 pub use meals::Meals;
+#[cfg(any(test, feature = "test-support"))]
+pub use network::{TestNetwork, TestRequest};
 pub use personalization::Personalization;
 pub use proactive::Proactive;
 pub use settings::{storage_error, Lifecycle, Settings, Snapshot};
@@ -125,7 +128,7 @@ pub struct App {
     feed: Arc<crate::feed::Controller>,
     studium: Arc<crate::studium::controller::Controller>,
     studium_notifications: Arc<crate::studium::notification::Notifications>,
-    network: crate::archive::Client,
+    network: network::Network,
     registry: Registry,
     classifier: Arc<intelligence::classification::Controller>,
     models: intelligence::models::Controller,
@@ -204,21 +207,42 @@ impl App {
         #[cfg(test)]
         let archive =
             sync::Controller::with_connector(crate::archive::cybercampus::Connector::memory());
-        Self::open_in(data_root, &resources, config, archive)
+        Self::open_in(
+            data_root,
+            &resources,
+            config,
+            archive,
+            network::Network::live,
+        )
     }
 
     /// [`App::open`] in `data_root`, with `resources` as the resource
     /// directory and the in-memory eClass login instead of the OS credential
     /// store, for tests: it reads no environment variable and no keychain.
+    /// Archive and seat requests fail locally.
     #[cfg(any(test, feature = "test-support"))]
     pub fn open_in_dir(
         data_root: PathBuf,
         resources: &Path,
         config: Config,
     ) -> Result<Self, OpenError> {
+        Self::open_in_dir_with_network(data_root, resources, config, TestNetwork::offline())
+    }
+
+    /// Like [`App::open_in_dir`], with scripted archive and seat replies.
+    /// Feed transport, model downloads and Cybercampus HTTP are separate.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn open_in_dir_with_network(
+        data_root: PathBuf,
+        resources: &Path,
+        config: Config,
+        network: TestNetwork,
+    ) -> Result<Self, OpenError> {
         let archive =
             sync::Controller::with_connector(crate::archive::cybercampus::Connector::memory());
-        Self::open_in(data_root, resources, config, archive)
+        Self::open_in(data_root, resources, config, archive, |_| {
+            Ok(network::Network::Scripted(network))
+        })
     }
 
     fn open_in(
@@ -226,6 +250,7 @@ impl App {
         resources: &Path,
         config: Config,
         archive: Arc<sync::Controller>,
+        make_network: impl FnOnce(&'static str) -> Result<network::Network, String>,
     ) -> Result<Self, OpenError> {
         let failed = |error: String| OpenError::Failed(error);
         let instance_lock = lock_data_dir(&data_root).map_err(OpenError::Locked)?;
@@ -248,11 +273,7 @@ impl App {
             config.runtime.clone(),
         );
         studium.attach_notifications(&studium_notifications);
-        // The client keeps a `'static` User-Agent; one string per process.
-        let archive_agent: &'static str = Box::leak(
-            format!("{} (local university notice archive)", config.user_agent).into_boxed_str(),
-        );
-        let network = crate::archive::network::Client::new(archive_agent).map_err(failed)?;
+        let network = make_network(config.user_agent).map_err(failed)?;
         let feed = Arc::new(crate::feed::Controller::default());
         let proactive = crate::proactive::Scheduler::new(
             store.clone(),

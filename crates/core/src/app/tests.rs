@@ -23,18 +23,107 @@ impl Shell for NoWindow {
 /// The feed loop starts with the notices extension; its first sync is put
 /// off so that no test sends a request.
 fn open(root: &Path) -> Result<App, OpenError> {
-    let app = App::open_in_dir(
-        root.join("data"),
-        &root.join("resources"),
-        Config {
-            identifier: "io.github.hiyabye.rhythm.test".into(),
-            user_agent: "Rhythm/test",
-            runtime: Handle::current(),
-            shell: Arc::new(NoWindow),
-        },
-    )?;
+    let app = App::open_in_dir(root.join("data"), &root.join("resources"), config())?;
     app.feed.postpone();
     Ok(app)
+}
+
+fn config() -> Config {
+    Config {
+        identifier: "io.github.hiyabye.rhythm.test".into(),
+        user_agent: "Rhythm/test",
+        runtime: Handle::current(),
+        shell: Arc::new(NoWindow),
+    }
+}
+
+async fn seed_feed_notice(app: &App) -> i64 {
+    use crate::{archive::sync::with_store, extensions::NOTICES};
+
+    const SOURCE: &str = "sogang-academic";
+    app.settings().set_extension(NOTICES, true).await.unwrap();
+    let group = with_store(app.store_for_test(), |s| {
+        Ok(s.source(SOURCE)?.definition.group.unwrap())
+    })
+    .unwrap();
+    app.archive().set_group(&group, true).await.unwrap();
+    app.archive().subscribe(SOURCE, true).await.unwrap();
+    with_store(app.store_for_test(), |s| {
+        s.feed_notice_for_test(SOURCE, "551637", "수강 안내", "수강 신청 요약", false)
+    })
+    .unwrap()
+}
+
+#[tokio::test]
+async fn open_in_dir_rejects_school_requests_locally() {
+    let directory = tempfile::tempdir().unwrap();
+    let app = open(directory.path()).unwrap();
+    let id = seed_feed_notice(&app).await;
+    let archive = app.archive();
+    assert_eq!(
+        archive.fetch_body(id).await.unwrap_err(),
+        "테스트에서는 네트워크를 쓰지 않습니다."
+    );
+    assert!(archive.document(id, None).await.unwrap().summary_only);
+}
+
+#[tokio::test]
+async fn open_in_dir_with_network_stores_the_scripted_school_body() {
+    use crate::archive::network::{Access, Fetch};
+
+    const ROBOTS: &str = "https://www.sogang.ac.kr/robots.txt";
+    const DETAIL: &str = "https://www.sogang.ac.kr/api/api/v1/mainKo/BbsData?pkId=551637";
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let network = TestNetwork::new({
+        let requests = requests.clone();
+        move |request| {
+            let url = request.url.to_string();
+            requests.lock().unwrap().push((url.clone(), request.access));
+            Box::pin(async move {
+                let (bytes, mime) = match url.as_str() {
+                    ROBOTS => (b"User-agent: *\nAllow: /\n".to_vec(), "text/plain"),
+                    DETAIL => {
+                        let mut detail: serde_json::Value = serde_json::from_str(include_str!(
+                            "../../../sources/src/fixtures/main-detail.json"
+                        ))
+                        .unwrap();
+                        detail["data"]["content"] =
+                            serde_json::json!("<p>수강 신청 본문입니다.</p>");
+                        (serde_json::to_vec(&detail).unwrap(), "application/json")
+                    }
+                    _ => return Err(format!("Unexpected test request: {url}").into()),
+                };
+                assert!(bytes.len() <= request.limit);
+                Ok(Fetch::Body {
+                    bytes,
+                    mime: Some(mime.into()),
+                    etag: None,
+                    last_modified: None,
+                })
+            })
+        }
+    });
+    let directory = tempfile::tempdir().unwrap();
+    let app = App::open_in_dir_with_network(
+        directory.path().join("data"),
+        &directory.path().join("resources"),
+        config(),
+        network,
+    )
+    .unwrap();
+    let id = seed_feed_notice(&app).await;
+    let archive = app.archive();
+    archive.fetch_body(id).await.unwrap();
+    assert_eq!(
+        *requests.lock().unwrap(),
+        [
+            (ROBOTS.into(), Access::Source),
+            (DETAIL.into(), Access::Source)
+        ]
+    );
+    let stored = archive.document(id, None).await.unwrap();
+    assert!(!stored.summary_only);
+    assert_eq!(stored.body_text, "수강 신청 본문입니다.");
 }
 
 /// Counts what core asks of the shell's Studium views. `open` says whether a
@@ -390,9 +479,8 @@ async fn the_menu_opens_only_while_its_extension_is_on() {
     app.shutdown().await;
 }
 
-// `start` and `automatic_start` are never called here: they use the real seat
-// client, so a regression in their admission would send a school request from a
-// test. `studium::jobs::tests` covers their refusals with a fake transport.
+// `studium::jobs::tests` covers admission to `start` and `automatic_start`
+// with a fake transport. This test checks the handle's settings.
 #[tokio::test]
 async fn studium_opens_only_while_its_extension_is_on_and_keeps_its_settings() {
     use crate::studium::model::AlertRuleInput;
@@ -492,8 +580,7 @@ async fn a_running_seat_check_refuses_new_targets_and_is_cancelled_by_its_id() {
     let directory = tempfile::tempdir().unwrap();
     let app = open(directory.path()).unwrap();
     app.settings().set_extension(STUDIUM, true).await.unwrap();
-    // The handle's own `start` uses the real seat client; the same admission
-    // with a transport that never answers keeps the check in flight.
+    // A transport that never answers keeps the admitted check in flight.
     let transport = BlockedTransport::new();
     let started = start_with_transport(
         &app.studium,
