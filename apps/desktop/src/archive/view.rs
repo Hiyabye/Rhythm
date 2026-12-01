@@ -901,7 +901,11 @@ impl ArchiveList {
         let item = item.clone();
         div()
             .id(("notice-actions", id as u64))
-            .occlude()
+            // Keep the row's hover hitbox active while shielding it from
+            // presses and releases over the buttons and the gap between them.
+            .on_any_mouse_down(|_, _, cx| cx.stop_propagation())
+            .on_mouse_up(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .cursor_default()
             .absolute()
             .top(px(10.))
             .right(px(4.))
