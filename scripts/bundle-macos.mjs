@@ -1,4 +1,4 @@
-import { copyFileSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { copyFileSync, cpSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { macosLicenses } from './licenses.mjs';
 import { checksumLine } from './release-common.mjs';
@@ -39,7 +39,7 @@ function infoPlist({ identifier, productName, version }) {
   ].join('\n');
 }
 
-export function bundleMacos(profileDir, identity, { distribute, run }) {
+export function bundleMacos(profileDir, identity, { distribution, run }) {
   const bundle = join(profileDir, 'bundle');
   rmSync(bundle, { recursive: true, force: true });
   const appName = identity.productName + '.app';
@@ -68,7 +68,7 @@ export function bundleMacos(profileDir, identity, { distribute, run }) {
   if (!flags.includes('adhoc') || !flags.includes('runtime')) {
     throw new Error('Expected ad-hoc signing and hardened runtime: ' + details.stderr.trim());
   }
-  if (!distribute) return;
+  if (!distribution) return;
 
   const name = identity.productName + '_' + identity.version + '_aarch64.dmg';
   const dmgDir = join(bundle, 'dmg');
@@ -83,11 +83,15 @@ export function bundleMacos(profileDir, identity, { distribute, run }) {
     rmSync(stage, { recursive: true, force: true });
   }
 
-  const output = join(profileDir, 'distribution');
-  const { digest, text } = checksumLine(name, readFileSync(dmg));
-  rmSync(output, { recursive: true, force: true });
-  mkdirSync(output, { recursive: true });
-  copyFileSync(dmg, join(output, name));
-  writeFileSync(join(output, name + '.sha256'), text);
-  console.log('Distribution files in ' + output + ':\n  ' + name + '\n  ' + name + '.sha256 (' + digest + ')');
+  const pending = mkdtempSync(distribution + '-');
+  try {
+    const finalDmg = join(pending, name);
+    copyFileSync(dmg, finalDmg);
+    const { digest, text } = checksumLine(name, readFileSync(finalDmg));
+    writeFileSync(join(pending, name + '.sha256'), text);
+    renameSync(pending, distribution);
+    console.log('Distribution files in ' + distribution + ':\n  ' + name + '\n  ' + name + '.sha256 (' + digest + ')');
+  } finally {
+    rmSync(pending, { recursive: true, force: true });
+  }
 }

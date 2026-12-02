@@ -41,7 +41,7 @@ test('each area selects only its own jobs', () => {
   assert.deepEqual(classify(['scripts/desktop.mjs']), { ...none, frontend: true, packaging: true });
   assert.deepEqual(classify(['src-tauri/tauri.windows.conf.json']), { ...none, frontend: true, rust: true, packaging: true });
   assert.deepEqual(classify(['src-tauri/tauri.conf.json']), { ...none, frontend: true, rust: true, packaging: true });
-  assert.deepEqual(classify(['LICENSE']), { ...none, packaging: true });
+  assert.deepEqual(classify(['LICENSE']), { ...none, frontend: true, packaging: true });
   assert.deepEqual(classify(['assets/licenses/chrono-LICENSE.txt']), { ...none, frontend: true, rust: true, packaging: true });
   assert.deepEqual(classify(['assets/licenses/Lucide-ISC.txt']), { ...none, frontend: true, rust: true, packaging: true });
   assert.equal(classify(['rust-toolchain.toml']).rust, true);

@@ -1,5 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { checkAssessment, checkSignature, preflight } from '../scripts/macos-release.mjs';
 
 const identity = 'Developer ID Application: Validation Only (ABCDE12345)';
@@ -7,6 +9,17 @@ const signer = { identity, team: 'ABCDE12345' };
 const keychain = `  1) 0123456789ABCDEF0123456789ABCDEF01234567 "${identity}"\n     1 valid identities found\n`;
 const darwin = { platform: 'darwin', arch: 'arm64', identities: keychain };
 const profile = { APPLE_SIGNING_IDENTITY: identity, RHYTHM_NOTARY_PROFILE: 'rhythm-notary' };
+
+test('the parked Developer ID command refuses every mode before credential checks', () => {
+  const script = fileURLToPath(new URL('../scripts/macos-release.mjs', import.meta.url));
+  for (const args of [[], ['--updater'], ['--verify', 'fixture.dmg']]) {
+    const result = spawnSync(process.execPath, [script, ...args], {
+      env: { PATH: '', ...profile }, encoding: 'utf8',
+    });
+    assert.equal(result.status, 1, result.stderr);
+    assert.match(result.stderr, /Developer ID release path targeted the Tauri bundler and has not been ported to the GPUI bundle/);
+  }
+});
 
 // Recorded from the v0.9.1 Release bundle built on this project's macOS host.
 const adhoc = `Identifier=io.github.hiyabye.rhythm

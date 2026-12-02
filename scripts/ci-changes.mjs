@@ -13,6 +13,8 @@ const rules = {
     /^src-tauri\/(build\.rs|src\/main\.rs|capabilities\/)/,
     // tests/desktop-windows.test.mjs checks that every license notice is bundled.
     /^src-tauri\/tauri[^/]*\.conf\.json$/, /^assets\/licenses\//,
+    // tests/desktop.test.mjs copies the app's license into its bundle fixture.
+    /^LICENSE$/,
     // tests/ui/interest-picker.spec.ts reads the sensitive-topic markers.
     /^crates\/core\/src\/storage\/personalization\/topics\.rs$/],
   rust: [/^src-tauri\//, /^crates\//, /^apps\//, /^Cargo\.(toml|lock)$/, /^\.cargo\//, /^rust-toolchain/,
