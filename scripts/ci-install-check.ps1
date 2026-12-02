@@ -21,10 +21,16 @@ $aumidKey = "HKCU:\Software\Classes\AppUserModelId\$identifier"
 $protocolKey = "HKCU:\Software\Classes\rhythm-win.$identifier"
 $shortcut = Join-Path ([Environment]::GetFolderPath('Programs')) "$product.lnk"
 $desktopShortcut = Join-Path ([Environment]::GetFolderPath('Desktop')) "$product.lnk"
+# The uninstaller removes this value but keeps the key, as v2.x did. On an
+# existing key, Get-ItemPropertyValue throws for a missing value even with
+# -ErrorAction SilentlyContinue, so read it through Get-ItemProperty.
+function Get-InstallPath {
+    (Get-ItemProperty -LiteralPath $manufacturerKey -ErrorAction SilentlyContinue).'(default)'
+}
 foreach ($path in @($installDir, $uninstallKey, $aumidKey, $protocolKey, $shortcut, $desktopShortcut)) {
     if (Test-Path -LiteralPath $path) { throw "Expected a fresh validation installation, but found $path." }
 }
-if (Get-ItemPropertyValue -LiteralPath $manufacturerKey -Name '(default)' -ErrorAction SilentlyContinue) {
+if (Get-InstallPath) {
     throw "A previous validation install path exists under $manufacturerKey."
 }
 
@@ -59,7 +65,7 @@ function Test-Installation([string] $stage) {
     $inspection = & "$PSScriptRoot\verify-windows-install.ps1" @verify
     $report = ($inspection -join [Environment]::NewLine) | ConvertFrom-Json
     foreach ($problem in $report.errors) { $problems.Add("${stage}: $problem") }
-    if ((Get-ItemPropertyValue -LiteralPath $manufacturerKey -Name '(default)' -ErrorAction SilentlyContinue) -ine $installDir) {
+    if ((Get-InstallPath) -ine $installDir) {
         $problems.Add("${stage}: the manufacturer key does not point to the installed app.")
     }
 
@@ -127,7 +133,7 @@ try {
                 if (Test-Path -LiteralPath $path) { $problems.Add("Left behind by uninstall: $path") }
             }
             # The uninstaller removes only its saved install path; the key itself may stay.
-            if ($null -ne (Get-ItemPropertyValue -LiteralPath $manufacturerKey -Name '(default)' -ErrorAction SilentlyContinue)) {
+            if ($null -ne (Get-InstallPath)) {
                 $problems.Add("The install path under $manufacturerKey was left behind by uninstall.")
             }
             $aumid = Get-ItemProperty -LiteralPath $aumidKey -ErrorAction SilentlyContinue

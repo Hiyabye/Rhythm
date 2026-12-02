@@ -322,6 +322,8 @@ test('the CI install check covers the passive update and the real uninstaller ex
   assert.match(check, /-ArgumentList "\/S _\?=\$installDir"/);
   assert.match(check, /\} finally \{/);
   assert.doesNotMatch(check, /\$profile\b/i);
+  // Get-ItemPropertyValue throws for a value the uninstaller removed from a kept key.
+  assert.doesNotMatch(check, /Get-ItemPropertyValue -LiteralPath \$manufacturerKey/);
 });
 
 test('the project-local Windows environment keeps Cargo output in the checkout', () => {
