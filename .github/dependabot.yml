@@ -16,17 +16,28 @@ updates:
     allow:
       - dependency-type: direct
     # Lockfile-only cannot leave the Cargo.toml requirements, yet Dependabot
-    # still tried these 0.x bumps and wrote a broken Cargo.lock (#504). Their
-    # upgrades are planned in #494 (getrandom, base64, tray-icon) and #495
-    # (windows): drop each entry when its upgrade lands.
+    # still tries the newest version: these 0.x bumps either wrote a broken
+    # Cargo.lock (#504) or failed the run as unresolvable. Each upgrade is
+    # planned in its issue: drop its entry when the upgrade lands. gpui-kit is
+    # an exact pin (#496), never moved by Dependabot. The sha2 entry also holds
+    # back the collector's 0.11 patches until #494; `cargo update` covers them.
     ignore:
-      - dependency-name: tray-icon
+      - dependency-name: gpui-kit
+      - dependency-name: rusqlite # #491
+        versions: [">= 0.39"]
+      - dependency-name: reqwest # #492
+        versions: [">= 0.13"]
+      - dependency-name: scraper # #493
+        versions: [">= 0.25"]
+      - dependency-name: sha2 # #494
+        versions: [">= 0.11"]
+      - dependency-name: tray-icon # #494
         versions: [">= 0.26"]
-      - dependency-name: windows
+      - dependency-name: windows # #495
         versions: [">= 0.62"]
-      - dependency-name: getrandom
+      - dependency-name: getrandom # #494
         versions: [">= 0.4"]
-      - dependency-name: base64
+      - dependency-name: base64 # #494
         versions: [">= 0.23"]
     groups:
       cargo:
