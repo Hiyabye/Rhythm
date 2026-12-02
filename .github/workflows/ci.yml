@@ -30,6 +30,7 @@ jobs:
       packaging: ${{ steps.classify.outputs.packaging }}
       worker: ${{ steps.classify.outputs.worker }}
       meal_ocr: ${{ steps.classify.outputs.meal_ocr }}
+      playwright: ${{ steps.playwright.outputs.version }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
@@ -41,12 +42,24 @@ jobs:
         env:
           CI_BEFORE: ${{ github.event.before }}
         run: node scripts/ci-changes.mjs
+      # The frontend jobs run in Playwright's image of exactly this version.
+      - id: playwright
+        run: echo "version=$(node -p "require('./package-lock.json').packages['node_modules/@playwright/test'].version")" >> "$GITHUB_OUTPUT"
 
+  # One job per browser, in parallel. Playwright's image already holds the
+  # browsers and their system packages for the locked version, so no install
+  # step (it took 2.5 min, once 20 min on a slow apt mirror).
   frontend:
-    name: Frontend and scripts (Chromium + WebKit)
+    name: Frontend and scripts (${{ matrix.browser }})
     needs: changes
     if: needs.changes.outputs.frontend == 'true'
     runs-on: ubuntu-24.04
+    container:
+      image: mcr.microsoft.com/playwright:v${{ needs.changes.outputs.playwright }}-noble
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chromium, webkit]
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
@@ -54,12 +67,16 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - run: npm run check
-      - run: npm run build
-      - run: npm run test:desktop
-      - run: npm run test:release
-      - run: npx playwright install --with-deps chromium webkit
-      - run: npm run test:ui
+      # Browser-independent checks run once, in the Chromium job.
+      - if: matrix.browser == 'chromium'
+        run: npm run check
+      - if: matrix.browser == 'chromium'
+        run: npm run build
+      - if: matrix.browser == 'chromium'
+        run: npm run test:desktop
+      - if: matrix.browser == 'chromium'
+        run: npm run test:release
+      - run: npm run test:ui -- --project=${{ matrix.browser }} --workers=4
 
   worker:
     name: Feed Worker
