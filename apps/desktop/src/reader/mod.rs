@@ -461,7 +461,7 @@ impl NoticeReader {
                 cx.notify();
             });
             if changed {
-                let _ = owner.update(cx, MainWindow::refresh_after_reader_write);
+                let _ = owner.update(cx, |window, cx| window.reader_marked_read(id, cx));
             }
             #[cfg(test)]
             if let Some(finished) = finished {
