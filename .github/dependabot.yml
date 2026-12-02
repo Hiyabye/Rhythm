@@ -1,0 +1,50 @@
+# Monthly version updates, one grouped PR per package. Major upgrades are
+# planned by hand in their own issues and PRs, so none are proposed here.
+version: 2
+updates:
+  # Lockfile only: refreshes every crate (direct and transitive) within the
+  # existing Cargo.toml requirements, like `cargo update`. Cargo.toml is never
+  # edited, so exact pins (gpui-kit) and 0.x upgrades stay manual.
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: monthly
+    versioning-strategy: lockfile-only
+    allow:
+      - dependency-type: all
+    groups:
+      cargo:
+        patterns: ["*"]
+    cooldown:
+      default-days: 7
+    labels: ["dependencies"]
+
+  # Lockfile only, like `npm update`: package.json ranges stay as they are.
+  # The Tauri CLI refuses npm/crate minor mismatches, so merge this PR
+  # together with the cargo one when either moves Tauri.
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: monthly
+    versioning-strategy: lockfile-only
+    groups:
+      npm:
+        patterns: ["*"]
+    cooldown:
+      default-days: 7
+    labels: ["dependencies"]
+
+  # The Worker pins exact versions, so its pins are bumped (minor and patch).
+  - package-ecosystem: npm
+    directory: /worker
+    schedule:
+      interval: monthly
+    groups:
+      worker:
+        patterns: ["*"]
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
+    cooldown:
+      default-days: 7
+    labels: ["dependencies"]
