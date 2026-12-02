@@ -309,6 +309,25 @@ test('the static installer and vendored includes use only stock NSIS', () => {
   assert.match(script, /GetOptions\} \$CMDLINE "\/R"/);
   assert.match(script, /GetOptions\} \$CMDLINE "\/UPDATE"/);
   assert.match(script, /RMDir \/r "\$INSTDIR\\llama\\cpu"/);
+  // VersionCompare returns 0/1/2; Tauri's SemverCompare mapping must not return.
+  assert.doesNotMatch(script, /\$R0 = -1/);
+  // The language files use it in their reinstall strings.
+  assert.match(script, /^Var ExistingVersionKind$/m);
+});
+
+test('the CI install check covers the passive update and the real uninstaller exit code', () => {
+  const check = readFileSync(new URL('../scripts/ci-install-check.ps1', import.meta.url), 'utf8');
+  assert.match(check, /-ArgumentList '\/P \/UPDATE'/);
+  // In place, so the exit code is the uninstaller's and not its %TEMP% stub's.
+  assert.match(check, /-ArgumentList "\/S _\?=\$installDir"/);
+  assert.match(check, /\} finally \{/);
+  assert.doesNotMatch(check, /\$profile\b/i);
+});
+
+test('the project-local Windows environment keeps Cargo output in the checkout', () => {
+  // Desktop builds refuse any target directory but the checkout's target/.
+  const env = readFileSync(new URL('../scripts/windows-env.ps1', import.meta.url), 'utf8');
+  assert.doesNotMatch(env, /CARGO_TARGET_DIR/);
 });
 
 test('a fresh per-user install keeps the v2 default folder under Programs', () => {

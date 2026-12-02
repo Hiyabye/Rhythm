@@ -1,4 +1,4 @@
-; Per-user protocol activation and notification identity, derived from the installer\x27s
+; Per-user protocol activation and notification identity, derived from the installer's
 ; ${BUNDLEID} and ${PRODUCTNAME} so non-production installers cannot collide
 ; with production Rhythm (#70). Keep in sync with core::windows_identity.
 !macro RHYTHM_RESOLVE_IDENTITY

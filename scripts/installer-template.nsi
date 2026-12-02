@@ -336,6 +336,7 @@ Var AppStartMenuFolder
 !insertmacro MUI_PAGE_FINISH
 
 Function RunMainBinary
+  ; Per-user installer, never elevated; a manual elevated run would start the app elevated.
   Exec '$\"$INSTDIR\${MAINBINARYNAME}.exe$\"'
 FunctionEnd
 
@@ -495,6 +496,7 @@ Function .onInstSuccess
     ${IfNot} ${Errors}
       ${GetOptions} $CMDLINE "/ARGS" $R0
       ${IfThen} ${Errors} ${|} StrCpy $R0 "" ${|}
+      ; Per-user installer, never elevated; a manual elevated run would start the app elevated.
       Exec '$\"$INSTDIR\${MAINBINARYNAME}.exe$\" $R0'
     ${EndIf}
   ${EndIf}

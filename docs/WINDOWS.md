@@ -23,12 +23,11 @@ Rhythm supports Windows 11 x64 alongside macOS Apple Silicon. The port came from
 ```powershell
 & .\scripts\setup-windows.ps1     # once
 . .\scripts\windows-env.ps1       # in every build shell; changes no persistent PATH
-Remove-Item Env:CARGO_TARGET_DIR   # GPUI builds use the target directory in this checkout
 npm ci
 npm run desktop
 ```
 
-`windows-env.ps1` sets the optional toolchain paths and exports the current PowerShell as `RHYTHM_POWERSHELL`. Clear its external Cargo target override before running the desktop commands. To use a system toolchain, put Cargo and the MSVC tools on PATH:
+`windows-env.ps1` sets the optional toolchain paths and exports the current PowerShell as `RHYTHM_POWERSHELL`. To use a system toolchain, put Cargo and the MSVC tools on PATH:
 
 ```powershell
 $env:RHYTHM_POWERSHELL = Join-Path $PSHOME 'pwsh.exe'   # when building from PowerShell 7

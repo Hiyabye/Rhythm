@@ -9,15 +9,10 @@ fn main() {
     println!("cargo:rerun-if-changed=../../src-tauri/icons/icon.ico");
 
     let manifest = include_str!("Cargo.toml");
-    let product_name = manifest
-        .split_once("[package.metadata.rhythm]")
-        .expect("Rhythm packaging metadata")
-        .1
-        .lines()
-        .take_while(|line| !line.trim_start().starts_with('['))
-        .filter_map(|line| line.split_once('='))
-        .find_map(|(key, value)| (key.trim() == "product-name").then_some(value.trim()))
-        .expect("Rhythm product-name");
+    // The identifier is checked too, although only the product name reaches
+    // the resource script, where it is pasted as an RC string literal.
+    rhythm_metadata(manifest, "identifier");
+    let product_name = rhythm_metadata(manifest, "product-name");
     let version = env!("CARGO_PKG_VERSION");
     let parts: Vec<_> = version
         .split('.')
@@ -36,4 +31,25 @@ fn main() {
     embed_resource::compile("windows.rc", embed_resource::NONE)
         .manifest_required()
         .expect("Compile the Rhythm Windows icon and version resources");
+}
+
+/// Returns a `[package.metadata.rhythm]` value as written, including its quotes.
+fn rhythm_metadata<'a>(manifest: &'a str, key: &str) -> &'a str {
+    let value = manifest
+        .split_once("[package.metadata.rhythm]")
+        .expect("Rhythm packaging metadata")
+        .1
+        .lines()
+        .take_while(|line| !line.trim_start().starts_with('['))
+        .filter_map(|line| line.split_once('='))
+        .find_map(|(name, value)| (name.trim() == key).then_some(value.trim()))
+        .unwrap_or_else(|| panic!("Rhythm {key} is missing from [package.metadata.rhythm]"));
+    let inner = value
+        .strip_prefix('"')
+        .and_then(|value| value.strip_suffix('"'))
+        .unwrap_or_else(|| panic!("Rhythm {key} must be a double-quoted string, found {value}"));
+    if inner.is_empty() || inner.contains(['\\', '#', '"']) {
+        panic!("Rhythm {key} must be non-empty and contain no backslash, # or double quote, found {value}");
+    }
+    value
 }
