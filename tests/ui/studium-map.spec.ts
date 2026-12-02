@@ -15,6 +15,9 @@ function row(id = '5', numbers: number[] = [1, 84]): StudiumRoomState {
 const nav = (page: Page) => page.getByRole('navigation', { name: '기본 탐색', exact: true });
 const map = (page: Page) => page.locator('.seat-map');
 const viewport = (page: Page) => page.getByRole('region', { name: /좌석 배치도 · 방향키로 이동/ });
+// WebKit on macOS scrolls only while an arrow key is held: a press with no
+// hold between keydown and keyup often scrolls nothing (#490).
+const arrow = (page: Page, key: 'ArrowRight' | 'ArrowDown') => page.keyboard.press(key, { delay: 50 });
 // Chromium animates keyboard scrolling and drops an arrow key pressed during that
 // animation, so a second press waits until the first scroll has settled.
 async function scrollSettled(page: Page) {
@@ -128,10 +131,10 @@ test('map zoom is bounded and its keyboard scroll region pans and resets locally
   await expect(map(page).locator('output')).toHaveText('200%');
   await expect(larger).toBeDisabled();
   await viewport(page).focus();
-  await page.keyboard.press('ArrowRight');
+  await arrow(page, 'ArrowRight');
   await expect.poll(() => viewport(page).evaluate((node) => node.scrollLeft)).toBeGreaterThan(0);
   await scrollSettled(page);
-  await page.keyboard.press('ArrowDown');
+  await arrow(page, 'ArrowDown');
   await expect.poll(() => viewport(page).evaluate((node) => node.scrollTop)).toBeGreaterThan(0);
   await expect(viewport(page)).toBeFocused();
   await expect(viewport(page)).toHaveCSS('outline-style', 'solid');
@@ -157,7 +160,7 @@ test('repeated resets at normal zoom preserve viewport, control and outside focu
   const search = page.getByRole('searchbox', { name: '빈 좌석 번호 검색', exact: true });
   for (const focus of ['viewport', 'control', 'outside']) {
     await viewport(page).focus();
-    await page.keyboard.press('ArrowDown');
+    await arrow(page, 'ArrowDown');
     await expect.poll(() => viewport(page).evaluate((node) => node.scrollTop)).toBeGreaterThan(0);
     if (focus === 'control') {
       await reset.focus();
