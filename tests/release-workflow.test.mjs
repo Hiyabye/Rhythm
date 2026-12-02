@@ -73,6 +73,20 @@ test('release.yml is the only publishing workflow', () => {
   assert.doesNotMatch(setup, /secrets\.|: write|environment:/);
 });
 
+test('workflows pin every remote action to a full commit SHA', () => {
+  // A moved tag must not change what runs next to the release secrets.
+  for (const file of readdirSync(new URL('../.github/workflows/', import.meta.url))) {
+    const uses = [...read(`.github/workflows/${file}`).matchAll(/uses: (\S+)(.*)/g)];
+    assert.ok(uses.length > 0, file);
+    for (const [, action, rest] of uses) {
+      if (action.startsWith('./')) continue;
+      assert.match(action, /^[\w.-]+\/[\w.-]+@[0-9a-f]{40}$/, `${file}: ${action}`);
+      // The version comment is what Dependabot reads and updates.
+      assert.match(rest, /^ # \S+$/, `${file}: ${action}`);
+    }
+  }
+});
+
 test('every tests/*.test.mjs file runs in a package.json test script', () => {
   const { scripts } = JSON.parse(read('package.json'));
   const commands = scripts['test:desktop'] + ' ' + scripts['test:release'];
