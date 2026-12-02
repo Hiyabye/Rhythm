@@ -1,9 +1,45 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
 
 // A Windows checkout with core.autocrlf converts the workflows to CRLF.
 const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+
+test('the release version check also requires the GPUI Cargo version to match', () => {
+  const workflow = read('.github/workflows/release.yml');
+  const [, script] = workflow.match(/name: Verify tag and version metadata\n[\s\S]*?node <<'NODE'\n([\s\S]*?)\n\s+NODE/);
+  function validate(desktopVersion) {
+    const output = [];
+    const version = '3.0.0';
+    runInNewContext(script, {
+      process: { env: { RELEASE_TAG: 'v' + version, GITHUB_OUTPUT: 'output' } },
+      console: { log() {} },
+      require(name) {
+        assert.equal(name, 'node:fs');
+        return {
+          readFileSync(path) {
+            if (path.endsWith('.json')) return JSON.stringify({ version });
+            return '[package]\nversion = "' + (path === 'apps/desktop/Cargo.toml' ? desktopVersion : version) + '"\n';
+          },
+          appendFileSync(path, value) {
+            assert.equal(path, 'output');
+            output.push(value);
+          },
+        };
+      },
+    });
+    return output;
+  }
+  assert.throws(() => validate('0.0.0'), /Tag\/version mismatch: .*rhythm-desktop=0\.0\.0/);
+  assert.deepEqual(validate('3.0.0'), ['version=3.0.0\n']);
+});
+
+test('macOS CI exercises the full DMG build when packaging inputs changed', () => {
+  const workflow = read('.github/workflows/ci.yml');
+  const desktop = workflow.split('\n  desktop:\n')[1].split('\n  windows:\n')[0];
+  assert.match(desktop, /if: needs\.changes\.outputs\.packaging == 'true'\n\s+run: npm run desktop:build\n/);
+});
 
 test('the tag release workflow creates a draft from distribution files only', () => {
   const workflow = read('.github/workflows/release.yml');

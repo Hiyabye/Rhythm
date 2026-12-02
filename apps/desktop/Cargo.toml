@@ -7,6 +7,10 @@ publish = false
 license = "GPL-3.0-or-later"
 description = "The GPUI desktop app for Rhythm (v3, not shipped yet)"
 
+[package.metadata.rhythm]
+identifier = "io.github.hiyabye.rhythm.gpui.validation"
+product-name = "Rhythm GPUI"
+
 [dependencies]
 chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
 # Exact pin, upgraded only on purpose (#343). `x11` (Linux) is off.

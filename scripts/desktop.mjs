@@ -1,15 +1,9 @@
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, copyFileSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, rmSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { checksumLine, remapFlags } from './release-common.mjs';
-import { updaterSigningArgs } from './updater-signing.mjs';
-
-function run(command, args, env = process.env) {
-  const result = spawnSync(command, args, { stdio: 'inherit', env });
-  if (result.error) throw result.error;
-  if (result.status !== 0) process.exit(result.status ?? 1);
-}
+import { bundleMacos, llamaResources } from './bundle-macos.mjs';
+import { remapFlags } from './release-common.mjs';
 
 if (process.platform === 'win32') {
   const { desktop } = await import('./desktop-windows.mjs');
@@ -20,63 +14,71 @@ if (process.platform !== 'darwin') {
   throw new Error('Rhythm desktop builds support macOS and Windows 11 x64.');
 }
 
+function run(command, args, { env = process.env, capture = false } = {}) {
+  const result = spawnSync(command, args, { stdio: capture ? 'pipe' : 'inherit', encoding: 'utf8', env });
+  if (result.error) throw result.error;
+  if (result.status !== 0) {
+    const error = capture ? result.stderr.trim() : '';
+    const status = result.signal ?? result.status;
+    throw new Error(`${command} ${args.join(' ')} failed (${status}).${error ? '\n' + error : ''}`);
+  }
+  return result;
+}
+
+function packageIdentity() {
+  const { stdout } = run('cargo', ['metadata', '--no-deps', '--format-version', '1', '--locked'], { capture: true });
+  const pkg = JSON.parse(stdout).packages.find(({ name }) => name === 'rhythm-desktop');
+  const { identifier, 'product-name': productName } = pkg?.metadata?.rhythm ?? {};
+  if (typeof identifier !== 'string' || !/^[a-zA-Z0-9.-]+$/.test(identifier)
+      || typeof productName !== 'string' || !productName.trim() || /[/\\:\u0000-\u001f]/.test(productName)) {
+    throw new Error('Invalid rhythm-desktop package.metadata.rhythm identifier or product-name.');
+  }
+  const production = identifier === 'io.github.hiyabye.rhythm';
+  if ((production && productName !== 'Rhythm') || (!production && /^rhythm$/i.test(productName))) {
+    throw new Error('Only the production identifier io.github.hiyabye.rhythm can use the Rhythm product name, and it must use that name.');
+  }
+  return { identifier, productName, version: pkg.version };
+}
+
 const mode = process.argv[2] ?? 'dev';
 const args = process.argv.slice(3);
+if (mode !== 'dev' && mode !== 'build') throw new Error('Unknown macOS desktop mode: ' + mode);
+if (mode === 'build') {
+  const unknown = args.find((arg) => arg !== '--debug' && arg !== '--no-bundle');
+  if (unknown !== undefined) throw new Error('Unknown macOS build flag: ' + unknown);
+}
+
 const release = mode === 'build' && !args.includes('--debug');
+const bundle = mode === 'build' && !args.includes('--no-bundle');
+const distribute = release && bundle;
+if (distribute && (process.env.TAURI_SIGNING_PRIVATE_KEY || process.env.RHYTHM_UPDATER_PUBKEY)) {
+  throw new Error('GPUI updater packages come with #355. Unset TAURI_SIGNING_PRIVATE_KEY and RHYTHM_UPDATER_PUBKEY for a local distribution build.');
+}
+
 const rust = spawnSync('rustc', ['-vV'], { encoding: 'utf8' });
 if (rust.status !== 0) {
   throw new Error('Rust toolchain not found. Install Rust and put cargo/rustc on PATH.');
 }
-const target = rust.stdout.match(/host: (.+)/)?.[1]?.trim();
-if (target !== 'aarch64-apple-darwin') {
+if (rust.stdout.match(/^host: (.+)$/m)?.[1].trim() !== 'aarch64-apple-darwin') {
   throw new Error('Rhythm macOS builds require Apple Silicon (aarch64-apple-darwin).');
 }
 
-// Release binaries embed source paths in panic locations. Map the builder's
-// home, Cargo home and checkout to neutral prefixes so they do not leak.
-// The last matching remap wins, so the more specific prefixes come later.
-function releaseEnv() {
+run(process.execPath, [join('scripts', 'stage-llama.mjs')]);
+const targetDir = process.env.CARGO_TARGET_DIR || 'target';
+if (mode === 'dev') {
+  const llama = join(targetDir, 'debug', 'llama');
+  rmSync(llama, { recursive: true, force: true });
+  cpSync(llamaResources, llama, { recursive: true, verbatimSymlinks: true });
+  run('cargo', ['run', '--locked', '-p', 'rhythm-desktop', '--', ...args]);
+} else {
+  const identity = bundle ? packageIdentity() : undefined;
+  // The most specific remaps come last, since the last matching remap wins.
   const home = homedir();
-  return remapFlags(process.env, [
+  const env = release ? remapFlags(process.env, [
     [home, '/home'],
     [process.env.CARGO_HOME ?? join(home, '.cargo'), '/cargo'],
     [resolve('.'), '/rhythm'],
-  ]);
-}
-const env = release ? releaseEnv() : process.env;
-// A default release build produces the distributable DMG. Custom bundle
-// selections and --no-bundle builds are left alone.
-const distribute = release && !args.some((arg) => arg === '--no-bundle' || arg.startsWith('--bundles') || arg === '-b');
-// Checked before staging so a half-configured key fails fast.
-// Tauri makes the updater archive only from an `app` target, which the
-// committed DMG-only config otherwise builds and discards.
-const signing = distribute ? updaterSigningArgs(process.env, { targets: ['app', 'dmg'] }) : null;
-
-// The pinned, checksum-verified llama.cpp build is bundled as resources.
-run(process.execPath, [join('scripts', 'stage-llama.mjs')]);
-// Earlier bundles (other versions, validation builds, updater archives) must
-// not sit next to the new artifact.
-if (distribute) rmSync(join('target', 'release', 'bundle'), { recursive: true, force: true });
-run('npm', ['exec', 'tauri', '--', mode, ...args, ...(signing ?? [])], env);
-
-if (distribute) {
-  const { version } = JSON.parse(readFileSync('src-tauri/tauri.conf.json', 'utf8'));
-  const arch = target.split('-')[0];
-  const name = `Rhythm_${version}_${arch}.dmg`;
-  const bundle = join('target', 'release', 'bundle', 'dmg');
-  const dmgs = readdirSync(bundle).filter((file) => file.endsWith('.dmg'));
-  if (dmgs.length !== 1 || dmgs[0] !== name) {
-    throw new Error(`Expected exactly ${name} in ${bundle}, found: ${dmgs.join(', ') || 'none'}`);
-  }
-  // The distribution folder holds exactly the files to publish.
-  const output = join('target', 'release', 'distribution');
-  rmSync(output, { recursive: true, force: true });
-  mkdirSync(output, { recursive: true });
-  copyFileSync(join(bundle, name), join(output, name));
-  const { digest, text } = checksumLine(name, readFileSync(join(output, name)));
-  writeFileSync(join(output, `${name}.sha256`), text);
-  // The updater archive keeps Tauri's name: its signature binds the file name.
-  const updater = signing ? ['Rhythm.app.tar.gz', 'Rhythm.app.tar.gz.sig'] : [];
-  for (const file of updater) copyFileSync(join('target', 'release', 'bundle', 'macos', file), join(output, file));
-  console.log(`Distribution files in ${output}:\n  ${name}\n  ${name}.sha256 (${digest})${updater.map((file) => `\n  ${file}`).join('')}`);
+  ]) : process.env;
+  run('cargo', ['build', '--locked', ...(release ? ['--release'] : []), '-p', 'rhythm-desktop'], { env });
+  if (bundle) bundleMacos(join(targetDir, release ? 'release' : 'debug'), identity, { distribute, run });
 }

@@ -45,8 +45,7 @@ use gpui_kit::*;
 use rhythm_core::app::{App as Rhythm, Config, OpenError};
 use std::sync::Arc;
 
-/// `Rhythm/0.0.0` until the cutover gives this crate the release version;
-/// the release workflow checks only the Tauri app's.
+/// `Rhythm/0.0.0` until the cutover gives this crate the release version.
 const USER_AGENT: &str = concat!("Rhythm/", env!("CARGO_PKG_VERSION"));
 
 /// A validation identifier until the cutover, so this binary never opens the
@@ -56,7 +55,7 @@ const IDENTIFIER: &str = "io.github.hiyabye.rhythm.gpui.validation";
 
 /// Names only the Windows Start Menu shortcut the notification identity
 /// looks for; not `Rhythm`, so this build never reads the installed app's.
-#[cfg(windows)]
+#[cfg(any(windows, test))]
 const PRODUCT_NAME: &str = "Rhythm GPUI";
 
 fn main() {
@@ -157,4 +156,28 @@ fn main() {
             cx,
         )));
     });
+}
+
+#[cfg(test)]
+mod packaging_tests {
+    use super::{IDENTIFIER, PRODUCT_NAME};
+
+    #[test]
+    fn packaging_metadata_matches_runtime_identity() {
+        let manifest = include_str!("../Cargo.toml");
+        let metadata = manifest
+            .split_once("[package.metadata.rhythm]")
+            .expect("GPUI packaging metadata")
+            .1
+            .lines()
+            .skip(1)
+            .take_while(|line| !line.trim_start().starts_with('['));
+        for (key, expected) in [("identifier", IDENTIFIER), ("product-name", PRODUCT_NAME)] {
+            let value = metadata
+                .clone()
+                .filter_map(|line| line.split_once('='))
+                .find_map(|(name, value)| (name.trim() == key).then_some(value.trim()));
+            assert_eq!(value, Some(format!("\"{expected}\"").as_str()), "{key}");
+        }
+    }
 }

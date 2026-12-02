@@ -176,7 +176,10 @@ test('both bundles ship every license notice; NSIS and VC runtime notices are Wi
   const config = (name) => JSON.parse(readFileSync(new URL(`../src-tauri/${name}`, import.meta.url), 'utf8'));
   const base = config('tauri.conf.json');
   const windows = mergePatch(base, config('tauri.windows.conf.json'));
-  const licenses = readdirSync(new URL('../assets/licenses/', import.meta.url)).map((file) => `../assets/licenses/${file}`);
+  // The Windows installer bundles the GPUI-only texts with #354 PR 2.
+  const gpuiOnly = ['gpui-pre-Apache-2.0.txt', 'gpui-component-Apache-2.0.txt', 'Lucide-ISC.txt'];
+  const licenses = readdirSync(new URL('../assets/licenses/', import.meta.url))
+    .filter((file) => !gpuiOnly.includes(file)).map((file) => `../assets/licenses/${file}`);
   const windowsOnly = ['../assets/licenses/Tauri-template-MIT.txt', '../assets/licenses/Microsoft-VC-Runtime-NOTICE.txt'];
   const bundled = (resources) => Object.keys(resources).filter((path) => path === '../LICENSE' || path.startsWith('../assets/licenses/')).sort();
   assert.deepEqual(bundled(base.bundle.resources), ['../LICENSE', ...licenses.filter((path) => !windowsOnly.includes(path))].sort());

@@ -28,6 +28,7 @@ const rules = {
   // Release builds run on main only; a pull request never builds packages.
   packaging: [/^scripts\//, /^src-tauri\/(tauri[^/]*\.conf\.json|build\.rs|Cargo\.toml)$/,
     /^crates\/[^/]+\/Cargo\.toml$/,
+    /^apps\/desktop\/Cargo\.toml$/,
     /^src-tauri\/(icons|capabilities)\//, /^Cargo\.(toml|lock)$/,
     /^package(-lock)?\.json$/,
     // Bundled as app resources.
