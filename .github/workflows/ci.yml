@@ -203,12 +203,60 @@ jobs:
           $env:RHYTHM_POWERSHELL = Join-Path $PSHOME 'pwsh.exe'
           npm run desktop:build
 
+  # TEMPORARY experiment (never merged): build every test binary twice from
+  # scratch on one runner, with link.exe and then rust-lld, and compare.
+  linker-ab:
+    name: Windows linker A/B (experiment)
+    needs: changes
+    runs-on: windows-latest
+    env:
+      CARGO_BUILD_JOBS: 4
+      CARGO_PROFILE_DEV_DEBUG: 0
+      CARGO_PROFILE_TEST_DEBUG: 0
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - name: Prepare and verify Cloud Files for restore tests
+        run: ./scripts/prepare-windows-restore-ci.ps1
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      - uses: ./.github/actions/windows-build-tools
+      - run: npm ci
+      - run: npm run build
+      - run: ./scripts/stage-vc-runtime.ps1
+      - run: node scripts/stage-llama.mjs
+      - run: cargo fetch --locked
+      - name: Build test binaries with link.exe
+        run: |
+          $t = Measure-Command { cargo test --locked --workspace --no-run --target-dir target/a | Out-Host }
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          "LINK_EXE_SECONDS=$([math]::Round($t.TotalSeconds))" | Tee-Object -Append $env:GITHUB_STEP_SUMMARY
+      - name: Build test binaries with rust-lld
+        env:
+          CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER: rust-lld
+        run: |
+          $t = Measure-Command { cargo test --locked --workspace --no-run --target-dir target/b | Out-Host }
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          "RUST_LLD_SECONDS=$([math]::Round($t.TotalSeconds))" | Tee-Object -Append $env:GITHUB_STEP_SUMMARY
+      - name: Run the rust-lld test binaries
+        env:
+          CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER: rust-lld
+        run: |
+          $t = Measure-Command { cargo test --locked --workspace --target-dir target/b | Out-Host }
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          "RUST_LLD_TEST_RUN_SECONDS=$([math]::Round($t.TotalSeconds))" | Tee-Object -Append $env:GITHUB_STEP_SUMMARY
+
   # The one check the main ruleset requires. Path-skipped jobs count as passed;
   # a failed or cancelled job (or a failed `changes`) fails the gate.
   ci-ok:
     name: CI passed
     if: always()
-    needs: [changes, frontend, worker, meal-ocr, rust-fmt, desktop, windows]
+    needs: [changes, frontend, worker, meal-ocr, rust-fmt, desktop, windows, linker-ab]
     runs-on: ubuntu-24.04
     steps:
       - if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
