@@ -2,16 +2,19 @@
 # planned by hand in their own issues and PRs, so none are proposed here.
 version: 2
 updates:
-  # Lockfile only: refreshes every crate (direct and transitive) within the
-  # existing Cargo.toml requirements, like `cargo update`. Cargo.toml is never
-  # edited, so exact pins (gpui-kit) and 0.x upgrades stay manual.
+  # Lockfile only: refreshes the workspace's direct crates within the existing
+  # Cargo.toml requirements (transitive crates move only when those need it).
+  # Cargo.toml is never edited, so exact pins (gpui-kit) and 0.x upgrades stay
+  # manual. Direct only because checking all ~900 locked crates ran past the
+  # Dependabot job time limit (cancelled after ~55 min, no PR); run a full
+  # `cargo update` by hand when transitive crates need a refresh.
   - package-ecosystem: cargo
     directory: /
     schedule:
       interval: monthly
     versioning-strategy: lockfile-only
     allow:
-      - dependency-type: all
+      - dependency-type: direct
     groups:
       cargo:
         patterns: ["*"]
