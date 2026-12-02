@@ -330,7 +330,7 @@ test('stale favorite highlights and search explicitly describe the earlier obser
   expect(await callCount(page, 'studium_start')).toBe(0);
 });
 
-test('favorite editing and search support keyboard use in dark theme at 200% content zoom', async ({ page }) => {
+test('favorite editing and search support keyboard use in dark theme at 200% content zoom', async ({ page, browserName }) => {
   await mockDesktop(page, { extensions: { studium: true }, studium: { results: [row('5', 2, [1, 84])] } });
   await page.setViewportSize({ width: 1280, height: 900 });
   await openStudium(page);
@@ -346,7 +346,9 @@ test('favorite editing and search support keyboard use in dark theme at 200% con
   await expect(page.locator('.preferred')).toHaveCount(2);
   const search = page.getByRole('searchbox', { name: '빈 좌석 번호 검색', exact: true });
   await search.fill('84');
-  await page.keyboard.press('Tab');
+  // With macOS keyboard navigation off, Tab in WebKit on a Mac skips buttons;
+  // Option-Tab reaches every control, as in Safari (#490).
+  await page.keyboard.press(browserName === 'webkit' && process.platform === 'darwin' ? 'Alt+Tab' : 'Tab');
   await expect(page.getByRole('button', { name: '검색 해제', exact: true })).toBeFocused();
   await page.keyboard.press('Space');
   await expect(search).toHaveValue('');
