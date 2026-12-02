@@ -60,11 +60,21 @@ try {
     Write-Host "CldFlt load exit code: $LASTEXITCODE (already loaded is harmless only if the final query succeeds)."
     $volume = [IO.Path]::GetPathRoot($testRoot).TrimEnd('\')
     if ($volume -notmatch '^[A-Za-z]:$') { throw 'The runner temporary directory must use a local drive letter.' }
-    & $fltmc attach CldFlt $volume
-    Write-Host "CldFlt attach exit code: $LASTEXITCODE (an existing instance is harmless only if the final query succeeds)."
+    # A fresh runner's filter manager can refuse the attach for a moment
+    # (0x801f000f, "Do not attach the filter to the volume at this time"; a
+    # rerun passed, #508), so try a few times. The retries never relax the
+    # check: only the final query below decides.
+    $attempts = 5
+    for ($attempt = 1; $attempt -le $attempts; $attempt++) {
+      & $fltmc attach CldFlt $volume
+      Write-Host "CldFlt attach attempt $attempt exit code: $LASTEXITCODE (an existing instance is harmless only if the final query succeeds)."
+      $status = [Rhythm.RestoreCi.CloudFiles]::Query($probe)
+      Write-Host ('Cloud Files query after attach attempt {0}: 0x{1:X8}' -f $attempt, $status)
+      # Retrying cannot turn a sync root (0) into a safe directory.
+      if ($status -eq $notUnderSyncRoot -or $status -eq 0) { break }
+      if ($attempt -lt $attempts) { Start-Sleep -Seconds 3 }
+    }
     & $fltmc instances -f CldFlt
-    $status = [Rhythm.RestoreCi.CloudFiles]::Query($probe)
-    Write-Host ('Cloud Files query after preparation: 0x{0:X8}' -f $status)
   }
   # Accept exactly the same outside-root condition as the application. Neither
   # a failed driver command nor a generic API error establishes a safe root.

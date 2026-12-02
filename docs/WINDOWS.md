@@ -59,4 +59,4 @@ Windows restore requires a local fixed NTFS volume and refuses Cloud Files sync 
 & .\scripts\prepare-windows-restore-ci.ps1 -CheckOnly
 ```
 
-On GitHub-hosted runners only, the script may also enable and attach the `CldFlt` filter before checking again. Restricted tokens can return access denied; any result other than `0x80070186` refuses restore.
+On GitHub-hosted runners only, the script may also enable and attach the `CldFlt` filter (retrying the attach up to five times, 3 s apart, when the runner refuses it) before checking again. Restricted tokens can return access denied; any result other than `0x80070186` refuses restore.
