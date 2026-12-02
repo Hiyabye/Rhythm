@@ -11,7 +11,7 @@ if ($identifier -cne 'io.github.hiyabye.rhythm.gpui.validation' -or $product -cn
 }
 
 $installer = Join-Path $root "target\release\distribution\$($product)_$($desktop.version)_x64-setup.exe"
-$installDir = Join-Path $env:LOCALAPPDATA $product
+$installDir = Join-Path $env:LOCALAPPDATA "Programs\$product"
 $uninstaller = Join-Path $installDir 'uninstall.exe'
 $stagedLlama = Join-Path $root 'src-tauri\binaries\llama'
 $stagedVc = Join-Path $root 'src-tauri\binaries\vc-runtime'

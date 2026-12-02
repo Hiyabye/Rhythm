@@ -379,7 +379,7 @@ Function .onInit
   SetShellVarContext current
   ReadRegStr $RhythmPreviousInstallDir HKCU "${MANUPRODUCTKEY}" ""
   ${If} $INSTDIR == "${PLACEHOLDER_INSTALL_DIR}"
-    StrCpy $INSTDIR "$LOCALAPPDATA\${PRODUCTNAME}"
+    StrCpy $INSTDIR "$LOCALAPPDATA\Programs\${PRODUCTNAME}"
     Call RestorePreviousInstallLocation
   ${EndIf}
   !insertmacro RHYTHM_CHECK_PROTOCOL_OWNER

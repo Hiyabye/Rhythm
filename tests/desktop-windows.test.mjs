@@ -308,8 +308,15 @@ test('the static installer and vendored includes use only stock NSIS', () => {
   assert.match(script, /Exec .+\$INSTDIR/);
   assert.match(script, /GetOptions\} \$CMDLINE "\/R"/);
   assert.match(script, /GetOptions\} \$CMDLINE "\/UPDATE"/);
-  assert.match(script, /StrCpy \$INSTDIR "\$LOCALAPPDATA\\\$\{PRODUCTNAME\}"\s+Call RestorePreviousInstallLocation/);
   assert.match(script, /RMDir \/r "\$INSTDIR\\llama\\cpu"/);
+});
+
+test('a fresh per-user install keeps the v2 default folder under Programs', () => {
+  const script = readFileSync(new URL('../scripts/installer-template.nsi', import.meta.url), 'utf8');
+  assert.match(script, /StrCpy \$INSTDIR "\$LOCALAPPDATA\\Programs\\\$\{PRODUCTNAME\}"\s+Call RestorePreviousInstallLocation/);
+  assert.doesNotMatch(script, /\$LOCALAPPDATA\\\$\{PRODUCTNAME\}/);
+  const check = readFileSync(new URL('../scripts/ci-install-check.ps1', import.meta.url), 'utf8');
+  assert.match(check, /\$installDir = Join-Path \$env:LOCALAPPDATA "Programs\\\$product"/);
 });
 
 test('Windows includes every license notice and macOS includes all except its two Windows-only texts', () => {
