@@ -11,8 +11,10 @@ const rules = {
     /^vite\.config\.ts$/, /^tsconfig\.json$/, /^playwright(\.screenshots)?\.config\.ts$/,
     // tests/capabilities.test.mjs compares these Rust-side files with src/.
     /^src-tauri\/(build\.rs|src\/main\.rs|capabilities\/)/,
+    // tests/desktop.test.mjs compares bundled notices against the Tauri config.
+    /^src-tauri\/tauri\.conf\.json$/,
     // tests/desktop-windows.test.mjs checks that every license notice is bundled.
-    /^src-tauri\/tauri[^/]*\.conf\.json$/, /^assets\/licenses\//,
+    /^assets\/licenses\//,
     // tests/desktop.test.mjs copies the app's license into its bundle fixture.
     /^LICENSE$/,
     // tests/ui/interest-picker.spec.ts reads the sensitive-topic markers.
@@ -30,7 +32,7 @@ const rules = {
   // Release builds run on main only; a pull request never builds packages.
   packaging: [/^scripts\//, /^src-tauri\/(tauri[^/]*\.conf\.json|build\.rs|Cargo\.toml)$/,
     /^crates\/[^/]+\/Cargo\.toml$/,
-    /^apps\/desktop\/Cargo\.toml$/,
+    /^apps\/desktop\/(Cargo\.toml|build\.rs|[^/]+\.rc)$/,
     /^src-tauri\/(icons|capabilities)\//, /^Cargo\.(toml|lock)$/,
     /^package(-lock)?\.json$/,
     // Bundled as app resources.

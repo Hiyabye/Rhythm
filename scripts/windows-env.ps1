@@ -9,7 +9,6 @@ if (-not $env:RHYTHM_POWERSHELL) {
 $rhythmTools = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..\.build-tools'))
 $env:CARGO_HOME = Join-Path $rhythmTools 'cargo'
 $env:RUSTUP_HOME = Join-Path $rhythmTools 'rustup'
-$env:CARGO_TARGET_DIR = Join-Path $rhythmTools 'target'
 $env:npm_config_cache = Join-Path $rhythmTools 'npm-cache'
 $env:PLAYWRIGHT_BROWSERS_PATH = Join-Path $rhythmTools 'playwright'
 $env:TEMP = Join-Path $rhythmTools 'tmp'

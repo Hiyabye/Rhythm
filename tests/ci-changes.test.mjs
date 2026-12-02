@@ -39,7 +39,7 @@ test('each area selects only its own jobs', () => {
   assert.deepEqual(classify(['apps/desktop/Cargo.toml']), { ...none, rust: true, packaging: true });
   assert.deepEqual(classify(['Cargo.lock']), { ...none, rust: true, packaging: true });
   assert.deepEqual(classify(['scripts/desktop.mjs']), { ...none, frontend: true, packaging: true });
-  assert.deepEqual(classify(['src-tauri/tauri.windows.conf.json']), { ...none, frontend: true, rust: true, packaging: true });
+  assert.deepEqual(classify(['src-tauri/tauri.windows.conf.json']), { ...none, rust: true, packaging: true });
   assert.deepEqual(classify(['src-tauri/tauri.conf.json']), { ...none, frontend: true, rust: true, packaging: true });
   assert.deepEqual(classify(['LICENSE']), { ...none, frontend: true, packaging: true });
   assert.deepEqual(classify(['assets/licenses/chrono-LICENSE.txt']), { ...none, frontend: true, rust: true, packaging: true });
@@ -64,6 +64,15 @@ test('frontend files read by Rust tests also run the Rust jobs', () => {
   assert.equal(classify(['scripts/stage-vc-runtime.ps1']).rust, true);
   for (const file of ['scripts/stage-llama.mjs', 'scripts/llama-cpp.json']) {
     assert.deepEqual(classify([file]), { ...none, frontend: true, rust: true, packaging: true }, file);
+  }
+});
+
+test('Windows executable resources and installer inputs run packaging', () => {
+  for (const file of ['apps/desktop/build.rs', 'apps/desktop/windows.rc', 'src-tauri/icons/icon.ico']) {
+    assert.deepEqual(classify([file]), { ...none, rust: true, packaging: true }, file);
+  }
+  for (const file of ['scripts/stage-nsis.mjs', 'scripts/nsis/process.nsh', 'scripts/nsis/Korean.nsh']) {
+    assert.deepEqual(classify([file]), { ...none, frontend: true, packaging: true }, file);
   }
 });
 

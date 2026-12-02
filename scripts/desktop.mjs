@@ -3,11 +3,12 @@ import { cpSync, rmSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { bundleMacos, llamaResources } from './bundle-macos.mjs';
+import { packageIdentity, refuseUpdaterKeys, requireTargetDir } from './desktop-package.mjs';
 import { remapFlags } from './release-common.mjs';
 
 if (process.platform === 'win32') {
   const { desktop } = await import('./desktop-windows.mjs');
-  desktop();
+  await desktop();
   process.exit(0);
 }
 if (process.platform !== 'darwin') {
@@ -25,20 +26,6 @@ function run(command, args, { env = process.env, capture = false } = {}) {
   return result;
 }
 
-function packageIdentity(packages) {
-  const pkg = packages.find(({ name }) => name === 'rhythm-desktop');
-  const { identifier, 'product-name': productName } = pkg?.metadata?.rhythm ?? {};
-  if (typeof identifier !== 'string' || !/^[a-zA-Z0-9.-]+$/.test(identifier)
-      || typeof productName !== 'string' || !productName.trim() || /[/\\:\u0000-\u001f]/.test(productName)) {
-    throw new Error('Invalid rhythm-desktop package.metadata.rhythm identifier or product-name.');
-  }
-  const production = identifier === 'io.github.hiyabye.rhythm';
-  if ((production && productName !== 'Rhythm') || (!production && /^rhythm(?:$|_)/i.test(productName))) {
-    throw new Error('Only the production identifier io.github.hiyabye.rhythm can use product names equal to Rhythm or starting with Rhythm_, and it must use Rhythm.');
-  }
-  return { identifier, productName, version: pkg.version };
-}
-
 const mode = process.argv[2] ?? 'dev';
 const args = process.argv.slice(3);
 if (mode !== 'dev' && mode !== 'build') throw new Error('Unknown macOS desktop mode: ' + mode);
@@ -53,9 +40,7 @@ const expectedTargetDir = resolve('target');
 // Invalidate the previous result even if preflight or staging fails.
 const distribution = release && bundle ? join(expectedTargetDir, 'release', 'distribution') : undefined;
 if (distribution) rmSync(distribution, { recursive: true, force: true });
-if (distribution && (process.env.TAURI_SIGNING_PRIVATE_KEY || process.env.RHYTHM_UPDATER_PUBKEY)) {
-  throw new Error('GPUI updater packages come with #355. Unset TAURI_SIGNING_PRIVATE_KEY and RHYTHM_UPDATER_PUBKEY for a local distribution build.');
-}
+if (distribution) refuseUpdaterKeys(process.env);
 
 const rust = spawnSync('rustc', ['-vV'], { encoding: 'utf8' });
 if (rust.status !== 0) {
@@ -67,9 +52,7 @@ if (rust.stdout.match(/^host: (.+)$/m)?.[1].trim() !== 'aarch64-apple-darwin') {
 
 const metadata = run('cargo', ['metadata', '--no-deps', '--format-version', '1', '--locked'], { capture: true });
 const { target_directory: targetDir, packages } = JSON.parse(metadata.stdout);
-if (resolve(targetDir) !== expectedTargetDir) {
-  throw new Error(`macOS desktop builds require Cargo's target directory to be ${expectedTargetDir}. Cargo reports ${targetDir}.`);
-}
+requireTargetDir(targetDir, expectedTargetDir, 'macOS');
 const identity = bundle ? packageIdentity(packages) : undefined;
 run(process.execPath, [join('scripts', 'stage-llama.mjs')]);
 if (mode === 'dev') {

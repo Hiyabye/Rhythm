@@ -1,190 +1,350 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, readdirSync } from 'node:fs';
-import { win32 } from 'node:path';
+import { createHash } from 'node:crypto';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
 import { desktop } from '../scripts/desktop-windows.mjs';
+import { macosLicenses, windowsLicenses } from '../scripts/licenses.mjs';
+import { nsisPin, stageNsis } from '../scripts/stage-nsis.mjs';
 
-const { join, resolve } = win32;
+const identifier = 'io.github.hiyabye.rhythm.gpui.validation';
+const productName = 'Rhythm GPUI';
+const version = '0.0.0';
+const installer = 'Rhythm GPUI_0.0.0_x64-setup.exe';
+const dlls = ['msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll'];
+const llamaFiles = ['cpu/llama-server.exe', 'cpu/ggml.dll', 'cpu/support/license.txt'];
+const stageOrder = ['host', 'metadata', 'vc-runtime', 'llama', 'build', 'nsis', 'makensis'];
+const digest = (bytes) => createHash('sha256').update(bytes).digest('hex');
 
-// In-memory stand-in for the release bundle and distribution folder.
-function memoryFiles(installers = ['Rhythm_9.8.7_x64-setup.exe']) {
-  const written = new Map(), removed = [];
-  return {
-    written, removed,
-    readdir: () => installers,
-    read: (path) => path.endsWith('tauri.conf.json') ? JSON.stringify({ version: '9.8.7' }) : Buffer.from('final-installer'),
-    write: (path, data) => written.set(path, data),
-    remove: (path) => removed.push(path),
-  };
+function tempRoot(t) {
+  const cwd = mkdtempSync(join(tmpdir(), 'rhythm 테스트 '));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  return cwd;
 }
-function build(options = {}) {
-  const calls = [], copies = [], environments = [];
-  const files = options.files ?? memoryFiles();
-  desktop({ platform: 'win32', arch: 'x64', env: {}, cwd: 'D:\\test folder 한글', args: ['build'], home: 'C:\\Users\\builder',
-    spawn: (command, args, options) => { calls.push([command, ...args]); environments.push(options.env); return { status: 0, stdout: 'host: x86_64-pc-windows-msvc\n' }; },
-    copy: (...args) => copies.push(args), mkdir: () => {}, ...options, files });
-  return { calls, copies, environments, files };
-}
-test('release stages runtime and llama.cpp, then packages without a shell', () => {
-  const { calls } = build({ args: ['build', '--config', 'settings with spaces.json'] });
-  assert.deepEqual(calls.map(([command]) => command), ['rustc', 'powershell.exe', process.execPath, process.execPath]);
-  assert.deepEqual(calls[1], ['powershell.exe', '-NoProfile', '-File', join('D:\\test folder 한글', 'scripts', 'stage-vc-runtime.ps1')]);
-  assert.deepEqual(calls[2], [process.execPath, join('D:\\test folder 한글', 'scripts', 'stage-llama.mjs')]);
-  assert.deepEqual(calls[3].slice(-3), ['build', '--config', 'settings with spaces.json']);
-  assert.ok(!calls.some(([command]) => command === 'cargo'), 'no AI worker is compiled');
-});
-test('unsupported host and cross compilation fail before build', () => {
-  for (const platform of ['darwin', 'linux']) assert.throws(() => build({ platform }), /Windows/);
-  assert.throws(() => build({ arch: 'arm64' }), /Windows/);
-  assert.throws(() => build({ env: { RUSTFLAGS: '-C target-cpu=native' } }), /Portable/);
-  assert.throws(() => build({ env: { CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: '-Ctarget-cpu=native' } }), /Portable/);
-  assert.throws(() => build({ args: ['build', '--target=x86_64-pc-windows-gnu'] }), /Cross/);
-});
-test('failed llama.cpp staging never invokes Tauri', () => {
-  const commands = [];
-  assert.throws(() => build({ spawn: (command, args) => {
-    commands.push(args.at(-1));
-    return { status: String(args.at(-1)).endsWith('stage-llama.mjs') ? 1 : 0, stdout: 'host: x86_64-pc-windows-msvc' };
-  } }), /failed/);
-  assert.equal(commands.length, 3);
-});
 
-test('runtime staging failure prevents llama.cpp staging and Tauri packaging without retry', () => {
-  let count = 0;
-  assert.throws(() => build({
-    spawn: (command) => {
-      count++;
-      return { status: command === 'powershell.exe' ? 1 : 0, stdout: 'host: x86_64-pc-windows-msvc\n' };
+function write(path, content) {
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, content);
+}
+
+function fixture(t, { fail, host = 'x86_64-pc-windows-msvc', cargoTarget, pkg = {}, ...overrides } = {}) {
+  const cwd = tempRoot(t);
+  const target = join(cwd, 'target');
+  const distribution = join(target, 'release', 'distribution');
+  const home = join(cwd, 'home');
+  const calls = [];
+  const result = { cwd, target, home, distribution, calls };
+  const settings = {
+    platform: 'win32', arch: 'x64', env: {}, args: ['build'], cwd, home,
+    spawn(command, argv, options) {
+      let step;
+      if (command === 'rustc') step = 'host';
+      else if (command === 'cargo') step = argv[0];
+      else if (argv[2]?.endsWith('stage-vc-runtime.ps1')) step = 'vc-runtime';
+      else if (command === process.execPath && argv[0]?.endsWith('stage-llama.mjs')) step = 'llama';
+      else if (command === result.makensis) step = 'makensis';
+      else assert.fail('Unexpected command ' + command);
+      calls.push([step, command, argv, options]);
+      if (step === fail) return { status: 8, stderr: 'injected failure' };
+      switch (step) {
+        case 'host':
+          return { status: 0, stdout: 'host: ' + host + '\n' };
+        case 'metadata':
+          return { status: 0, stdout: JSON.stringify({
+            target_directory: cargoTarget ?? target,
+            packages: [{ name: 'rhythm-desktop', version,
+              metadata: { rhythm: { identifier, 'product-name': productName, ...pkg.metadata } },
+              ...(pkg.version ? { version: pkg.version } : {}),
+            }],
+          }) };
+        case 'vc-runtime':
+          for (const dll of dlls) write(join(cwd, 'src-tauri', 'binaries', 'vc-runtime', dll), dll);
+          break;
+        case 'llama':
+          for (const file of llamaFiles) write(join(cwd, 'src-tauri', 'binaries', 'llama', file), file);
+          break;
+        case 'build':
+          write(join(target, argv.includes('--release') ? 'release' : 'debug', 'rhythm-desktop.exe'), Buffer.alloc(1536));
+          break;
+        case 'makensis': {
+          result.defines = Object.fromEntries(argv.filter((arg) => arg.startsWith('/D'))
+            .map((arg) => arg.slice(2).split(/=(.*)/s, 2)));
+          result.include = readFileSync(result.defines.FILES_INCLUDE, 'utf8');
+          write(result.defines.OUTFILE, 'fake NSIS installer bytes');
+          break;
+        }
+      }
+      return { status: 0 };
     },
-    copy: () => assert.fail('staged after runtime failure'),
-  }), (error) => {
-    assert.match(error.message, /runtime staging failed using powershell.exe/);
-    assert.match(error.message, /RHYTHM_POWERSHELL/);
-    assert.match(error.cause.message, /powershell.exe failed/);
-    return true;
-  });
-  assert.equal(count, 2);
-});
-
-test('runtime staging uses the selected PowerShell executable without a shell or policy overrides', () => {
-  const host = 'D:\\PowerShell folder 한글\\pwsh.exe';
-  const callsSeen = [];
-  build({ env: { RHYTHM_POWERSHELL: host }, spawn: (command, args, options) => {
-    assert.equal(options.shell, undefined);
-    callsSeen.push([command, ...args]);
-    return { status: 0, stdout: 'host: x86_64-pc-windows-msvc\n' };
-  } });
-  assert.deepEqual(callsSeen[1], [host, '-NoProfile', '-File', join('D:\\test folder 한글', 'scripts', 'stage-vc-runtime.ps1')]);
-});
-
-test('a missing selected PowerShell host preserves the cause and does not fall back', () => {
-  const missing = Object.assign(new Error('spawn ENOENT'), { code: 'ENOENT' });
-  const commands = [];
-  assert.throws(() => build({ env: { RHYTHM_POWERSHELL: 'missing-pwsh.exe' }, spawn: (command) => {
-    commands.push(command);
-    return command === 'rustc' ? { status: 0, stdout: 'host: x86_64-pc-windows-msvc\n' } : { error: missing };
-  } }), (error) => {
-    assert.match(error.message, /runtime staging failed using missing-pwsh.exe/);
-    assert.equal(error.cause, missing);
-    return true;
-  });
-  assert.deepEqual(commands, ['rustc', 'missing-pwsh.exe']);
-});
-
-test('default release publishes exactly the installer and its checksum', () => {
-  const { copies, files, environments } = build();
-  const output = join(resolve('D:\\test folder 한글', 'target'), 'release', 'distribution');
-  assert.ok(files.removed.includes(join(resolve('D:\\test folder 한글', 'target'), 'release', 'bundle')));
-  assert.deepEqual(copies.at(-1)[1], join(output, 'Rhythm_9.8.7_x64-setup.exe'));
-  const checksum = files.written.get(join(output, 'Rhythm_9.8.7_x64-setup.exe.sha256'));
-  assert.match(checksum, /^[0-9a-f]{64}  Rhythm_9\.8\.7_x64-setup\.exe\n$/);
-  // Builder paths are remapped in the release app compilation.
-  assert.match(environments[3].CARGO_ENCODED_RUSTFLAGS, /--remap-path-prefix=C:\\Users\\builder=C:\\home/);
-});
-
-test('an unexpected installer set is never published', () => {
-  for (const installers of [[], ['Rhythm_9.8.6_x64-setup.exe'], ['Rhythm_9.8.7_x64-setup.exe', 'old.exe']]) {
-    assert.throws(() => build({ files: memoryFiles(installers) }), /Expected exactly Rhythm_9\.8\.7_x64-setup\.exe/);
-  }
-  const { files } = build({ args: ['build', '--debug'] });
-  assert.equal(files.written.size, 0);
-});
-
-test('the installer template builds without the Rhythm hooks file', () => {
-  const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
-  const template = read('scripts/installer-template.nsi').split(/\r?\n/).map((line) => line.trim());
-  const hooks = [...read('scripts/installer-hooks.nsh').matchAll(/^!macro (\w+)/gm)].map(([, name]) => name);
-  template.forEach((line, index) => {
-    const name = line.match(/^!insertmacro (\w+)$/)?.[1];
-    if (hooks.includes(name)) assert.equal(template[index - 1], `!ifmacrodef ${name}`, `unguarded ${name}`);
-  });
-});
-
-test('every install replaces llama\\cpu after the running-app check', () => {
-  const template = readFileSync(new URL('../scripts/installer-template.nsi', import.meta.url), 'utf8');
-  const install = template.slice(template.indexOf('Section Install'), template.indexOf('SectionEnd', template.indexOf('Section Install')));
-  const check = install.indexOf('!insertmacro CheckIfAppIsRunning');
-  const remove = install.indexOf('RMDir /r "$INSTDIR\\llama\\cpu"');
-  const copy = install.indexOf('File /a');
-  assert.ok(check >= 0 && remove > check && copy > remove, 'llama\\cpu must be removed after the check and before the copy');
-});
-
-test('a signing key adds the installer updater signature and embeds the key', () => {
-  const env = { TAURI_SIGNING_PRIVATE_KEY: 'disposable-private', RHYTHM_UPDATER_PUBKEY: 'disposable-public' };
-  const { calls, copies, environments } = build({ env });
-  const config = calls[3].indexOf('--config');
-  assert.deepEqual(JSON.parse(calls[3][config + 1]), { bundle: { createUpdaterArtifacts: true }, plugins: { updater: { pubkey: 'disposable-public' } } });
-  assert.equal(environments[3].RHYTHM_UPDATER_PUBKEY, 'disposable-public');
-  const target = resolve('D:\\test folder 한글', 'target');
-  assert.deepEqual(copies.map(([, to]) => to), [
-    join(target, 'release', 'distribution', 'Rhythm_9.8.7_x64-setup.exe'),
-    join(target, 'release', 'distribution', 'Rhythm_9.8.7_x64-setup.exe.sig'),
-  ]);
-  assert.equal(copies[1][0], join(target, 'release', 'bundle', 'nsis', 'Rhythm_9.8.7_x64-setup.exe.sig'));
-});
-
-test('without a signing key the build requests no updater artifacts', () => {
-  const { calls, copies } = build();
-  assert.ok(!calls[3].includes('--config'));
-  assert.equal(copies.length, 1);
-});
-
-test('a half-configured updater key fails before staging', () => {
-  for (const env of [{ TAURI_SIGNING_PRIVATE_KEY: 'disposable-private' }, { RHYTHM_UPDATER_PUBKEY: 'disposable-public' }]) {
-    const commands = [];
-    assert.throws(() => build({ env, spawn: (command) => {
-      commands.push(command);
-      return { status: 0, stdout: 'host: x86_64-pc-windows-msvc\n' };
-    } }), /needs both/);
-    assert.deepEqual(commands, ['rustc']);
-  }
-});
-
-// Tauri applies tauri.windows.conf.json as an RFC 7396 merge patch (objects
-// merge key by key), so Windows inherits the base bundle resources.
-function mergePatch(target, patch) {
-  if (patch === null || typeof patch !== 'object' || Array.isArray(patch)) return patch;
-  const result = target !== null && typeof target === 'object' && !Array.isArray(target) ? { ...target } : {};
-  for (const [key, value] of Object.entries(patch)) {
-    if (value === null) delete result[key];
-    else result[key] = mergePatch(result[key], value);
-  }
+    async stage({ extractDir }) {
+      calls.push(['nsis']);
+      if (fail === 'nsis') throw new Error('NSIS stage failed (8).');
+      result.makensis = join(extractDir, 'nsis-' + nsisPin.version, 'Bin', 'makensis.exe');
+      return result.makensis;
+    },
+    ...overrides,
+  };
+  for (const source of windowsLicenses.values()) write(join(cwd, source), source);
+  result.run = () => desktop(settings);
   return result;
 }
 
-test('both bundles ship every license notice; NSIS and VC runtime notices are Windows-only', () => {
-  const config = (name) => JSON.parse(readFileSync(new URL(`../src-tauri/${name}`, import.meta.url), 'utf8'));
-  const base = config('tauri.conf.json');
-  const windows = mergePatch(base, config('tauri.windows.conf.json'));
-  // The Windows installer bundles the GPUI-only texts with #354 PR 2.
-  const gpuiOnly = ['gpui-pre-Apache-2.0.txt', 'gpui-component-Apache-2.0.txt', 'Lucide-ISC.txt'];
-  const licenses = readdirSync(new URL('../assets/licenses/', import.meta.url))
-    .filter((file) => !gpuiOnly.includes(file)).map((file) => `../assets/licenses/${file}`);
-  const windowsOnly = ['../assets/licenses/Tauri-template-MIT.txt', '../assets/licenses/Microsoft-VC-Runtime-NOTICE.txt'];
-  const bundled = (resources) => Object.keys(resources).filter((path) => path === '../LICENSE' || path.startsWith('../assets/licenses/')).sort();
-  assert.deepEqual(bundled(base.bundle.resources), ['../LICENSE', ...licenses.filter((path) => !windowsOnly.includes(path))].sort());
-  assert.deepEqual(bundled(windows.bundle.resources), ['../LICENSE', ...licenses].sort());
-  assert.equal(windows.bundle.resources['binaries/llama/'], 'llama/');
+test('Windows preflight requires an x64 Windows MSVC host and portable CPU flags', async (t) => {
+  for (const overrides of [{ platform: 'darwin' }, { arch: 'arm64' }]) {
+    const build = fixture(t, overrides);
+    await assert.rejects(build.run, /require Windows 11 x64/);
+    assert.deepEqual(build.calls, []);
+  }
+  const gnu = fixture(t, { host: 'x86_64-pc-windows-gnu' });
+  await assert.rejects(gnu.run, /Install the x86_64-pc-windows-msvc/);
+  assert.deepEqual(gnu.calls.map(([step]) => step), ['host']);
+  for (const key of ['RUSTFLAGS', 'CARGO_ENCODED_RUSTFLAGS', 'CARGO_BUILD_RUSTFLAGS', 'CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS']) {
+    const build = fixture(t, { env: { [key]: '-C target-cpu=native' } });
+    await assert.rejects(build.run, /target-cpu=native/);
+    assert.deepEqual(build.calls, []);
+  }
+});
+
+test('Windows rejects unsupported modes and flags before starting tools', async (t) => {
+  const mode = fixture(t, { args: ['release'] });
+  await assert.rejects(mode.run, /Unknown Windows desktop mode: release/);
+  for (const flag of ['--config', '--bundles=nsis', '--target', '--release', '-c']) {
+    const build = fixture(t, { args: ['build', flag] });
+    await assert.rejects(build.run, { message: 'Unknown Windows build flag: ' + flag });
+    assert.deepEqual(build.calls, []);
+  }
+});
+
+test('distribution refuses either updater key and drops obsolete files before preflight', async (t) => {
+  for (const key of ['TAURI_SIGNING_PRIVATE_KEY', 'RHYTHM_UPDATER_PUBKEY']) {
+    const build = fixture(t, { env: { [key]: 'available' } });
+    write(join(build.distribution, 'old.exe'), 'obsolete');
+    await assert.rejects(build.run, /Unset TAURI_SIGNING_PRIVATE_KEY and RHYTHM_UPDATER_PUBKEY/);
+    assert.deepEqual(build.calls, []);
+    assert.equal(existsSync(build.distribution), false);
+  }
+});
+
+test('Windows refuses mismatched identity and external Cargo target directories', async (t) => {
+  for (const [metadata, expected] of [
+    [{ 'product-name': 'Rhythm' }, /Only the production identifier/],
+    [{ 'product-name': 'Rhythm_override' }, /Only the production identifier/],
+    [{ identifier: 'io.github.hiyabye.rhythm' }, /Only the production identifier/],
+    [{ identifier: 'IO.github.hiyabye.rhythm' }, /exact production identifier/],
+    [{ 'product-name': identifier }, /distinct from its profile/],
+  ]) {
+    const build = fixture(t, { pkg: { metadata } });
+    await assert.rejects(build.run, expected);
+    assert.deepEqual(build.calls.map(([step]) => step), ['host', 'metadata']);
+  }
+  const build = fixture(t, { cargoTarget: join(tmpdir(), 'elsewhere') });
+  await assert.rejects(build.run, /Windows desktop builds require Cargo's target directory/);
+  assert.deepEqual(build.calls.map(([step]) => step), ['host', 'metadata']);
+});
+
+test('Windows stages VC runtime, llama, Cargo, pinned NSIS and makensis in order', async (t) => {
+  const env = { RHYTHM_POWERSHELL: 'C:\\Tools Folder\\pwsh.exe', RUSTFLAGS: '-C debuginfo=1', CARGO_HOME: 'C:\\Cargo Cache' };
+  const build = fixture(t, { env });
+  await build.run();
+  assert.deepEqual(build.calls.map(([step]) => step), stageOrder);
+  assert.deepEqual(build.calls[1][2], ['metadata', '--no-deps', '--format-version', '1', '--locked']);
+  assert.deepEqual(build.calls[2].slice(1, 3), [env.RHYTHM_POWERSHELL,
+    ['-NoProfile', '-File', join(build.cwd, 'scripts', 'stage-vc-runtime.ps1')]]);
+  const [, , argv, options] = build.calls[4];
+  assert.deepEqual(argv, ['build', '--locked', '--release', '-p', 'rhythm-desktop']);
+  assert.deepEqual(options.env.CARGO_ENCODED_RUSTFLAGS.split('\x1f'), [
+    '-C', 'debuginfo=1', '--remap-path-prefix=' + build.home + '=C:\\home',
+    '--remap-path-prefix=C:\\Cargo Cache=C:\\cargo', '--remap-path-prefix=' + build.cwd + '=C:\\rhythm',
+  ]);
+  assert.deepEqual(build.calls[6][2].slice(0, 4), ['-INPUTCHARSET', 'UTF8', '-OUTPUTCHARSET', 'UTF8']);
+  assert.equal(build.calls[6][2].at(-1), join(build.cwd, 'scripts', 'installer-template.nsi'));
+});
+
+test('a failed Windows stage stops later commands and removes the previous distribution', async (t) => {
+  for (const fail of stageOrder.slice(2)) {
+    const build = fixture(t, { fail });
+    write(join(build.distribution, 'stale-setup.exe'), 'obsolete');
+    await assert.rejects(build.run, fail === 'vc-runtime' ? /VC runtime staging failed using powershell\.exe/ : /failed \(8\)/);
+    assert.deepEqual(build.calls.map(([step]) => step), stageOrder.slice(0, stageOrder.indexOf(fail) + 1));
+    assert.equal(existsSync(build.distribution), false);
+    const releaseDir = join(build.target, 'release');
+    if (existsSync(releaseDir)) assert.deepEqual(readdirSync(releaseDir).filter((name) => name.startsWith('nsis-')), []);
+  }
+});
+
+test('makensis receives the metadata and exact payload, and release publishes both files', async (t) => {
+  const build = fixture(t);
+  write(join(build.distribution, 'stale-setup.exe'), 'obsolete');
+  await build.run();
+  const { defines, include, cwd, target, distribution } = build;
+  const scratch = dirname(defines.OUTFILE);
+  const src = join(cwd, 'src-tauri', 'binaries');
+  const expected = [
+    ['rhythm.exe', join(target, 'release', 'rhythm-desktop.exe')],
+    ...dlls.map((dll) => [dll, join(src, 'vc-runtime', dll)]),
+    ...[...windowsLicenses].map(([name, path]) => ['licenses\\' + name, join(cwd, path)]),
+    ...llamaFiles.map((file) => ['llama\\' + file.replaceAll('/', '\\'), join(src, 'llama', file)]),
+  ];
+  assert.deepEqual(defines, {
+    BUNDLEID: identifier, PRODUCTNAME: productName, MANUFACTURER: 'github', VERSION: version,
+    INSTALLMODE: 'currentUser', ESTIMATEDSIZE: '2',
+    OUTFILE: join(scratch, installer), FILES_INCLUDE: join(scratch, 'files.nsh'),
+  });
+  assert.equal(dirname(scratch), join(target, 'release'));
+  assert.deepEqual([...include.matchAll(/^\s+File \/a "\/oname=([^"]+)" "([^"]+)"$/gm)]
+    .map(([, file, path]) => [file, path]).sort(), expected.sort());
+  assert.deepEqual([...include.matchAll(/^\s+Delete "\$INSTDIR\\([^"]+)"$/gm)]
+    .map(([, file]) => file).sort(), expected.map(([file]) => file).sort());
+  assert.deepEqual([...include.matchAll(/^\s+RMDir \/REBOOTOK "\$INSTDIR\\([^"]+)"$/gm)]
+    .map(([, dir]) => dir), ['llama\\cpu\\support', 'llama\\cpu', 'llama', 'licenses']);
+  assert.deepEqual([...include.matchAll(/^\s+CreateDirectory "\$INSTDIR\\([^"]+)"$/gm)]
+    .map(([, dir]) => dir), ['licenses', 'llama', 'llama\\cpu', 'llama\\cpu\\support']);
+  assert.deepEqual([...include.matchAll(/!insertmacro MUI_LANGUAGE "([^"]+)"/g)].map(([, language]) => language), ['Korean', 'English']);
+  assert.deepEqual([...include.matchAll(/!include "([^"]+)"/g)].map(([, path]) => path),
+    ['Korean', 'English'].map((language) => join(cwd, 'scripts', 'nsis', language + '.nsh')));
+  assert.deepEqual(readdirSync(distribution).sort(), [installer, installer + '.sha256']);
+  const bytes = readFileSync(join(distribution, installer));
+  assert.equal(bytes.toString(), 'fake NSIS installer bytes');
+  assert.equal(readFileSync(join(distribution, installer + '.sha256'), 'utf8'), digest(bytes) + '  ' + installer + '\n');
+
+  const other = fixture(t, { pkg: { metadata: { 'product-name': 'Rhythm Test' }, version: '9.8.7' } });
+  await other.run();
+  assert.deepEqual(readdirSync(other.distribution).sort(), ['Rhythm Test_9.8.7_x64-setup.exe', 'Rhythm Test_9.8.7_x64-setup.exe.sha256']);
+});
+
+test('debug and no-bundle builds leave release distribution alone', async (t) => {
+  for (const [flags, cargoFlags, hasInstaller] of [
+    [['--debug'], [], true],
+    [['--no-bundle'], ['--release'], false],
+    [['--debug', '--no-bundle'], [], false],
+  ]) {
+    const build = fixture(t, { args: ['build', ...flags] });
+    await build.run();
+    assert.deepEqual(build.calls.map(([step]) => step), hasInstaller ? stageOrder : stageOrder.slice(0, 5));
+    assert.deepEqual(build.calls[4][2], ['build', '--locked', ...cargoFlags, '-p', 'rhythm-desktop']);
+    assert.equal(existsSync(build.distribution), false);
+    const debugInstaller = join(build.target, 'debug', 'bundle', 'nsis', installer);
+    assert.equal(existsSync(debugInstaller), hasInstaller);
+    if (flags.includes('--debug')) assert.equal(build.calls[4][3].env.CARGO_ENCODED_RUSTFLAGS, undefined);
+  }
+});
+
+test('Windows dev replaces the llama tree, stages VC DLLs beside the binary and forwards arguments', async (t) => {
+  const build = fixture(t, { args: ['dev', '--autostart'] });
+  const debug = join(build.target, 'debug');
+  write(join(debug, 'llama', 'old.dll'), 'old');
+  await build.run();
+  assert.deepEqual(build.calls.map(([step]) => step), ['host', 'metadata', 'vc-runtime', 'llama', 'run']);
+  assert.deepEqual(build.calls[4][2], ['run', '--locked', '-p', 'rhythm-desktop', '--', '--autostart']);
+  assert.equal(existsSync(join(debug, 'llama', 'old.dll')), false);
+  for (const file of llamaFiles) assert.equal(readFileSync(join(debug, 'llama', file), 'utf8'), file);
+  for (const dll of dlls) assert.equal(readFileSync(join(debug, dll), 'utf8'), dll);
+});
+
+function nsisFixture(t, content, { missing = false } = {}) {
+  const cwd = tempRoot(t);
+  const extractDir = join(cwd, 'target', 'release', 'unpack');
+  const bytes = Buffer.from('fake pinned zip');
+  const pin = { ...nsisPin, bytes: bytes.length, sha256: digest(bytes) };
+  const archive = join(cwd, 'target', 'nsis-cache', 'nsis-' + pin.version + '.zip');
+  const makensis = join(extractDir, 'nsis-' + pin.version, 'Bin', 'makensis.exe');
+  const downloads = [];
+  const commands = [];
+  mkdirSync(extractDir, { recursive: true });
+  return {
+    archive, bytes, makensis, downloads, commands,
+    run: () => stageNsis({
+      cwd, extractDir, pin, env: { SystemRoot: 'D:\\Windows' },
+      fetchImpl: async (url) => {
+        downloads.push(url);
+        return new Response(content ?? bytes);
+      },
+      run(command, argv) {
+        commands.push(command);
+        assert.equal(command, join('D:\\Windows', 'System32', 'tar.exe'));
+        assert.deepEqual(argv, ['-xf', archive, '-C', extractDir]);
+        if (!missing) write(makensis, 'official pinned tool');
+      },
+    }),
+  };
+}
+
+test('NSIS stage validates the downloaded bytes and reuses a verified cache', async (t) => {
+  const stage = nsisFixture(t);
+  write(stage.archive, 'corrupt cached zip');
+  assert.equal(await stage.run(), stage.makensis);
+  assert.deepEqual(readFileSync(stage.archive), stage.bytes);
+  assert.equal(await stage.run(), stage.makensis);
+  assert.deepEqual(stage.downloads, [nsisPin.url]);
+  assert.equal(stage.commands.length, 2);
+});
+
+test('NSIS stage rejects invalid size, same-size wrong hash and a missing pinned tool', async (t) => {
+  for (const [content, message] of [
+    ['too short', /pinned size and SHA-256/],
+    ['fake pinned ziq', /pinned size and SHA-256/],
+    ['too much content for the pinned zip', /exceeds its pinned size/],
+  ]) {
+    const stage = nsisFixture(t, content);
+    await assert.rejects(stage.run, message);
+    assert.equal(existsSync(stage.archive), false);
+    assert.deepEqual(stage.commands, []);
+  }
+  const stage = nsisFixture(t, undefined, { missing: true });
+  await assert.rejects(stage.run, /Pinned NSIS archive did not contain/);
+  assert.equal(stage.commands.length, 1);
+});
+
+test('the static installer and vendored includes use only stock NSIS', () => {
+  const files = ['installer-template.nsi', 'installer-hooks.nsh',
+    ...readdirSync(new URL('../scripts/nsis/', import.meta.url)).map((file) => 'nsis/' + file)];
+  for (const file of files) {
+    const source = readFileSync(new URL('../scripts/' + file, import.meta.url), 'utf8');
+    assert.doesNotMatch(source, /\{\{|nsis_tauri_utils|NSISdl|WEBVIEW/i, file);
+  }
+  const script = readFileSync(new URL('../scripts/installer-template.nsi', import.meta.url), 'utf8');
+  assert.match(script, /\$\{VersionCompare\}/);
+  assert.match(script, /Exec .+\$INSTDIR/);
+  assert.match(script, /GetOptions\} \$CMDLINE "\/R"/);
+  assert.match(script, /GetOptions\} \$CMDLINE "\/UPDATE"/);
+  assert.match(script, /RMDir \/r "\$INSTDIR\\llama\\cpu"/);
+  // VersionCompare returns 0/1/2; Tauri's SemverCompare mapping must not return.
+  assert.doesNotMatch(script, /\$R0 = -1/);
+  // The language files use it in their reinstall strings.
+  assert.match(script, /^Var ExistingVersionKind$/m);
+});
+
+test('the CI install check covers the passive update and the real uninstaller exit code', () => {
+  const check = readFileSync(new URL('../scripts/ci-install-check.ps1', import.meta.url), 'utf8');
+  assert.match(check, /-ArgumentList '\/P \/UPDATE'/);
+  // In place, so the exit code is the uninstaller's and not its %TEMP% stub's.
+  assert.match(check, /-ArgumentList "\/S _\?=\$installDir"/);
+  assert.match(check, /\} finally \{/);
+  assert.doesNotMatch(check, /\$profile\b/i);
+  // Get-ItemPropertyValue throws for a value the uninstaller removed from a kept key.
+  assert.doesNotMatch(check, /Get-ItemPropertyValue -LiteralPath \$manufacturerKey/);
+});
+
+test('the project-local Windows environment keeps Cargo output in the checkout', () => {
+  // Desktop builds refuse any target directory but the checkout's target/.
+  const env = readFileSync(new URL('../scripts/windows-env.ps1', import.meta.url), 'utf8');
+  assert.doesNotMatch(env, /CARGO_TARGET_DIR/);
+});
+
+test('a fresh per-user install keeps the v2 default folder under Programs', () => {
+  const script = readFileSync(new URL('../scripts/installer-template.nsi', import.meta.url), 'utf8');
+  assert.match(script, /StrCpy \$INSTDIR "\$LOCALAPPDATA\\Programs\\\$\{PRODUCTNAME\}"\s+Call RestorePreviousInstallLocation/);
+  assert.doesNotMatch(script, /\$LOCALAPPDATA\\\$\{PRODUCTNAME\}/);
+  const check = readFileSync(new URL('../scripts/ci-install-check.ps1', import.meta.url), 'utf8');
+  assert.match(check, /\$installDir = Join-Path \$env:LOCALAPPDATA "Programs\\\$product"/);
+});
+
+test('Windows includes every license notice and macOS includes all except its two Windows-only texts', () => {
+  const licenses = readdirSync(new URL('../assets/licenses/', import.meta.url)).map((name) => 'assets/licenses/' + name);
+  const windowsOnly = ['assets/licenses/Tauri-template-MIT.txt', 'assets/licenses/Microsoft-VC-Runtime-NOTICE.txt'];
+  assert.deepEqual([...windowsLicenses.values()].sort(), ['LICENSE', ...licenses].sort());
+  assert.deepEqual([...macosLicenses.values()].sort(), ['LICENSE', ...licenses.filter((path) => !windowsOnly.includes(path))].sort());
 });
 
 // Minimal NSIS preprocessor for scripts/installer-hooks.nsh: expands macros,
@@ -295,36 +455,4 @@ test('non-production Windows installer hooks write no production registry keys',
     PRODUCTNAME: 'Rhythm',
     MAINBINARYNAME: 'rhythm',
   }), /distinct productName/);
-});
-
-test('non-production installer build refuses production productName before staging', () => {
-  const commands = [];
-  const config = JSON.stringify({ identifier: 'io.github.hiyabye.rhythm.validation' });
-  assert.throws(() => build({
-    args: ['build', '--config', config],
-    spawn: (command) => {
-      commands.push(command);
-      return { status: 0, stdout: 'host: x86_64-pc-windows-msvc\n' };
-    },
-  }), /distinct productName/);
-  assert.deepEqual(commands, ['rustc']);
-});
-
-test('non-production --no-bundle build is allowed without overriding productName', () => {
-  const config = JSON.stringify({ identifier: 'io.github.hiyabye.rhythm.validation' });
-  const { calls, copies } = build({ args: ['build', '--debug', '--no-bundle', '--config', config] });
-  assert.equal(calls.length, 4);
-  assert.equal(copies.length, 0);
-});
-
-test('validation installer with distinct productName publishes under that name', () => {
-  const config = JSON.stringify({ identifier: 'io.github.hiyabye.rhythm.validation', productName: 'Rhythm Validation' });
-  const { copies, files } = build({
-    args: ['build', '--config', config],
-    files: memoryFiles(['Rhythm Validation_9.8.7_x64-setup.exe']),
-  });
-  const output = join(resolve('D:\\test folder 한글', 'target'), 'release', 'distribution');
-  assert.equal(copies.at(-1)[1], join(output, 'Rhythm Validation_9.8.7_x64-setup.exe'));
-  const checksum = files.written.get(join(output, 'Rhythm Validation_9.8.7_x64-setup.exe.sha256'));
-  assert.match(checksum, /^[0-9a-f]{64}  Rhythm Validation_9\.8\.7_x64-setup\.exe\n$/);
 });
