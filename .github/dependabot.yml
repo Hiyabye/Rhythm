@@ -27,8 +27,6 @@ updates:
         versions: [">= 0.39"]
       - dependency-name: reqwest # #492
         versions: [">= 0.13"]
-      - dependency-name: scraper # #493
-        versions: [">= 0.25"]
       - dependency-name: sha2 # #494
         versions: [">= 0.11"]
       - dependency-name: tray-icon # #494
