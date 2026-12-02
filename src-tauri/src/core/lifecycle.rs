@@ -56,8 +56,9 @@ pub fn install_tray(app: &AppHandle) -> tauri::Result<()> {
     let icon = tauri::image::Image::from_bytes(include_bytes!("../../icons/tray-template.png"))?;
     #[cfg(not(target_os = "macos"))]
     let icon = tauri::image::Image::from_bytes(include_bytes!("../../icons/32x32.png"))?;
-    let builder = TrayIconBuilder::with_id(TRAY_ID)
-        .icon(icon)
+    // A template image on macOS; elsewhere `icon_templated` is a plain icon.
+    TrayIconBuilder::with_id(TRAY_ID)
+        .icon_templated(icon)
         .tooltip("Rhythm")
         .menu(&menu)
         .show_menu_on_left_click(true)
@@ -65,10 +66,8 @@ pub fn install_tray(app: &AppHandle) -> tauri::Result<()> {
             TRAY_SHOW => restore_main_window(app),
             TRAY_QUIT => app.exit(0),
             _ => {}
-        });
-    #[cfg(target_os = "macos")]
-    let builder = builder.icon_as_template(true);
-    builder.build(app)?;
+        })
+        .build(app)?;
     Ok(())
 }
 
