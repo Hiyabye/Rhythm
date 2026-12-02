@@ -1,16 +1,8 @@
-// Developer ID release path: build, sign, notarize, staple and verify the app and DMG.
-// It never falls back to ad-hoc signing; missing credentials stop it before any build.
-//
-//   APPLE_SIGNING_IDENTITY="Developer ID Application: Name (TEAMID)"
-//   RHYTHM_NOTARY_PROFILE=<notarytool keychain profile>          (local)
-//   or APPLE_API_KEY + APPLE_API_ISSUER + APPLE_API_KEY_PATH     (CI)
-//
-//   node scripts/macos-release.mjs [--updater]   build and publish-ready artifacts
-//   node scripts/macos-release.mjs --verify <dmg>  verify an existing DMG only
+// Parked Developer ID path. Its Tauri packaging flow needs a GPUI port.
 import { spawnSync } from 'node:child_process';
-import { cpSync, mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 const IDENTITY = /^Developer ID Application: .+ \(([A-Z0-9]{10})\)$/;
@@ -76,16 +68,6 @@ function verifyApp(app, signer) {
   run('xcrun', ['stapler', 'validate', app], { capture: true });
 }
 
-function notarize(file, notary) {
-  const output = run('xcrun', ['notarytool', 'submit', file, ...notary, '--wait', '--output-format', 'json'], { capture: true });
-  const result = JSON.parse(output.slice(output.indexOf('{'), output.lastIndexOf('}') + 1));
-  if (result.status !== 'Accepted') {
-    const log = result.id ? run('xcrun', ['notarytool', 'log', result.id, ...notary], { capture: true }) : '';
-    throw new Error(`Notarization of ${file} ended with ${result.status}.\n${log}`);
-  }
-  run('xcrun', ['stapler', 'staple', file]);
-}
-
 /** Verifies a DMG as a user receives it, including the app copied out of it. */
 export function verifyDmg(dmg, signer) {
   run('hdiutil', ['verify', dmg], { capture: true });
@@ -112,68 +94,7 @@ export function verifyDmg(dmg, signer) {
   }
 }
 
-function release({ updater }) {
-  const signer = preflight();
-  const version = JSON.parse(readFileSync('src-tauri/tauri.conf.json', 'utf8')).version;
-  // Tauri signs the app inside-out with the hardened runtime.
-  // Notarization is done once below, so Tauri's own notarization credentials are withheld.
-  const env = { ...process.env };
-  for (const name of ['APPLE_ID', 'APPLE_PASSWORD', 'APPLE_TEAM_ID', 'APPLE_API_KEY', 'APPLE_API_ISSUER', 'APPLE_API_KEY_PATH', 'APPLE_CERTIFICATE', 'APPLE_CERTIFICATE_PASSWORD']) delete env[name];
-  const config = { bundle: { macOS: { signingIdentity: signer.identity } } };
-  if (updater) {
-    // The Tauri CLI checks its updater signature against the configured key, and the
-    // committed config deliberately has none; the same key is compiled in via option_env!.
-    const pubkey = process.env.RHYTHM_UPDATER_PUBKEY?.trim();
-    if (!pubkey || !process.env.TAURI_SIGNING_PRIVATE_KEY) throw new Error('Updater artifacts need TAURI_SIGNING_PRIVATE_KEY and RHYTHM_UPDATER_PUBKEY.');
-    config.bundle.createUpdaterArtifacts = true;
-    config.plugins = { updater: { pubkey } };
-  }
-  run(process.execPath, ['scripts/desktop.mjs', 'build', '--bundles', 'app', '--config', JSON.stringify(config)], { env });
-
-  const bundle = resolve('target/release/bundle');
-  const app = join(bundle, 'macos/Rhythm.app');
-  run('codesign', ['--verify', '--deep', '--strict', '--verbose=2', app], { capture: true });
-  checkSignature(run('codesign', ['-dvv', app], { capture: true }), signer, 'Rhythm.app');
-  const zip = join(bundle, 'macos/Rhythm-notarization.zip');
-  run('ditto', ['-c', '-k', '--keepParent', app, zip]);
-  notarize(zip, signer.notary);
-  rmSync(zip);
-  // Staple the app before it goes into the DMG so the copied app carries its ticket offline.
-  run('xcrun', ['stapler', 'staple', app]);
-  verifyApp(app, signer);
-
-  const output = join(bundle, 'notarized');
-  const staging = join(output, 'dmg-root');
-  rmSync(output, { recursive: true, force: true });
-  mkdirSync(staging, { recursive: true });
-  run('ditto', [app, join(staging, 'Rhythm.app')]);
-  symlinkSync('/Applications', join(staging, 'Applications'));
-  const dmg = join(output, `Rhythm_${version}_aarch64.dmg`);
-  run('hdiutil', ['create', '-volname', 'Rhythm', '-srcfolder', staging, '-fs', 'HFS+', '-format', 'UDZO', dmg]);
-  rmSync(staging, { recursive: true });
-  run('codesign', ['--sign', signer.identity, '--timestamp', dmg]);
-  notarize(dmg, signer.notary);
-  verifyDmg(dmg, signer);
-  if (updater) {
-    // Tauri archived the signed app before stapling; the updater installs it without
-    // quarantine and Gatekeeper can still find its ticket online by code hash.
-    for (const name of ['Rhythm.app.tar.gz', 'Rhythm.app.tar.gz.sig']) cpSync(join(bundle, 'macos', name), join(output, name));
-  }
-  console.log(`Developer ID signed, notarized and stapled: ${dmg}`);
-}
-
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
-  try {
-    const args = process.argv.slice(2);
-    if (args[0] === '--verify') {
-      if (!args[1]) throw new Error('Usage: macos-release.mjs --verify <dmg>');
-      verifyDmg(resolve(args[1]), expectedSigner());
-      console.log(`Verified ${args[1]}`);
-    } else {
-      release({ updater: args.includes('--updater') });
-    }
-  } catch (error) {
-    console.error(`macOS release failed: ${error.message}`);
-    process.exit(1);
-  }
+  console.error('The Developer ID release path targeted the Tauri bundler and has not been ported to the GPUI bundle.');
+  process.exitCode = 1;
 }

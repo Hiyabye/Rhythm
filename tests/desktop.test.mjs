@@ -1,161 +1,354 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, rmSync, existsSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { spawnSync } from 'node:child_process';
 
 const script = new URL('../scripts/desktop.mjs', import.meta.url).href;
-// These tests substitute locally authored executables, never Cargo/Tauri/toolchain installs.
-function build({ platform = 'darwin', arch = 'arm64', stageStatus = 0, argv = ['build', '--debug'], env: extraEnv = {}, setup, inspect } = {}) {
+const repoFile = (path) => new URL('../' + path, import.meta.url);
+const production = 'io.github.hiyabye.rhythm';
+const identifier = production + '.gpui.validation';
+const productName = 'Rhythm GPUI Test';
+const version = '9.8.7';
+const appName = productName + '.app';
+const image = productName + '_' + version + '_aarch64.dmg';
+const distribution = join('target', 'release', 'distribution');
+const options = { skip: process.platform === 'win32' ? 'POSIX command stubs' : false };
+
+function build(t, {
+  platform = 'darwin', rustHost = 'aarch64-apple-darwin', args = ['build'],
+  env: extraEnv = {}, stageStatus = 0, signatureFlags = 'adhoc,runtime',
+  identity = { identifier, 'product-name': productName }, target = 'target', failAt, setup,
+} = {}) {
   const root = mkdtempSync(join(tmpdir(), 'rhythm-desktop-test-'));
-  try {
-    mkdirSync(join(root, 'bin'));
-    mkdirSync(join(root, 'src-tauri'));
-    writeFileSync(join(root, 'src-tauri/tauri.conf.json'), JSON.stringify({ version: '9.8.7' }));
-    // Stand-in for the llama.cpp staging script: records the call, never downloads.
-    mkdirSync(join(root, 'scripts'));
-    writeFileSync(join(root, 'scripts/stage-llama.mjs'), `import { appendFileSync } from 'node:fs';
-appendFileSync(process.env.TEST_LOG, JSON.stringify(['stage-llama']) + '\\n');
-process.exit(${stageStatus});
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  mkdirSync(join(root, 'bin'));
+  mkdirSync(join(root, 'scripts'));
+  mkdirSync(join(root, 'src-tauri', 'icons'), { recursive: true });
+  writeFileSync(join(root, 'src-tauri', 'icons', 'icon.icns'), 'app-icon');
+  cpSync(repoFile('LICENSE'), join(root, 'LICENSE'));
+  cpSync(repoFile('assets/licenses'), join(root, 'assets', 'licenses'), { recursive: true });
+  setup?.(root);
+
+  writeFileSync(join(root, 'scripts/stage-llama.mjs'), String.raw`
+import { appendFileSync, existsSync, mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
+const staleDistribution = existsSync('target/release/distribution');
+appendFileSync(process.env.TEST_LOG, JSON.stringify({ command: 'stage-llama', staleDistribution }) + '\n');
+if (process.env.TEST_STAGE_STATUS !== '0') process.exit(Number(process.env.TEST_STAGE_STATUS));
+const metal = 'src-tauri/binaries/llama/metal';
+mkdirSync(metal, { recursive: true });
+writeFileSync(metal + '/llama-server', 'staged-llama', { mode: 0o755 });
+writeFileSync(metal + '/libllama.1.dylib', 'staged-library');
+symlinkSync('libllama.1.dylib', metal + '/libllama.dylib');
 `);
-    setup?.(root);
-    const mock = `#!${process.execPath}
-import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
-import { basename } from 'node:path';
-const command = basename(process.argv[1]);
-appendFileSync(process.env.TEST_LOG, JSON.stringify([command, ...process.argv.slice(2)]) + '\\n');
-if (command === 'npm') appendFileSync(process.env.TEST_LOG + '.env', JSON.stringify([command, process.env.CARGO_ENCODED_RUSTFLAGS ?? null, process.env.RHYTHM_UPDATER_PUBKEY ?? null]) + '\\n');
+  const source = join(root, 'mock.mjs');
+  writeFileSync(source, String.raw`
+import assert from 'node:assert/strict';
+import { appendFileSync, cpSync, existsSync, mkdirSync, readlinkSync, writeFileSync } from 'node:fs';
+import { basename, join } from 'node:path';
+const [path, ...args] = process.argv.slice(2);
+const command = basename(path);
+appendFileSync(process.env.TEST_LOG, JSON.stringify({
+  command, args, flags: process.env.CARGO_ENCODED_RUSTFLAGS,
+}) + '\n');
 if (command === 'rustc') console.log('host: ' + process.env.TEST_RUST_HOST);
-// Stand-in for a default Tauri release bundle.
-if (command === 'npm' && process.argv.includes('build') && !process.argv.includes('--debug')) {
-  mkdirSync('target/release/bundle/dmg', { recursive: true });
-  writeFileSync('target/release/bundle/dmg/Rhythm_9.8.7_aarch64.dmg', 'final-dmg');
-  // Like Tauri, the updater archive needs both the flag and an app target.
-  const config = process.argv.includes('--config') ? JSON.parse(process.argv[process.argv.indexOf('--config') + 1]) : {};
-  if (config.bundle?.createUpdaterArtifacts && config.bundle.targets?.includes('app')) {
-    mkdirSync('target/release/bundle/macos', { recursive: true });
-    writeFileSync('target/release/bundle/macos/Rhythm.app.tar.gz', 'updater-archive');
-    writeFileSync('target/release/bundle/macos/Rhythm.app.tar.gz.sig', 'updater-signature');
-  }
+if (command === 'cargo' && args[0] === 'metadata') console.log(process.env.TEST_METADATA);
+if (command === 'cargo' && args[0] === 'build') {
+  if (process.env.TEST_FAIL_AT === 'compile') process.exit(17);
+  const profile = args.includes('--release') ? 'release' : 'debug';
+  const output = join('target', profile);
+  mkdirSync(output, { recursive: true });
+  writeFileSync(join(output, 'rhythm-desktop'), 'cargo-binary', { mode: 0o755 });
 }
-`;
-    // .mjs source keeps the stub independent of the temporary directory's package type.
-    const source = join(root, 'mock.mjs');
-    for (const command of ['rustc', 'npm']) {
-      writeFileSync(join(root, 'bin', command), `#!/bin/sh\nexec "${process.execPath}" "${source}" "$0" "$@"\n`, { mode: 0o755 });
-    }
-    // The wrapper forwards command name as argv[2].
-    writeFileSync(source, mock.replace('process.argv[1]', 'process.argv[2]').replace('slice(2)', 'slice(3)'));
-    const env = { ...process.env, TAURI_SIGNING_PRIVATE_KEY: '', RHYTHM_UPDATER_PUBKEY: '', ...extraEnv, PATH: `${join(root, 'bin')}:${process.env.PATH}`, TEST_LOG: join(root, 'calls'), TEST_RUST_HOST: arch === 'arm64' ? 'aarch64-apple-darwin' : 'x86_64-apple-darwin' };
-    const result = spawnSync(process.execPath, ['--input-type=module', '-e', `
-      Object.defineProperty(process, 'platform', { value: ${JSON.stringify(platform)} });
-      Object.defineProperty(process, 'arch', { value: ${JSON.stringify(arch)} });
-      process.argv = [process.execPath, 'desktop.mjs', ...${JSON.stringify(argv)}];
-      await import(${JSON.stringify(script)});
-    `], { cwd: root, env, encoding: 'utf8' });
-    const read = (file) => existsSync(file) ? readFileSync(file, 'utf8').trim().split('\n').filter(Boolean).map(JSON.parse) : [];
-    return { ...result, calls: read(join(root, 'calls')), envs: read(join(root, 'calls.env')), ...inspect?.(root) };
-  } finally {
-    rmSync(root, { recursive: true, force: true });
+if (command === 'codesign' && args[0] === '-dvv') {
+  console.error('CodeDirectory v=20500 flags=0x10002(' + process.env.TEST_SIGNATURE_FLAGS + ') hashes=3');
+}
+if (command === 'ditto') cpSync(args[0], args[1], { recursive: true, verbatimSymlinks: true });
+if (command === 'hdiutil') {
+  const stage = args[args.indexOf('-srcfolder') + 1];
+  assert.equal(readlinkSync(join(stage, 'Applications')), '/Applications');
+  assert.ok(existsSync(join(stage, args[args.indexOf('-volname') + 1] + '.app/Contents/MacOS/rhythm')));
+  writeFileSync(args.at(-1), 'final-dmg');
+  if (process.env.TEST_FAIL_AT === 'dmg') process.exit(18);
+}
+`);
+  for (const command of ['cargo', 'rustc', 'plutil', 'codesign', 'ditto', 'hdiutil']) {
+    writeFileSync(join(root, 'bin', command), `#!/bin/sh\nexec "${process.execPath}" "${source}" "$0" "$@"\n`, { mode: 0o755 });
   }
+  const pkg = { name: 'rhythm-desktop', version, metadata: { rhythm: identity } };
+  const env = {
+    ...process.env,
+    TAURI_SIGNING_PRIVATE_KEY: '', RHYTHM_UPDATER_PUBKEY: '', CARGO_TARGET_DIR: '',
+    ...extraEnv,
+    PATH: join(root, 'bin') + ':' + process.env.PATH,
+    TEST_LOG: join(root, 'calls'),
+    TEST_RUST_HOST: rustHost,
+    TEST_STAGE_STATUS: String(stageStatus),
+    TEST_SIGNATURE_FLAGS: signatureFlags,
+    TEST_FAIL_AT: failAt ?? '',
+    TEST_METADATA: JSON.stringify({
+      target_directory: realpathSync(root) + '/' + target,
+      packages: [{ name: 'rhythm', version: '2.4.1' }, pkg],
+    }),
+  };
+  const result = spawnSync(process.execPath, ['--input-type=module', '-e', `
+    import fs from 'node:fs';
+    import { syncBuiltinESMExports } from 'node:module';
+    if (process.env.TEST_FAIL_AT === 'checksum') {
+      const writeFileSync = fs.writeFileSync;
+      fs.writeFileSync = (path, ...args) => {
+        if (String(path).endsWith('.sha256')) throw new Error('stubbed checksum write failure');
+        return writeFileSync(path, ...args);
+      };
+      syncBuiltinESMExports();
+    }
+    Object.defineProperty(process, 'platform', { value: ${JSON.stringify(platform)} });
+    process.argv = [process.execPath, 'desktop.mjs', ...${JSON.stringify(args)}];
+    await import(${JSON.stringify(script)});
+  `], { cwd: root, env, encoding: 'utf8' });
+  const calls = existsSync(env.TEST_LOG) ? readFileSync(env.TEST_LOG, 'utf8').trim().split('\n').map(JSON.parse) : [];
+  return { ...result, root, calls, commands: calls.map(({ command }) => command) };
 }
 
-const options = { skip: process.platform === 'win32' ? 'POSIX command stubs' : false };
-test('builds stage the pinned llama.cpp build before invoking Tauri', options, () => {
-  const result = build();
-  assert.equal(result.status, 0, result.stderr);
-  assert.deepEqual(result.calls.map(([command]) => command), ['rustc', 'stage-llama', 'npm']);
-  assert.deepEqual(result.calls.at(-1), ['npm', 'exec', 'tauri', '--', 'build', '--debug']);
-});
-test('failed staging never invokes Tauri', options, () => {
-  const result = build({ stageStatus: 1 });
-  assert.notEqual(result.status, 0);
-  assert.ok(!result.calls.some(([command]) => command === 'npm'));
-});
-// Windows hosts route to scripts/desktop-windows.mjs (tests/desktop-windows.test.mjs).
-test('unsupported build hosts are rejected before staging or Tauri', options, () => {
-  for (const platform of ['linux', 'freebsd']) {
-    const result = build({ platform });
-    assert.notEqual(result.status, 0);
-    assert.match(result.stderr, /support macOS and Windows 11 x64/);
-    assert.deepEqual(result.calls, []);
-  }
-  const intel = build({ arch: 'x64' });
+test('rejects unsupported hosts before staging or Cargo', options, (t) => {
+  const linux = build(t, { platform: 'linux' });
+  assert.notEqual(linux.status, 0);
+  assert.match(linux.stderr, /support macOS and Windows 11 x64/);
+  assert.deepEqual(linux.commands, []);
+  const intel = build(t, { rustHost: 'x86_64-apple-darwin' });
   assert.notEqual(intel.status, 0);
   assert.match(intel.stderr, /require Apple Silicon/);
-  assert.ok(!intel.calls.some(([command]) => command !== 'rustc'));
+  assert.deepEqual(intel.commands, ['rustc']);
 });
-test('release builds remap local source paths for the app build', options, () => {
-  const result = build({ argv: ['build'] });
+
+test('reads Cargo metadata, then stages llama.cpp before compiling', options, (t) => {
+  const result = build(t);
   assert.equal(result.status, 0, result.stderr);
-  for (const [command, flags] of result.envs) {
-    const parts = flags.split('\x1f');
-    assert.ok(parts.includes(`--remap-path-prefix=${homedir()}=/home`), command);
-    assert.ok(parts.some((flag) => flag.startsWith('--remap-path-prefix=') && flag.endsWith('=/cargo')), command);
-    assert.ok(parts.some((flag) => flag.startsWith('--remap-path-prefix=') && flag.endsWith('=/rhythm')), command);
-  }
-  // Debug builds keep real paths for local debugging.
-  const debug = build();
-  assert.deepEqual(debug.envs.map(([, flags]) => flags), debug.envs.map(() => process.env.CARGO_ENCODED_RUSTFLAGS ?? null));
+  assert.deepEqual(result.commands.slice(0, 4), ['rustc', 'cargo', 'stage-llama', 'cargo']);
+  assert.deepEqual(result.calls[1].args, ['metadata', '--no-deps', '--format-version', '1', '--locked']);
+  assert.deepEqual(result.calls[3].args, ['build', '--locked', '--release', '-p', 'rhythm-desktop']);
 });
-test('release builds publish only the fresh DMG and its checksum', options, () => {
-  const result = build({
-    argv: ['build'],
-    setup: (root) => {
-      // Stale output from earlier builds must not survive.
-      mkdirSync(join(root, 'target/release/bundle/dmg'), { recursive: true });
-      writeFileSync(join(root, 'target/release/bundle/dmg/Rhythm_0.9.2_aarch64.dmg'), 'old');
-      mkdirSync(join(root, 'target/release/bundle/macos'), { recursive: true });
-      writeFileSync(join(root, 'target/release/bundle/macos/Rhythm.app.tar.gz'), 'old');
-      mkdirSync(join(root, 'target/release/distribution'), { recursive: true });
-      writeFileSync(join(root, 'target/release/distribution/Rhythm_0.9.2_aarch64.dmg'), 'old');
-    },
-    inspect: (root) => ({
-      distribution: readdirSync(join(root, 'target/release/distribution')).sort(),
-      checksum: readFileSync(join(root, 'target/release/distribution/Rhythm_9.8.7_aarch64.dmg.sha256'), 'utf8'),
-      staleBundle: existsSync(join(root, 'target/release/bundle/macos/Rhythm.app.tar.gz')),
-    }),
-  });
-  assert.equal(result.status, 0, result.stderr);
-  assert.deepEqual(result.distribution, ['Rhythm_9.8.7_aarch64.dmg', 'Rhythm_9.8.7_aarch64.dmg.sha256']);
-  const digest = createHash('sha256').update('final-dmg').digest('hex');
-  assert.equal(result.checksum, `${digest}  Rhythm_9.8.7_aarch64.dmg\n`);
-  assert.equal(result.staleBundle, false);
+
+test('staging failure prevents compilation', options, (t) => {
+  const result = build(t, { stageStatus: 23 });
+  assert.notEqual(result.status, 0);
+  assert.deepEqual(result.commands, ['rustc', 'cargo', 'stage-llama']);
 });
-test('custom bundle selections do not produce distribution files', options, () => {
-  const result = build({ argv: ['build', '--no-bundle'], inspect: (root) => ({ distributed: existsSync(join(root, 'target/release/distribution')) }) });
-  assert.equal(result.status, 0, result.stderr);
-  assert.equal(result.distributed, false);
-});
-test('a signing key adds exactly the updater archive and its signature', options, () => {
-  const result = build({
-    argv: ['build'],
-    env: { TAURI_SIGNING_PRIVATE_KEY: 'disposable-private', RHYTHM_UPDATER_PUBKEY: 'disposable-public' },
-    inspect: (root) => ({ distribution: readdirSync(join(root, 'target/release/distribution')).sort() }),
-  });
-  assert.equal(result.status, 0, result.stderr);
-  assert.deepEqual(result.distribution, ['Rhythm.app.tar.gz', 'Rhythm.app.tar.gz.sig', 'Rhythm_9.8.7_aarch64.dmg', 'Rhythm_9.8.7_aarch64.dmg.sha256']);
-  const tauri = result.calls.at(-1);
-  assert.deepEqual(tauri.slice(0, 6), ['npm', 'exec', 'tauri', '--', 'build', '--config']);
-  assert.deepEqual(JSON.parse(tauri[6]), { bundle: { targets: ['app', 'dmg'], createUpdaterArtifacts: true }, plugins: { updater: { pubkey: 'disposable-public' } } });
-  // option_env! compiles the same key into the app.
-  assert.equal(result.envs.at(-1)[2], 'disposable-public');
-});
-test('a half-configured updater key fails before staging', options, () => {
-  for (const env of [{ TAURI_SIGNING_PRIVATE_KEY: 'disposable-private' }, { RHYTHM_UPDATER_PUBKEY: 'disposable-public' }]) {
-    const result = build({ argv: ['build'], env });
+
+test('refuses a nondefault target reported by Cargo before staging in every mode', options, (t) => {
+  for (const args of [['dev'], ['build'], ['build', '--debug'], ['build', '--no-bundle']]) {
+    const result = build(t, { args, target: 'custom-target' });
     assert.notEqual(result.status, 0);
-    assert.match(result.stderr, /needs both TAURI_SIGNING_PRIVATE_KEY and RHYTHM_UPDATER_PUBKEY/);
-    assert.deepEqual(result.calls.map(([command]) => command), ['rustc']);
+    assert.match(result.stderr, /require Cargo's target directory to be .*target\. Cargo reports .*custom-target/);
+    assert.deepEqual(result.commands, ['rustc', 'cargo']);
+    assert.deepEqual(result.calls[1].args, ['metadata', '--no-deps', '--format-version', '1', '--locked']);
   }
 });
-test('non-distribution builds never request updater artifacts', options, () => {
-  const env = { TAURI_SIGNING_PRIVATE_KEY: 'disposable-private', RHYTHM_UPDATER_PUBKEY: 'disposable-public' };
-  for (const argv of [['build', '--debug'], ['build', '--bundles', 'app'], ['build', '--no-bundle']]) {
-    const result = build({ argv, env });
-    assert.equal(result.status, 0, result.stderr);
-    assert.ok(!result.calls.at(-1).includes('--config'), argv.join(' '));
+
+test('accepts an equivalent spelling of the checkout target reported by Cargo', options, (t) => {
+  const result = build(t, { args: ['build', '--no-bundle'], target: './target/' });
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(result.commands, ['rustc', 'cargo', 'stage-llama', 'cargo']);
+});
+
+test('only release compilation adds builder path remaps', options, (t) => {
+  const cargoHome = join(tmpdir(), 'custom cargo home');
+  const env = { CARGO_ENCODED_RUSTFLAGS: '-C\x1fopt-level=2', CARGO_HOME: cargoHome };
+  const release = build(t, { args: ['build', '--no-bundle'], env });
+  assert.equal(release.status, 0, release.stderr);
+  assert.deepEqual(release.calls.at(-1).flags.split('\x1f'), [
+    '-C', 'opt-level=2', '--remap-path-prefix=' + homedir() + '=/home',
+    '--remap-path-prefix=' + cargoHome + '=/cargo', '--remap-path-prefix=' + realpathSync(release.root) + '=/rhythm',
+  ]);
+
+  const debug = build(t, { args: ['build', '--debug', '--no-bundle'], env });
+  assert.equal(debug.status, 0, debug.stderr);
+  assert.equal(debug.calls.at(-1).flags, env.CARGO_ENCODED_RUSTFLAGS);
+});
+
+test('rejects former Tauri flags before staging', options, (t) => {
+  for (const flag of ['--bundles', '--config', '-b']) {
+    const result = build(t, { args: ['build', flag] });
+    assert.notEqual(result.status, 0);
+    assert.ok(result.stderr.includes('Unknown macOS build flag: ' + flag));
+    assert.deepEqual(result.commands, []);
   }
+});
+
+test('either updater key blocks a distribution build before staging', options, (t) => {
+  for (const key of ['TAURI_SIGNING_PRIVATE_KEY', 'RHYTHM_UPDATER_PUBKEY']) {
+    const result = build(t, { env: { [key]: 'disposable' } });
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /GPUI updater packages come with #355/);
+    assert.deepEqual(result.commands, []);
+  }
+});
+
+test('reserves the Rhythm name for the production identifier in both directions', options, (t) => {
+  for (const identity of [
+    { identifier, 'product-name': 'Rhythm' },
+    { identifier, 'product-name': 'rHYTHM' },
+    { identifier, 'product-name': 'Rhythm_Test' },
+    { identifier, 'product-name': 'rhythm_Test' },
+    { identifier: production, 'product-name': productName },
+  ]) {
+    const result = build(t, { identity });
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /Only the production identifier/);
+    assert.deepEqual(result.commands, ['rustc', 'cargo']);
+  }
+});
+
+test('release replaces stale bundles and distributes exactly the metadata-named DMG and checksum', options, (t) => {
+  const result = build(t, {
+    setup(root) {
+      for (const path of ['bundle/macos', 'distribution']) {
+        const output = join(root, 'target/release', path);
+        mkdirSync(output, { recursive: true });
+        writeFileSync(join(output, 'old-file'), 'old');
+      }
+    },
+  });
+  assert.equal(result.status, 0, result.stderr);
+  const output = join(result.root, distribution);
+  assert.deepEqual(readdirSync(output).sort(), [image, image + '.sha256']);
+  assert.equal(readFileSync(join(output, image), 'utf8'), 'final-dmg');
+  const digest = createHash('sha256').update(readFileSync(join(output, image))).digest('hex');
+  assert.equal(readFileSync(join(output, image + '.sha256'), 'utf8'), digest + '  ' + image + '\n');
+  assert.deepEqual(readdirSync(join(result.root, 'target/release/bundle')).sort(), ['dmg', 'macos']);
+  assert.deepEqual(readdirSync(join(result.root, 'target/release/bundle/macos')), [appName]);
+  const dmg = result.calls.find(({ command }) => command === 'hdiutil').args;
+  assert.deepEqual(dmg, ['create', '-volname', productName, '-srcfolder', dmg[4],
+    '-fs', 'HFS+', '-format', 'UDZO', '-ov', join(realpathSync(result.root), 'target/release/bundle/dmg', image)]);
+});
+
+test('discards a previous distribution before staging even when compilation or DMG creation fails', options, (t) => {
+  for (const failAt of ['compile', 'dmg']) {
+    const result = build(t, {
+      failAt,
+      setup(root) {
+        const output = join(root, distribution);
+        mkdirSync(output, { recursive: true });
+        writeFileSync(join(output, 'old-file'), 'old');
+      },
+    });
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, failAt === 'compile' ? /cargo build .*failed \(17\)/ : /hdiutil create .*failed \(18\)/);
+    assert.equal(result.calls.find(({ command }) => command === 'stage-llama').staleDistribution, false, failAt);
+    assert.equal(existsSync(join(result.root, distribution)), false, failAt);
+  }
+});
+
+test('a checksum write failure leaves neither a distribution nor its temporary sibling', options, (t) => {
+  const result = build(t, { failAt: 'checksum' });
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /stubbed checksum write failure/);
+  assert.ok(!readdirSync(join(result.root, 'target/release')).some((name) => name.startsWith('distribution')));
+});
+
+test('app contains the executable, plist, icon, llama.cpp and all notices', options, (t) => {
+  const result = build(t, { args: ['build', '--debug'] });
+  assert.equal(result.status, 0, result.stderr);
+  const contents = join(realpathSync(result.root), 'target/debug/bundle/macos', appName, 'Contents');
+  const absolute = (...path) => join(contents, ...path);
+  assert.deepEqual(readdirSync(absolute('MacOS')), ['rhythm']);
+  assert.equal(readFileSync(absolute('MacOS', 'rhythm'), 'utf8'), 'cargo-binary');
+  assert.ok(statSync(absolute('MacOS', 'rhythm')).mode & 0o100);
+  assert.equal(readFileSync(absolute('Resources', 'icon.icns'), 'utf8'), 'app-icon');
+
+  const llama = absolute('Resources', 'llama', 'metal');
+  assert.equal(readFileSync(join(llama, 'llama-server'), 'utf8'), 'staged-llama');
+  assert.ok(statSync(join(llama, 'llama-server')).mode & 0o100);
+  assert.equal(readlinkSync(join(llama, 'libllama.dylib')), 'libllama.1.dylib');
+
+  const tauri = JSON.parse(readFileSync(repoFile('src-tauri/tauri.conf.json'), 'utf8'));
+  const expected = new Map(Object.entries(tauri.bundle.resources)
+    .filter(([, dest]) => dest.startsWith('licenses/'))
+    .map(([source, dest]) => [dest.split('/').at(-1), source.replace(/^\.\.\//, '')]));
+  for (const name of ['gpui-pre-Apache-2.0.txt', 'gpui-component-Apache-2.0.txt', 'Lucide-ISC.txt']) {
+    expected.set(name, 'assets/licenses/' + name);
+  }
+  const notices = absolute('Resources', 'licenses');
+  assert.deepEqual(readdirSync(notices).sort(), [...expected.keys()].sort());
+  for (const [name, source] of expected) {
+    assert.deepEqual(readFileSync(join(notices, name)), readFileSync(repoFile(source)), name);
+  }
+
+  const plist = readFileSync(absolute('Info.plist'), 'utf8');
+  const values = Object.fromEntries([...plist.matchAll(/<key>([^<]+)<\/key>\s*(?:<string>([^<]+)<\/string>|(<true\/>))/g)]
+    .map(([, key, value, enabled]) => [key, enabled ? true : value]));
+  assert.deepEqual(values, {
+    CFBundleDevelopmentRegion: 'English',
+    CFBundleDisplayName: productName,
+    CFBundleExecutable: 'rhythm',
+    CFBundleIconFile: 'icon.icns',
+    CFBundleIdentifier: identifier,
+    CFBundleInfoDictionaryVersion: '6.0',
+    CFBundleName: productName,
+    CFBundlePackageType: 'APPL',
+    CFBundleShortVersionString: version,
+    CFBundleVersion: version,
+    CSResourcesFileMapped: true,
+    LSMinimumSystemVersion: '11.0',
+    LSRequiresCarbon: true,
+    NSHighResolutionCapable: true,
+  });
+  assert.deepEqual(result.calls.find(({ command }) => command === 'plutil').args, ['-lint', join(contents, 'Info.plist')]);
+});
+
+test('signs ad hoc with hardened runtime and verifies the signature before creating the DMG', options, (t) => {
+  const result = build(t);
+  assert.equal(result.status, 0, result.stderr);
+  const app = join(realpathSync(result.root), 'target/release/bundle/macos', appName);
+  assert.deepEqual(result.calls.slice(-5, -2).map(({ command, args }) => [command, ...args]), [
+    ['codesign', '--force', '--sign', '-', '--options', 'runtime', app],
+    ['codesign', '--verify', '--strict', '--deep', app],
+    ['codesign', '-dvv', app],
+  ]);
+  assert.equal(result.commands.at(-1), 'hdiutil');
+});
+
+test('fails before DMG creation when the CodeDirectory flags lack hardened runtime', options, (t) => {
+  const result = build(t, { signatureFlags: 'adhoc' });
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /Expected ad-hoc signing and hardened runtime/);
+  assert.ok(!result.commands.includes('hdiutil'));
+  assert.ok(!existsSync(join(result.root, 'target/release/distribution')));
+});
+
+test('debug bundles the app, while no-bundle compiles only, and neither distributes', options, (t) => {
+  const debug = build(t, { args: ['build', '--debug'] });
+  assert.equal(debug.status, 0, debug.stderr);
+  assert.ok(existsSync(join(debug.root, 'target/debug/bundle/macos', appName)));
+  const compile = build(t, { args: ['build', '--no-bundle'] });
+  assert.equal(compile.status, 0, compile.stderr);
+  assert.deepEqual(compile.commands, ['rustc', 'cargo', 'stage-llama', 'cargo']);
+  assert.ok(existsSync(join(compile.root, 'target/release/rhythm-desktop')));
+  assert.ok(!existsSync(join(compile.root, 'target/release/bundle')));
+  for (const { root, commands } of [debug, compile]) {
+    assert.ok(!commands.includes('hdiutil'));
+    for (const profile of ['debug', 'release']) {
+      assert.ok(!existsSync(join(root, 'target', profile, 'distribution')));
+    }
+  }
+});
+
+test('dev replaces stale llama.cpp resources and forwards app args to Cargo', options, (t) => {
+  const result = build(t, {
+    args: ['dev', '--autostart', 'argument with spaces'],
+    setup(root) {
+      const llama = join(root, 'target/debug/llama');
+      mkdirSync(llama, { recursive: true });
+      writeFileSync(join(llama, 'stale-pin'), 'old');
+    },
+  });
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(result.commands, ['rustc', 'cargo', 'stage-llama', 'cargo']);
+  assert.deepEqual(result.calls.at(-1).args,
+    ['run', '--locked', '-p', 'rhythm-desktop', '--', '--autostart', 'argument with spaces']);
+  const llama = join(result.root, 'target/debug/llama');
+  assert.deepEqual(readdirSync(llama), ['metal']);
+  assert.equal(readFileSync(join(llama, 'metal/llama-server'), 'utf8'), 'staged-llama');
 });

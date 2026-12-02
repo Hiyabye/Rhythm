@@ -172,9 +172,9 @@ jobs:
         run: cargo test --locked -p mac-usernotifications --lib send::tests
       # Release builds take most of the job; they run on main when packaging
       # inputs changed and on manual runs, never on pull requests.
-      - name: Build native desktop executable
+      - name: Build macOS app and DMG
         if: needs.changes.outputs.packaging == 'true'
-        run: npm run desktop:build -- --no-bundle
+        run: npm run desktop:build
 
   windows:
     name: Windows Rust (Windows 11 x64)

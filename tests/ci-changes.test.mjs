@@ -29,20 +29,21 @@ test('each area selects only its own jobs', () => {
   assert.deepEqual(classify(['src-tauri/vendor/mac-usernotifications/src/lib.rs']), { ...none, rust: true });
   assert.deepEqual(classify(['src-tauri/vendor/mac-usernotifications/Cargo.toml']), { ...none, rust: true });
   assert.deepEqual(classify(['crates/sources/src/parser.rs']), { ...none, rust: true });
-  // The GPUI app (#343) builds in the Rust jobs only; its docs build nothing.
+  // GPUI source changes run the Rust jobs; its manifest also affects the package.
   assert.deepEqual(classify(['apps/desktop/src/main.rs']), { ...none, rust: true });
-  assert.deepEqual(classify(['apps/desktop/Cargo.toml']), { ...none, rust: true });
   assert.deepEqual(classify(['apps/desktop/README.md']), none);
   // apps/desktop's theme test reads the design sidecar.
   assert.deepEqual(classify(['.impeccable/design.json']), { ...none, rust: true });
   assert.deepEqual(classify(['crates/sources/src/fixtures/main-detail.json']), { ...none, rust: true });
   assert.deepEqual(classify(['crates/sources/Cargo.toml']), { ...none, rust: true, packaging: true });
+  assert.deepEqual(classify(['apps/desktop/Cargo.toml']), { ...none, rust: true, packaging: true });
   assert.deepEqual(classify(['Cargo.lock']), { ...none, rust: true, packaging: true });
   assert.deepEqual(classify(['scripts/desktop.mjs']), { ...none, frontend: true, packaging: true });
   assert.deepEqual(classify(['src-tauri/tauri.windows.conf.json']), { ...none, frontend: true, rust: true, packaging: true });
   assert.deepEqual(classify(['src-tauri/tauri.conf.json']), { ...none, frontend: true, rust: true, packaging: true });
-  assert.deepEqual(classify(['LICENSE']), { ...none, packaging: true });
+  assert.deepEqual(classify(['LICENSE']), { ...none, frontend: true, packaging: true });
   assert.deepEqual(classify(['assets/licenses/chrono-LICENSE.txt']), { ...none, frontend: true, rust: true, packaging: true });
+  assert.deepEqual(classify(['assets/licenses/Lucide-ISC.txt']), { ...none, frontend: true, rust: true, packaging: true });
   assert.equal(classify(['rust-toolchain.toml']).rust, true);
   for (const file of ['worker/src/index.ts', 'worker/test/index.test.mjs', 'worker/package-lock.json', 'worker/wrangler.toml']) {
     assert.deepEqual(classify([file]), { ...none, worker: true }, file);

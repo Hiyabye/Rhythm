@@ -62,8 +62,9 @@ jobs:
           const packageLock = JSON.parse(fs.readFileSync('package-lock.json', 'utf8')).version;
           const tauri = JSON.parse(fs.readFileSync('src-tauri/tauri.conf.json', 'utf8')).version;
           const cargo = fs.readFileSync('src-tauri/Cargo.toml', 'utf8').match(/^version\s*=\s*"([^"]+)"/m)?.[1];
-          if (packageLock !== pkg || tauri !== pkg || cargo !== pkg || tag !== `v${pkg}`) {
-            throw new Error(`Tag/version mismatch: tag=${tag}, package=${pkg}, lock=${packageLock}, tauri=${tauri}, rhythm=${cargo}`);
+          const desktop = fs.readFileSync('apps/desktop/Cargo.toml', 'utf8').match(/^version\s*=\s*"([^"]+)"/m)?.[1];
+          if (packageLock !== pkg || tauri !== pkg || cargo !== pkg || desktop !== pkg || tag !== `v${pkg}`) {
+            throw new Error(`Tag/version mismatch: tag=${tag}, package=${pkg}, lock=${packageLock}, tauri=${tauri}, rhythm=${cargo}, rhythm-desktop=${desktop}`);
           }
           fs.appendFileSync(process.env.GITHUB_OUTPUT, `version=${pkg}\n`);
           console.log(`Validated ${tag}`);
