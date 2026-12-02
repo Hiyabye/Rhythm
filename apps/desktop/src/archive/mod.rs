@@ -45,6 +45,14 @@ pub(crate) fn lists(page: Page) -> bool {
     )
 }
 
+/// While set, the list's page reads wait until the sender says `true`, so a
+/// test can close the reader before a reread lands.
+#[cfg(test)]
+pub(crate) struct ListReadGate(pub(crate) tokio::sync::watch::Receiver<bool>);
+
+#[cfg(test)]
+impl Global for ListReadGate {}
+
 pub(crate) enum ListEvent {
     /// A row was clicked.
     Open(i64),
@@ -324,6 +332,16 @@ impl ArchiveList {
         cx.notify();
     }
 
+    /// Turns the row of a notice the reader just marked read to 읽음 before
+    /// the reread that follows lands, so a reader closed in between never
+    /// returns focus to a row still showing 읽지 않음.
+    pub(crate) fn show_read(&mut self, id: i64, cx: &mut Context<Self>) {
+        for item in self.result.items.iter_mut().filter(|item| item.id == id) {
+            item.is_read = true;
+        }
+        cx.notify();
+    }
+
     /// Reads the page and the filters' context again, after the reader
     /// changed a notice or closed.
     pub(crate) fn refresh(&mut self, cx: &mut Context<Self>) {
@@ -389,7 +407,13 @@ impl ArchiveList {
         let (query, ranked) = self.archive_query();
         let requested = query.offset;
         let ai = self.ai_on();
+        #[cfg(test)]
+        let gate = cx.try_global::<ListReadGate>().map(|gate| gate.0.clone());
         let task = cx.global::<Backend>().run(move |app| async move {
+            #[cfg(test)]
+            if let Some(mut gate) = gate {
+                let _ = gate.wait_for(|open| *open).await;
+            }
             // The ranked query adds notices similar in meaning when the local
             // embedding model is available, and is text-only otherwise.
             let page = if ranked {

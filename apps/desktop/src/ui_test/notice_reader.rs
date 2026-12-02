@@ -14,7 +14,7 @@ use std::{
     io::Cursor,
     sync::{Mutex, OnceLock},
 };
-use tokio::sync::{oneshot, Notify};
+use tokio::sync::{oneshot, watch, Notify};
 
 const NOTICES: [&str; 3] = [
     "2027학년도 1학기 수강신청 안내",
@@ -165,6 +165,58 @@ async fn closing_the_reader_during_the_read_mark_refreshes_the_list(cx: &mut Tes
             "the list reflects the stored read mark after the reader closes"
         );
     });
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
+async fn a_reader_closed_before_the_reread_returns_to_a_read_row(cx: &mut TestAppContext) {
+    let notice = NOTICES[0];
+    let harness = Harness::open(
+        cx,
+        Start {
+            page: Page::Inbox,
+            extensions: &[extensions::NOTICES],
+            notices: &[notice],
+            ..Start::default()
+        },
+    )
+    .await;
+    harness
+        .until(cx, |window, _| row_titles(window) == [notice])
+        .await;
+    // Every list reread from here waits, as a slow query would (#486).
+    let (open, gate) = watch::channel(false);
+    cx.update(|cx| cx.set_global(crate::archive::ListReadGate(gate)));
+    open_row(&harness, cx, notice).await;
+    reader_button(&harness, cx, "읽지 않음으로 표시").await;
+    harness.press(cx, "escape");
+    harness
+        .until(cx, |window, _| {
+            window.try_find("reader-title").is_none() && focused(row(window, notice))
+        })
+        .await;
+    harness.read(cx, |window, _| {
+        assert!(
+            window.try_find("list-loading").is_some(),
+            "the reread is still held"
+        );
+        assert_eq!(
+            row(window, notice).label(),
+            Some(format!("{notice} 읽음").as_str()),
+            "the row shows the stored read mark before the reread lands"
+        );
+    });
+    open.send(true).expect("the list holds the gate");
+    harness
+        .until(cx, |window, _| window.try_find("list-loading").is_none())
+        .await;
+    harness.read(cx, |window, _| {
+        assert_eq!(
+            row(window, notice).label(),
+            Some(format!("{notice} 읽음").as_str())
+        );
+    });
+    cx.update(|cx| cx.remove_global::<crate::archive::ListReadGate>());
     harness.finish(cx).await;
 }
 

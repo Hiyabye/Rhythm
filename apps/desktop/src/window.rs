@@ -631,6 +631,15 @@ impl MainWindow {
         self.calendar.update(cx, |calendar, cx| calendar.reload(cx));
     }
 
+    /// The reader's read mark: the list's row reads 읽음 at once, then
+    /// everything rereads as after any reader write.
+    pub(crate) fn reader_marked_read(&mut self, id: i64, cx: &mut Context<Self>) {
+        if let Some((list, _)) = &self.list {
+            list.update(cx, |list, cx| list.show_read(id, cx));
+        }
+        self.refresh_after_reader_write(cx);
+    }
+
     fn refresh_list(&mut self, cx: &mut Context<Self>) {
         if let Some((list, _)) = &self.list {
             list.update(cx, |list, cx| list.refresh(cx));
