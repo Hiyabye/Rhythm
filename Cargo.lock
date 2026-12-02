@@ -7705,6 +7705,7 @@ name = "rhythm-desktop"
 version = "0.0.0"
 dependencies = [
  "chrono",
+ "embed-resource",
  "gpui-kit",
  "gpui-pre-apple",
  "image",
