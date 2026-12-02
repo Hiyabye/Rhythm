@@ -2,7 +2,7 @@
 name = "rhythm-desktop"
 version = "0.0.0"
 edition = "2021"
-rust-version = "1.98"
+rust-version = "1.100"
 publish = false
 license = "GPL-3.0-or-later"
 description = "The GPUI desktop app for Rhythm (v3, not shipped yet)"
@@ -10,7 +10,7 @@ description = "The GPUI desktop app for Rhythm (v3, not shipped yet)"
 [dependencies]
 chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
 # Exact pin, upgraded only on purpose (#343). `x11` (Linux) is off.
-gpui-kit = { version = "=0.11.0", default-features = false, features = ["component", "assets"] }
+gpui-kit = { version = "=0.12.0", default-features = false, features = ["gpui-pre", "component", "assets"] }
 # Decodes the tray icon; GPUI already builds it.
 image = { version = "0.25", default-features = false, features = ["png"] }
 rhythm-core = { path = "../../crates/core" }
@@ -36,11 +36,11 @@ windows = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Pipe
 # GPUI's headless test platform and gpui-kit's test API (#353): test builds
 # only. It also turns on gpui's Linux `x11`/`wayland` flags, which do nothing
 # on macOS and Windows.
-gpui-kit = { version = "=0.11.0", default-features = false, features = ["component", "assets", "test-support"] }
+gpui-kit = { version = "=0.12.0", default-features = false, features = ["gpui-pre", "component", "assets", "test-support"] }
 rhythm-core = { path = "../../crates/core", features = ["test-support"] }
 serde_json = "1"
 
 [target.'cfg(target_os = "macos")'.dev-dependencies]
 # The version GPUI already uses: its `AppleTextSystem` lets the opt-in
 # screenshot generator render headlessly through Metal (#353).
-gpui-pre-apple = "=0.3.14"
+gpui-pre-apple = "=0.3.15"

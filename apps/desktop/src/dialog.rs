@@ -10,7 +10,7 @@ use crate::{
 use gpui_kit::{
     accesskit,
     component::{dialog::DialogButtonProps, WindowExt as _},
-    App, FocusHandle, KeyBinding, NoAction, PathPromptOptions, Window,
+    App, KeyBinding, NoAction, PathPromptOptions, Window,
 };
 use std::{cell::RefCell, future::Future, path::PathBuf, rc::Rc};
 use tokio::sync::oneshot;
@@ -52,9 +52,8 @@ pub(crate) fn confirm_with_error(
     window.open_alert_dialog(cx, move |alert, _, _| {
         let sender_on_ok = sender.clone();
         let sender_on_close = sender.clone();
-        // gpui-component's AlertDialog does not pass a name to its
-        // `AlertDialog` node, so the title and message are our own named
-        // nodes, the message announced as the dialog opens.
+        // AlertDialog derives its name and description from plain strings.
+        // Keep the heading and live message as separate accessibility nodes.
         alert
             .confirm()
             .title(a11y::heading("confirm-title", 2, "Rhythm"))
@@ -66,14 +65,10 @@ pub(crate) fn confirm_with_error(
                     .ok_text(ok_label.clone())
                     .cancel_text("취소"),
             )
-            // Left to gpui-component, OK closes with its exit animation and
-            // only then (250 ms on) puts focus back on the element that
-            // opened the dialog, drawn or not, undoing the focus move the
-            // action makes (the next row after a removal, a heading). So OK
-            // closes the dialog itself, which restores focus at once (the
-            // exit animation still plays), and answers at once: the action
-            // starts from its own button, as `a11y::Opener::unmoved`
-            // expects, and runs whatever the user does next.
+            // Restore the opener immediately while the exit animation plays.
+            // `a11y::Opener::unmoved` checks focus there before handing it
+            // to the next row or heading. The default close defers restoration
+            // until the exit animation ends.
             .on_ok(move |_, window, cx| {
                 window.close_dialog(cx);
                 if let Some(sender) = sender_on_ok.borrow_mut().take() {
@@ -89,45 +84,7 @@ pub(crate) fn confirm_with_error(
                 }
             })
     });
-    // Opening focuses the dialog itself, synchronously.
-    if let Some(dialog) = window.focused(cx) {
-        focus_cancel(dialog, window, CANCEL_FOCUS_TRIES);
-    }
     receiver
-}
-
-/// Frames' worth of attempts to move focus onto 취소; the first normally
-/// succeeds.
-const CANCEL_FOCUS_TRIES: u8 = 3;
-
-/// Moves keyboard focus from the opened dialog to 취소 (user decision,
-/// 2026-11-30), so Return and Space cancel and Tab reaches the action.
-/// gpui-base gives no handle on its footer buttons, so focus steps to the
-/// dialog's first tab stop, which is 취소: the footer renders it before the
-/// action, and the dialog draws after the page, so its stops follow the
-/// dialog's own node. Tab stops are known only after the dialog has drawn,
-/// and next-frame callbacks run before their frame draws, so this waits two
-/// frames, and if focus did not land inside the dialog it hands focus back
-/// and tries again.
-fn focus_cancel(dialog: FocusHandle, window: &Window, tries: u8) {
-    window.on_next_frame(move |window, _| {
-        window.on_next_frame(move |window, cx| {
-            // Focus already moved on (the user, or the dialog closed).
-            if !dialog.is_focused(window) {
-                return;
-            }
-            window.focus_next(cx);
-            let inside = window
-                .focused(cx)
-                .is_some_and(|focused| focused != dialog && dialog.contains(&focused, window));
-            if !inside {
-                window.focus(&dialog, cx);
-                if tries > 1 {
-                    focus_cancel(dialog, window, tries - 1);
-                }
-            }
-        });
-    });
 }
 
 /// The native save panel, starting with `suggested_name`. `Ok(None)` when

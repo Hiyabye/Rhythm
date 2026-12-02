@@ -35,9 +35,7 @@ fn empty_title(window: &mut Window) -> Option<String> {
         .and_then(|title| title.label().map(str::to_owned))
 }
 
-/// Waits for the confirmation dialog and returns its message. The move of
-/// keyboard focus onto 취소 runs in next-frame callbacks, which GPUI's test
-/// platform never delivers, so it is not checked here.
+/// Waits for the confirmation dialog and returns its message.
 async fn confirming(harness: &Harness, cx: &mut TestAppContext) -> String {
     harness
         .until(cx, |window, _| window.try_find("cancel").is_some())
@@ -272,13 +270,13 @@ async fn emptying_the_trash_asks_first_and_cancel_keeps_everything(cx: &mut Test
         message.starts_with("휴지통의 공지 2개를 영구 삭제할까요?"),
         "{message}"
     );
-    // Return answers nothing while no dialog button has focus.
-    harness.press(cx, "enter");
     harness.read(cx, |window, _| {
-        assert!(window.try_find("cancel").is_some());
-        assert_eq!(row_titles(window), NOTICES[..2]);
+        let cancel = window.find("cancel");
+        assert_eq!(cancel.label(), Some("취소"));
+        assert_eq!(cancel.focused(), Some(true));
+        assert_eq!(window.find("ok").focused(), Some(false));
     });
-    harness.read(cx, |window, cx| window.click("cancel", cx));
+    harness.press(cx, "enter");
     harness
         .until(cx, |window, _| window.try_find("cancel").is_none())
         .await;
