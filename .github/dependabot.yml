@@ -15,6 +15,19 @@ updates:
     versioning-strategy: lockfile-only
     allow:
       - dependency-type: direct
+    # Lockfile-only cannot leave the Cargo.toml requirements, yet Dependabot
+    # still tried these 0.x bumps and wrote a broken Cargo.lock (#504). Their
+    # upgrades are planned in #494 (getrandom, base64, tray-icon) and #495
+    # (windows): drop each entry when its upgrade lands.
+    ignore:
+      - dependency-name: tray-icon
+        versions: [">= 0.26"]
+      - dependency-name: windows
+        versions: [">= 0.62"]
+      - dependency-name: getrandom
+        versions: [">= 0.4"]
+      - dependency-name: base64
+        versions: [">= 0.23"]
     groups:
       cargo:
         patterns: ["*"]
