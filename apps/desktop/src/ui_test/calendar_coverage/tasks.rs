@@ -1,0 +1,199 @@
+use super::*;
+
+const UPCOMING: &str = "해야 할 일";
+const HISTORY: &str = "제출했거나 마감이 지난 항목";
+
+#[gpui_kit::test]
+async fn tasks_show_soonest_first_and_keep_history_collapsed(cx: &mut TestAppContext) {
+    let day = today() + Days::new(2);
+    let seed = |store: &Store, _: &str| {
+        seed_tasks(
+            store,
+            &[
+                task("1", "나중 과제", format!("{}T23:59", day + Days::new(2))),
+                task("2", "먼저 할 과제", format!("{day}T23:59")),
+                TaskInput {
+                    pending: false,
+                    status: Some("정상제출".into()),
+                    submitted_at: Some(format!("{}T15:30", day - Days::new(7))),
+                    ..task("3", "끝낸 과제", format!("{}T23:59", day - Days::new(5)))
+                },
+            ],
+        )
+    };
+    let harness = Harness::open(
+        cx,
+        Start {
+            page: Page::Tasks,
+            extensions: &[extensions::CYBERCAMPUS],
+            seed: Some(&seed),
+            ..Start::default()
+        },
+    )
+    .await;
+    let disclosure = format!("{HISTORY} 1개");
+    harness
+        .until(cx, |window, _| {
+            shown(window, UPCOMING) && shown(window, &disclosure)
+        })
+        .await;
+    harness.read(cx, |window, _| {
+        let rows = window.within(UPCOMING).find_all_by_role(Role::ListItem);
+        assert_eq!(rows.len(), 2);
+        assert!(rows[0].label().unwrap().starts_with("과제 먼저 할 과제"));
+        assert!(rows[1].label().unwrap().starts_with("과제 나중 과제"));
+        assert!(rows[1].description().unwrap().contains("9주차"));
+        assert_eq!(
+            entry(window, "과제·마감").description(),
+            Some("현재 페이지, 남은 과제 2개")
+        );
+        assert!(!shown(window, HISTORY));
+        assert!(!shown(window, "먼저 할 과제 캘린더에 할 일로 추가"));
+    });
+    press_button(&harness, cx, &disclosure).await;
+    harness.until(cx, |window, _| shown(window, HISTORY)).await;
+    harness.read(cx, |window, _| {
+        let rows = window.within(HISTORY).find_all_by_role(Role::ListItem);
+        assert_eq!(rows.len(), 1);
+        assert!(rows[0].label().unwrap().starts_with("과제 끝낸 과제"));
+        assert!(rows[0].description().unwrap().contains("정상제출"));
+    });
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
+async fn eclass_deadlines_leave_the_grid_when_cybercampus_is_disabled(cx: &mut TestAppContext) {
+    let day = today() + Days::new(3);
+    let seed =
+        |store: &Store, _: &str| seed_tasks(store, &[task("1", TASK, format!("{day}T23:59"))]);
+    let harness = calendar(
+        cx,
+        &[extensions::CALENDAR, extensions::CYBERCAMPUS],
+        Some(&seed),
+    )
+    .await;
+    if day.month() != today().month() {
+        press_button(&harness, cx, "다음 달").await;
+    }
+    harness
+        .until(cx, |window, _| cell_mentions(window, day, "마감 1개"))
+        .await;
+    set_cell(&harness, cx, day);
+    assert!(harness.read(cx, |window, _| shown(window, "마감 오후 11:59 실습 과제 2")));
+    harness.core(async |app| {
+        app.settings()
+            .set_extension(extensions::CYBERCAMPUS, false)
+            .await
+    });
+    harness.reload(cx);
+    harness
+        .until(cx, |window, _| {
+            !shown(window, "마감 오후 11:59 실습 과제 2")
+        })
+        .await;
+    harness.read(cx, |window, _| {
+        assert!(day_selected(window, day));
+        assert!(!cell_mentions(window, day, "마감"));
+    });
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
+async fn an_eclass_deadline_prefills_an_unlinked_todo_with_time_and_course(
+    cx: &mut TestAppContext,
+) {
+    let day = today() + Days::new(3);
+    let seed =
+        |store: &Store, _: &str| seed_tasks(store, &[task("1", TASK, format!("{day}T23:59"))]);
+    let harness = Harness::open(
+        cx,
+        Start {
+            page: Page::Tasks,
+            extensions: &[extensions::CYBERCAMPUS, extensions::CALENDAR],
+            seed: Some(&seed),
+            ..Start::default()
+        },
+    )
+    .await;
+    press_button(&harness, cx, "실습 과제 2 캘린더에 할 일로 추가").await;
+    harness
+        .until(cx, |window, _| {
+            day_selected(window, day) && shown(window, "제목")
+        })
+        .await;
+    harness.read(cx, |window, _| {
+        assert_eq!(title(window).as_deref(), Some("캘린더"));
+        assert_eq!(window.find_by_label("제목").value(), Some(TASK));
+        assert_eq!(window.find_by_label("메모 (선택)").value(), Some(COURSE));
+        assert_eq!(window.find_by_label("시").value(), Some("11시"));
+        assert_eq!(window.find_by_label("분").value(), Some("59분"));
+        assert_eq!(window.find_by_label("오후").checked(), Some(true));
+        assert!(value_containing(
+            window,
+            "마감이 바뀌어도 이 할 일은 바뀌지 않으니"
+        ));
+    });
+    press_button(&harness, cx, "추가").await;
+    harness
+        .until(cx, |window, _| shown(window, "오후 11:59 실습 과제 2"))
+        .await;
+    let todos = harness.core(async |app| {
+        app.calendar()
+            .todos(&day.to_string(), &day.to_string())
+            .await
+    });
+    assert_eq!(todos.len(), 1);
+    assert_eq!(todos[0].time.as_deref(), Some("23:59"));
+    assert_eq!(todos[0].memo, COURSE);
+    assert_eq!(todos[0].document_id, None);
+    press_button(&harness, cx, "실습 과제 2 할 일로 추가").await;
+    harness.until(cx, |window, _| shown(window, "제목")).await;
+    harness.read(cx, |window, _| {
+        assert_eq!(window.find_by_label("제목").value(), Some(TASK))
+    });
+    harness.finish(cx).await;
+}
+
+#[cfg(target_os = "macos")]
+#[gpui_kit::test]
+async fn task_countdowns_roll_over_at_korean_midnight_without_reload(cx: &mut TestAppContext) {
+    let clock = TestTime;
+    clock.set("2026-10-24T14:59:00Z".parse().unwrap());
+    let seed = |store: &Store, _: &str| {
+        seed_tasks(
+            store,
+            &[
+                task("1", "보고서", "2026-10-26T23:59".into()),
+                task("2", "시험", "2026-10-27T23:59".into()),
+            ],
+        )
+    };
+    let harness = Harness::open(
+        cx,
+        Start {
+            page: Page::Tasks,
+            extensions: &[extensions::CYBERCAMPUS],
+            seed: Some(&seed),
+            ..Start::default()
+        },
+    )
+    .await;
+    let countdowns = |window: &mut Window, first: &str, second: &str| {
+        if !shown(window, UPCOMING) {
+            return false;
+        }
+        let rows = window.within(UPCOMING).find_all_by_role(Role::ListItem);
+        rows.len() == 2
+            && rows[0].label().unwrap().ends_with(first)
+            && rows[1].label().unwrap().ends_with(second)
+    };
+    harness
+        .until(cx, |window, _| countdowns(window, "D-2", "D-3"))
+        .await;
+    clock.set("2026-10-24T15:01:00Z".parse().unwrap());
+    cx.executor().advance_clock(Duration::from_secs(60));
+    harness
+        .until(cx, |window, _| countdowns(window, "D-1", "D-2"))
+        .await;
+    harness.finish(cx).await;
+}
