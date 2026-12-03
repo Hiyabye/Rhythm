@@ -6,6 +6,7 @@ use rhythm_core::storage::calendar::TodoInput;
 
 const TODO: &str = "실험실 예약";
 const DATED_NOTICE: &str = "신청 마감: 2026년 11월 23일까지";
+const MEMO: &str = "학과 사무실";
 
 async fn calendar(cx: &mut TestAppContext, seed: Option<Seed<'_>>) -> Harness {
     Harness::open(
@@ -35,6 +36,10 @@ fn seed_todo(store: &Store, _: &str) -> Result<(), String> {
         .map(drop)
 }
 
+fn cell_label(window: &Window, day: &str) -> String {
+    window.find(day.to_owned()).label().unwrap().to_owned()
+}
+
 fn todo(window: &mut Window, name: &str) -> bool {
     window
         .try_find_by_label(name)
@@ -62,6 +67,8 @@ async fn a_todo_is_added_on_the_selected_day_with_its_time(cx: &mut TestAppConte
     harness.read(cx, |window, cx| {
         click_in(window, "page", "제목", cx);
         window.input(TODO, cx);
+        click_in(window, "page", "메모 (선택)", cx);
+        window.input(MEMO, cx);
         click_in(window, "page", "시", cx);
     });
     harness.press(cx, "down");
@@ -83,27 +90,42 @@ async fn a_todo_is_added_on_the_selected_day_with_its_time(cx: &mut TestAppConte
     harness
         .until(cx, |window, _| todo(window, "오후 1:00 실험실 예약"))
         .await;
+    harness.read(cx, |window, _| {
+        assert_eq!(
+            window.find_by_label("오후 1:00 실험실 예약").description(),
+            Some(MEMO)
+        );
+        assert!(cell_label(window, &day).ends_with(", 할 일 1개"));
+    });
     let todos = harness.core(async |app| app.calendar().todos(&day, &day).await);
     assert_eq!(todos.len(), 1);
     assert_eq!(todos[0].title, TODO);
     assert_eq!(todos[0].time.as_deref(), Some("13:00"));
+    assert_eq!(todos[0].memo, MEMO);
     harness.finish(cx).await;
 }
 
 #[gpui_kit::test]
 async fn a_todo_completes_and_reopens_with_the_checkbox(cx: &mut TestAppContext) {
+    let day = today().to_string();
     let harness = calendar(cx, Some(&seed_todo)).await;
     let open = format!("{TODO} 완료 표시");
     let done = format!("{TODO} 완료함");
     harness.until(cx, |window, _| enabled(window, &open)).await;
+    assert!(harness.read(cx, |window, _| cell_label(window, &day)
+        .ends_with("오늘, 할 일 1개")));
     harness.read(cx, |window, cx| click_in(window, "page", &open, cx));
     harness
         .until(cx, |window, _| {
             todo(window, "오후 3:30 실험실 예약, 완료함")
         })
         .await;
+    // A completed todo no longer counts on its day.
+    assert!(harness.read(cx, |window, _| cell_label(window, &day).ends_with(", 오늘")));
     harness.read(cx, |window, cx| click_in(window, "page", &done, cx));
     harness.until(cx, |window, _| enabled(window, &open)).await;
+    assert!(harness.read(cx, |window, _| cell_label(window, &day)
+        .ends_with("오늘, 할 일 1개")));
     harness.finish(cx).await;
 }
 
@@ -154,8 +176,9 @@ async fn deleting_a_todo_requires_confirmation(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 async fn arrow_and_page_keys_cross_months_and_keep_grid_focus(cx: &mut TestAppContext) {
+    let now = today();
     let harness = calendar(cx, None).await;
-    let first = today().with_day(1).unwrap();
+    let first = now.with_day(1).unwrap();
     harness.read(cx, |window, cx| window.click(first.to_string(), cx));
     let previous = first.pred_opt().unwrap();
     let earlier = previous.checked_sub_months(chrono::Months::new(1)).unwrap();
@@ -178,17 +201,25 @@ async fn arrow_and_page_keys_cross_months_and_keep_grid_focus(cx: &mut TestAppCo
             Some(Role::Heading)
         );
     });
+    let later = earlier.checked_add_months(chrono::Months::new(1)).unwrap();
     for (key, day) in [
         ("left", previous),
         ("pageup", earlier),
-        (
-            "pagedown",
-            earlier.checked_add_months(chrono::Months::new(1)).unwrap(),
-        ),
+        ("pagedown", later),
+        // A week down from the previous month's last week crosses back.
+        ("down", later + chrono::Days::new(7)),
+        ("up", later),
     ] {
         harness.press(cx, key);
         harness.read(cx, |window, _| selected(window, day));
     }
+    // A click leaves focus where it was, so it first leaves the grid.
+    harness.press(cx, "tab");
+    harness.read(cx, |window, _| {
+        assert!(!focused(window.find(later.to_string())))
+    });
+    harness.read(cx, |window, cx| click_in(window, "page", "오늘로 이동", cx));
+    harness.read(cx, |window, _| selected(window, now));
     harness.finish(cx).await;
 }
 
@@ -215,6 +246,7 @@ async fn changing_the_month_discards_the_open_todo_form(cx: &mut TestAppContext)
 
 #[gpui_kit::test]
 async fn twenty_four_hour_setting_changes_todo_rows_and_the_time_editor(cx: &mut TestAppContext) {
+    let day = today().to_string();
     let harness = calendar(cx, Some(&seed_todo)).await;
     harness
         .until(cx, |window, _| todo(window, "오후 3:30 실험실 예약"))
@@ -234,12 +266,29 @@ async fn twenty_four_hour_setting_changes_todo_rows_and_the_time_editor(cx: &mut
     harness.read(cx, |window, cx| {
         click_in(window, "page", "실험실 예약 수정", cx)
     });
-    harness.read(cx, |window, _| {
+    harness.read(cx, |window, cx| {
         assert!(!shown(window, "오전"));
         assert!(!shown(window, "오후"));
         assert_eq!(window.find_by_label("시").value(), Some("15시"));
         assert_eq!(window.find_by_label("분").value(), Some("30분"));
+        click_in(window, "page", "시", cx);
     });
+    // 시간 없음, then 0시 to 23시: midnight is 15 places above 15시.
+    for _ in 0..15 {
+        harness.press(cx, "up");
+    }
+    harness.press(cx, "enter");
+    harness.read(cx, |window, cx| {
+        assert_eq!(window.find_by_label("시").value(), Some("0시"));
+        assert_eq!(window.find_by_label("분").value(), Some("30분"));
+        click_in(window, "page", "저장", cx);
+    });
+    harness
+        .until(cx, |window, _| todo(window, "00:30 실험실 예약"))
+        .await;
+    let todos = harness.core(async |app| app.calendar().todos(&day, &day).await);
+    assert_eq!(todos.len(), 1);
+    assert_eq!(todos[0].time.as_deref(), Some("00:30"));
     harness.finish(cx).await;
 }
 

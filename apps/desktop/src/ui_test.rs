@@ -90,6 +90,8 @@ pub(crate) struct Start<'a> {
     pub(crate) updater: Option<&'static str>,
     /// Run a check against that fixture before the first window opens.
     pub(crate) cache_update: bool,
+    /// Day from a reminder click before GPUI subscribes to core events.
+    pub(crate) reminder_before_listening: Option<&'a str>,
 }
 
 impl Default for Start<'_> {
@@ -102,6 +104,7 @@ impl Default for Start<'_> {
             network: None,
             updater: None,
             cache_update: false,
+            reminder_before_listening: None,
         }
     }
 }
@@ -287,6 +290,9 @@ fn test_profile(start: &Start<'_>, onboarded: bool) -> (Profile, Backend, shell:
     runtime
         .block_on(prepare(&app, start, onboarded))
         .expect("the profile is prepared");
+    if let Some(day) = start.reminder_before_listening {
+        app.calendar().click_reminder_for_test(day);
+    }
     (profile, Backend { app, runtime }, commands)
 }
 
@@ -1568,6 +1574,7 @@ async fn a_row_opens_the_reader_and_escape_returns_focus_to_it(cx: &mut TestAppC
 
 mod banners;
 mod calendar;
+mod calendar_coverage;
 mod lists;
 mod notice_reader;
 mod pages;

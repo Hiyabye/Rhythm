@@ -16,7 +16,42 @@ use std::path::Path;
 
 pub struct Calendar<'a>(pub(super) &'a App);
 
+/// Mirrors synthetic school events through the same snapshot path used by sync.
+#[cfg(any(test, feature = "test-support"))]
+pub fn seed_academic_events_for_test(
+    store: &crate::storage::Store,
+    events: &[crate::storage::notice_dates::CalendarEvent],
+) -> Result<(), String> {
+    use rhythm_feed::record::{Entry, Event, Record};
+
+    let entries: Vec<_> = events
+        .iter()
+        .enumerate()
+        .map(|(index, event)| Entry {
+            seq: index as u64 + 1,
+            record: Some(Record::Event(Event {
+                calendar_id: event.calendar_id.clone(),
+                uid: event.uid.clone(),
+                title: event.title.clone(),
+                start_day: event.start_day.clone(),
+                end_day: event.end_day.clone(),
+            })),
+        })
+        .collect();
+    store.feed_apply_snapshot(entries.len() as u64, &entries, &[])?;
+    Ok(())
+}
+
 impl Calendar<'_> {
+    /// Records the pending activation and sends the event as an OS click would.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn click_reminder_for_test(&self, day: &str) {
+        self.0.proactive.set_reminder_activation(day);
+        self.0
+            .ui
+            .emit(crate::shell::Event::ReminderClicked(day.into()));
+    }
+
     /// Todos dated `from` through `to`, at most 62 days.
     pub async fn todos(&self, from: &str, to: &str) -> Result<Vec<CalendarTodo>, String> {
         let _lease = self.0.operation_gate.shared().await?;

@@ -78,9 +78,10 @@ impl EntryRow<'_> {
         id: impl Into<ElementId>,
         palette: &Palette,
         focus: Option<&FocusHandle>,
-    ) -> Stateful<Div> {
+    ) -> crate::a11y::Node {
         div()
             .id(id)
+            .test_support()
             .flex()
             .items_stretch()
             .flex_1()

@@ -119,6 +119,7 @@ impl Today {
             &self.week_scroll,
             div()
                 .id("week-pane")
+                .test_support()
                 .track_scroll(&self.week_scroll)
                 .v_flex()
                 .w(width)
@@ -468,11 +469,13 @@ fn first_run(palette: &Palette, cx: &mut Context<Today>) -> Div {
         .child(
             div()
                 .id("first-run-steps")
+                .test_support()
                 .role(Role::List)
                 .v_flex()
                 .children(steps.into_iter().enumerate().map(|(index, step)| {
                     div()
                         .id(("first-run-step", index))
+                        .test_support()
                         .role(Role::ListItem)
                         .aria_label(format!("{}. {step}", index + 1))
                         .h_flex()
@@ -709,7 +712,7 @@ fn entry_button(
     row: EntryRow<'_>,
     event: TodayEvent,
     cx: &mut Context<Today>,
-) -> Stateful<Div> {
+) -> a11y::Node {
     let id = SharedString::from(id);
     let focus = today.entry_focus.get(id.clone(), cx);
     row.render(id, theme::palette(cx), Some(&focus))
@@ -723,7 +726,7 @@ fn week_notice_date(
     prefix: Option<&str>,
     clock: ClockFormat,
     cx: &mut Context<Today>,
-) -> Stateful<Div> {
+) -> a11y::Node {
     let mark = notice_date_mark(date, clock);
     let mark = match prefix {
         Some(prefix) => format!("{prefix} · {mark}"),
@@ -744,7 +747,7 @@ fn week_notice_date(
     )
 }
 
-fn day_label(day: NaiveDate, today: NaiveDate, empty: bool, palette: &Palette) -> Stateful<Div> {
+fn day_label(day: NaiveDate, today: NaiveDate, empty: bool, palette: &Palette) -> a11y::Node {
     let is_today = day == today;
     let mut name = format::week_day_name(day, today);
     if empty {
@@ -752,6 +755,7 @@ fn day_label(day: NaiveDate, today: NaiveDate, empty: bool, palette: &Palette) -
     }
     div()
         .id("day-label")
+        .test_support()
         .role(Role::Label)
         .aria_value(name)
         .h_flex()

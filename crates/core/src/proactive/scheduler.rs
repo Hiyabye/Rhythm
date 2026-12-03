@@ -302,7 +302,7 @@ impl Scheduler {
     }
 
     /// Records a clicked reminder's day as its click callback would.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn set_reminder_activation(&self, day: &str) {
         *self.pending_reminder.lock().unwrap() = Some(day.into());
     }
