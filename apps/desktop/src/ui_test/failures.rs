@@ -666,14 +666,15 @@ async fn the_feed_is_polled_only_while_the_notice_extension_is_on(cx: &mut TestA
     harness.finish(cx).await;
 }
 
-/// Three notices, the second in 장학 and the others in 학사; the first two
-/// go to 휴지통.
+/// Three notices in 학사, 장학 and 행사; the first two go to 휴지통.
 fn seed_trash_categories(store: &Store, board: &str) -> Result<(), String> {
     let mut ids = Vec::new();
     for (index, title) in NOTICES.iter().enumerate() {
         let mut article = notice(index, title);
-        if index == 1 {
-            article.category = Some("장학".into());
+        match index {
+            1 => article.category = Some("장학".into()),
+            2 => article.category = Some("행사".into()),
+            _ => {}
         }
         store.upsert_article(board, &article, false)?;
         ids.push(
@@ -706,17 +707,16 @@ async fn emptying_a_filtered_trash_names_everything_it_removes(cx: &mut TestAppC
             window.find_by_label("게시판 분류").expanded() == Some(true)
         })
         .await;
-    // The 분류 select lists the categories of notices outside 휴지통 (core's
-    // `archive_categories` applies `NOT_TRASHED` even here), so 장학 is not
-    // offered; 학사 comes from the untrashed third notice and narrows the
-    // list to one of the two.
+    // The 분류 select lists the categories of the notices in 휴지통 (장학,
+    // 학사), not 행사 of the notice outside it; the first narrows the list to
+    // one of the two.
     harness.press(cx, "down");
     harness.press(cx, "enter");
     harness
-        .until(cx, |window, _| row_titles(window) == [NOTICES[0]])
+        .until(cx, |window, _| row_titles(window) == [NOTICES[1]])
         .await;
     harness.read(cx, |window, _| {
-        assert_eq!(window.find_by_label("게시판 분류").value(), Some("학사"));
+        assert_eq!(window.find_by_label("게시판 분류").value(), Some("장학"));
     });
     harness.read(cx, |window, cx| click(window, "휴지통 비우기", cx));
     harness
@@ -736,7 +736,7 @@ async fn emptying_a_filtered_trash_names_everything_it_removes(cx: &mut TestAppC
     });
     harness.until_dialog_closed(cx).await;
     harness.read(cx, |window, _| {
-        assert_eq!(row_titles(window), [NOTICES[0]]);
+        assert_eq!(row_titles(window), [NOTICES[1]]);
     });
     harness.finish(cx).await;
 }
