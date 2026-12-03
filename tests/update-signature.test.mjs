@@ -7,6 +7,7 @@ import { spawnSync, execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { checkEmbeddedKey, verifyArtifact, verifyManifest } from '../scripts/verify-update.mjs';
 import { buildManifest, parseArguments } from '../scripts/update-manifest.mjs';
+import { signatureLayout, signatureTimestamp } from './fixtures/updater-signing/fixture.mjs';
 
 // Signatures are produced by the official Tauri signer with disposable keys that exist only in
 // a temporary directory; the verifier under test is independent of that implementation.
@@ -22,8 +23,8 @@ let root;
 let publicKey;
 let otherPublicKey;
 
-function generate(name) {
-  execFileSync(process.execPath, [tauri, 'signer', 'generate', '--ci', '-p', 'disposable', '-w', join(root, name), '-f'], { stdio: 'ignore', windowsHide: true });
+function generate(name, password = 'disposable') {
+  execFileSync(process.execPath, [tauri, 'signer', 'generate', '--ci', '-p', password, '-w', join(root, name), '-f'], { stdio: 'ignore', windowsHide: true });
   return readFileSync(join(root, `${name}.pub`), 'utf8').trim();
 }
 
@@ -66,6 +67,49 @@ test('a matching artifact, signature and key verify', () => {
   const dir = stage('valid', 'genuine update bytes');
   const signature = sign('release.key', join(dir, asset));
   assert.equal(check(dir, signature).version, version);
+});
+
+test('the Node and Tauri signers produce the same layout for a freshly generated key', async () => {
+  const { signUpdateFile } = await import('../scripts/sign-update.mjs');
+  const dir = stage('node-sign', 'genuine update bytes');
+  const file = join(dir, asset);
+  const tauriSignature = sign('release.key', file);
+  const timestamp = signatureTimestamp(tauriSignature);
+  const env = {
+    TAURI_SIGNING_PRIVATE_KEY: readFileSync(join(root, 'release.key'), 'utf8'),
+    TAURI_SIGNING_PRIVATE_KEY_PASSWORD: 'disposable',
+    RHYTHM_UPDATER_PUBKEY: publicKey,
+  };
+  const wrongPassword = 'incorrect-disposable-password';
+  assert.throws(() => signUpdateFile(file, version, { ...env, TAURI_SIGNING_PRIVATE_KEY_PASSWORD: wrongPassword }, timestamp),
+    ({ message }) => /password/.test(message) && !message.includes(wrongPassword) &&
+      !message.includes(env.TAURI_SIGNING_PRIVATE_KEY.trim()));
+  assert.throws(() => signUpdateFile(file, version, { ...env, RHYTHM_UPDATER_PUBKEY: otherPublicKey }, timestamp),
+    /different key/);
+  assert.equal(readFileSync(file + '.sig', 'utf8'), tauriSignature);
+  signUpdateFile(file, version, env, timestamp);
+  const signature = readFileSync(file + '.sig', 'utf8');
+  assert.equal(signatureLayout(signature), signatureLayout(tauriSignature));
+  assert.deepEqual(check(dir, signature), { timestamp: String(timestamp), file: asset, version });
+  assert.throws(() => check(dir, signature, { publicKey: otherPublicKey }), /different key/);
+  assert.throws(() => check(dir, signature, { bytes: Buffer.from('tampered update bytes') }), /does not match/);
+});
+
+test('the Node CLI signs with a Tauri key generated with an empty password', () => {
+  const dir = stage('empty-password', 'genuine update bytes');
+  const file = join(dir, asset);
+  const publicKey = generate('empty.key', '');
+  const result = spawnSync(process.execPath, [
+    fileURLToPath(new URL('../scripts/sign-update.mjs', import.meta.url)), '--file', file, '--version', version,
+  ], {
+    env: {
+      ...process.env, TAURI_SIGNING_PRIVATE_KEY: readFileSync(join(root, 'empty.key'), 'utf8'),
+      TAURI_SIGNING_PRIVATE_KEY_PASSWORD: '', RHYTHM_UPDATER_PUBKEY: publicKey,
+    },
+    encoding: 'utf8', windowsHide: true,
+  });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(check(dir, readFileSync(file + '.sig', 'utf8'), { publicKey }).version, version);
 });
 
 test('the generated manifest covers both platforms and verifies', () => {
@@ -160,7 +204,7 @@ test('the release workflow verifies signatures cryptographically, not by presenc
   assert.match(workflow, /verify-update\.mjs artifact --artifact target\/release\/distribution\/Rhythm\.app\.tar\.gz/);
   assert.match(workflow, /verify-update\.mjs bundle --archive target\/release\/distribution\/Rhythm\.app\.tar\.gz/);
   assert.match(workflow, /verify-update\.mjs artifact --artifact "target\/release\/distribution\/Rhythm_\$\(\$env:RELEASE_VERSION\)_x64-setup\.exe"/);
-  assert.match(workflow, /verify-update\.mjs binary --file target\/release\/rhythm\.exe/);
+  assert.match(workflow, /verify-update\.mjs binary --file target\/release\/rhythm-desktop\.exe/);
   // The manifest is generated and verified before the draft is created.
   const generate = workflow.indexOf('update-manifest.mjs');
   const verify = workflow.indexOf('verify-update.mjs manifest --manifest release-assets/latest.json');

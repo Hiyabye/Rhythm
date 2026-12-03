@@ -3,7 +3,7 @@ import { cpSync, rmSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { bundleMacos, llamaResources } from './bundle-macos.mjs';
-import { packageIdentity, refuseUpdaterKeys, requireTargetDir } from './desktop-package.mjs';
+import { hasUpdaterKeys, packageIdentity, requireTargetDir } from './desktop-package.mjs';
 import { remapFlags } from './release-common.mjs';
 
 if (process.platform === 'win32') {
@@ -40,7 +40,7 @@ const expectedTargetDir = resolve('target');
 // Invalidate the previous result even if preflight or staging fails.
 const distribution = release && bundle ? join(expectedTargetDir, 'release', 'distribution') : undefined;
 if (distribution) rmSync(distribution, { recursive: true, force: true });
-if (distribution) refuseUpdaterKeys(process.env);
+const updaterEnv = distribution && hasUpdaterKeys(process.env) ? process.env : undefined;
 
 const rust = spawnSync('rustc', ['-vV'], { encoding: 'utf8' });
 if (rust.status !== 0) {
@@ -69,5 +69,5 @@ if (mode === 'dev') {
     [resolve('.'), '/rhythm'],
   ]) : process.env;
   run('cargo', ['build', '--locked', ...(release ? ['--release'] : []), '-p', 'rhythm-desktop'], { env });
-  if (bundle) bundleMacos(join(targetDir, release ? 'release' : 'debug'), identity, { distribution, run });
+  if (bundle) bundleMacos(join(targetDir, release ? 'release' : 'debug'), identity, { distribution, updaterEnv, run });
 }

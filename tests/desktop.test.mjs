@@ -5,6 +5,8 @@ import { createHash } from 'node:crypto';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { verifyArtifact } from '../scripts/verify-update.mjs';
+import { signingEnv } from './fixtures/updater-signing/fixture.mjs';
 
 const script = new URL('../scripts/desktop.mjs', import.meta.url).href;
 const repoFile = (path) => new URL('../' + path, import.meta.url);
@@ -73,14 +75,22 @@ if (command === 'hdiutil') {
   writeFileSync(args.at(-1), 'final-dmg');
   if (process.env.TEST_FAIL_AT === 'dmg') process.exit(18);
 }
+if (command === 'tar') {
+  assert.equal(process.env.COPYFILE_DISABLE, '1');
+  const [metadata, xattrs, acls, flags, create, archive, cd, dir, end, app] = args;
+  assert.deepEqual([metadata, xattrs, acls, flags, create, cd, end],
+    ['--no-mac-metadata', '--no-xattrs', '--no-acls', '--no-fflags', '-czf', '-C', '--']);
+  assert.ok(existsSync(join(dir, app, 'Contents/MacOS/rhythm')));
+  writeFileSync(archive, 'stubbed tar archive bytes');
+}
 `);
-  for (const command of ['cargo', 'rustc', 'plutil', 'codesign', 'ditto', 'hdiutil']) {
+  for (const command of ['cargo', 'rustc', 'plutil', 'codesign', 'ditto', 'hdiutil', 'tar']) {
     writeFileSync(join(root, 'bin', command), `#!/bin/sh\nexec "${process.execPath}" "${source}" "$0" "$@"\n`, { mode: 0o755 });
   }
   const pkg = { name: 'rhythm-desktop', version, metadata: { rhythm: identity } };
   const env = {
     ...process.env,
-    TAURI_SIGNING_PRIVATE_KEY: '', RHYTHM_UPDATER_PUBKEY: '', CARGO_TARGET_DIR: '',
+    TAURI_SIGNING_PRIVATE_KEY: '', TAURI_SIGNING_PRIVATE_KEY_PASSWORD: '', RHYTHM_UPDATER_PUBKEY: '', CARGO_TARGET_DIR: '',
     ...extraEnv,
     PATH: join(root, 'bin') + ':' + process.env.PATH,
     TEST_LOG: join(root, 'calls'),
@@ -177,13 +187,35 @@ test('rejects former Tauri flags before staging', options, (t) => {
   }
 });
 
-test('either updater key blocks a distribution build before staging', options, (t) => {
+test('a distribution requires both updater keys or neither before staging', options, (t) => {
   for (const key of ['TAURI_SIGNING_PRIVATE_KEY', 'RHYTHM_UPDATER_PUBKEY']) {
     const result = build(t, { env: { [key]: 'disposable' } });
     assert.notEqual(result.status, 0);
-    assert.match(result.stderr, /GPUI updater packages come with #355/);
+    assert.match(result.stderr, /Set both TAURI_SIGNING_PRIVATE_KEY and RHYTHM_UPDATER_PUBKEY/);
     assert.deepEqual(result.commands, []);
   }
+});
+
+test('a keyed distribution publishes the signed app archive beside the DMG and checksum', options, (t) => {
+  const result = build(t, { env: signingEnv });
+  assert.equal(result.status, 0, result.stderr);
+  const output = join(result.root, distribution);
+  const fileName = appName + '.tar.gz';
+  assert.deepEqual(readdirSync(output).sort(), [fileName, fileName + '.sig', image, image + '.sha256']);
+  const archive = result.calls.find(({ command }) => command === 'tar').args;
+  assert.deepEqual(archive.slice(-4), ['-C', join(realpathSync(result.root), 'target/release/bundle/macos'), '--', appName]);
+  assert.ok(result.commands.lastIndexOf('codesign') < result.commands.indexOf('tar'));
+  verifyArtifact({
+    bytes: readFileSync(join(output, fileName)), fileName,
+    signature: readFileSync(join(output, fileName + '.sig'), 'utf8'),
+    publicKey: signingEnv.RHYTHM_UPDATER_PUBKEY, version,
+  });
+
+  const invalid = build(t, { env: { ...signingEnv, TAURI_SIGNING_PRIVATE_KEY_PASSWORD: 'wrong' } });
+  assert.notEqual(invalid.status, 0);
+  assert.match(invalid.stderr, /private key checksum failed/);
+  assert.ok(invalid.commands.includes('tar'));
+  assert.ok(!readdirSync(join(invalid.root, 'target/release')).some((name) => name.startsWith('distribution')));
 });
 
 test('reserves the Rhythm name for the production identifier in both directions', options, (t) => {
@@ -319,10 +351,11 @@ test('fails before DMG creation when the CodeDirectory flags lack hardened runti
 });
 
 test('debug bundles the app, while no-bundle compiles only, and neither distributes', options, (t) => {
-  const debug = build(t, { args: ['build', '--debug'] });
+  const env = { TAURI_SIGNING_PRIVATE_KEY: 'ignored' };
+  const debug = build(t, { args: ['build', '--debug'], env });
   assert.equal(debug.status, 0, debug.stderr);
   assert.ok(existsSync(join(debug.root, 'target/debug/bundle/macos', appName)));
-  const compile = build(t, { args: ['build', '--no-bundle'] });
+  const compile = build(t, { args: ['build', '--no-bundle'], env });
   assert.equal(compile.status, 0, compile.stderr);
   assert.deepEqual(compile.commands, ['rustc', 'cargo', 'stage-llama', 'cargo']);
   assert.ok(existsSync(join(compile.root, 'target/release/rhythm-desktop')));
