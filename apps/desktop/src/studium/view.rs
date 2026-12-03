@@ -70,7 +70,6 @@ impl Render for StudiumPage {
                     "열람실 설정을 불러오는 중입니다…",
                     &palette,
                 )
-                .test_support()
                 .live(accesskit::Live::Polite),
             );
         }
@@ -678,9 +677,10 @@ fn header(id: &'static str, label: &'static str, hint: Option<&'static str>) -> 
         .children(hint.map(|hint| Hint::new(label, hint)))
 }
 
-pub(super) fn heading(id: &'static str, label: &'static str, size: f32) -> Stateful<Div> {
+pub(super) fn heading(id: &'static str, label: &'static str, size: f32) -> a11y::Node {
     div()
         .id(id)
+        .test_support()
         .role(Role::Heading)
         .aria_label(label)
         .text_size(px(size))
@@ -706,10 +706,11 @@ pub(super) fn status(
     id: &'static str,
     line: impl Into<SharedString>,
     palette: &Palette,
-) -> Stateful<Div> {
+) -> a11y::Node {
     let line = line.into();
     help_style(palette)
         .id(id)
+        .test_support()
         .role(Role::Status)
         .aria_label(line.clone())
         .child(line)
@@ -721,7 +722,7 @@ pub(super) fn warning(
     id: &'static str,
     line: impl Into<SharedString>,
     palette: &Palette,
-) -> Stateful<Div> {
+) -> a11y::Node {
     status(id, line, palette).text_color(palette.danger)
 }
 
@@ -733,6 +734,5 @@ pub(super) fn validation(
 ) -> a11y::Live {
     status(id, line, palette)
         .text_color(palette.danger)
-        .test_support()
         .live(accesskit::Live::Polite)
 }

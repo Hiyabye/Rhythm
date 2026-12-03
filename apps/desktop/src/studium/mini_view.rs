@@ -658,7 +658,6 @@ impl Render for MiniView {
         let phase = phase(self.loading, self.snapshot.is_some(), self.enabled);
         let body = match phase {
             Phase::Loading => status("mini-loading", "좌석 현황을 불러오는 중입니다…", palette)
-                .test_support()
                 .live(accesskit::Live::Polite)
                 .into_any_element(),
             Phase::Reload => button("mini-reload", "다시 불러오기")
@@ -758,7 +757,7 @@ fn selected(value: &Snapshot) -> impl Iterator<Item = &rhythm_core::studium::mod
         .filter(|room| value.preferences.room_ids.iter().any(|id| id == room.id))
 }
 
-fn danger(id: &'static str, line: impl Into<SharedString>, palette: &Palette) -> Stateful<Div> {
+fn danger(id: &'static str, line: impl Into<SharedString>, palette: &Palette) -> a11y::Node {
     status(id, line, palette).text_color(palette.danger)
 }
 
@@ -779,7 +778,7 @@ fn summary_row(
     now: DateTime<Utc>,
     format: ClockFormat,
     palette: &Palette,
-) -> Stateful<Div> {
+) -> a11y::Node {
     let data = state.and_then(|state| state.result.as_ref());
     let old = data.is_some_and(|data| stale(&data.source_time, now));
     let mut name = format!("{label} · {}", studium_state_label(state));
@@ -794,6 +793,7 @@ fn summary_row(
     }
     div()
         .id(("mini-summary", index))
+        .test_support()
         .role(Role::ListItem)
         .aria_label(name)
         .h_flex()
