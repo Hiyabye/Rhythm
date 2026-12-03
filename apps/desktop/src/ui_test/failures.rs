@@ -128,6 +128,13 @@ async fn an_unsupported_body_is_explained_and_earlier_text_stays_in_the_history(
             value_of(window, "reader-local-status").as_deref(),
             Some("본문은 지원되지 않아 로컬에 보관되지 않았습니다.")
         );
+        // The body's note is a status line, as `role="status"` was.
+        let note = window.find("reader-unsupported");
+        assert_eq!(note.role(), Some(Role::Status));
+        assert_eq!(
+            note.label(),
+            Some("본문 미지원 · 이 공지의 본문은 로컬에 보관되지 않았습니다. 학교 원문을 열어 확인해 주세요.")
+        );
         // No body region or embedded frame: only the way to the original.
         assert_eq!(
             window.find_by_label("학교 원문 열기 ↗").role(),
@@ -458,6 +465,83 @@ async fn a_legacy_inline_image_is_read_once_for_every_place_it_shows(cx: &mut Te
     harness.finish(cx).await;
 }
 
+#[gpui_kit::test]
+async fn closing_the_reader_stops_its_image_reads(cx: &mut TestAppContext) {
+    const SECOND: &str = "https://www.sogang.ac.kr/web/file/editor/second.png";
+    const BODY: &str = "<p>한국어 본문</p>\
+        <img data-resource-url=\"https://www.sogang.ac.kr/web/file/editor/test.png\" alt=\"첫 이미지\">\
+        <img data-resource-url=\"https://www.sogang.ac.kr/web/file/editor/second.png\" alt=\"둘째 이미지\">";
+    let harness = open_with_image(
+        cx,
+        &[extensions::NOTICES],
+        Page::Inbox,
+        BODY,
+        Some(&PNG),
+        false,
+    )
+    .await;
+    // The second image: another downloaded resource on the same file.
+    let id = harness
+        .core(async |app| Ok(app.archive().query(ArchiveQuery::default()).await?.items[0].id));
+    with_store(harness.app.store_for_test(), |store| {
+        let revision = store.document(id, None)?.revision_id;
+        let resource =
+            store.add_resource_for_test(id, revision, SECOND, "둘째.png", "attachment")?;
+        store.resource_result(
+            resource,
+            "downloaded",
+            Some("image/png"),
+            Some(PNG.len() as u64),
+            Some("resources/4e/test.png"),
+            Some(PNG_SHA256),
+            None,
+        )?;
+        Ok(())
+    })
+    .expect("the second image");
+    // One image read may start; the next waits for the test.
+    let permits = Arc::new(tokio::sync::Semaphore::new(1));
+    let loads_done = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    cx.update(|cx| {
+        cx.set_global(crate::reader::ImageReadGate {
+            permits: permits.clone(),
+            loads_done: loads_done.clone(),
+        })
+    });
+    harness
+        .until(cx, |window, _| {
+            row_titles(window).iter().any(|t| t == NOTICES[0])
+        })
+        .await;
+    harness.read(cx, |window, cx| {
+        let target = row(window, NOTICES[0]);
+        click_on(window, &target, cx);
+    });
+    let app = harness.app.clone();
+    harness
+        .until(cx, |window, _| {
+            window.try_find("reader-loading").is_some()
+                && app.calls_for_test(TestCall::ArchiveLocalImage) == 1
+        })
+        .await;
+    // The harness must hold core's last reference when it finishes.
+    drop(app);
+    harness.press(cx, "escape");
+    harness
+        .until(cx, |window, _| window.try_find("reader-loading").is_none())
+        .await;
+    // The load may go on now, but nobody will see its images.
+    permits.add_permits(2);
+    harness
+        .until(cx, |_, _| {
+            loads_done.load(std::sync::atomic::Ordering::Relaxed) == 1
+        })
+        .await;
+    assert_eq!(harness.app.calls_for_test(TestCall::ArchiveLocalImage), 1);
+    cx.update(|cx| cx.remove_global::<crate::reader::ImageReadGate>());
+    harness.finish(cx).await;
+}
+
 /// Waits until `done` holds, moving GPUI's clock a second at a time for the
 /// reader's resource-job poll.
 async fn ticking(
@@ -666,14 +750,15 @@ async fn the_feed_is_polled_only_while_the_notice_extension_is_on(cx: &mut TestA
     harness.finish(cx).await;
 }
 
-/// Three notices, the second in 장학 and the others in 학사; the first two
-/// go to 휴지통.
+/// Three notices in 학사, 장학 and 행사; the first two go to 휴지통.
 fn seed_trash_categories(store: &Store, board: &str) -> Result<(), String> {
     let mut ids = Vec::new();
     for (index, title) in NOTICES.iter().enumerate() {
         let mut article = notice(index, title);
-        if index == 1 {
-            article.category = Some("장학".into());
+        match index {
+            1 => article.category = Some("장학".into()),
+            2 => article.category = Some("행사".into()),
+            _ => {}
         }
         store.upsert_article(board, &article, false)?;
         ids.push(
@@ -706,17 +791,16 @@ async fn emptying_a_filtered_trash_names_everything_it_removes(cx: &mut TestAppC
             window.find_by_label("게시판 분류").expanded() == Some(true)
         })
         .await;
-    // The 분류 select lists the categories of notices outside 휴지통 (core's
-    // `archive_categories` applies `NOT_TRASHED` even here), so 장학 is not
-    // offered; 학사 comes from the untrashed third notice and narrows the
-    // list to one of the two.
+    // The 분류 select lists the categories of the notices in 휴지통 (장학,
+    // 학사), not 행사 of the notice outside it; the first narrows the list to
+    // one of the two.
     harness.press(cx, "down");
     harness.press(cx, "enter");
     harness
-        .until(cx, |window, _| row_titles(window) == [NOTICES[0]])
+        .until(cx, |window, _| row_titles(window) == [NOTICES[1]])
         .await;
     harness.read(cx, |window, _| {
-        assert_eq!(window.find_by_label("게시판 분류").value(), Some("학사"));
+        assert_eq!(window.find_by_label("게시판 분류").value(), Some("장학"));
     });
     harness.read(cx, |window, cx| click(window, "휴지통 비우기", cx));
     harness
@@ -736,7 +820,7 @@ async fn emptying_a_filtered_trash_names_everything_it_removes(cx: &mut TestAppC
     });
     harness.until_dialog_closed(cx).await;
     harness.read(cx, |window, _| {
-        assert_eq!(row_titles(window), [NOTICES[0]]);
+        assert_eq!(row_titles(window), [NOTICES[1]]);
     });
     harness.finish(cx).await;
 }

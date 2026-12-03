@@ -223,6 +223,7 @@ impl RenderOnce for Row {
                     .map(|(index, (line, error))| {
                         detail(line.clone(), error, palette)
                             .id(("row-detail", index))
+                            .test_support()
                             .role(Role::Label)
                             .aria_value(line)
                     }),

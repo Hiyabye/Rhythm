@@ -11,7 +11,7 @@ use crate::{
     clock::{self, ClockFormat},
     dialog,
     reader::archive_size,
-    settings::widgets::{group_title, Group, Hint, Row},
+    settings::widgets::{error_line, group_title, Group, Hint, Row},
     theme,
 };
 use chrono::{DateTime, Datelike as _, Local, TimeZone};
@@ -458,15 +458,7 @@ impl Render for BackupPane {
             )
             // `.archive-error` and `.archive-feedback`
             .when_some(self.error.clone(), |pane, error| {
-                pane.section(
-                    "backup-error",
-                    div()
-                        .py(px(10.))
-                        .text_size(px(12.))
-                        .line_height(relative(1.8))
-                        .text_color(palette.danger)
-                        .child(error),
-                )
+                pane.section("backup-error", error_line("backup-error", error, palette))
             })
             .when_some(self.notice.clone(), |pane, notice| {
                 pane.section(

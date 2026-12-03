@@ -111,6 +111,13 @@ fn source_row(row: &Row<'_>) -> rusqlite::Result<SourceInfo> {
         },
     })
 }
+/// The query's side of 휴지통: only trashed notices for 휴지통, none otherwise.
+fn trash_scope(query: &ArchiveQuery) -> String {
+    match query.trashed {
+        true => format!("NOT {NOT_TRASHED}"),
+        false => NOT_TRASHED.to_owned(),
+    }
+}
 /// Bounds the notices listed per source; the count covers all of them.
 const SKIPPED_LISTED: i64 = 20;
 fn item_row(row: &Row<'_>) -> rusqlite::Result<DocumentItem> {
@@ -830,11 +837,7 @@ impl Store {
     }
     /// Source, category and state filters; text conditions are added separately.
     fn archive_filters(&self, query: &ArchiveQuery) -> Result<(Vec<String>, Vec<Value>), String> {
-        let mut filters = vec![if query.trashed {
-            format!("NOT {NOT_TRASHED}")
-        } else {
-            NOT_TRASHED.to_string()
-        }];
+        let mut filters = vec![trash_scope(query)];
         let mut values: Vec<Value> = Vec::new();
         match (&query.source_id, &query.group_id) {
             (Some(_), Some(_)) => {
@@ -1054,9 +1057,12 @@ impl Store {
             unclassified: counts.get(&None).copied().unwrap_or(0),
         }))
     }
-    /// Categories within the query's source or group; the other filters are left out.
+    /// Categories within the query's source or group and on its side of
+    /// 휴지통 (so 휴지통 offers the categories of trashed notices); the other
+    /// filters are left out.
     fn archive_categories(&self, query: &ArchiveQuery) -> Result<Vec<String>, String> {
-        let mut categories_statement=self.connection.prepare(&format!("SELECT DISTINCT d.category FROM documents d WHERE d.category IS NOT NULL AND d.category<>'' AND (?1 IS NULL OR d.source_id=?1) AND (?2 IS NULL OR d.source_id IN (SELECT id FROM sources WHERE group_id=?2)) AND {NOT_TRASHED} ORDER BY d.category")).map_err(|e|e.to_string())?;
+        let trash = trash_scope(query);
+        let mut categories_statement=self.connection.prepare(&format!("SELECT DISTINCT d.category FROM documents d WHERE d.category IS NOT NULL AND d.category<>'' AND (?1 IS NULL OR d.source_id=?1) AND (?2 IS NULL OR d.source_id IN (SELECT id FROM sources WHERE group_id=?2)) AND {trash} ORDER BY d.category")).map_err(|e|e.to_string())?;
         let categories = categories_statement
             .query_map(params![query.source_id, query.group_id], |r| r.get(0))
             .map_err(|e| e.to_string())?

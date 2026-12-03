@@ -1,7 +1,8 @@
 //! A test-only record of selected app calls, which can also make them fail
-//! or answer the notification authorization read in place of the OS, so the
-//! shell's view tests can reach failure paths and check that a screen
-//! started no work. Compiled only for tests and the `test-support` feature.
+//! or answer the notification authorization read and request in place of the
+//! OS, so the shell's view tests can reach failure paths and check that a
+//! screen started no work. Compiled only for tests and the `test-support`
+//! feature.
 
 use super::App;
 use crate::notification::permission::Authorization;
@@ -44,6 +45,7 @@ struct State {
     counts: HashMap<TestCall, u32>,
     failing: HashMap<TestCall, String>,
     permission: Option<Authorization>,
+    request: Option<Authorization>,
 }
 
 impl App {
@@ -68,6 +70,13 @@ impl App {
         self.test_calls.0.lock().expect("test calls").permission = Some(status);
     }
 
+    /// Answers an explicit notification permission request with `status` in
+    /// place of the OS, which the authorization read then reports too, as
+    /// the OS would after its prompt.
+    pub fn script_permission_request_for_test(&self, status: Authorization) {
+        self.test_calls.0.lock().expect("test calls").request = Some(status);
+    }
+
     /// Records `call`, and fails it when a test asked for that.
     pub(super) fn test_call(&self, call: TestCall) -> Result<(), String> {
         let mut state = self.test_calls.0.lock().expect("test calls");
@@ -76,6 +85,15 @@ impl App {
             Some(error) => Err(error.clone()),
             None => Ok(()),
         }
+    }
+
+    /// The scripted request answer, if a test set one, which also becomes
+    /// the scripted authorization.
+    pub(super) fn scripted_request(&self) -> Option<Authorization> {
+        let mut state = self.test_calls.0.lock().expect("test calls");
+        let status = state.request?;
+        state.permission = Some(status);
+        Some(status)
     }
 
     /// The scripted authorization, if a test set one.

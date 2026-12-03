@@ -54,7 +54,10 @@ use std::{
     collections::{HashMap, HashSet},
     future::Future,
     rc::Rc,
-    sync::Arc,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
     time::Duration,
 };
 use text::Colors;
@@ -89,6 +92,18 @@ pub(crate) struct ReadMarkGate {
 
 #[cfg(test)]
 impl Global for ReadMarkGate {}
+
+/// While set, each image read of a load waits for a permit, and a load whose
+/// image reads have ended (all done or stopped) counts in `loads_done`, so a
+/// test can close the reader between two reads.
+#[cfg(test)]
+pub(crate) struct ImageReadGate {
+    pub(crate) permits: Arc<tokio::sync::Semaphore>,
+    pub(crate) loads_done: Arc<std::sync::atomic::AtomicUsize>,
+}
+
+#[cfg(test)]
+impl Global for ImageReadGate {}
 
 /// A decoded image and its size in image pixels, drawn at that size in
 /// points (as the WebView draws CSS pixels) unless the page is narrower.
@@ -175,6 +190,9 @@ pub(crate) struct NoticeReader {
     revision_select: Option<RevisionSelect>,
     /// Drops the answers of loads that a newer one replaced.
     generation: u64,
+    /// Set once the latest load's answer can no longer be shown (a newer
+    /// load replaced it or the reader closed), so its images stop reading.
+    stale: Arc<AtomicBool>,
     focus: FocusHandle,
     /// Takes focus on its first frame, so Escape reaches it.
     focused: bool,
@@ -209,7 +227,11 @@ impl NoticeReader {
         cx: &mut Context<Self>,
     ) -> Self {
         let focus = cx.focus_handle();
-        cx.on_release(|this, cx| this.drop_pictures(cx)).detach();
+        cx.on_release(|this, cx| {
+            this.stale.store(true, Ordering::Relaxed);
+            this.drop_pictures(cx);
+        })
+        .detach();
         let mut this = Self {
             owner,
             id,
@@ -236,6 +258,7 @@ impl NoticeReader {
             similar: Vec::new(),
             revision_select: None,
             generation: 0,
+            stale: Arc::default(),
             focus,
             focused: false,
             title_focus: cx.focus_handle(),
@@ -314,6 +337,13 @@ impl NoticeReader {
     ) {
         self.generation += 1;
         let generation = self.generation;
+        self.stale.store(true, Ordering::Relaxed);
+        self.stale = Arc::default();
+        let stale = self.stale.clone();
+        #[cfg(test)]
+        let gate = cx
+            .try_global::<ImageReadGate>()
+            .map(|gate| (gate.permits.clone(), gate.loads_done.clone()));
         if !refresh {
             self.loading = true;
             self.focus_title = true;
@@ -333,7 +363,24 @@ impl NoticeReader {
             let document = Document::parse(&detail.body_html);
             let mut images = Vec::new();
             for resource in wanted_images(&document, &detail.resources) {
+                #[cfg(test)]
+                if let Some((permits, _)) = &gate {
+                    permits
+                        .acquire()
+                        .await
+                        .expect("the gate stays open")
+                        .forget();
+                }
+                // Nobody will see the rest, as the WebView admitted no image
+                // read after its reader closed.
+                if stale.load(Ordering::Relaxed) {
+                    break;
+                }
                 images.push((resource, app.archive().local_image(resource).await));
+            }
+            #[cfg(test)]
+            if let Some((_, loads_done)) = &gate {
+                loads_done.fetch_add(1, Ordering::Relaxed);
             }
             // The feedback controls stay usable when this read fails.
             let interest = match read_interest {
@@ -1519,10 +1566,13 @@ impl NoticeReader {
                 .into_any_element();
         }
         if detail.body_html.is_empty() && detail.body_text.is_empty() {
-            return div()
-                .text_size(px(14.))
-                .child("본문 미지원 · 이 공지의 본문은 로컬에 보관되지 않았습니다. 학교 원문을 열어 확인해 주세요.")
-                .into_any_element();
+            // `role="status"`, as in the WebView, in the body's own size.
+            return a11y::live_status(
+                "reader-unsupported",
+                "본문 미지원 · 이 공지의 본문은 로컬에 보관되지 않았습니다. 학교 원문을 열어 확인해 주세요.",
+            )
+            .text_size(px(14.))
+            .into_any_element();
         }
         if self.document.blocks.is_empty() {
             return self.plain(&detail.body_text, cx).into_any_element();

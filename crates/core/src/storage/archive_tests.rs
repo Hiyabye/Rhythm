@@ -2274,6 +2274,39 @@ fn trash_hides_and_restores_then_purge_leaves_a_tombstone_across_reopen() {
     assert_eq!(listed(&store, false).len(), 2);
 }
 #[test]
+fn trash_lists_the_categories_of_trashed_notices_only() {
+    let (_directory, store) = database();
+    let mut ids = Vec::new();
+    for (external, category, source) in [
+        ("1", "학사", "one"),
+        ("2", "장학", "one"),
+        ("3", "행사", "two"),
+    ] {
+        let mut notice = article(external, "공지", "본문", "2026-10-01");
+        notice.category = Some(category.into());
+        ids.push(store.upsert_article(source, &notice, false).unwrap().0);
+    }
+    store.trash_documents(&[ids[1], ids[2]]).unwrap();
+    let categories = |trashed: bool, source_id: Option<&str>| {
+        store
+            .archive_query(&ArchiveQuery {
+                trashed,
+                source_id: source_id.map(Into::into),
+                ..Default::default()
+            })
+            .unwrap()
+            .categories
+    };
+    assert_eq!(categories(false, None), ["학사"]);
+    assert_eq!(categories(true, None), ["장학", "행사"]);
+    // A board scope still applies inside 휴지통.
+    assert_eq!(categories(true, Some("one")), ["장학"]);
+    // Restoring moves a category back to the other side.
+    store.restore_documents(&[ids[1]]).unwrap();
+    assert_eq!(categories(false, None), ["장학", "학사"]);
+    assert_eq!(categories(true, None), ["행사"]);
+}
+#[test]
 fn auto_trash_moves_only_old_unsaved_notices_and_keeps_them_restorable() {
     let (_directory, store) = database();
     // Days away from the month cutoff, so month lengths cannot change the answer.

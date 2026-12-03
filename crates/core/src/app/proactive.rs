@@ -79,7 +79,12 @@ impl Proactive<'_> {
     pub async fn request_permission(&self) -> Result<NotificationConnectionResult, String> {
         self.with_on(|_, _| Ok(())).await?;
         #[cfg(any(test, feature = "test-support"))]
-        self.0.test_call(super::TestCall::NotificationRequest)?;
+        {
+            self.0.test_call(super::TestCall::NotificationRequest)?;
+            if let Some(status) = self.0.scripted_request() {
+                return Ok(NotificationConnectionResult::for_test(status, false));
+            }
+        }
         permission::request_permission().await
     }
 
