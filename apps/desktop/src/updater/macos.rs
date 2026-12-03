@@ -24,6 +24,7 @@ const EINVAL: i32 = 22;
 const EXDEV: i32 = 18;
 const RENAME_SWAP: u32 = 2;
 const MAX_LISTING: u64 = 4 * 1024 * 1024;
+const MAX_UNPACKED_SIZE: u64 = 1024 * 1024 * 1024;
 
 #[cfg(test)]
 mod tests;
@@ -79,13 +80,14 @@ fn install_at(
 ) -> Result<(), String> {
     let current = bundle_path(exe)?;
     let parent = current.parent().ok_or(MOVE_APP)?;
+    let executable = exe.file_name().ok_or(MOVE_APP)?;
     // Creation is the effective writability test. It also detects a read-only
     // volume before touching the current bundle.
     let work = InstallDir::new(parent).map_err(folder_error)?;
     let archive = work.0.join("update.tar.gz");
     fs::write(&archive, bytes).map_err(folder_error)?;
     let name = archive_bundle_name(&archive).map_err(|_| INVALID)?;
-    validate_archive_modes(&archive).map_err(|_| INVALID)?;
+    validate_archive_contents(&archive).map_err(|_| INVALID)?;
     let extracted = work.0.join("extracted");
     fs::create_dir(&extracted).map_err(folder_error)?;
     let status = tool("/usr/bin/tar")
@@ -107,14 +109,7 @@ fn install_at(
     }
 
     let staged = extracted.join(name);
-    validate(
-        &extracted,
-        &staged,
-        current,
-        exe.file_name().ok_or(MOVE_APP)?,
-        version,
-    )
-    .map_err(|_| INVALID)?;
+    validate(&extracted, &staged, current, executable, version).map_err(|_| INVALID)?;
     let backup = work.0.join("previous.app");
     let installed = replace(
         current,
@@ -125,7 +120,7 @@ fn install_at(
         || {
             let _ = fs::File::open(current)
                 .and_then(|file| file.set_modified(std::time::SystemTime::now()));
-            launch(exe)
+            launch(&current.join("Contents/MacOS").join(executable))
         },
     );
     match installed {
@@ -159,11 +154,15 @@ fn archive_bundle_name(archive: &Path) -> Result<String, ()> {
     listing_bundle_name(&archive_listing(archive, "-tzf")?)
 }
 
-fn validate_archive_modes(archive: &Path) -> Result<(), ()> {
+fn validate_archive_contents(archive: &Path) -> Result<(), ()> {
     // Check the archived mode as well: the OS can clear privilege bits during
     // extraction, and the file walk then sees only the resulting mode.
-    let bytes = archive_listing(archive, "-tvzf")?;
-    for entry in std::str::from_utf8(&bytes).map_err(|_| ())?.lines() {
+    archive_unpacked_size(&archive_listing(archive, "-tvzf")?).map(|_| ())
+}
+
+fn archive_unpacked_size(bytes: &[u8]) -> Result<u64, ()> {
+    let mut total = 0u64;
+    for entry in std::str::from_utf8(bytes).map_err(|_| ())?.lines() {
         let mode = entry.as_bytes().get(..10).ok_or(())?;
         if !matches!(mode[0], b'-' | b'd' | b'l')
             || matches!(mode[3], b's' | b'S')
@@ -171,12 +170,25 @@ fn validate_archive_modes(archive: &Path) -> Result<(), ()> {
         {
             return Err(());
         }
+        // bsdtar with --numeric-owner lists mode, link count, UID, GID and
+        // logical size before the date and printable pathname.
+        let size = entry
+            .split_ascii_whitespace()
+            .nth(4)
+            .ok_or(())?
+            .parse::<u64>()
+            .map_err(|_| ())?;
+        total = total
+            .checked_add(size)
+            .filter(|total| *total <= MAX_UNPACKED_SIZE)
+            .ok_or(())?;
     }
-    Ok(())
+    Ok(total)
 }
 
 fn archive_listing(archive: &Path, flags: &str) -> Result<Vec<u8>, ()> {
     let mut child = tool("/usr/bin/tar")
+        .arg("--numeric-owner")
         .arg(flags)
         .arg(archive)
         .stdout(Stdio::piped())
@@ -242,7 +254,7 @@ fn validate(
         return Err(());
     }
     let root = staged.canonicalize().map_err(|_| ())?;
-    validate_files(&root, &root)?;
+    validate_and_normalize_files(&root, &root)?;
     let plist = root.join("Contents/Info.plist");
     let metadata = fs::symlink_metadata(root.join("Contents/MacOS").join(exe)).map_err(|_| ())?;
     if !metadata.is_file()
@@ -251,6 +263,7 @@ fn validate(
         || plist_value(&plist, "CFBundleIdentifier")?
             != plist_value(&current.join("Contents/Info.plist"), "CFBundleIdentifier")?
         || plist_value(&plist, "CFBundleShortVersionString")? != version.as_bytes()
+        || plist_value(&plist, "CFBundleExecutable")? != exe.as_bytes()
         || !tool("/usr/bin/codesign")
             .args(["--verify", "--strict", "--deep"])
             .arg(&root)
@@ -267,22 +280,29 @@ fn directory(path: &Path) -> Result<bool, ()> {
     Ok(fs::symlink_metadata(path).map_err(|_| ())?.is_dir())
 }
 
-fn validate_files(root: &Path, path: &Path) -> Result<(), ()> {
+fn validate_and_normalize_files(root: &Path, path: &Path) -> Result<(), ()> {
     let metadata = fs::symlink_metadata(path).map_err(|_| ())?;
-    if metadata.permissions().mode() & 0o6000 != 0 {
+    let mode = metadata.permissions().mode();
+    if mode & 0o6000 != 0 {
         return Err(());
     }
-    if metadata.is_dir() {
-        for entry in fs::read_dir(path).map_err(|_| ())? {
-            validate_files(root, &entry.map_err(|_| ())?.path())?;
-        }
-    } else if metadata.is_symlink() {
+    if metadata.is_symlink() {
         resolve_link(root, path, &mut 40)?;
         if !path.canonicalize().map_err(|_| ())?.starts_with(root) {
             return Err(());
         }
-    } else if !metadata.is_file() {
+        return Ok(());
+    }
+    if !metadata.is_dir() && !metadata.is_file() {
         return Err(());
+    }
+    if mode & 0o022 != 0 {
+        fs::set_permissions(path, fs::Permissions::from_mode(mode & !0o022)).map_err(|_| ())?;
+    }
+    if metadata.is_dir() {
+        for entry in fs::read_dir(path).map_err(|_| ())? {
+            validate_and_normalize_files(root, &entry.map_err(|_| ())?.path())?;
+        }
     }
     Ok(())
 }

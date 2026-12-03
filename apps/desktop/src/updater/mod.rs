@@ -5,9 +5,14 @@
 mod macos;
 #[cfg(any(windows, test))]
 mod windows;
+#[cfg(windows)]
+pub(crate) use windows::cleanup_staging;
 
 use rhythm_core::app::{App, PackageKind, StagedUpdate, UpdateInfo};
 use std::sync::Arc;
+
+#[cfg(any(target_os = "macos", windows, test))]
+const INSTALL_DIR_PREFIX: &str = ".rhythm-update-";
 
 #[cfg(any(target_os = "macos", windows))]
 use std::{
@@ -76,7 +81,7 @@ impl InstallDir {
         static NEXT: AtomicU64 = AtomicU64::new(0);
         for _ in 0..100 {
             let path = parent.join(format!(
-                ".rhythm-update-{}-{}",
+                "{INSTALL_DIR_PREFIX}{}-{}",
                 std::process::id(),
                 NEXT.fetch_add(1, Ordering::Relaxed)
             ));

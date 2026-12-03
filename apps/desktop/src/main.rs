@@ -119,6 +119,10 @@ fn main() {
     else {
         return;
     };
+    #[cfg(windows)]
+    if opened.is_ok() {
+        runtime.spawn_blocking(updater::cleanup_staging);
+    }
     // Read before the first window, so a saved light or dark theme never
     // flashes the other one.
     let saved_theme = opened

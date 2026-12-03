@@ -1,6 +1,8 @@
 //! Installer launch follows tauri-plugin-updater 2.14.1 (MIT OR Apache-2.0,
 //! MIT notice in assets/licenses/Tauri-template-MIT.txt).
 
+use super::INSTALL_DIR_PREFIX;
+
 const PARAMETERS: &str = "/P /UPDATE /R";
 const INVALID_NAME: &str = "업데이트 설치 파일 이름이 올바르지 않습니다.";
 #[cfg(windows)]
@@ -47,6 +49,128 @@ fn launch_result(result: isize) -> Result<(), &'static str> {
     }
 }
 
+fn staging_owner(name: &str) -> Option<u32> {
+    let (pid, sequence) = name.strip_prefix(INSTALL_DIR_PREFIX)?.split_once('-')?;
+    let owner = pid.parse::<u32>().ok()?;
+    let counter = sequence.parse::<u64>().ok()?;
+    (owner != 0 && owner.to_string() == pid && counter.to_string() == sequence).then_some(owner)
+}
+
+#[cfg(windows)]
+fn temp_root() -> Option<std::path::PathBuf> {
+    std::env::var_os("TEMP")
+        .map(std::path::PathBuf::from)
+        .filter(|path| path.is_absolute())
+}
+
+#[cfg(windows)]
+pub(crate) fn cleanup_staging() {
+    use std::fs;
+    let Some(root) = temp_root() else {
+        return;
+    };
+    // Pin ancestors from the volume down so a custom TEMP path cannot
+    // send cleanup through a junction or another reparse point.
+    let ancestors: Vec<_> = root.ancestors().collect();
+    let Ok(_pinned) = ancestors
+        .iter()
+        .rev()
+        .map(|path| open_plain_directory(path))
+        .collect::<std::io::Result<Vec<_>>>()
+    else {
+        return;
+    };
+    let Ok(entries) = fs::read_dir(root) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        if let Some(pid) = name.to_str().and_then(staging_owner) {
+            if owner_exited(pid) {
+                let _ = remove_staging(&entry.path());
+            }
+        }
+    }
+}
+
+#[cfg(windows)]
+fn is_reparse(metadata: &std::fs::Metadata) -> bool {
+    use std::os::windows::fs::MetadataExt as _;
+    use windows::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
+    metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT.0 != 0
+}
+
+#[cfg(windows)]
+fn open_plain_directory(path: &std::path::Path) -> std::io::Result<std::fs::File> {
+    use std::{fs::OpenOptions, os::windows::fs::OpenOptionsExt as _};
+    use windows::Win32::Storage::FileSystem::{
+        FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES,
+        FILE_SHARE_READ, FILE_SHARE_WRITE,
+    };
+    // Open the directory entry itself, and omit delete sharing to keep its
+    // name in place until cleanup finishes inspecting its children.
+    let directory = OpenOptions::new()
+        .access_mode(FILE_READ_ATTRIBUTES.0)
+        .share_mode((FILE_SHARE_READ | FILE_SHARE_WRITE).0)
+        .custom_flags((FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT).0)
+        .open(path)?;
+    let metadata = directory.metadata()?;
+    if !metadata.is_dir() || is_reparse(&metadata) {
+        return Err(std::io::ErrorKind::InvalidInput.into());
+    }
+    Ok(directory)
+}
+
+#[cfg(windows)]
+fn remove_staging(path: &std::path::Path) -> std::io::Result<()> {
+    use std::fs;
+    let directory = open_plain_directory(path)?;
+    // The staging directory contains one installer, or is empty if writing
+    // it never started. Leave unexpected contents alone and never recurse.
+    let mut entries = fs::read_dir(path)?;
+    if let Some(entry) = entries.next().transpose()? {
+        let name = entry.file_name();
+        let metadata = fs::symlink_metadata(entry.path())?;
+        if entries.next().is_some()
+            || name
+                .to_str()
+                .is_none_or(|name| installer_name(name).is_err())
+            || !metadata.is_file()
+            || is_reparse(&metadata)
+        {
+            return Ok(());
+        }
+        fs::remove_file(entry.path())?;
+    }
+    drop(entries);
+    drop(directory);
+    // RemoveDirectory removes the final entry itself if it became a junction.
+    fs::remove_dir(path)
+}
+
+#[cfg(windows)]
+fn owner_exited(pid: u32) -> bool {
+    use windows::{
+        core::HRESULT,
+        Win32::{
+            Foundation::{CloseHandle, ERROR_INVALID_PARAMETER, WAIT_OBJECT_0},
+            System::Threading::{OpenProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE},
+        },
+    };
+    // Preserve stages belonging to a live process, including another profile.
+    // Access denied or a reused PID can defer cleanup until a later launch.
+    unsafe {
+        match OpenProcess(PROCESS_SYNCHRONIZE, false, pid) {
+            Ok(process) => {
+                let exited = WaitForSingleObject(process, 0) == WAIT_OBJECT_0;
+                let _ = CloseHandle(process);
+                exited
+            }
+            Err(error) => error.code() == HRESULT::from_win32(ERROR_INVALID_PARAMETER.0),
+        }
+    }
+}
+
 #[cfg(windows)]
 pub(super) fn install(file_name: &str, bytes: &[u8]) -> Result<(), String> {
     use super::InstallDir;
@@ -55,10 +179,7 @@ pub(super) fn install(file_name: &str, bytes: &[u8]) -> Result<(), String> {
         Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOW},
     };
     let name = installer_name(file_name)?;
-    let temp = std::env::var_os("TEMP")
-        .map(std::path::PathBuf::from)
-        .filter(|path| path.is_absolute())
-        .ok_or(STAGE_FAILED)?;
+    let temp = temp_root().ok_or(STAGE_FAILED)?;
     let dir = InstallDir::new(&temp).map_err(|_| STAGE_FAILED)?;
     let file = dir.0.join(name);
     std::fs::write(&file, bytes).map_err(|_| STAGE_FAILED)?;
@@ -127,7 +248,30 @@ pub(super) fn create_private_dir(path: &std::path::Path) -> std::io::Result<()> 
 
 #[cfg(test)]
 mod tests {
-    use super::{installer_name, launch_result, INVALID_NAME, LAUNCH_FAILED, PARAMETERS};
+    use super::{
+        installer_name, launch_result, staging_owner, INVALID_NAME, LAUNCH_FAILED, PARAMETERS,
+    };
+
+    #[test]
+    fn cleanup_names_match_the_generated_prefix_and_numbers() {
+        assert_eq!(staging_owner(".rhythm-update-18735-0"), Some(18735));
+        assert_eq!(staging_owner(".rhythm-update-1-42"), Some(1));
+        for name in [
+            "rhythm-update-1-0",
+            ".rhythm-update-test-0",
+            ".rhythm-update-1-0.exe",
+            ".rhythm-update-1-0-extra",
+            ".rhythm-update-0-4",
+            ".rhythm-update-01-2",
+            ".rhythm-update-1-02",
+            ".rhythm-update-1-+2",
+            ".rhythm-update-4294967296-0",
+            ".rhythm-update-8-18446744073709551616",
+            ".rhythm-update-1-0/child",
+        ] {
+            assert_eq!(staging_owner(name), None, "{name}");
+        }
+    }
 
     #[test]
     fn updater_parameters_are_passive_and_relaunch_without_arguments() {

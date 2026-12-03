@@ -19,8 +19,8 @@ use gpui_kit::{
     prelude::FluentBuilder as _,
     *,
 };
-use rhythm_core::app::{UpdateInfo, UpdateProgress as Progress};
-use std::sync::Arc;
+use rhythm_core::app::{App as Rhythm, UpdateInfo, UpdateProgress as Progress};
+use std::{future::Future, sync::Arc};
 use tokio::sync::mpsc;
 
 const CHECK_HINT: &str = "GitHub에서 새 버전을 받아 서명을 확인한 뒤 설치할지 묻습니다.";
@@ -42,6 +42,59 @@ enum Phase {
     Restarting,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum UpdateAction {
+    Load,
+    SavePreference(bool),
+    Check,
+    Download,
+    Install,
+}
+
+struct UpdateError {
+    action: UpdateAction,
+    message: String,
+}
+
+#[cfg(test)]
+#[derive(Default)]
+pub(crate) struct TestUpdateActions {
+    pub(crate) attempts: Vec<UpdateAction>,
+    pub(crate) fail: Vec<UpdateAction>,
+}
+
+#[cfg(test)]
+impl Global for TestUpdateActions {}
+
+fn run<T, Fut>(
+    cx: &mut App,
+    _action: UpdateAction,
+    call: impl FnOnce(Arc<Rhythm>) -> Fut + Send + 'static,
+) -> impl Future<Output = Result<T, String>> + 'static
+where
+    Fut: Future<Output = Result<T, String>> + Send + 'static,
+    T: Send + 'static,
+{
+    #[cfg(test)]
+    let fail = cx.has_global::<TestUpdateActions>() && {
+        let script = cx.global_mut::<TestUpdateActions>();
+        script.attempts.push(_action);
+        if script.fail.first() == Some(&_action) {
+            script.fail.remove(0);
+            true
+        } else {
+            false
+        }
+    };
+    cx.global::<Backend>().run(move |app| async move {
+        #[cfg(test)]
+        if fail {
+            return Err("테스트 업데이트 작업 오류".into());
+        }
+        call(app).await
+    })
+}
+
 #[derive(Default)]
 pub(super) struct UpdatePane {
     enabled: Option<bool>,
@@ -49,7 +102,7 @@ pub(super) struct UpdatePane {
     available: Option<UpdateInfo>,
     pending: Option<Arc<Pending>>,
     phase: Phase,
-    error: Option<String>,
+    error: Option<UpdateError>,
 }
 
 // The window can close to the tray while a package is staged. Keep its view
@@ -94,15 +147,37 @@ pub(crate) fn available(info: UpdateInfo, cx: &mut App) {
 }
 
 impl UpdatePane {
+    fn fail(&mut self, action: UpdateAction, message: String) {
+        self.error = Some(UpdateError { action, message });
+    }
+
+    fn retry(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match self.error.as_ref().map(|error| error.action) {
+            Some(UpdateAction::Load) => self.refresh(cx),
+            Some(UpdateAction::SavePreference(enabled)) => self.set_auto_check(enabled, cx),
+            Some(UpdateAction::Check) => self.check(cx),
+            Some(UpdateAction::Download) => self.download(window, cx),
+            Some(UpdateAction::Install) => self.install(window, cx),
+            None => {}
+        }
+    }
+
     fn refresh(&mut self, cx: &mut Context<Self>) {
         if self.phase != Phase::Idle {
             return;
         }
         self.phase = Phase::Refreshing;
+        if self
+            .error
+            .as_ref()
+            .is_some_and(|error| error.action == UpdateAction::Load)
+        {
+            self.error = None;
+        }
         let previous = self.available.clone();
-        let read = cx
-            .global::<Backend>()
-            .run(|app| async move { app.updater().auto_check() });
+        let read = run(cx, UpdateAction::Load, |app| async move {
+            app.updater().auto_check()
+        });
         cx.spawn(async move |this, cx| {
             let result = read.await;
             let _ = this.update(cx, |this, cx| {
@@ -114,7 +189,7 @@ impl UpdatePane {
                             this.available = state.available;
                         }
                     }
-                    Err(error) => this.error = Some(error),
+                    Err(error) => this.fail(UpdateAction::Load, error),
                 }
                 this.phase = Phase::Idle;
                 cx.notify();
@@ -125,16 +200,16 @@ impl UpdatePane {
     }
 
     fn check(&mut self, cx: &mut Context<Self>) {
-        if self.phase != Phase::Idle || self.pending.is_some() {
+        if self.phase != Phase::Idle || self.pending.is_some() || self.enabled.is_none() {
             return;
         }
         self.phase = Phase::Checking;
         self.checked = false;
         self.available = None;
         self.error = None;
-        let check = cx
-            .global::<Backend>()
-            .run(|app| async move { app.updater().check().await });
+        let check = run(cx, UpdateAction::Check, |app| async move {
+            app.updater().check().await
+        });
         cx.spawn(async move |this, cx| {
             let result = check.await;
             let _ = this.update(cx, |this, cx| {
@@ -143,7 +218,7 @@ impl UpdatePane {
                         this.available = available;
                         this.checked = true;
                     }
-                    Err(error) => this.error = Some(error),
+                    Err(error) => this.fail(UpdateAction::Check, error),
                 }
                 this.phase = Phase::Idle;
                 cx.notify();
@@ -159,15 +234,17 @@ impl UpdatePane {
         }
         self.phase = Phase::SavingPreference;
         self.error = None;
-        let save = cx
-            .global::<Backend>()
-            .run(move |app| async move { app.settings().set_update_check(enabled) });
+        let save = run(
+            cx,
+            UpdateAction::SavePreference(enabled),
+            move |app| async move { app.settings().set_update_check(enabled) },
+        );
         cx.spawn(async move |this, cx| {
             let result = save.await;
             let _ = this.update(cx, |this, cx| {
                 match result {
                     Ok(enabled) => this.enabled = Some(enabled),
-                    Err(error) => this.error = Some(error),
+                    Err(error) => this.fail(UpdateAction::SavePreference(enabled), error),
                 }
                 this.phase = Phase::Idle;
                 cx.notify();
@@ -178,22 +255,34 @@ impl UpdatePane {
     }
 
     fn update(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.phase != Phase::Idle {
-            return;
-        }
         if self.pending.is_some() {
-            let answer = dialog::confirm(CONFIRM_STAGED, INSTALL, window, cx);
-            self.confirm_install(answer, cx);
+            self.install(window, cx);
+        } else {
+            self.download(window, cx);
+        }
+    }
+
+    fn install(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.phase != Phase::Idle || self.pending.is_none() {
             return;
         }
-        if self.available.is_none() {
+        let answer = dialog::confirm(CONFIRM_STAGED, INSTALL, window, cx);
+        self.confirm_install(answer, cx);
+    }
+
+    fn download(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.phase != Phase::Idle
+            || self.available.is_none()
+            || self.pending.is_some()
+            || self.enabled.is_none()
+        {
             return;
         }
         let window = window.window_handle();
         self.phase = Phase::Downloading(None);
         self.error = None;
         let (send, mut updates) = mpsc::unbounded_channel();
-        let download = cx.global::<Backend>().run(move |app| async move {
+        let download = run(cx, UpdateAction::Download, move |app| async move {
             app.updater()
                 .download(|progress| {
                     let _ = send.send(progress);
@@ -228,7 +317,7 @@ impl UpdatePane {
                         }
                     }
                     Err(error) => {
-                        this.error = Some(error);
+                        this.fail(UpdateAction::Download, error);
                         this.phase = Phase::Idle;
                     }
                 }
@@ -257,10 +346,9 @@ impl UpdatePane {
                 let pending = this.pending.clone()?;
                 this.phase = Phase::Restarting;
                 cx.notify();
-                Some(
-                    cx.global::<Backend>()
-                        .run(move |app| updater::install_and_restart(app, pending)),
-                )
+                Some(run(cx, UpdateAction::Install, move |app| {
+                    updater::install_and_restart(app, pending)
+                }))
             }) else {
                 return;
             };
@@ -268,7 +356,7 @@ impl UpdatePane {
                 Ok(()) => cx.update(|cx| cx.quit()),
                 Err(error) => {
                     let _ = this.update(cx, |this, cx| {
-                        this.error = Some(error);
+                        this.fail(UpdateAction::Install, error);
                         this.phase = Phase::Idle;
                         cx.notify();
                     });
@@ -342,7 +430,7 @@ impl UpdatePane {
                             .primary()
                             .small()
                             .label(label)
-                            .disabled(busy)
+                            .disabled(busy || (self.pending.is_none() && self.enabled.is_none()))
                             .loading(running)
                             .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                                 this.update(window, cx)
@@ -383,7 +471,7 @@ impl Render for UpdatePane {
                                 "업데이트 확인"
                             })
                             .loading(checking)
-                            .disabled(busy || self.pending.is_some())
+                            .disabled(busy || self.pending.is_some() || self.enabled.is_none())
                             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.check(cx))),
                     ),
             );
@@ -400,7 +488,7 @@ impl Render for UpdatePane {
             .available
             .as_ref()
             .map(|info| self.update_row(info, cx));
-        let error = self.error.as_ref().map(|message| {
+        let error = self.error.as_ref().map(|error| {
             let palette = theme::palette(cx);
             div()
                 .mt(px(8.))
@@ -411,7 +499,7 @@ impl Render for UpdatePane {
                 .child(
                     a11y::alert(
                         "update-error",
-                        format!("업데이트를 완료하지 못했습니다\n{message}"),
+                        format!("업데이트를 완료하지 못했습니다\n{}", error.message),
                     )
                     .text_size(px(12.))
                     .text_color(palette.danger),
@@ -422,13 +510,9 @@ impl Render for UpdatePane {
                         .small()
                         .label("다시 시도")
                         .disabled(busy)
-                        .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                            if this.pending.is_some() {
-                                this.update(window, cx);
-                            } else {
-                                this.check(cx);
-                            }
-                        })),
+                        .on_click(
+                            cx.listener(|this, _: &ClickEvent, window, cx| this.retry(window, cx)),
+                        ),
                 )
         });
         div()

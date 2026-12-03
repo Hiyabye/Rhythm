@@ -1,7 +1,7 @@
 use super::{
-    archive_bundle_name, install_at, kept_backup_message, replace, tool, validate_archive_modes,
-    validate_files, InstallDir, ReplacementError, ENOTSUP, EROFS, INVALID, MOVE_APP, PERMISSION,
-    RESTART_FAILED,
+    archive_bundle_name, archive_listing, archive_unpacked_size, install_at, kept_backup_message,
+    replace, tool, validate_and_normalize_files, validate_archive_contents, InstallDir,
+    ReplacementError, ENOTSUP, EROFS, INVALID, MOVE_APP, PERMISSION, RESTART_FAILED,
 };
 use std::{
     fs, io,
@@ -79,6 +79,127 @@ where
 
 fn marker(exe: &Path) -> String {
     fs::read_to_string(exe).unwrap()
+}
+
+#[test]
+fn refuses_a_bundle_declaring_a_different_executable() {
+    let work = workspace();
+    let source = work.0.join("source");
+    let exe = bundle(&work.0, "Installed.app", IDENTIFIER, "1.0.0", "old");
+    let new_bundle = source.join("Rhythm.app");
+    let binaries = new_bundle.join("Contents/MacOS");
+    fs::create_dir_all(&binaries).unwrap();
+    let plist = fs::read_to_string(work.0.join("Installed.app/Contents/Info.plist")).unwrap();
+    fs::write(
+        new_bundle.join("Contents/Info.plist"),
+        plist
+            .replace("1.0.0", "2.0.0")
+            .replace("rhythm</string>", "alternate</string>"),
+    )
+    .unwrap();
+    let candidate = binaries.join("rhythm");
+    // The original name is nested code. Its signature must be embedded
+    // because the updater archive omits extended attributes.
+    fs::write(&candidate, fs::read("/usr/bin/true").unwrap()).unwrap();
+    let alternate = binaries.join("alternate");
+    fs::write(&alternate, b"#!/bin/sh\nexit 0\n").unwrap();
+    for executable in [&candidate, &alternate] {
+        fs::set_permissions(executable, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    assert!(tool("/usr/bin/codesign")
+        .args(["-f", "-s", "-"])
+        .arg(&candidate)
+        .status()
+        .unwrap()
+        .success());
+    assert!(tool("/usr/bin/codesign")
+        .args(["-s", "-"])
+        .arg(&new_bundle)
+        .status()
+        .unwrap()
+        .success());
+    verify_signature(&new_bundle);
+    let package = archive(&source, &["Rhythm.app"]);
+    assert_eq!(
+        install(&work.0, &exe, &package, |_| panic!(
+            "declared executable mismatch reached launch"
+        )),
+        Err(INVALID.into())
+    );
+    assert!(marker(&exe).contains("old"));
+}
+
+fn verify_signature(app: &Path) {
+    assert!(tool("/usr/bin/codesign")
+        .args(["--verify", "--strict", "--deep"])
+        .arg(app)
+        .status()
+        .unwrap()
+        .success());
+}
+
+#[test]
+fn normalizes_signed_bundle_modes_and_leaves_symlinks_in_place() {
+    let work = workspace();
+    let source = work.0.join("source");
+    let exe = bundle(&work.0, "Installed.app", IDENTIFIER, "1.0.0", "old");
+    let candidate = bundle(&source, "Rhythm.app", IDENTIFIER, "2.0.0", "new");
+    let new_bundle = source.join("Rhythm.app");
+    let resources = new_bundle.join("Contents/Resources");
+    fs::create_dir(&resources).unwrap();
+    fs::write(resources.join("data"), b"content").unwrap();
+    symlink("data", resources.join("alias")).unwrap();
+    assert!(tool("/usr/bin/codesign")
+        .args(["-f", "-s", "-"])
+        .arg(&new_bundle)
+        .status()
+        .unwrap()
+        .success());
+    for (path, mode) in [
+        (new_bundle.as_path(), 0o777),
+        (candidate.as_path(), 0o777),
+        (resources.join("data").as_path(), 0o666),
+    ] {
+        fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
+    }
+    verify_signature(&new_bundle);
+
+    let package = archive(&source, &["Rhythm.app"]);
+    let archive_file = source.join("measurement.tar.gz");
+    fs::write(&archive_file, &package).unwrap();
+    let size = archive_unpacked_size(&archive_listing(&archive_file, "-tvzf").unwrap()).unwrap();
+    eprintln!("fixture unpacked size {size} bytes");
+    assert!(size >= fs::metadata(&candidate).unwrap().len());
+
+    install(&work.0, &exe, &package, |_| Ok(())).unwrap();
+    let installed = work.0.join("Installed.app");
+    for (name, mode) in [
+        ("", 0o755),
+        ("Contents/MacOS/rhythm", 0o755),
+        ("Contents/Resources/data", 0o644),
+    ] {
+        let permissions = fs::symlink_metadata(installed.join(name))
+            .unwrap()
+            .permissions();
+        assert_eq!(permissions.mode() & 0o777, mode, "{name}");
+    }
+    assert_eq!(
+        fs::read_link(installed.join("Contents/Resources/alias")).unwrap(),
+        Path::new("data")
+    );
+    verify_signature(&installed);
+}
+
+#[test]
+fn unpacked_size_limit_sums_entries_before_extraction() {
+    let listing = format!(
+        "-rwxr-xr-x  0 501 20 {} Dec  3 15:20 Rhythm.app/Contents/MacOS/rhythm\n\
+         -rw-r--r--  0 501 20 256 Dec  3 15:20 Rhythm.app/Contents/Resources/asset\n",
+        (1u64 << 30) - 256
+    );
+    assert_eq!(archive_unpacked_size(listing.as_bytes()), Ok(1 << 30));
+    let above = listing.replace("20 256 Dec", "20 257 Dec");
+    assert_eq!(archive_unpacked_size(above.as_bytes()), Err(()));
 }
 
 #[test]
@@ -251,11 +372,15 @@ fn the_post_extraction_walk_rejects_absolute_and_escaping_links() {
     fs::write(&file, b"regular").unwrap();
     let link = root.join("internal");
     symlink("file", &link).unwrap();
-    assert!(validate_files(&root, &root).is_ok());
+    assert!(validate_and_normalize_files(&root, &root).is_ok());
     for target in [Path::new("../outside"), file.as_path()] {
         fs::remove_file(&link).unwrap();
         symlink(target, &link).unwrap();
-        assert_eq!(validate_files(&root, &root), Err(()), "{target:?}");
+        assert_eq!(
+            validate_and_normalize_files(&root, &root),
+            Err(()),
+            "{target:?}"
+        );
     }
     // An intermediate path may leave the bundle and then reenter it.
     let bridge = work.0.join("bridge");
@@ -263,7 +388,7 @@ fn the_post_extraction_walk_rejects_absolute_and_escaping_links() {
     fs::remove_file(&link).unwrap();
     symlink("../bridge/file", &link).unwrap();
     assert!(link.canonicalize().unwrap().starts_with(&root));
-    assert_eq!(validate_files(&root, &root), Err(()));
+    assert_eq!(validate_and_normalize_files(&root, &root), Err(()));
 }
 
 #[test]
@@ -272,7 +397,7 @@ fn setuid_and_setgid_modes_are_refused_even_if_the_host_would_clear_them() {
     for mode in [0o644, 0o4755, 0o2644] {
         let file = path_archive(&work.0, "Rhythm.app/file", mode);
         assert_eq!(
-            validate_archive_modes(&file),
+            validate_archive_contents(&file),
             if mode == 0o644 { Ok(()) } else { Err(()) },
             "{mode:o}"
         );

@@ -648,6 +648,197 @@ async fn cancelling_update_confirmation_preserves_the_staged_install_action(
     harness.finish(cx).await;
 }
 
+mod update_retry {
+    use super::{click, click_in, enabled, shown, Harness, Page, Pane, Start, TestAppContext};
+    use crate::settings::{TestUpdateActions, UpdateAction as Action};
+    use gpui_kit::test::TestQueryExt as _;
+
+    async fn open(cx: &mut TestAppContext, version: &'static str, fail: Vec<Action>) -> Harness {
+        cx.update(|cx| {
+            cx.set_global(TestUpdateActions {
+                attempts: Vec::new(),
+                fail,
+            })
+        });
+        Harness::open(
+            cx,
+            Start {
+                page: Page::Settings(Pane::Data),
+                updater: Some(version),
+                ..Start::default()
+            },
+        )
+        .await
+    }
+
+    async fn retry(harness: &Harness, cx: &mut TestAppContext, expected: &[Action]) {
+        harness
+            .until(cx, |window, _| enabled(window, "다시 시도"))
+            .await;
+        harness.read(cx, |window, cx| {
+            click_in(window, "page", "다시 시도", cx);
+            assert_eq!(cx.global::<TestUpdateActions>().attempts, expected);
+        });
+    }
+
+    #[gpui_kit::test]
+    async fn update_retry_reloads_the_automatic_check_setting(cx: &mut TestAppContext) {
+        let harness = open(cx, "0.0.0", vec![Action::Load]).await;
+        let auto = "자동으로 업데이트 확인";
+        harness.read(cx, |window, _| assert!(!enabled(window, auto)));
+        retry(&harness, cx, &[Action::Load, Action::Load]).await;
+        harness.until(cx, |window, _| enabled(window, auto)).await;
+        harness.read(cx, |window, _| {
+            assert_eq!(window.find_by_label(auto).checked(), Some(true));
+            assert!(!shown(window, "다시 시도"));
+        });
+        harness.finish(cx).await;
+    }
+
+    #[gpui_kit::test]
+    async fn update_retry_resaves_the_intended_preference_without_checking(
+        cx: &mut TestAppContext,
+    ) {
+        let save = Action::SavePreference(false);
+        let harness = open(cx, "0.0.0", vec![save]).await;
+        let auto = "자동으로 업데이트 확인";
+        harness.until(cx, |window, _| enabled(window, auto)).await;
+        harness.read(cx, |window, cx| click_in(window, "page", auto, cx));
+        assert!(harness.core(async |app| app.settings().update_check()));
+        retry(&harness, cx, &[Action::Load, save, save]).await;
+        harness
+            .until(cx, |window, _| {
+                window.find_by_label(auto).checked() == Some(false)
+            })
+            .await;
+        assert!(!harness.core(async |app| app.settings().update_check()));
+        harness.read(cx, |window, _| assert!(!shown(window, "취소")));
+        harness.finish(cx).await;
+    }
+
+    #[gpui_kit::test]
+    async fn update_retry_repeats_a_failed_check(cx: &mut TestAppContext) {
+        let harness = open(cx, "0.0.0", vec![Action::Check]).await;
+        harness
+            .until(cx, |window, _| enabled(window, "업데이트 확인"))
+            .await;
+        harness.read(cx, |window, cx| {
+            click_in(window, "page", "업데이트 확인", cx)
+        });
+        retry(&harness, cx, &[Action::Load, Action::Check, Action::Check]).await;
+        harness
+            .until(cx, |window, _| shown(window, "최신 버전입니다."))
+            .await;
+        harness.finish(cx).await;
+    }
+
+    #[cfg(any(
+        all(target_os = "macos", target_arch = "aarch64"),
+        all(windows, target_arch = "x86_64")
+    ))]
+    #[gpui_kit::test]
+    async fn update_retry_repeats_a_failed_download(cx: &mut TestAppContext) {
+        let harness = open(cx, "9.9.9", vec![Action::Download]).await;
+        harness
+            .until(cx, |window, _| enabled(window, "업데이트 확인"))
+            .await;
+        harness.read(cx, |window, cx| {
+            click_in(window, "page", "업데이트 확인", cx)
+        });
+        harness
+            .until(cx, |window, _| enabled(window, "다운로드 및 설치"))
+            .await;
+        harness.read(cx, |window, cx| {
+            click_in(window, "page", "다운로드 및 설치", cx)
+        });
+        retry(
+            &harness,
+            cx,
+            &[
+                Action::Load,
+                Action::Check,
+                Action::Download,
+                Action::Download,
+            ],
+        )
+        .await;
+        harness.until(cx, |window, _| shown(window, "취소")).await;
+        harness.press(cx, "escape");
+        harness
+            .until(cx, |window, _| enabled(window, "설치 및 다시 시작"))
+            .await;
+        harness.finish(cx).await;
+    }
+
+    #[cfg(any(
+        all(target_os = "macos", target_arch = "aarch64"),
+        all(windows, target_arch = "x86_64")
+    ))]
+    #[gpui_kit::test]
+    async fn update_retry_confirms_and_installs_the_staged_package_again(cx: &mut TestAppContext) {
+        let save = Action::SavePreference(false);
+        let harness = open(cx, "9.9.9", vec![save, Action::Install, Action::Install]).await;
+        harness
+            .until(cx, |window, _| enabled(window, "업데이트 확인"))
+            .await;
+        harness.read(cx, |window, cx| {
+            click_in(window, "page", "업데이트 확인", cx)
+        });
+        harness
+            .until(cx, |window, _| enabled(window, "다운로드 및 설치"))
+            .await;
+        harness.read(cx, |window, cx| {
+            click_in(window, "page", "다운로드 및 설치", cx)
+        });
+        harness.until(cx, |window, _| shown(window, "취소")).await;
+        harness.press(cx, "escape");
+        let auto = "자동으로 업데이트 확인";
+        harness.until(cx, |window, _| enabled(window, auto)).await;
+        harness.read(cx, |window, cx| click_in(window, "page", auto, cx));
+        retry(
+            &harness,
+            cx,
+            &[Action::Load, Action::Check, Action::Download, save, save],
+        )
+        .await;
+        harness
+            .until(cx, |window, _| {
+                window.find_by_label(auto).checked() == Some(false)
+            })
+            .await;
+        harness.read(cx, |window, cx| {
+            assert!(
+                !shown(window, "취소"),
+                "a preference retry cannot offer installation"
+            );
+            click_in(window, "page", "설치 및 다시 시작", cx);
+        });
+        harness.until(cx, |window, _| shown(window, "취소")).await;
+        harness.read(cx, |window, cx| click(window, "설치 및 다시 시작", cx));
+        let attempts = [
+            Action::Load,
+            Action::Check,
+            Action::Download,
+            save,
+            save,
+            Action::Install,
+        ];
+        retry(&harness, cx, &attempts).await;
+        harness.until(cx, |window, _| shown(window, "취소")).await;
+        harness.read(cx, |window, cx| click(window, "설치 및 다시 시작", cx));
+        harness
+            .until(cx, |window, _| enabled(window, "다시 시도"))
+            .await;
+        harness.read(cx, |_, cx| {
+            assert_eq!(
+                cx.global::<TestUpdateActions>().attempts,
+                [attempts.as_slice(), &[Action::Install]].concat()
+            );
+        });
+        harness.finish(cx).await;
+    }
+}
+
 #[gpui_kit::test]
 async fn the_first_tab_reaches_the_skip_link_and_enter_moves_into_the_page(
     cx: &mut TestAppContext,
