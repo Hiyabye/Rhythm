@@ -862,7 +862,9 @@ mod setup_update {
 }
 
 mod update_retry {
-    use super::{click, click_in, enabled, shown, Harness, Page, Pane, Start, TestAppContext};
+    use super::{
+        click, click_in, enabled, shown, Duration, Harness, Page, Pane, Start, TestAppContext,
+    };
     use crate::settings::{TestUpdateActions, UpdateAction as Action};
     use gpui_kit::test::TestQueryExt as _;
 
@@ -1004,7 +1006,11 @@ mod update_retry {
             click_in(window, "page", "다운로드 및 설치", cx)
         });
         harness.until(cx, |window, _| shown(window, "취소")).await;
+        // Let the entrance run on GPUI's test clock so dismissal exercises
+        // the exit animation. Its controls can still be found after closing.
+        cx.executor().advance_clock(Duration::from_millis(300));
         harness.press(cx, "escape");
+        harness.until(cx, |window, _| !shown(window, "취소")).await;
         let auto = "자동으로 업데이트 확인";
         harness.until(cx, |window, _| enabled(window, auto)).await;
         harness.read(cx, |window, cx| click_in(window, "page", auto, cx));
@@ -1028,6 +1034,7 @@ mod update_retry {
         });
         harness.until(cx, |window, _| shown(window, "취소")).await;
         harness.read(cx, |window, cx| click(window, "설치 및 다시 시작", cx));
+        harness.until(cx, |window, _| !shown(window, "취소")).await;
         let attempts = [
             Action::Load,
             Action::Check,
