@@ -47,6 +47,7 @@ use gpui_kit::{
 use rhythm_core::{
     app::{Snapshot, UpdateInfo},
     archive::model::{ArchiveSummary, SourceGroup, SourceInfo, SyncStatus},
+    backup::RestoreOutcome,
     extensions,
     shell::Event,
     storage::{
@@ -71,6 +72,11 @@ impl Global for MainWindowRef {}
 struct LastPage(Page);
 
 impl Global for LastPage {}
+
+/// Launch-wide restore report, cleared when the user dismisses it.
+struct RestoreAnnouncement(Option<RestoreOutcome>);
+
+impl Global for RestoreAnnouncement {}
 
 /// An announcement and its dismissal outlive any one main window.
 #[derive(Default)]
@@ -99,6 +105,15 @@ pub(crate) struct TestUpdateAnnouncementRead {
 
 #[cfg(test)]
 impl Global for TestUpdateAnnouncementRead {}
+
+#[cfg(test)]
+pub(crate) struct TestArchiveContextRead {
+    pub(crate) running: SyncStatus,
+    pub(crate) release: tokio::sync::oneshot::Receiver<()>,
+}
+
+#[cfg(test)]
+impl Global for TestArchiveContextRead {}
 
 fn read_update_announcement(cx: &mut App) {
     let read = cx
@@ -357,6 +372,50 @@ fn visible_studium(cx: &App) -> Option<Entity<StudiumPage>> {
     main.studium.as_ref().map(|(page, _)| page.clone())
 }
 
+fn banner_frame(id: &'static str, role: Role, label: String, palette: &Palette) -> a11y::Node {
+    let error = role == Role::Alert;
+    let color = if error {
+        palette.danger
+    } else {
+        palette.accent
+    };
+    div()
+        .id(id)
+        .test_support()
+        .role(role)
+        .aria_label(label)
+        .h_flex()
+        .flex_wrap()
+        .items_center()
+        .gap_3()
+        .p_3()
+        .rounded(radius::PANEL)
+        .border_1()
+        .when(error, |banner| {
+            banner
+                .text_color(palette.danger)
+                .border_color(palette.danger)
+        })
+        .when(!error, |banner| {
+            banner.bg(palette.pane).border_color(palette.line)
+        })
+        .child(icon(Name::Info).size(px(16.)).text_color(color))
+}
+
+fn banner_copy(
+    [title_id, detail_id]: [&'static str; 2],
+    title: impl Into<SharedString>,
+    detail: impl Into<SharedString>,
+    color: Rgba,
+) -> Div {
+    div()
+        .v_flex()
+        .flex_1()
+        .min_w(px(180.))
+        .child(text::HEADLINE.apply(a11y::heading(title_id, 2, title)))
+        .child(text::BODY.apply(a11y::label(detail_id, detail).text_color(color)))
+}
+
 const SKIP_LINK: &str = "본문으로 건너뛰기";
 
 pub(crate) struct MainWindow {
@@ -379,8 +438,13 @@ pub(crate) struct MainWindow {
     /// category (a Cybercampus course), set by a sidebar entry or the list.
     scope: String,
     scope_category: String,
-    /// Drops sidebar reads that a newer one replaced.
+    /// Drops reads that a newer context refresh replaced.
     context_generation: u64,
+    context_refreshing: bool,
+    context_error: Option<SharedString>,
+    /// A successful status read clears this without losing an error from
+    /// the other archive reads.
+    status_error: Option<SharedString>,
     pub(crate) error: Option<SharedString>,
     /// The save notice of the last settings change, and a key that changes
     /// with each notice so it animates again.
@@ -510,6 +574,9 @@ impl MainWindow {
             scope: String::new(),
             scope_category: String::new(),
             context_generation: 0,
+            context_refreshing: false,
+            context_error: None,
+            status_error: None,
             error: None,
             notice: None,
             notice_key: 0,
@@ -791,6 +858,7 @@ impl MainWindow {
                     }
                     TodayEvent::Settings(pane) => this.open_settings(*pane, cx),
                     TodayEvent::Setup => this.open_setup(cx),
+                    TodayEvent::RetryContext => this.refresh_context(cx),
                 });
             // The wide agenda is a sibling of the page scroll, so repaint
             // the window when its data changes.
@@ -807,6 +875,13 @@ impl MainWindow {
             .show_tasks(enabled.contains(&extensions::CYBERCAMPUS))
             .then(|| self.tasks.clone());
         today.update(cx, |today, cx| {
+            today.set_context_error(
+                self.context_error
+                    .as_ref()
+                    .or(self.status_error.as_ref())
+                    .cloned(),
+                cx,
+            );
             today.update_context(
                 &enabled,
                 archive_empty,
@@ -1027,23 +1102,46 @@ impl MainWindow {
                 .any(|source| source.subscribed && sidebar::is_cybercampus(source))
     }
 
-    /// Rereads the sidebar, header and Today; an emptied 휴지통 or
-    /// a board no longer subscribed leaves its page.
-    fn refresh_context(&mut self, cx: &mut Context<Self>) {
+    fn refresh_today(&self, cx: &mut Context<Self>) {
         if self.page == Page::Today {
             if let Some((today, _)) = &self.today {
                 today.update(cx, |today, cx| today.refresh(cx));
             }
         }
+    }
+
+    /// Rereads the sidebar, header and Today.
+    fn refresh_context(&mut self, cx: &mut Context<Self>) {
+        self.refresh_today(cx);
+        self.read_context(cx);
+    }
+
+    /// Rereads archive context and leaves pages that have become unreachable.
+    fn read_context(&mut self, cx: &mut Context<Self>) {
         self.context_generation += 1;
+        self.context_refreshing = true;
         let generation = self.context_generation;
         let enabled = self.enabled();
         let cybercampus = enabled.contains(&extensions::CYBERCAMPUS);
         let notices = enabled.contains(&extensions::NOTICES);
+        #[cfg(test)]
+        let status_release = cx
+            .has_global::<TestArchiveContextRead>()
+            .then(|| cx.remove_global::<TestArchiveContextRead>())
+            .map(|held| {
+                self.set_archive_status(Ok(held.running));
+                held.release
+            });
         let task = cx.global::<Backend>().run(move |app| async move {
-            let summary = app.archive().summary().await?;
-            let sources = app.archive().sources().await?;
-            let groups = app.archive().source_groups().await?;
+            let archive = app.archive();
+            #[cfg(test)]
+            if let Some(release) = status_release {
+                let _ = release.await;
+            }
+            let status = archive.status().await;
+            let summary = archive.summary().await?;
+            let sources = archive.sources().await?;
+            let groups = archive.source_groups().await?;
             let courses = if cybercampus {
                 app.cybercampus().courses().await.unwrap_or_default()
             } else {
@@ -1059,16 +1157,27 @@ impl MainWindow {
                 true => app.feed().status().await.ok(),
                 false => None,
             };
-            Ok((summary, sources, groups, courses, tasks, feed))
+            Ok((summary, sources, groups, courses, tasks, feed, status))
         });
         cx.spawn(async move |this, cx| {
-            let Ok((summary, sources, groups, courses, tasks, feed)) = task.await else {
-                return;
-            };
+            let result = task.await;
             let _ = this.update(cx, |this, cx| {
                 if generation != this.context_generation {
                     return;
                 }
+                this.context_refreshing = false;
+                let (summary, sources, groups, courses, tasks, feed, status) = match result {
+                    Ok(context) => {
+                        this.context_error = None;
+                        context
+                    }
+                    Err(error) => {
+                        this.context_error = Some(reader::archive_error(&error).into());
+                        cx.notify();
+                        return;
+                    }
+                };
+                let archive_finished = this.set_archive_status(status);
                 this.summary = Some(summary);
                 this.sources = sources.into();
                 this.groups = groups;
@@ -1086,20 +1195,26 @@ impl MainWindow {
                         calendar.set_tasks(Arc::default(), None, cx);
                     }
                 });
-                this.set_feed(feed, cx);
+                let feed_finished = this.set_feed(feed, cx);
                 this.leave_unreachable();
+                if archive_finished || feed_finished {
+                    this.refresh_after_sync(cx);
+                }
                 cx.notify();
             });
         })
         .detach();
     }
 
-    fn set_feed(&mut self, feed: Option<FeedStatus>, cx: &mut Context<Self>) {
+    fn set_feed(&mut self, feed: Option<FeedStatus>, cx: &mut Context<Self>) -> bool {
+        let finished = self.feed.as_ref().is_some_and(|feed| feed.running)
+            && feed.as_ref().is_some_and(|feed| !feed.running);
         self.feed = feed;
         if let Some((list, _)) = &self.list {
             let feed = self.feed.clone();
             list.update(cx, |list, cx| list.set_feed(feed, cx));
         }
+        finished
     }
 
     /// Every two seconds: the Cybercampus job and the notice feed. The sync
@@ -1108,7 +1223,7 @@ impl MainWindow {
     async fn poll(this: WeakEntity<Self>, cx: &mut AsyncApp) {
         loop {
             cx.background_executor().timer(Duration::from_secs(2)).await;
-            let Ok(task) = this.update(cx, |this, cx| {
+            let Ok(request) = this.update(cx, |this, cx| {
                 if this.page == Page::Calendar {
                     this.calendar.update(cx, |calendar, cx| calendar.tick(cx));
                 }
@@ -1117,23 +1232,34 @@ impl MainWindow {
                         today.update(cx, |today, cx| today.tick(cx));
                     }
                 }
+                // The full context refresh already reads status. Keep a poll
+                // from replacing that result, even if one read takes longer.
+                if this.context_refreshing {
+                    return None;
+                }
                 let notices = this.enabled().contains(&extensions::NOTICES);
-                cx.global::<Backend>().run(move |app| async move {
+                let task = cx.global::<Backend>().run(move |app| async move {
                     let job = app.archive().status().await?;
                     let feed = match notices {
                         true => app.feed().status().await.ok(),
                         false => None,
                     };
                     Ok((job, feed))
-                })
+                });
+                Some((this.context_generation, task))
             }) else {
                 return;
             };
-            let Ok((job, feed)) = task.await else {
+            let Some((generation, task)) = request else {
                 continue;
             };
+            let result = task.await;
             if this
-                .update(cx, |this, cx| this.polled(job, feed, cx))
+                .update(cx, |this, cx| {
+                    if generation == this.context_generation {
+                        this.polled(result, cx);
+                    }
+                })
                 .is_err()
             {
                 return;
@@ -1141,22 +1267,52 @@ impl MainWindow {
         }
     }
 
-    fn polled(&mut self, job: SyncStatus, feed: Option<FeedStatus>, cx: &mut Context<Self>) {
-        let finished = (self.sync.as_ref().is_some_and(|sync| sync.running) && !job.running)
-            || (self.feed.as_ref().is_some_and(|feed| feed.running)
-                && feed.as_ref().is_some_and(|feed| !feed.running));
+    fn set_archive_status(&mut self, status: Result<SyncStatus, String>) -> bool {
+        match status {
+            Ok(job) => {
+                self.status_error = None;
+                let finished = self.sync.as_ref().is_some_and(|sync| sync.running) && !job.running;
+                self.sync = Some(job);
+                finished
+            }
+            Err(error) => {
+                self.status_error = Some(reader::archive_error(&error).into());
+                false
+            }
+        }
+    }
+
+    fn polled(
+        &mut self,
+        result: Result<(SyncStatus, Option<FeedStatus>), String>,
+        cx: &mut Context<Self>,
+    ) {
         let shown = self.sync_line();
-        self.sync = Some(job);
-        self.set_feed(feed, cx);
+        let previous_error = self.status_error.clone();
+        let finished = match result {
+            Ok((job, feed)) => {
+                let archive_finished = self.set_archive_status(Ok(job));
+                let feed_finished = self.set_feed(feed, cx);
+                archive_finished || feed_finished
+            }
+            Err(error) => self.set_archive_status(Err(error)),
+        };
         if finished {
-            self.refresh_context(cx);
-            self.refresh_list(cx);
-            self.calendar.update(cx, |calendar, cx| calendar.reload(cx));
+            self.read_context(cx);
+            self.refresh_after_sync(cx);
         }
         // Each poll would otherwise redraw the whole window.
-        if self.sync_line() != shown {
+        if self.status_error != previous_error || self.sync_line() != shown {
             cx.notify();
         }
+    }
+
+    fn refresh_after_sync(&mut self, cx: &mut Context<Self>) {
+        // A context refresh may have started Today's reads before the sync
+        // committed. Start them again now that the accepted status is idle.
+        self.refresh_today(cx);
+        self.refresh_list(cx);
+        self.calendar.update(cx, |calendar, cx| calendar.reload(cx));
     }
 
     /// The sidebar's status line: what the job is doing, else the last
@@ -1268,7 +1424,7 @@ impl MainWindow {
         })
     }
 
-    /// Reads the settings snapshot and the archive counts after making
+    /// Reads the settings snapshot after making
     /// `change`; a saved setting or extension switch
     /// shows the save notice.
     pub(crate) fn load(&mut self, change: Option<Change>, cx: &mut Context<Self>) {
@@ -1294,15 +1450,17 @@ impl MainWindow {
                 }
                 None => app.settings().snapshot().await?,
             };
-            let summary = app.archive().summary().await?;
-            Ok((snapshot, summary))
+            Ok((snapshot, app.backup().restore_outcome()))
         });
         cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |this, cx| {
                 this.busy = false;
                 match result {
-                    Ok((snapshot, summary)) => {
+                    Ok((snapshot, restore_outcome)) => {
+                        if !cx.has_global::<RestoreAnnouncement>() {
+                            cx.set_global(RestoreAnnouncement(restore_outcome));
+                        }
                         if let Some(notice) = notice {
                             this.notice = Some(notice.into());
                             this.notice_key += 1;
@@ -1311,9 +1469,12 @@ impl MainWindow {
                             this.setup = Some(Setup::new(cx));
                         }
                         this.snapshot = Some(snapshot);
-                        this.summary = Some(summary);
                         this.error = None;
-                        this.leave_unreachable();
+                        // On first load, the archive counts decide whether a
+                        // nonempty Trash page can stay open.
+                        if this.page != Page::Trash || this.summary.is_some() {
+                            this.leave_unreachable();
+                        }
                         this.sync_reader(cx);
                         // The extensions decide the sidebar's sections.
                         this.refresh_context(cx);
@@ -1770,6 +1931,87 @@ impl MainWindow {
         entries
     }
 
+    fn error_banner(&self, cx: &Context<Self>) -> Option<a11y::Live> {
+        let error = self.error.as_ref()?;
+        let title = "작업을 완료하지 못했습니다";
+        let palette = theme::palette(cx);
+        let mut banner = banner_frame(
+            "shell-error",
+            Role::Alert,
+            format!("{title}. {error}"),
+            palette,
+        )
+        .child(banner_copy(
+            ["shell-error-title", "shell-error-detail"],
+            title,
+            error.clone(),
+            palette.danger,
+        ));
+        if self.snapshot.is_none() {
+            banner = banner.child(
+                Button::new("shell-error-retry")
+                    .link()
+                    .small()
+                    .label("다시 시도")
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                        this.error = None;
+                        this.load(None, cx);
+                        cx.notify();
+                    })),
+            );
+        }
+        Some(banner.live(accesskit::Live::Assertive))
+    }
+
+    fn restore_banner(&self, cx: &Context<Self>) -> Option<a11y::Live> {
+        let outcome = cx.try_global::<RestoreAnnouncement>()?.0.as_ref()?;
+        let title = "백업 복원을 마쳤습니다";
+        let mut detail = format!(
+            "공지 {}건과 첨부 자료 {}개를 복원하고 무결성을 확인했습니다.",
+            count(outcome.documents()),
+            count(outcome.resources()),
+        );
+        if outcome.unavailable_resources() > 0 {
+            detail.push_str(&format!(
+                " 백업 당시 내려받지 못한 첨부 자료 {}개는 포함되지 않았습니다.",
+                count(outcome.unavailable_resources()),
+            ));
+        }
+        if outcome.models_needing_reinstall() > 0 {
+            detail.push_str(&format!(
+                " 사용할 수 없는 AI 모델 {}개는 다시 설치해 주세요.",
+                count(outcome.models_needing_reinstall()),
+            ));
+        }
+        detail.push_str(" 이전 데이터는 복구용으로 데이터 폴더에 남아 있습니다.");
+        let palette = theme::palette(cx);
+        Some(
+            banner_frame(
+                "restore-banner",
+                Role::Status,
+                format!("{title}. {detail}"),
+                palette,
+            )
+            .child(banner_copy(
+                ["restore-banner-title", "restore-banner-detail"],
+                title,
+                detail,
+                palette.secondary,
+            ))
+            .child(
+                Button::new("restore-banner-dismiss")
+                    .link()
+                    .small()
+                    .label("닫기")
+                    .on_click(cx.listener(|_, _: &ClickEvent, _, cx| {
+                        cx.global_mut::<RestoreAnnouncement>().0 = None;
+                        cx.notify();
+                    })),
+            )
+            .live(accesskit::Live::Polite),
+        )
+    }
+
     fn update_banner(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
         if matches!(self.page, Page::Settings(_)) {
             return None;
@@ -1784,60 +2026,44 @@ impl MainWindow {
         let detail = "설정 → 데이터 및 정보에서 내려받으면 서명을 확인하고 설치 여부를 묻습니다. 그 전에는 아무것도 바뀌지 않습니다.";
         let palette = theme::palette(cx);
         Some(
-            div()
-                .id("update-banner")
-                .test_support()
-                .role(Role::Status)
-                .aria_label(format!("{title}. {detail}"))
-                .h_flex()
-                .flex_wrap()
-                .items_center()
-                .gap_3()
-                .p_3()
-                .rounded(radius::PANEL)
-                .border_1()
-                .border_color(palette.line)
-                .bg(palette.pane)
-                .child(icon(Name::Info).size(px(16.)).text_color(palette.accent))
-                .child(
-                    div()
-                        .v_flex()
-                        .flex_1()
-                        .min_w(px(180.))
-                        .child(text::HEADLINE.apply(a11y::heading("update-banner-title", 2, title)))
-                        .child(
-                            text::BODY.apply(
-                                a11y::label("update-banner-detail", detail)
-                                    .text_color(palette.secondary),
-                            ),
-                        ),
-                )
-                .child(
-                    div()
-                        .h_flex()
-                        .gap_2()
-                        .child(
-                            Button::new("update-banner-open")
-                                .link()
-                                .small()
-                                .label("업데이트 보기")
-                                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                                    this.open_settings(Pane::Data, cx);
-                                    this.focus_to = Some(PageFocus::About);
-                                })),
-                        )
-                        .child(
-                            Button::new("update-banner-dismiss")
-                                .link()
-                                .small()
-                                .label("나중에")
-                                .on_click(move |_, _, cx| {
-                                    cx.global_mut::<UpdateAnnouncement>().dismissed_version =
-                                        Some(version.clone());
-                                }),
-                        ),
-                )
-                .live(accesskit::Live::Polite),
+            banner_frame(
+                "update-banner",
+                Role::Status,
+                format!("{title}. {detail}"),
+                palette,
+            )
+            .child(banner_copy(
+                ["update-banner-title", "update-banner-detail"],
+                title,
+                detail,
+                palette.secondary,
+            ))
+            .child(
+                div()
+                    .h_flex()
+                    .gap_2()
+                    .child(
+                        Button::new("update-banner-open")
+                            .link()
+                            .small()
+                            .label("업데이트 보기")
+                            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                                this.open_settings(Pane::Data, cx);
+                                this.focus_to = Some(PageFocus::About);
+                            })),
+                    )
+                    .child(
+                        Button::new("update-banner-dismiss")
+                            .link()
+                            .small()
+                            .label("나중에")
+                            .on_click(move |_, _, cx| {
+                                cx.global_mut::<UpdateAnnouncement>().dismissed_version =
+                                    Some(version.clone());
+                            }),
+                    ),
+            )
+            .live(accesskit::Live::Polite),
         )
     }
 
@@ -2357,8 +2583,11 @@ impl Render for MainWindow {
                     .when(reader.is_none(), |page| {
                         page.child(a11y::reveal("header-unit", self.header(cx)))
                     })
-                    .when_some(self.error.clone(), |page, error| {
-                        page.child(a11y::alert("shell-error", error).text_color(palette.danger))
+                    .when_some(self.error_banner(cx), |page, banner| {
+                        page.section("shell-error-unit", banner)
+                    })
+                    .when_some(self.restore_banner(cx), |page, banner| {
+                        page.section("restore-banner-unit", banner)
                     })
                     .when_some(self.update_banner(cx), |page, banner| {
                         page.section("update-banner-unit", banner)

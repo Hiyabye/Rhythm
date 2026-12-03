@@ -15,6 +15,8 @@ use crate::{
     storage::notice_dates::NoticeDate,
 };
 use base64::Engine;
+#[cfg(any(test, feature = "test-support"))]
+use std::sync::atomic::Ordering;
 use std::{path::PathBuf, sync::Arc};
 use url::Url;
 
@@ -24,6 +26,15 @@ const IMAGE_LIMIT: usize = 10 * 1024 * 1024;
 pub struct Archive<'a>(pub(super) &'a App);
 
 impl Archive<'_> {
+    /// Refuses selected archive reads without closing admission for other app handles.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn fail_reads_for_test(&self, summary: bool, status: bool) {
+        self.0
+            .fail_archive_summary
+            .store(summary, Ordering::Relaxed);
+        self.0.fail_archive_status.store(status, Ordering::Relaxed);
+    }
+
     pub async fn sources(&self) -> Result<Vec<SourceInfo>, String> {
         let _lease = self.0.operation_gate.shared().await?;
         with_store(&self.0.store, |s| s.sources())
@@ -71,6 +82,10 @@ impl Archive<'_> {
 
     pub async fn summary(&self) -> Result<ArchiveSummary, String> {
         let _lease = self.0.operation_gate.shared().await?;
+        #[cfg(any(test, feature = "test-support"))]
+        if self.0.fail_archive_summary.load(Ordering::Relaxed) {
+            return Err("공지 개수를 확인하지 못했습니다.".into());
+        }
         with_store(&self.0.store, |s| s.archive_summary())
     }
 
@@ -207,6 +222,10 @@ impl Archive<'_> {
 
     pub async fn status(&self) -> Result<SyncStatus, String> {
         let _lease = self.0.operation_gate.shared().await?;
+        #[cfg(any(test, feature = "test-support"))]
+        if self.0.fail_archive_status.load(Ordering::Relaxed) {
+            return Err("공지 동기화 상태를 확인하지 못했습니다.".into());
+        }
         self.0.archive.status()
     }
 
