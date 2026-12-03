@@ -255,6 +255,7 @@ fn test_profile(start: &Start<'_>, onboarded: bool) -> (Profile, Backend, shell:
         Config {
             identifier: "io.github.hiyabye.rhythm.gpui.test".into(),
             user_agent: "Rhythm/test",
+            updater: None,
             runtime: runtime.handle().clone(),
             shell: Arc::new(shell),
         },

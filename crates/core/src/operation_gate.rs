@@ -47,6 +47,14 @@ impl AdmissionGate {
         }
     }
 
+    /// Takes a short lease only if it can be admitted immediately.
+    pub(crate) fn try_shared(self: &Arc<Self>) -> Option<AdmissionLease> {
+        self.ensure_open().ok()?;
+        let guard = self.lock.clone().try_read_owned().ok()?;
+        self.ensure_open().ok()?;
+        Some(AdmissionLease { _guard: guard })
+    }
+
     /// Close admission before waiting for existing leases to drain. Dropping
     /// the returned guard reopens admission; cancellation while waiting also
     /// reopens it through `Closing`'s drop implementation.

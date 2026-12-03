@@ -87,6 +87,7 @@ fn main() {
     let opened = Rhythm::open(Config {
         identifier: IDENTIFIER.into(),
         user_agent: USER_AGENT,
+        updater: None,
         runtime: runtime.handle().clone(),
         shell: Arc::new(shell),
     });

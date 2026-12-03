@@ -366,11 +366,11 @@ test('a fresh per-user install keeps the v2 default folder under Programs', () =
   assert.match(check, /\$installDir = Join-Path \$env:LOCALAPPDATA "Programs\\\$product"/);
 });
 
-test('Windows includes every license notice and macOS includes all except its two Windows-only texts', () => {
+test('both platforms include the updater notices and Windows includes the VC runtime notice', () => {
   const licenses = readdirSync(new URL('../assets/licenses/', import.meta.url)).map((name) => 'assets/licenses/' + name);
-  const windowsOnly = ['assets/licenses/Tauri-template-MIT.txt', 'assets/licenses/Microsoft-VC-Runtime-NOTICE.txt'];
+  const windowsOnly = 'assets/licenses/Microsoft-VC-Runtime-NOTICE.txt';
   assert.deepEqual([...windowsLicenses.values()].sort(), ['LICENSE', ...licenses].sort());
-  assert.deepEqual([...macosLicenses.values()].sort(), ['LICENSE', ...licenses.filter((path) => !windowsOnly.includes(path))].sort());
+  assert.deepEqual([...macosLicenses.values()].sort(), ['LICENSE', ...licenses.filter((path) => path !== windowsOnly)].sort());
 });
 
 // Minimal NSIS preprocessor for scripts/installer-hooks.nsh: expands macros,

@@ -5,8 +5,8 @@
 use std::sync::Arc;
 use tokio::sync::broadcast;
 
-/// Something the UI should react to. The Tauri app forwards each one to the
-/// frontend under the event name noted on its variant.
+/// Something the UI should react to. The Tauri app forwards events with a
+/// noted event name to its frontend.
 #[derive(Clone, Debug)]
 pub enum Event {
     /// A notice digest was clicked (`proactive://notification-clicked`).
@@ -19,6 +19,8 @@ pub enum Event {
     ThemeChanged(String),
     /// The saved 12/24-hour setting (`rhythm://clock-format-changed`).
     ClockFormatChanged(String),
+    /// An automatic update check found a newer release for this device.
+    UpdateAvailable(crate::app::UpdateInfo),
 }
 
 pub trait Shell: Send + Sync + 'static {

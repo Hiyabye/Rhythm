@@ -256,6 +256,8 @@ pub(crate) fn apply_event(event: Event, cx: &mut App) {
             Event::NoticeClicked(_) | Event::ReminderClicked(_) | Event::StudiumClicked(_) => {
                 return
             }
+            // PR 3 handles core updater notifications in GPUI.
+            Event::UpdateAvailable(_) => return,
         }
         cx.notify();
     });

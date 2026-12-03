@@ -22,6 +22,7 @@ mod settings;
 mod studium;
 #[cfg(test)]
 mod tests;
+mod updater;
 
 pub use ai::{Ai, AiSnapshot, DuplicateNotices};
 pub use archive::{original_link, Archive, LocalImage};
@@ -36,6 +37,10 @@ pub use personalization::Personalization;
 pub use proactive::Proactive;
 pub use settings::{storage_error, Lifecycle, Settings, Snapshot};
 pub use studium::{Studium, StudiumMini};
+pub use updater::{
+    AutoCheck, PackageKind, Progress as UpdateProgress, StagedUpdate, UpdateInfo, Updater,
+    UpdaterConfig,
+};
 
 use crate::{
     archive::sync,
@@ -67,9 +72,17 @@ pub struct Config {
     /// `Rhythm/<version>` for the app's own requests. Core cannot name it
     /// itself: its package version is 0.0.0.
     pub user_agent: &'static str,
+    /// A trusted updater key and running version, supplied by keyed builds.
+    pub updater: Option<UpdaterConfig>,
     /// The runtime that background loops and notification receivers run on.
     pub runtime: Handle,
     pub shell: Arc<dyn Shell>,
+}
+
+impl Config {
+    fn take_updater(&mut self) -> Result<updater::State, OpenError> {
+        updater::State::new(self.updater.take(), self.user_agent).map_err(OpenError::Failed)
+    }
 }
 
 /// Why [`App::open`] did not open the app.
@@ -126,6 +139,7 @@ pub struct App {
     proactive: Arc<crate::proactive::Scheduler>,
     archive: Arc<sync::Controller>,
     feed: Arc<crate::feed::Controller>,
+    updater: Arc<updater::State>,
     studium: Arc<crate::studium::controller::Controller>,
     studium_notifications: Arc<crate::studium::notification::Notifications>,
     network: network::Network,
@@ -198,7 +212,8 @@ impl App {
     /// Locks the data directory, finishes a restore the last run staged, opens
     /// the store and builds every controller. Nothing runs in the background
     /// until [`App::start`].
-    pub fn open(config: Config) -> Result<Self, OpenError> {
+    pub fn open(mut config: Config) -> Result<Self, OpenError> {
+        let updater = config.take_updater()?;
         let data_root = paths::data_root(&config.identifier).map_err(OpenError::Failed)?;
         let resources = paths::resource_dir().map_err(OpenError::Failed)?;
         // Tests never reach the operating system's credential store.
@@ -211,6 +226,7 @@ impl App {
             data_root,
             &resources,
             config,
+            updater,
             archive,
             network::Network::live,
         )
@@ -235,12 +251,13 @@ impl App {
     pub fn open_in_dir_with_network(
         data_root: PathBuf,
         resources: &Path,
-        config: Config,
+        mut config: Config,
         network: TestNetwork,
     ) -> Result<Self, OpenError> {
+        let updater = config.take_updater()?;
         let archive =
             sync::Controller::with_connector(crate::archive::cybercampus::Connector::memory());
-        Self::open_in(data_root, resources, config, archive, |_| {
+        Self::open_in(data_root, resources, config, updater, archive, |_| {
             Ok(network::Network::Scripted(network))
         })
     }
@@ -249,6 +266,7 @@ impl App {
         data_root: PathBuf,
         resources: &Path,
         config: Config,
+        updater: updater::State,
         archive: Arc<sync::Controller>,
         make_network: impl FnOnce(&'static str) -> Result<network::Network, String>,
     ) -> Result<Self, OpenError> {
@@ -304,6 +322,7 @@ impl App {
             proactive: Arc::new(proactive),
             archive,
             feed,
+            updater: Arc::new(updater),
             studium,
             studium_notifications,
             network,
@@ -330,8 +349,8 @@ impl App {
     }
 
     /// Starts the background work: seat alerts (while Studium and `proactive`
-    /// are on), the shell's Studium views, the 휴지통 and notice-date loops and
-    /// the loops of the extensions that are on (feed, scheduler, classifier).
+    /// are on), the shell's Studium views, the 휴지통 and notice-date loops,
+    /// automatic update checks for keyed builds and the enabled extension loops.
     /// Call it once, after the shell can serve the UI's calls.
     pub fn start(&self, views: Option<Arc<dyn StudiumViews>>) {
         if self.started.swap(true, Ordering::AcqRel) {
@@ -349,6 +368,7 @@ impl App {
             }
         }
         let shutdown = &self.maintenance_shutdown;
+        self.updater.start(self);
         // Nothing to stop yet: no loop runs before this call.
         drop(self.match_loops());
         self.runtime.spawn(crate::archive::run_auto_trash(
@@ -365,6 +385,10 @@ impl App {
 
     pub fn settings(&self) -> Settings<'_> {
         Settings(self)
+    }
+
+    pub fn updater(&self) -> Updater<'_> {
+        Updater(self)
     }
 
     pub fn archive(&self) -> Archive<'_> {
@@ -537,6 +561,7 @@ impl App {
     /// each. The shell calls it once when the process is about to end.
     pub async fn shutdown(&self) {
         self.maintenance_shutdown.store(true, Ordering::Release);
+        self.updater.shutdown().await;
         // Serialize cancellation against a start already admitted by the
         // gate but not yet registered. Starts recheck shutdown under Store.
         let studium_completion =

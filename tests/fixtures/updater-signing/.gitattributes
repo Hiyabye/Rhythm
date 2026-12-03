@@ -1,0 +1,2 @@
+# Signatures cover exact bytes: never convert line endings (Windows checkouts).
+* -text

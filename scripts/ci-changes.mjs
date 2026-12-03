@@ -27,6 +27,7 @@ const rules = {
     /^scripts\/(stage-llama\.mjs|llama-cpp\.json)$/,
     // Rust tests read these through include_str!.
     /^src\/lib\/UpdaterSettings\.svelte$/, /^\.impeccable\/design\.json$/,
+    /^tests\/fixtures\/updater-signing\//,
     // tauri-build fails when a bundled resource is missing or renamed.
     /^assets\/licenses\//],
   // Release builds run on main only; a pull request never builds packages.

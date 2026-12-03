@@ -57,7 +57,8 @@ test('each area selects only its own jobs', () => {
 });
 
 test('frontend files read by Rust tests also run the Rust jobs', () => {
-  for (const file of ['src/lib/UpdaterSettings.svelte']) {
+  for (const file of ['src/lib/UpdaterSettings.svelte', 'tests/fixtures/updater-signing/payload.txt',
+    'tests/fixtures/updater-signing/payload.txt.sig', 'tests/fixtures/updater-signing/disposable.key.pub']) {
     assert.deepEqual(classify([file]), { ...none, frontend: true, rust: true }, file);
   }
   // Windows CI runs its PowerShell scripts before the Rust tests.
