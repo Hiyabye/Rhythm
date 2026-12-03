@@ -95,6 +95,83 @@ where
     })
 }
 
+fn auto_check_row(
+    enabled: Option<bool>,
+    busy: bool,
+    on_click: impl Fn(&bool, &mut Window, &mut App) + 'static,
+) -> Row {
+    Row::new(AUTO).hint(Hint::new(AUTO, AUTO_HINT)).control(
+        Switch::new("update-auto")
+            .checked(enabled.unwrap_or(false))
+            .disabled(busy || enabled.is_none())
+            .accessibility_label(AUTO)
+            .on_click(on_click),
+    )
+}
+
+/// The setup row saves through the same preference as Settings. Errors keep
+/// the last displayed value so the user can try the switch again.
+#[derive(Default)]
+pub(crate) struct SetupUpdatePreference {
+    enabled: Option<bool>,
+    busy: bool,
+}
+
+impl SetupUpdatePreference {
+    pub(crate) fn load(&mut self, cx: &mut Context<Self>) {
+        if self.busy {
+            return;
+        }
+        self.enabled = None;
+        let read = run(cx, UpdateAction::Load, |app| async move {
+            app.updater().auto_check().map(|state| state.enabled)
+        });
+        self.apply(read, cx);
+    }
+
+    fn save(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        if self.busy || self.enabled.is_none() {
+            return;
+        }
+        let save = run(
+            cx,
+            UpdateAction::SavePreference(enabled),
+            move |app| async move { app.settings().set_update_check(enabled) },
+        );
+        self.apply(save, cx);
+    }
+
+    fn apply(
+        &mut self,
+        change: impl Future<Output = Result<bool, String>> + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        self.busy = true;
+        cx.spawn(async move |this, cx| {
+            let result = change.await;
+            let _ = this.update(cx, |this, cx| {
+                if let Ok(enabled) = result {
+                    this.enabled = Some(enabled);
+                }
+                this.busy = false;
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+}
+
+impl Render for SetupUpdatePreference {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        auto_check_row(
+            self.enabled,
+            self.busy,
+            cx.listener(|this, checked: &bool, _, cx| this.save(*checked, cx)),
+        )
+    }
+}
+
 #[derive(Default)]
 pub(super) struct UpdatePane {
     enabled: Option<bool>,
@@ -475,14 +552,10 @@ impl Render for UpdatePane {
                             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.check(cx))),
                     ),
             );
-        let auto = Row::new(AUTO).hint(Hint::new(AUTO, AUTO_HINT)).control(
-            Switch::new("update-auto")
-                .checked(self.enabled.unwrap_or(false))
-                .disabled(busy || self.enabled.is_none())
-                .accessibility_label(AUTO)
-                .on_click(
-                    cx.listener(|this, checked: &bool, _, cx| this.set_auto_check(*checked, cx)),
-                ),
+        let auto = auto_check_row(
+            self.enabled,
+            busy,
+            cx.listener(|this, checked: &bool, _, cx| this.set_auto_check(*checked, cx)),
         );
         let available = self
             .available
