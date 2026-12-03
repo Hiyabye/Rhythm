@@ -429,9 +429,13 @@ pub(crate) struct MainWindow {
     /// category (a Cybercampus course), set by a sidebar entry or the list.
     scope: String,
     scope_category: String,
-    /// Drops sidebar reads that a newer one replaced.
+    /// Drops reads that a newer context refresh replaced.
     context_generation: u64,
+    context_refreshing: bool,
     context_error: Option<SharedString>,
+    /// A successful status read clears this without losing an error from
+    /// the other archive reads.
+    status_error: Option<SharedString>,
     pub(crate) error: Option<SharedString>,
     /// The save notice of the last settings change, and a key that changes
     /// with each notice so it animates again.
@@ -561,7 +565,9 @@ impl MainWindow {
             scope: String::new(),
             scope_category: String::new(),
             context_generation: 0,
+            context_refreshing: false,
             context_error: None,
+            status_error: None,
             error: None,
             notice: None,
             notice_key: 0,
@@ -860,7 +866,13 @@ impl MainWindow {
             .show_tasks(enabled.contains(&extensions::CYBERCAMPUS))
             .then(|| self.tasks.clone());
         today.update(cx, |today, cx| {
-            today.set_context_error(self.context_error.clone(), cx);
+            today.set_context_error(
+                self.context_error
+                    .as_ref()
+                    .or(self.status_error.as_ref())
+                    .cloned(),
+                cx,
+            );
             today.update_context(
                 &enabled,
                 archive_empty,
@@ -1090,14 +1102,17 @@ impl MainWindow {
             }
         }
         self.context_generation += 1;
+        self.context_refreshing = true;
         let generation = self.context_generation;
         let enabled = self.enabled();
         let cybercampus = enabled.contains(&extensions::CYBERCAMPUS);
         let notices = enabled.contains(&extensions::NOTICES);
         let task = cx.global::<Backend>().run(move |app| async move {
-            let summary = app.archive().summary().await?;
-            let sources = app.archive().sources().await?;
-            let groups = app.archive().source_groups().await?;
+            let archive = app.archive();
+            let status = archive.status().await;
+            let summary = archive.summary().await?;
+            let sources = archive.sources().await?;
+            let groups = archive.source_groups().await?;
             let courses = if cybercampus {
                 app.cybercampus().courses().await.unwrap_or_default()
             } else {
@@ -1113,7 +1128,7 @@ impl MainWindow {
                 true => app.feed().status().await.ok(),
                 false => None,
             };
-            Ok((summary, sources, groups, courses, tasks, feed))
+            Ok((summary, sources, groups, courses, tasks, feed, status))
         });
         cx.spawn(async move |this, cx| {
             let result = task.await;
@@ -1121,7 +1136,8 @@ impl MainWindow {
                 if generation != this.context_generation {
                     return;
                 }
-                let (summary, sources, groups, courses, tasks, feed) = match result {
+                this.context_refreshing = false;
+                let (summary, sources, groups, courses, tasks, feed, status) = match result {
                     Ok(context) => {
                         this.context_error = None;
                         context
@@ -1132,6 +1148,7 @@ impl MainWindow {
                         return;
                     }
                 };
+                let sync_finished = this.set_archive_status(status);
                 this.summary = Some(summary);
                 this.sources = sources.into();
                 this.groups = groups;
@@ -1151,6 +1168,9 @@ impl MainWindow {
                 });
                 this.set_feed(feed, cx);
                 this.leave_unreachable();
+                if sync_finished {
+                    this.refresh_after_sync(cx);
+                }
                 cx.notify();
             });
         })
@@ -1171,7 +1191,7 @@ impl MainWindow {
     async fn poll(this: WeakEntity<Self>, cx: &mut AsyncApp) {
         loop {
             cx.background_executor().timer(Duration::from_secs(2)).await;
-            let Ok(task) = this.update(cx, |this, cx| {
+            let Ok(request) = this.update(cx, |this, cx| {
                 if this.page == Page::Calendar {
                     this.calendar.update(cx, |calendar, cx| calendar.tick(cx));
                 }
@@ -1180,23 +1200,34 @@ impl MainWindow {
                         today.update(cx, |today, cx| today.tick(cx));
                     }
                 }
+                // The full context refresh already reads status. Keep a poll
+                // from replacing that result, even if one read takes longer.
+                if this.context_refreshing {
+                    return None;
+                }
                 let notices = this.enabled().contains(&extensions::NOTICES);
-                cx.global::<Backend>().run(move |app| async move {
+                let task = cx.global::<Backend>().run(move |app| async move {
                     let job = app.archive().status().await?;
                     let feed = match notices {
                         true => app.feed().status().await.ok(),
                         false => None,
                     };
                     Ok((job, feed))
-                })
+                });
+                Some((this.context_generation, task))
             }) else {
                 return;
             };
-            let Ok((job, feed)) = task.await else {
+            let Some((generation, task)) = request else {
                 continue;
             };
+            let result = task.await;
             if this
-                .update(cx, |this, cx| this.polled(job, feed, cx))
+                .update(cx, |this, cx| {
+                    if generation == this.context_generation {
+                        this.polled(result, cx);
+                    }
+                })
                 .is_err()
             {
                 return;
@@ -1204,22 +1235,51 @@ impl MainWindow {
         }
     }
 
-    fn polled(&mut self, job: SyncStatus, feed: Option<FeedStatus>, cx: &mut Context<Self>) {
-        let finished = (self.sync.as_ref().is_some_and(|sync| sync.running) && !job.running)
-            || (self.feed.as_ref().is_some_and(|feed| feed.running)
-                && feed.as_ref().is_some_and(|feed| !feed.running));
+    fn set_archive_status(&mut self, status: Result<SyncStatus, String>) -> bool {
+        match status {
+            Ok(job) => {
+                self.status_error = None;
+                let finished = self.sync.as_ref().is_some_and(|sync| sync.running) && !job.running;
+                self.sync = Some(job);
+                finished
+            }
+            Err(error) => {
+                self.status_error = Some(reader::archive_error(&error).into());
+                false
+            }
+        }
+    }
+
+    fn polled(
+        &mut self,
+        result: Result<(SyncStatus, Option<FeedStatus>), String>,
+        cx: &mut Context<Self>,
+    ) {
         let shown = self.sync_line();
-        self.sync = Some(job);
-        self.set_feed(feed, cx);
+        let previous_error = self.status_error.clone();
+        let finished = match result {
+            Ok((job, feed)) => {
+                let archive_finished = self.set_archive_status(Ok(job));
+                let feed_finished = self.feed.as_ref().is_some_and(|feed| feed.running)
+                    && feed.as_ref().is_some_and(|feed| !feed.running);
+                self.set_feed(feed, cx);
+                archive_finished || feed_finished
+            }
+            Err(error) => self.set_archive_status(Err(error)),
+        };
         if finished {
             self.refresh_context(cx);
-            self.refresh_list(cx);
-            self.calendar.update(cx, |calendar, cx| calendar.reload(cx));
+            self.refresh_after_sync(cx);
         }
         // Each poll would otherwise redraw the whole window.
-        if self.sync_line() != shown {
+        if self.status_error != previous_error || self.sync_line() != shown {
             cx.notify();
         }
+    }
+
+    fn refresh_after_sync(&mut self, cx: &mut Context<Self>) {
+        self.refresh_list(cx);
+        self.calendar.update(cx, |calendar, cx| calendar.reload(cx));
     }
 
     /// The sidebar's status line: what the job is doing, else the last
@@ -1331,7 +1391,7 @@ impl MainWindow {
         })
     }
 
-    /// Reads the settings snapshot and the archive counts after making
+    /// Reads the settings snapshot after making
     /// `change`; a saved setting or extension switch
     /// shows the save notice.
     pub(crate) fn load(&mut self, change: Option<Change>, cx: &mut Context<Self>) {
@@ -1357,15 +1417,14 @@ impl MainWindow {
                 }
                 None => app.settings().snapshot().await?,
             };
-            let summary = app.archive().summary().await?;
-            Ok((snapshot, summary, app.backup().restore_outcome()))
+            Ok((snapshot, app.backup().restore_outcome()))
         });
         cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |this, cx| {
                 this.busy = false;
                 match result {
-                    Ok((snapshot, summary, restore_outcome)) => {
+                    Ok((snapshot, restore_outcome)) => {
                         if !cx.has_global::<RestoreAnnouncement>() {
                             cx.set_global(RestoreAnnouncement(restore_outcome));
                         }
@@ -1377,9 +1436,12 @@ impl MainWindow {
                             this.setup = Some(Setup::new(cx));
                         }
                         this.snapshot = Some(snapshot);
-                        this.summary = Some(summary);
                         this.error = None;
-                        this.leave_unreachable();
+                        // On first load, the archive counts decide whether a
+                        // nonempty Trash page can stay open.
+                        if this.page != Page::Trash || this.summary.is_some() {
+                            this.leave_unreachable();
+                        }
                         this.sync_reader(cx);
                         // The extensions decide the sidebar's sections.
                         this.refresh_context(cx);

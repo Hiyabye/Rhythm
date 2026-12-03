@@ -139,6 +139,10 @@ pub struct App {
     data_root: PathBuf,
     proactive: Arc<crate::proactive::Scheduler>,
     archive: Arc<sync::Controller>,
+    #[cfg(any(test, feature = "test-support"))]
+    fail_archive_summary: AtomicBool,
+    #[cfg(any(test, feature = "test-support"))]
+    fail_archive_status: AtomicBool,
     feed: Arc<crate::feed::Controller>,
     updater: Arc<updater::State>,
     studium: Arc<crate::studium::controller::Controller>,
@@ -322,6 +326,10 @@ impl App {
             data_root,
             proactive: Arc::new(proactive),
             archive,
+            #[cfg(any(test, feature = "test-support"))]
+            fail_archive_summary: AtomicBool::default(),
+            #[cfg(any(test, feature = "test-support"))]
+            fail_archive_status: AtomicBool::default(),
             feed,
             updater: Arc::new(updater),
             studium,

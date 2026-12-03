@@ -7,6 +7,12 @@ use rhythm_core::{extensions, storage::intelligence::AiModel};
 
 const MAINTENANCE: &str = "백업, 복원 또는 업데이트를 진행 중입니다. 완료 후 다시 시도해 주세요.";
 const RESTORED: &str = "백업 복원을 마쳤습니다";
+const SUMMARY_FAILURE: &str = "공지 개수를 확인하지 못했습니다.";
+const STATUS_FAILURE: &str = "공지 동기화 상태를 확인하지 못했습니다.";
+const SIMPLE_RESTORE: &str = concat!(
+    "공지 1건과 첨부 자료 0개를 복원하고 무결성을 확인했습니다.",
+    " 이전 데이터는 복구용으로 데이터 폴더에 남아 있습니다.",
+);
 
 fn restored_parts(window: &mut Window, detail: &str) {
     let node = window.try_find("restore-banner");
@@ -79,13 +85,17 @@ fn seed_restore(store: &Store, board: &str, root: &std::path::Path) -> Result<()
     })
 }
 
-async fn restored_harness(cx: &mut TestAppContext, populated: bool) -> Harness {
+fn restored_profile(
+    populated: bool,
+    onboarded: bool,
+    extensions: &[&str],
+) -> (super::Profile, Backend, crate::shell::Commands) {
     let start = Start {
-        extensions: &[extensions::NOTICES],
+        extensions,
         notices: &["복원할 공지"],
         ..Start::default()
     };
-    let (profile, backend, commands) = test_profile(&start, true);
+    let (profile, backend, commands) = test_profile(&start, onboarded);
     drop(commands);
     let Backend { app, runtime } = backend;
     let data = profile.0.join("data");
@@ -105,7 +115,7 @@ async fn restored_harness(cx: &mut TestAppContext, populated: bool) -> Harness {
             .expect("the populated restore fixture");
         }
         let archive = profile.0.join("fixture.rhythm-backup");
-        let operation = |name| format!("view-restore-{populated}-{name}");
+        let operation = |name| format!("view-restore-{populated}-{onboarded}-{name}");
         app.backup()
             .create(archive.clone(), operation("create"))
             .await
@@ -122,8 +132,12 @@ async fn restored_harness(cx: &mut TestAppContext, populated: bool) -> Harness {
         app.backup().restore_outcome().is_some(),
         "core finalized the staged restore"
     );
-    let harness =
-        Harness::open_unloaded(cx, Page::Today, profile, Backend { app, runtime }, commands);
+    (profile, Backend { app, runtime }, commands)
+}
+
+async fn restored_harness(cx: &mut TestAppContext, populated: bool) -> Harness {
+    let (profile, backend, commands) = restored_profile(populated, true, &[extensions::NOTICES]);
+    let harness = Harness::open_unloaded(cx, Page::Today, profile, backend, commands);
     harness.wait_for_snapshot(cx).await;
     harness
 }
@@ -173,10 +187,122 @@ async fn restore_report_shows_on_today_and_settings_until_dismissed(cx: &mut Tes
 #[gpui_kit::test]
 async fn restore_report_omits_optional_counts_when_zero(cx: &mut TestAppContext) {
     let harness = restored_harness(cx, false).await;
-    harness.read(cx, |window, _| restored_parts(
-        window,
-        "공지 1건과 첨부 자료 0개를 복원하고 무결성을 확인했습니다. 이전 데이터는 복구용으로 데이터 폴더에 남아 있습니다.",
-    ));
+    harness.read(cx, |window, _| restored_parts(window, SIMPLE_RESTORE));
+    harness.finish(cx).await;
+}
+
+fn context_alert(window: &mut Window, message: &str) -> bool {
+    window
+        .try_find("today-context-error")
+        .is_some_and(|node| node.role() == Some(Role::Alert) && node.label() == Some(message))
+}
+
+#[gpui_kit::test]
+async fn review_summary_failure_keeps_snapshot_setup_and_restore_report(cx: &mut TestAppContext) {
+    let (profile, backend, commands) =
+        restored_profile(false, false, &[extensions::NOTICES, extensions::WEEK]);
+    backend.app.archive().fail_reads_for_test(true, false);
+    let harness = Harness::open_unloaded(cx, Page::Today, profile, backend, commands);
+    harness
+        .until(cx, |window, _| {
+            window.try_find("setup-title").is_some() || window.try_find("shell-error").is_some()
+        })
+        .await;
+    harness.read(cx, |window, cx| {
+        assert!(
+            harness.view.upgrade().unwrap().read(cx).snapshot.is_some(),
+            "a successful settings snapshot survives the archive summary failure"
+        );
+        assert!(shown(window, "Rhythm에 오신 것을 환영합니다"));
+        click_in(window, "setup-flow", "건너뛰기", cx);
+    });
+    harness
+        .until(cx, |window, _| context_alert(window, SUMMARY_FAILURE))
+        .await;
+    harness.read(cx, |window, _| {
+        assert!(window.try_find("shell-error").is_none());
+        restored_parts(window, SIMPLE_RESTORE);
+    });
+    harness.app.archive().fail_reads_for_test(false, false);
+    harness.read(cx, |window, cx| click_in(window, "page", "다시 시도", cx));
+    harness
+        .until(cx, |window, _| {
+            window.try_find("today-context-error").is_none()
+        })
+        .await;
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
+async fn review_status_poll_announces_failure_and_clears_it_on_success(cx: &mut TestAppContext) {
+    let harness = Harness::open(
+        cx,
+        Start {
+            extensions: &[extensions::RECOMMENDATIONS],
+            ..Start::default()
+        },
+    )
+    .await;
+    harness
+        .until(cx, |window, _| shown(window, "Rhythm 시작하기"))
+        .await;
+    let maintenance = harness.core(async |app| app.exclusive_maintenance().await);
+    settle(
+        cx,
+        "a rejected archive status poll shows the context alert",
+        |cx| harness.read(cx, |window, _| context_alert(window, MAINTENANCE)),
+    )
+    .await;
+    drop(maintenance);
+    harness
+        .until(cx, |window, _| {
+            window.try_find("today-context-error").is_none()
+        })
+        .await;
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
+async fn review_week_only_retry_reads_status_and_shows_only_the_context_alert(
+    cx: &mut TestAppContext,
+) {
+    let harness = Harness::open(
+        cx,
+        Start {
+            extensions: &[extensions::WEEK],
+            ..Start::default()
+        },
+    )
+    .await;
+    harness.app.archive().fail_reads_for_test(false, true);
+    cx.update(|cx| {
+        harness
+            .view
+            .upgrade()
+            .unwrap()
+            .update(cx, |view, cx| view.refresh_after_reader_write(cx))
+    });
+    settle(
+        cx,
+        "the week-only context refresh reports an isolated status error",
+        |cx| harness.read(cx, |window, _| context_alert(window, STATUS_FAILURE)),
+    )
+    .await;
+    harness.read(cx, |window, cx| {
+        assert!(shown(window, "앞으로 7일"));
+        assert!(window.try_find("today-error").is_none());
+        click_in(window, "page", "다시 시도", cx);
+    });
+    harness.read(cx, |window, _| {
+        assert!(context_alert(window, STATUS_FAILURE))
+    });
+    harness.app.archive().fail_reads_for_test(false, false);
+    harness.read(cx, |window, cx| click_in(window, "page", "다시 시도", cx));
+    harness
+        .until(cx, |window, _| {
+            window.try_find("today-context-error").is_none()
+        })
+        .await;
     harness.finish(cx).await;
 }
 
