@@ -10,7 +10,7 @@ use std::{path::Path, time::Duration};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 /// Far above any real argument list; a longer message is dropped.
-const MAX_MESSAGE: u64 = 64 * 1024;
+const MAX_MESSAGE: u32 = 64 * 1024;
 /// How long a later launch keeps trying: the first takes the lock just before
 /// it starts listening.
 const CONNECT_FOR: Duration = Duration::from_secs(3);
@@ -165,12 +165,16 @@ mod update_launch_tests {
 /// Hands `args` (without the executable) to the running app. An error means
 /// it could not be reached, and the caller explains the taken lock instead.
 pub(crate) async fn forward(data_root: &Path, args: &[String]) -> Result<(), String> {
+    let message = encode(args);
+    if message.len() > MAX_MESSAGE as usize {
+        return Err("요청이 너무 깁니다.".into());
+    }
     let mut stream = tokio::time::timeout(CONNECT_FOR, endpoint::connect(data_root))
         .await
         .map_err(|_| "실행 중인 Rhythm에 연결하지 못했습니다.".to_string())??;
     tokio::time::timeout(EXCHANGE_FOR, async {
-        stream.write_all(&encode(args)).await?;
-        stream.shutdown().await?;
+        stream.write_u32_le(message.len() as u32).await?;
+        stream.write_all(&message).await?;
         stream.read_u8().await
     })
     .await
@@ -227,21 +231,25 @@ pub(crate) fn listen(data_root: &Path, runtime: &tokio::runtime::Runtime, cx: &m
     .detach();
 }
 
-/// Reads one later launch's arguments and acknowledges them.
+/// Reads one length-prefixed request and acknowledges it. A Windows pipe
+/// cannot half-close while the client waits for the answer.
 async fn receive<S>(stream: &mut S) -> Result<Vec<String>, String>
 where
     S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
 {
     tokio::time::timeout(EXCHANGE_FOR, async {
-        let mut message = Vec::new();
-        (&mut *stream)
-            .take(MAX_MESSAGE + 1)
-            .read_to_end(&mut message)
+        let length = stream
+            .read_u32_le()
             .await
             .map_err(|error| error.to_string())?;
-        if message.len() as u64 > MAX_MESSAGE {
+        if length > MAX_MESSAGE {
             return Err("요청이 너무 깁니다.".to_string());
         }
+        let mut message = vec![0; length as usize];
+        stream
+            .read_exact(&mut message)
+            .await
+            .map_err(|error| error.to_string())?;
         stream
             .write_u8(ACK)
             .await
@@ -355,12 +363,19 @@ mod endpoint {
 
     /// Pipe names are machine-wide, so the name carries the session: each
     /// signed-in user's Rhythm has its own.
-    fn name() -> io::Result<String> {
-        Ok(format!(
+    fn name(_data_root: &Path) -> io::Result<String> {
+        let name = format!(
             r"\\.\pipe\{}.instance.{}",
             crate::IDENTIFIER,
             session_of(unsafe { GetCurrentProcessId() })?
-        ))
+        );
+        // Give each test fixture a pipe of its own, separate from the app.
+        #[cfg(test)]
+        let name = format!(
+            "{name}.test.{}",
+            _data_root.file_name().unwrap().to_string_lossy()
+        );
+        Ok(name)
     }
 
     pub(super) struct Listener {
@@ -371,8 +386,8 @@ mod endpoint {
     impl Listener {
         /// `first_pipe_instance` fails if another process already made the
         /// pipe, so nothing else can sit in front of this one.
-        pub(super) async fn bind(_: &Path) -> io::Result<Self> {
-            let name = name()?;
+        pub(super) async fn bind(data_root: &Path) -> io::Result<Self> {
+            let name = name(data_root)?;
             let next = ServerOptions::new()
                 .first_pipe_instance(true)
                 .reject_remote_clients(true)
@@ -393,8 +408,8 @@ mod endpoint {
     /// Retries until the first launch listens; the caller bounds the time.
     /// The pipe's server must run in this session, or the arguments (which
     /// may hold a one-use notification token) are not sent.
-    pub(super) async fn connect(_: &Path) -> Result<NamedPipeClient, String> {
-        let name = name().map_err(|error| error.to_string())?;
+    pub(super) async fn connect(data_root: &Path) -> Result<NamedPipeClient, String> {
+        let name = name(data_root).map_err(|error| error.to_string())?;
         let client = loop {
             match ClientOptions::new().open(&name) {
                 Ok(client) => break client,
@@ -437,14 +452,52 @@ mod tests {
         }
     }
 
-    /// A real socket in a scratch data folder, with a stale socket file left
-    /// where the listener binds.
-    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_frame_split_across_writes_is_received_without_a_half_close() {
+        let args = vec!["--autostart".to_string(), "두 번째".to_string()];
+        let message = encode(&args);
+        let (mut first, mut later) = tokio::io::duplex(1);
+        let writer = async {
+            later.write_u32_le(message.len() as u32).await.unwrap();
+            for chunk in message.chunks(3) {
+                later.write_all(chunk).await.unwrap();
+            }
+            later.read_u8().await
+        };
+        let (received, ack) = tokio::join!(
+            receive(&mut first),
+            tokio::time::timeout(EXCHANGE_FOR, writer)
+        );
+        assert_eq!(received, Ok(args));
+        assert_eq!(ack.unwrap().unwrap(), ACK);
+    }
+
+    #[tokio::test]
+    async fn a_truncated_frame_is_refused_without_an_answer() {
+        let (mut first, mut later) = tokio::io::duplex(1024);
+        later.write_u32_le(4).await.unwrap();
+        later.write_all(b"abc").await.unwrap();
+        later.shutdown().await.unwrap();
+
+        let received = receive(&mut first).await;
+        assert!(
+            received.is_err(),
+            "accepted a truncated frame: {received:?}"
+        );
+        drop(first);
+        assert!(later.read_u8().await.is_err());
+    }
+
+    /// A real named pipe or a Unix socket that replaces a stale socket file.
+    #[cfg(any(unix, windows))]
     #[tokio::test]
     async fn a_later_launch_hands_its_arguments_to_the_first() {
         let root = std::env::temp_dir().join(format!("rhythm-instance-{}", std::process::id()));
-        std::fs::create_dir_all(root.join("run")).unwrap();
-        std::fs::write(root.join("run/instance.sock"), b"stale").unwrap();
+        #[cfg(unix)]
+        {
+            std::fs::create_dir_all(root.join("run")).unwrap();
+            std::fs::write(root.join("run/instance.sock"), b"stale").unwrap();
+        }
         let mut listener = endpoint::Listener::bind(&root).await.unwrap();
         let first = tokio::spawn(async move {
             let mut stream = listener.accept().await.unwrap();
@@ -453,25 +506,24 @@ mod tests {
         let args = vec!["--autostart".to_string(), "두 번째".to_string()];
         forward(&root, &args).await.unwrap();
         assert_eq!(first.await.unwrap().unwrap(), args);
-        use std::os::unix::fs::PermissionsExt;
-        let mode = std::fs::metadata(root.join("run"))
-            .unwrap()
-            .permissions()
-            .mode();
-        assert_eq!(mode & 0o777, 0o700);
-        std::fs::remove_dir_all(root).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(root.join("run"))
+                .unwrap()
+                .permissions()
+                .mode();
+            assert_eq!(mode & 0o777, 0o700);
+            std::fs::remove_dir_all(root).unwrap();
+        }
     }
 
     #[tokio::test]
     async fn an_oversized_message_is_refused_without_an_answer() {
         let (mut first, mut later) = tokio::io::duplex(1024);
-        let writer = tokio::spawn(async move {
-            let _ = later.write_all(&vec![b'a'; MAX_MESSAGE as usize + 1]).await;
-            let _ = later.shutdown().await;
-            later.read_u8().await
-        });
-        assert!(receive(&mut first).await.is_err());
+        later.write_u32_le(MAX_MESSAGE + 1).await.unwrap();
+        assert_eq!(receive(&mut first).await, Err("요청이 너무 깁니다.".into()));
         drop(first);
-        assert!(writer.await.unwrap().is_err());
+        assert!(later.read_u8().await.is_err());
     }
 }
