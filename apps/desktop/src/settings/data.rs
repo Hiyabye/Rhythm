@@ -3,7 +3,7 @@
 //! the app version, updater controls or manual steps for a keyless build.
 
 use super::widgets::{
-    disclosure, footnote, group_title, sync_select, trailing_select, Choice, Group, Hint, Row,
+    disclosure, footnote, group_heading, sync_select, trailing_select, Choice, Group, Hint, Row,
 };
 use crate::a11y::RevealExt as _;
 use crate::{
@@ -205,7 +205,10 @@ impl MainWindow {
                 ),
             )
             .section("data-backup", self.backup.clone())
-            .section("data-about-title", group_title("정보", None))
+            .section(
+                "data-about-title",
+                group_heading("정보", None, Some(&self.about_focus)),
+            )
             .section(
                 "data-about",
                 match super::update::pane(updater_opened, cx) {

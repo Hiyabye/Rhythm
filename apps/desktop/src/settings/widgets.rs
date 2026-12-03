@@ -57,6 +57,7 @@ pub(crate) fn group_heading(
         .child(
             div()
                 .id(SharedString::from(format!("group-title-{title}")))
+                .test_support()
                 .when_some(focus, |heading, focus| heading.track_focus(focus))
                 .role(Role::Heading)
                 .aria_level(3)

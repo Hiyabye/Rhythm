@@ -6,7 +6,7 @@
 //! position.
 
 use crate::{
-    a11y::{self, Press as _},
+    a11y::{self, LiveRegion as _, Press as _, RevealExt as _},
     archive::{self, count, group_scope, organization_label, ArchiveList, ListEvent},
     backend::Backend,
     backup::BackupPane,
@@ -35,12 +35,17 @@ use crate::{
 };
 use gpui_kit::{
     base::ElementExt as _,
-    component::{spinner::Spinner, tooltip::Tooltip, Sizable as _, StyledExt as _},
+    component::{
+        button::{Button, ButtonVariants as _},
+        spinner::Spinner,
+        tooltip::Tooltip,
+        Sizable as _, StyledExt as _,
+    },
     prelude::FluentBuilder as _,
     *,
 };
 use rhythm_core::{
-    app::Snapshot,
+    app::{Snapshot, UpdateInfo},
     archive::model::{ArchiveSummary, SourceGroup, SourceInfo, SyncStatus},
     extensions,
     shell::Event,
@@ -66,6 +71,68 @@ impl Global for MainWindowRef {}
 struct LastPage(Page);
 
 impl Global for LastPage {}
+
+/// An announcement and its dismissal outlive any one main window.
+#[derive(Default)]
+struct UpdateAnnouncement {
+    available: Option<UpdateInfo>,
+    dismissed_version: Option<String>,
+}
+
+impl Global for UpdateAnnouncement {}
+
+/// A successful check can explicitly clear the announced version.
+pub(crate) fn set_update_announcement(available: Option<UpdateInfo>, cx: &mut App) {
+    cx.default_global::<UpdateAnnouncement>().available = available;
+}
+
+fn updater_configured(cx: &App) -> bool {
+    cx.try_global::<Backend>()
+        .is_some_and(|backend| backend.app.updater().configured())
+}
+
+#[cfg(test)]
+pub(crate) struct TestUpdateAnnouncementRead {
+    pub(crate) release: tokio::sync::oneshot::Receiver<()>,
+    pub(crate) finished: tokio::sync::oneshot::Sender<()>,
+}
+
+#[cfg(test)]
+impl Global for TestUpdateAnnouncementRead {}
+
+fn read_update_announcement(cx: &mut App) {
+    let read = cx
+        .global::<Backend>()
+        .run(|app| async move { app.updater().auto_check() });
+    #[cfg(test)]
+    let held = cx
+        .has_global::<TestUpdateAnnouncementRead>()
+        .then(|| cx.remove_global::<TestUpdateAnnouncementRead>());
+    cx.spawn(async move |cx| {
+        let result = read.await;
+        #[cfg(test)]
+        let finished = if let Some(held) = held {
+            let _ = held.release.await;
+            Some(held.finished)
+        } else {
+            None
+        };
+        if let Ok(Some(info)) = result.map(|state| state.available) {
+            cx.update(|cx| {
+                // A live event or Settings result, including an explicit
+                // clear, takes precedence over this cached read.
+                if !cx.has_global::<UpdateAnnouncement>() {
+                    set_update_announcement(Some(info), cx);
+                }
+            });
+        }
+        #[cfg(test)]
+        if let Some(finished) = finished {
+            let _ = finished.send(());
+        }
+    })
+    .detach();
+}
 
 /// A notification click that arrived with no main window open. Core asks
 /// for the window too, but the click event can come first, so the window
@@ -220,6 +287,9 @@ pub(crate) fn close(window: &mut Window, cx: &mut App) {
 /// Applies a core event to the app and the open main window.
 pub(crate) fn apply_event(event: Event, cx: &mut App) {
     if let Event::UpdateAvailable(info) = event {
+        if updater_configured(cx) {
+            set_update_announcement(Some(info.clone()), cx);
+        }
         crate::settings::update_available(info, cx);
         return;
     }
@@ -378,6 +448,8 @@ pub(crate) struct MainWindow {
     /// The open settings pane's title (`#settings-pane-title`, focusable,
     /// never a tab stop), where opening a pane from elsewhere moves focus.
     pub(crate) pane_title_focus: FocusHandle,
+    /// The destination of 업데이트 보기 in 데이터 및 정보.
+    pub(crate) about_focus: FocusHandle,
     /// Where focus goes on the next render, once the page it lands on has
     /// been made.
     focus_to: Option<PageFocus>,
@@ -389,6 +461,7 @@ pub(crate) struct MainWindow {
     /// Moves focus to the page column when the focused element stops
     /// rendering (`a11y::keep_focus_drawn`).
     _focus_lost: Subscription,
+    _update_announcement: Option<Subscription>,
     _poll: Task<()>,
 }
 
@@ -477,12 +550,17 @@ impl MainWindow {
             skip_focus: cx.focus_handle().tab_index(-1).tab_stop(true),
             main_focus: cx.focus_handle(),
             pane_title_focus: cx.focus_handle(),
+            about_focus: cx.focus_handle(),
             focus_to: None,
             reader_return: None,
             _appearance: appearance,
             _activation: activation,
             _focus_lost: a11y::keep_focus_drawn(window, cx, |this: &Self, cx| {
                 this.fallback_focus(cx)
+            }),
+            _update_announcement: updater_configured(cx).then(|| {
+                read_update_announcement(cx);
+                cx.observe_global::<UpdateAnnouncement>(|_, cx| cx.notify())
             }),
             _poll: cx.spawn(async move |this, cx| Self::poll(this, cx).await),
         };
@@ -876,6 +954,7 @@ impl MainWindow {
         let target = match request {
             PageFocus::Main => self.main_focus.clone(),
             PageFocus::PaneTitle => self.pane_title_focus.clone(),
+            PageFocus::About => self.about_focus.clone(),
             // A reader opened meanwhile takes focus itself.
             PageFocus::Return { .. } if self.reader.is_some() => return,
             PageFocus::Return { opener, notice } => opener
@@ -1691,6 +1770,77 @@ impl MainWindow {
         entries
     }
 
+    fn update_banner(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        if matches!(self.page, Page::Settings(_)) {
+            return None;
+        }
+        let announcement = cx.try_global::<UpdateAnnouncement>()?;
+        let info = announcement.available.as_ref()?;
+        if announcement.dismissed_version.as_deref() == Some(info.version.as_str()) {
+            return None;
+        }
+        let version = info.version.clone();
+        let title = format!("Rhythm {version} 버전을 설치할 수 있습니다");
+        let detail = "설정 → 데이터 및 정보에서 내려받으면 서명을 확인하고 설치 여부를 묻습니다. 그 전에는 아무것도 바뀌지 않습니다.";
+        let palette = theme::palette(cx);
+        Some(
+            div()
+                .id("update-banner")
+                .test_support()
+                .role(Role::Status)
+                .aria_label(format!("{title}. {detail}"))
+                .h_flex()
+                .flex_wrap()
+                .items_center()
+                .gap_3()
+                .p_3()
+                .rounded(radius::PANEL)
+                .border_1()
+                .border_color(palette.line)
+                .bg(palette.pane)
+                .child(icon(Name::Info).size(px(16.)).text_color(palette.accent))
+                .child(
+                    div()
+                        .v_flex()
+                        .flex_1()
+                        .min_w(px(180.))
+                        .child(text::HEADLINE.apply(a11y::heading("update-banner-title", 2, title)))
+                        .child(
+                            text::BODY.apply(
+                                a11y::label("update-banner-detail", detail)
+                                    .text_color(palette.secondary),
+                            ),
+                        ),
+                )
+                .child(
+                    div()
+                        .h_flex()
+                        .gap_2()
+                        .child(
+                            Button::new("update-banner-open")
+                                .link()
+                                .small()
+                                .label("업데이트 보기")
+                                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                                    this.open_settings(Pane::Data, cx);
+                                    this.focus_to = Some(PageFocus::About);
+                                })),
+                        )
+                        .child(
+                            Button::new("update-banner-dismiss")
+                                .link()
+                                .small()
+                                .label("나중에")
+                                .on_click(move |_, _, cx| {
+                                    cx.global_mut::<UpdateAnnouncement>().dismissed_version =
+                                        Some(version.clone());
+                                }),
+                        ),
+                )
+                .live(accesskit::Live::Polite),
+        )
+    }
+
     /// The page title, and below it the scope of 받은 소식 or 오늘's date and
     /// counts (`.page-header`).
     fn header(&self, cx: &mut Context<Self>) -> Div {
@@ -1792,6 +1942,8 @@ enum PageFocus {
     Main,
     /// The open settings pane's title (`openSettings`).
     PaneTitle,
+    /// The 정보 heading, after 업데이트 보기 opens 데이터 및 정보.
+    About,
     /// After the reader closed: the element that opened it, else notice
     /// `notice`'s row, else the page's heading.
     Return { opener: a11y::Opener, notice: i64 },
@@ -2207,6 +2359,9 @@ impl Render for MainWindow {
                     })
                     .when_some(self.error.clone(), |page, error| {
                         page.child(a11y::alert("shell-error", error).text_color(palette.danger))
+                    })
+                    .when_some(self.update_banner(cx), |page, banner| {
+                        page.section("update-banner-unit", banner)
                     })
                     // Page swaps animate entry only, so two pages never coexist.
                     .child(div().child(body).with_animation(

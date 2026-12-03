@@ -12,6 +12,7 @@ mod cybercampus;
 mod data;
 mod update;
 pub(crate) use update::available as update_available;
+pub(crate) use update::SetupUpdatePreference;
 #[cfg(test)]
 pub(crate) use update::{TestUpdateActions, UpdateAction};
 pub(crate) mod enter_guard;
@@ -232,7 +233,7 @@ impl MainWindow {
             .collect();
         let body = match current {
             Pane::Extensions => self.extensions(false, cx).into_any_element(),
-            Pane::General => self.general(true, compact, cx).into_any_element(),
+            Pane::General => self.general(true, compact, None, cx).into_any_element(),
             Pane::Notifications => self.notifications().into_any_element(),
             Pane::Personalization => div()
                 .children(self.personalization_pane().cloned())
@@ -363,6 +364,7 @@ impl MainWindow {
         &self,
         rerun: bool,
         hide_segment_icons: bool,
+        update_preference: Option<Entity<SetupUpdatePreference>>,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let settings = self.snapshot.as_ref().map(|snapshot| &snapshot.settings);
@@ -423,7 +425,8 @@ impl MainWindow {
                         }),
                         cx,
                     )),
-            );
+            )
+            .rows(update_preference);
         // 초기 설정 is a group of its own, as in `App.svelte`.
         div()
             .v_flex()

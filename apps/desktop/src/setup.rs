@@ -27,6 +27,7 @@ use crate::{
         personalization::PersonalizationPane,
         proactive::{Part, ProactivePane},
         widgets::{error_line, footnote, Group, Hint, Row},
+        SetupUpdatePreference,
     },
     sidebar,
     theme::{self, text, Palette},
@@ -346,6 +347,7 @@ pub(crate) struct Setup {
     scroll: ScrollHandle,
     /// The step that was entered last; a different one is entered anew.
     entered: Option<StepId>,
+    update_preference: Option<Entity<SetupUpdatePreference>>,
     /// The steps' panes, made when their step shows.
     sources: Option<(Entity<SourcesPane>, Subscription)>,
     personalization: Option<(Entity<PersonalizationPane>, Subscription)>,
@@ -379,6 +381,7 @@ impl Setup {
             focus_heading: true,
             scroll: ScrollHandle::new(),
             entered: None,
+            update_preference: None,
             sources: None,
             personalization: None,
             proactive: None,
@@ -495,6 +498,12 @@ impl MainWindow {
             setup.ai_poll = None;
         }
         match step.id {
+            StepId::Start if entered && cx.global::<Backend>().app.updater().configured() => {
+                let preference = setup
+                    .update_preference
+                    .get_or_insert_with(|| cx.new(|_| SetupUpdatePreference::default()));
+                preference.update(cx, SetupUpdatePreference::load);
+            }
             StepId::Boards | StepId::Cybercampus => {
                 let extension = if step.id == StepId::Boards {
                     extensions::NOTICES
@@ -881,9 +890,15 @@ impl MainWindow {
     fn setup_body(&self, step: StepId, cx: &mut Context<Self>) -> AnyElement {
         let setup = self.setup.as_ref();
         match step {
-            // 화면 테마, 시간 표시 and 전원 모드, as in 일반; no automatic
-            // update check until this app has an updater (#355).
-            StepId::Start => self.general(false, false, cx).into_any_element(),
+            // 일반's three choices, plus the automatic update preference in keyed builds.
+            StepId::Start => self
+                .general(
+                    false,
+                    false,
+                    setup.and_then(|setup| setup.update_preference.clone()),
+                    cx,
+                )
+                .into_any_element(),
             StepId::Extensions => self.extensions(true, cx).into_any_element(),
             StepId::Boards | StepId::Cybercampus => div()
                 .children(

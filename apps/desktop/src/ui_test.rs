@@ -88,6 +88,8 @@ pub(crate) struct Start<'a> {
     pub(crate) network: Option<TestNetwork>,
     /// Version on the scripted, signed-fixture manifest.
     pub(crate) updater: Option<&'static str>,
+    /// Run a check against that fixture before the first window opens.
+    pub(crate) cache_update: bool,
 }
 
 impl Default for Start<'_> {
@@ -99,6 +101,7 @@ impl Default for Start<'_> {
             seed: None,
             network: None,
             updater: None,
+            cache_update: false,
         }
     }
 }
@@ -341,6 +344,9 @@ async fn settle(
 async fn prepare(app: &Rhythm, start: &Start<'_>, onboarded: bool) -> Result<(), String> {
     if onboarded {
         app.settings().complete_onboarding().await?;
+    }
+    if start.cache_update && app.updater().check().await?.is_none() {
+        return Err("the scripted manifest has no update to cache".into());
     }
     for id in start.extensions {
         app.settings().set_extension(id, true).await?;
@@ -648,8 +654,374 @@ async fn cancelling_update_confirmation_preserves_the_staged_install_action(
     harness.finish(cx).await;
 }
 
+mod update_banner {
+    use super::{
+        click, click_in, enabled, focused, open_page, settle, shown, window, App, Harness, Page,
+        Role, Start, TestAppContext,
+    };
+    use gpui_kit::{
+        test::{TestQueryExt as _, TestWindowExt as _},
+        AppContext as _,
+    };
+    use rhythm_core::{app::UpdateInfo, shell::Event};
+
+    fn announce(version: &str, cx: &mut App) {
+        window::apply_event(
+            Event::UpdateAvailable(UpdateInfo {
+                version: version.into(),
+                current_version: "0.0.0".into(),
+                date: None,
+                notes: None,
+            }),
+            cx,
+        );
+    }
+
+    async fn reopen(harness: &mut Harness, cx: &mut TestAppContext) {
+        cx.update_window(harness.window, |_, window, _| window.remove_window())
+            .expect("the main window is open");
+        settle(cx, "the previous main window did not close", |_| {
+            harness.view.upgrade().is_none()
+        })
+        .await;
+        (harness.window, harness.view) = cx.update(|cx| window::open_on(Page::Today, cx));
+    }
+
+    #[gpui_kit::test]
+    async fn update_banner_is_absent_without_a_key(cx: &mut TestAppContext) {
+        let harness = Harness::open(cx, Start::default()).await;
+        cx.update(|cx| announce("9.9.9", cx));
+        harness.read(cx, |window, _| {
+            assert!(window.try_find("update-banner").is_none());
+        });
+        harness.finish(cx).await;
+    }
+
+    #[gpui_kit::test]
+    async fn update_banner_routes_to_about_and_remembers_dismissal(cx: &mut TestAppContext) {
+        let mut harness = Harness::open(
+            cx,
+            Start {
+                updater: Some("9.9.9"),
+                ..Start::default()
+            },
+        )
+        .await;
+        harness.read(cx, |window, _| {
+            assert!(window.try_find("update-banner").is_none());
+        });
+        cx.update(|cx| announce("9.9.9", cx));
+        harness.read(cx, |window, cx| {
+            assert_eq!(
+                window
+                    .try_find("update-banner")
+                    .and_then(|node| node.role()),
+                Some(Role::Status),
+                "the update event exposes the banner as a status"
+            );
+            click(window, "업데이트 보기", cx);
+        });
+        harness
+            .until(cx, |window, _| {
+                window
+                    .try_find_by_label("정보")
+                    .is_some_and(|heading| heading.visible() && focused(heading))
+            })
+            .await;
+        harness.read(cx, |window, cx| {
+            assert_eq!(
+                window.find("settings-pane-title").label(),
+                Some("데이터 및 정보")
+            );
+            assert!(window.try_find("update-banner").is_none());
+            click(window, "일반", cx);
+        });
+        harness.read(cx, |window, cx| {
+            assert!(window.try_find("update-banner").is_none());
+            open_page(window, "오늘", cx);
+        });
+        harness.read(cx, |window, cx| {
+            assert!(enabled(window, "나중에"));
+            click(window, "나중에", cx);
+        });
+        harness.read(cx, |window, _| {
+            assert!(window.try_find("update-banner").is_none());
+        });
+        reopen(&mut harness, cx).await;
+        cx.update(|cx| announce("9.9.9", cx));
+        harness.read(cx, |window, _| {
+            assert!(window.try_find("update-banner").is_none());
+        });
+        cx.update(|cx| announce("9.9.10", cx));
+        harness.read(cx, |window, _| {
+            assert!(shown(window, "Rhythm 9.9.10 버전을 설치할 수 있습니다"));
+        });
+        reopen(&mut harness, cx).await;
+        harness.read(cx, |window, _| {
+            assert!(shown(window, "Rhythm 9.9.10 버전을 설치할 수 있습니다"));
+        });
+        harness.finish(cx).await;
+    }
+
+    #[cfg(any(
+        all(target_os = "macos", target_arch = "aarch64"),
+        all(windows, target_arch = "x86_64")
+    ))]
+    #[gpui_kit::test]
+    async fn update_banner_reads_core_when_the_window_opens(cx: &mut TestAppContext) {
+        let harness = Harness::open(
+            cx,
+            Start {
+                updater: Some("9.9.9"),
+                cache_update: true,
+                ..Start::default()
+            },
+        )
+        .await;
+        settle(cx, "the banner did not show core's cached update", |cx| {
+            harness.read(cx, |window, _| {
+                shown(window, "Rhythm 9.9.9 버전을 설치할 수 있습니다")
+            })
+        })
+        .await;
+        harness.finish(cx).await;
+    }
+
+    #[cfg(any(
+        all(target_os = "macos", target_arch = "aarch64"),
+        all(windows, target_arch = "x86_64")
+    ))]
+    async fn open_update_settings(cx: &mut TestAppContext, version: &'static str) -> Harness {
+        let harness = Harness::open(
+            cx,
+            Start {
+                updater: Some(version),
+                ..Start::default()
+            },
+        )
+        .await;
+        cx.update(|cx| announce("9.9.8", cx));
+        harness.read(cx, |window, cx| {
+            assert!(shown(window, "Rhythm 9.9.8 버전을 설치할 수 있습니다"));
+            click(window, "업데이트 보기", cx);
+        });
+        harness
+            .until(cx, |window, _| enabled(window, "업데이트 확인"))
+            .await;
+        harness
+    }
+
+    #[cfg(any(
+        all(target_os = "macos", target_arch = "aarch64"),
+        all(windows, target_arch = "x86_64")
+    ))]
+    #[gpui_kit::test]
+    async fn update_banner_clears_when_settings_finds_no_update(cx: &mut TestAppContext) {
+        let mut harness = open_update_settings(cx, "0.0.0").await;
+        harness.read(cx, |window, cx| {
+            click_in(window, "page", "업데이트 확인", cx)
+        });
+        harness
+            .until(cx, |window, _| shown(window, "최신 버전입니다."))
+            .await;
+        harness.read(cx, |window, cx| open_page(window, "오늘", cx));
+        harness.read(cx, |window, _| {
+            assert!(
+                window.try_find("update-banner").is_none(),
+                "a check that finds no update clears the old banner"
+            );
+        });
+        reopen(&mut harness, cx).await;
+        harness.read(cx, |window, _| {
+            assert!(window.try_find("update-banner").is_none());
+        });
+        harness.finish(cx).await;
+    }
+
+    #[cfg(any(
+        all(target_os = "macos", target_arch = "aarch64"),
+        all(windows, target_arch = "x86_64")
+    ))]
+    #[gpui_kit::test]
+    async fn update_banner_shows_the_version_found_by_settings(cx: &mut TestAppContext) {
+        let harness = open_update_settings(cx, "9.9.9").await;
+        harness.read(cx, |window, cx| {
+            click_in(window, "page", "업데이트 확인", cx)
+        });
+        harness
+            .until(cx, |window, _| enabled(window, "다운로드 및 설치"))
+            .await;
+        harness.read(cx, |window, cx| open_page(window, "오늘", cx));
+        harness.read(cx, |window, _| {
+            assert!(
+                shown(window, "Rhythm 9.9.9 버전을 설치할 수 있습니다"),
+                "the new check result replaces the announced version"
+            );
+        });
+        harness.finish(cx).await;
+    }
+
+    #[cfg(any(
+        all(target_os = "macos", target_arch = "aarch64"),
+        all(windows, target_arch = "x86_64")
+    ))]
+    #[gpui_kit::test]
+    async fn update_banner_shows_the_version_of_a_staged_download(cx: &mut TestAppContext) {
+        let harness = open_update_settings(cx, "9.9.9").await;
+        // Deliver the old version to the Settings pane after its initial read.
+        cx.update(|cx| announce("9.9.8", cx));
+        harness
+            .until(cx, |window, _| enabled(window, "다운로드 및 설치"))
+            .await;
+        harness.read(cx, |window, cx| {
+            click_in(window, "page", "다운로드 및 설치", cx)
+        });
+        harness.until(cx, |window, _| shown(window, "취소")).await;
+        harness.press(cx, "escape");
+        harness
+            .until(cx, |window, _| {
+                !shown(window, "취소") && enabled(window, "설치 및 다시 시작")
+            })
+            .await;
+        harness.read(cx, |window, cx| open_page(window, "오늘", cx));
+        harness.read(cx, |window, _| {
+            assert!(
+                shown(window, "Rhythm 9.9.9 버전을 설치할 수 있습니다"),
+                "the banner names the version that was staged"
+            );
+        });
+        harness.finish(cx).await;
+    }
+
+    #[cfg(any(
+        all(target_os = "macos", target_arch = "aarch64"),
+        all(windows, target_arch = "x86_64")
+    ))]
+    #[gpui_kit::test]
+    async fn update_banner_ignores_a_cached_read_after_an_event_and_dismissal(
+        cx: &mut TestAppContext,
+    ) {
+        let (release, held) = tokio::sync::oneshot::channel();
+        let (finished, mut applied) = tokio::sync::oneshot::channel();
+        cx.update(|cx| {
+            cx.set_global(window::TestUpdateAnnouncementRead {
+                release: held,
+                finished,
+            });
+        });
+        let harness = Harness::open(
+            cx,
+            Start {
+                updater: Some("9.9.9"),
+                cache_update: true,
+                ..Start::default()
+            },
+        )
+        .await;
+        harness.read(cx, |window, _| {
+            assert!(window.try_find("update-banner").is_none())
+        });
+        cx.update(|cx| announce("9.9.10", cx));
+        harness.read(cx, |window, cx| {
+            assert!(shown(window, "Rhythm 9.9.10 버전을 설치할 수 있습니다"));
+            click(window, "나중에", cx);
+        });
+        release.send(()).expect("the open-time read is waiting");
+        settle(cx, "the open-time read did not finish", |_| {
+            match applied.try_recv() {
+                Ok(()) => true,
+                Err(tokio::sync::oneshot::error::TryRecvError::Empty) => false,
+                Err(error) => panic!("the open-time read was dropped: {error}"),
+            }
+        })
+        .await;
+        harness.read(cx, |window, _| {
+            assert!(
+                window.try_find("update-banner").is_none(),
+                "the cached version cannot replace the dismissed event"
+            );
+        });
+        harness.finish(cx).await;
+    }
+}
+
+mod setup_update {
+    use super::{click_in, enabled, shown, Harness, Role, Start, TestAppContext};
+    use crate::settings::{TestUpdateActions, UpdateAction};
+    use gpui_kit::test::TestQueryExt as _;
+
+    const AUTO: &str = "자동으로 업데이트 확인";
+
+    async fn open(cx: &mut TestAppContext) -> Harness {
+        Harness::open_profile(
+            cx,
+            Start {
+                updater: Some("9.9.9"),
+                seed: Some(&|store, _| store.set_update_check(false)),
+                ..Start::default()
+            },
+            false,
+        )
+        .await
+    }
+
+    #[gpui_kit::test]
+    async fn setup_update_switch_is_absent_without_a_key(cx: &mut TestAppContext) {
+        let harness = Harness::open_first_run(cx).await;
+        harness.read(cx, |window, _| assert!(!shown(window, AUTO)));
+        harness.finish(cx).await;
+    }
+
+    #[gpui_kit::test]
+    async fn setup_update_switch_reads_and_saves_the_preference(cx: &mut TestAppContext) {
+        let harness = open(cx).await;
+        harness.read(cx, |window, _| {
+            assert_eq!(
+                window.try_find_by_label(AUTO).and_then(|node| node.role()),
+                Some(Role::Switch),
+                "keyed setup exposes the automatic update switch"
+            );
+        });
+        harness.until(cx, |window, _| enabled(window, AUTO)).await;
+        harness.read(cx, |window, cx| {
+            assert_eq!(window.find_by_label(AUTO).checked(), Some(false));
+            click_in(window, "setup-flow", AUTO, cx);
+        });
+        harness
+            .until(cx, |window, _| {
+                window.find_by_label(AUTO).checked() == Some(true)
+            })
+            .await;
+        assert!(harness.core(async |app| app.settings().update_check()));
+        harness.finish(cx).await;
+    }
+
+    #[gpui_kit::test]
+    async fn setup_update_switch_keeps_the_preference_after_a_failed_save(cx: &mut TestAppContext) {
+        let harness = open(cx).await;
+        harness.read(cx, |window, cx| {
+            assert!(shown(window, AUTO), "keyed setup has a switch to toggle");
+            cx.set_global(TestUpdateActions {
+                attempts: Vec::new(),
+                fail: vec![UpdateAction::SavePreference(true)],
+            });
+        });
+        harness.until(cx, |window, _| enabled(window, AUTO)).await;
+        harness.read(cx, |window, cx| click_in(window, "setup-flow", AUTO, cx));
+        harness.until(cx, |window, _| enabled(window, AUTO)).await;
+        harness.read(cx, |window, cx| {
+            assert!(cx.global::<TestUpdateActions>().fail.is_empty());
+            assert_eq!(window.find_by_label(AUTO).checked(), Some(false));
+        });
+        assert!(!harness.core(async |app| app.settings().update_check()));
+        harness.finish(cx).await;
+    }
+}
+
 mod update_retry {
-    use super::{click, click_in, enabled, shown, Harness, Page, Pane, Start, TestAppContext};
+    use super::{
+        click, click_in, enabled, shown, Duration, Harness, Page, Pane, Start, TestAppContext,
+    };
     use crate::settings::{TestUpdateActions, UpdateAction as Action};
     use gpui_kit::test::TestQueryExt as _;
 
@@ -791,7 +1163,11 @@ mod update_retry {
             click_in(window, "page", "다운로드 및 설치", cx)
         });
         harness.until(cx, |window, _| shown(window, "취소")).await;
+        // Let the entrance run on GPUI's test clock so dismissal exercises
+        // the exit animation. Its controls can still be found after closing.
+        cx.executor().advance_clock(Duration::from_millis(300));
         harness.press(cx, "escape");
+        harness.until(cx, |window, _| !shown(window, "취소")).await;
         let auto = "자동으로 업데이트 확인";
         harness.until(cx, |window, _| enabled(window, auto)).await;
         harness.read(cx, |window, cx| click_in(window, "page", auto, cx));
@@ -815,6 +1191,7 @@ mod update_retry {
         });
         harness.until(cx, |window, _| shown(window, "취소")).await;
         harness.read(cx, |window, cx| click(window, "설치 및 다시 시작", cx));
+        harness.until(cx, |window, _| !shown(window, "취소")).await;
         let attempts = [
             Action::Load,
             Action::Check,
