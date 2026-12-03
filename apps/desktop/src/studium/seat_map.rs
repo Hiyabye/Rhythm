@@ -532,6 +532,7 @@ impl Render for SeatMap {
                         .child(
                             div()
                                 .id("studium-map-zoom")
+                                .test_support()
                                 .role(Role::Status)
                                 .aria_label(format!("배치도 확대 비율 {}%", zoom.0))
                                 .min_w(px(40.))
@@ -564,6 +565,7 @@ impl Render for SeatMap {
                 .child(
                     div()
                         .id("studium-map-viewport")
+                        .test_support()
                         .role(Role::Region)
                         .aria_label(format!("{} 좌석 배치도 · 방향키로 이동", self.room))
                         .aria_description(format!("{summary}. {}. {MAP_HELP}", labels.join(", ")))

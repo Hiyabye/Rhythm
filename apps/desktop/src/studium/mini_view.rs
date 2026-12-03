@@ -181,6 +181,18 @@ pub(crate) struct MiniView {
     _poll: Task<()>,
 }
 
+/// Test seam: the next read a mini view starts reports `captured` once its
+/// result is in, then waits for `release` before applying it, so a test can
+/// signal the view while that read is still in flight.
+#[cfg(test)]
+pub(crate) struct MiniReadPause {
+    pub(crate) captured: tokio::sync::oneshot::Sender<()>,
+    pub(crate) release: tokio::sync::oneshot::Receiver<()>,
+}
+
+#[cfg(test)]
+impl Global for MiniReadPause {}
+
 impl MiniView {
     pub(crate) fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let room_select = cx.new(|cx| SelectState::new(Vec::new(), None, window, cx));
@@ -308,8 +320,17 @@ impl MiniView {
                 Ok((None, mini.snapshot().await?))
             }
         });
+        #[cfg(test)]
+        let pause = cx
+            .has_global::<MiniReadPause>()
+            .then(|| cx.remove_global::<MiniReadPause>());
         cx.spawn(async move |this, cx| {
             let result = read.await;
+            #[cfg(test)]
+            if let Some(pause) = pause {
+                let _ = pause.captured.send(());
+                let _ = pause.release.await;
+            }
             let _ = this.update(cx, |this, cx| {
                 if token == this.generation {
                     match result {
@@ -658,7 +679,6 @@ impl Render for MiniView {
         let phase = phase(self.loading, self.snapshot.is_some(), self.enabled);
         let body = match phase {
             Phase::Loading => status("mini-loading", "좌석 현황을 불러오는 중입니다…", palette)
-                .test_support()
                 .live(accesskit::Live::Polite)
                 .into_any_element(),
             Phase::Reload => button("mini-reload", "다시 불러오기")
@@ -758,7 +778,7 @@ fn selected(value: &Snapshot) -> impl Iterator<Item = &rhythm_core::studium::mod
         .filter(|room| value.preferences.room_ids.iter().any(|id| id == room.id))
 }
 
-fn danger(id: &'static str, line: impl Into<SharedString>, palette: &Palette) -> Stateful<Div> {
+fn danger(id: &'static str, line: impl Into<SharedString>, palette: &Palette) -> a11y::Node {
     status(id, line, palette).text_color(palette.danger)
 }
 
@@ -779,7 +799,7 @@ fn summary_row(
     now: DateTime<Utc>,
     format: ClockFormat,
     palette: &Palette,
-) -> Stateful<Div> {
+) -> a11y::Node {
     let data = state.and_then(|state| state.result.as_ref());
     let old = data.is_some_and(|data| stale(&data.source_time, now));
     let mut name = format!("{label} · {}", studium_state_label(state));
@@ -794,6 +814,7 @@ fn summary_row(
     }
     div()
         .id(("mini-summary", index))
+        .test_support()
         .role(Role::ListItem)
         .aria_label(name)
         .h_flex()

@@ -1575,4 +1575,5 @@ mod personalization;
 mod settings;
 mod setup;
 mod sidebar;
+mod studium;
 mod trash;
