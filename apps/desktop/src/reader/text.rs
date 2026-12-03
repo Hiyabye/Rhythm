@@ -25,16 +25,22 @@ use gpui_kit::{
     component::tooltip::Tooltip,
     div,
     prelude::FluentBuilder as _,
-    px, transparent_black, A11ySubtreeBuilder, AnyElement, App, BorderStyle, Bounds, ContentMask,
-    Corners, CursorStyle, DispatchPhase, Div, Edges, Element, ElementId, FocusHandle, FontStyle,
-    FontWeight, Global, GlobalElementId, HighlightStyle, Hitbox, HitboxBehavior, Hsla,
+    px, transparent_black, A11ySubtreeBuilder, AnyElement, AnyTooltip, App, BorderStyle, Bounds,
+    ContentMask, Corners, CursorStyle, DispatchPhase, Edges, Element, ElementId, FocusHandle,
+    FontStyle, FontWeight, Global, GlobalElementId, HighlightStyle, Hitbox, HitboxBehavior, Hsla,
     InspectorElementId, InteractiveElement as _, IntoElement as _, KeyDownEvent, LayoutId,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point, Role, ScrollHandle,
-    SharedString, Size, Stateful, StatefulInteractiveElement as _, StrikethroughStyle, Styled as _,
-    StyledText, Subscription, TextLayout, UnderlineStyle, WeakFocusHandle, Window,
+    MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point, Role,
+    ScrollHandle, SharedString, Size, StatefulInteractiveElement as _, StrikethroughStyle,
+    Styled as _, StyledText, Subscription, Task, TestSupportExt as _, TextLayout, UnderlineStyle,
+    WeakFocusHandle, Window,
 };
 use rhythm_core::{app::original_link, archive::reader::Inline};
-use std::{cell::Cell, ops::Range, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    ops::Range,
+    rc::Rc,
+    time::Duration,
+};
 
 /// Follows each link, as the WebView reader marks one.
 const ARROW: &str = " ↗";
@@ -59,13 +65,7 @@ pub(crate) struct Link {
     pub spoken: Range<usize>,
     pub url: SharedString,
     pub name: SharedString,
-}
-
-impl Link {
-    fn title(&self) -> Option<SharedString> {
-        let url = original_link(&self.url).ok()?;
-        Some(format!("외부 링크: {}", url.host_str()?).into())
-    }
+    title: Option<SharedString>,
 }
 
 /// An [`Inline`] as drawn: the text with an arrow after each link, its marks
@@ -142,11 +142,16 @@ impl Display {
                     name if name.is_empty() => host(url).unwrap_or(url).to_owned(),
                     name => name,
                 };
+                let title = original_link(url).ok().and_then(|url| {
+                    url.host_str()
+                        .map(|host| format!("외부 링크: {host}").into())
+                });
                 Link {
                     range: start(range.start)..end(range.end) + ARROW.len(),
                     spoken: range,
                     url: SharedString::from(url.to_owned()),
                     name: name.into(),
+                    title,
                 }
             })
             .collect();
@@ -269,11 +274,9 @@ impl RichText {
         self
     }
 
-    fn link_at(&self, layout: &TextLayout, position: Point<Pixels>) -> Option<usize> {
+    fn link_at(links: &[Link], layout: &TextLayout, position: Point<Pixels>) -> Option<usize> {
         let index = layout.index_for_position(position).ok()?;
-        self.links
-            .iter()
-            .position(|link| link.range.contains(&index))
+        links.iter().position(|link| link.range.contains(&index))
     }
 
     /// The element over the first line of link `index`'s text (`size`):
@@ -283,10 +286,9 @@ impl RichText {
         &self,
         index: usize,
         link: &Link,
-        title: Option<SharedString>,
         focus: &FocusHandle,
         size: Size<Pixels>,
-    ) -> Stateful<Div> {
+    ) -> a11y::Node {
         let open = |on_link: OnLink, url: SharedString| {
             move |window: &mut Window, cx: &mut App| on_link(&url, window, cx)
         };
@@ -294,9 +296,12 @@ impl RichText {
         let press = open(self.on_link.clone(), link.url.clone());
         div()
             .id(("reader-link", index))
+            .test_support()
             .role(Role::Link)
             .aria_label(link.name.clone())
-            .when_some(title, |target, title| target.aria_description(title))
+            .when_some(link.title.clone(), |target, title| {
+                target.aria_description(title)
+            })
             .track_focus(focus)
             .w(size.width)
             .h(size.height)
@@ -323,6 +328,7 @@ struct State {
     handle: TextSelectionHandle,
     pressed: Rc<Cell<Option<usize>>>,
     focus: Rc<[FocusHandle]>,
+    hover: Rc<RefCell<Option<LinkHover>>>,
     // A drag changes the selection without a frame of its own.
     _refresh: Subscription,
 }
@@ -332,7 +338,6 @@ pub(crate) struct Prepainted {
     hitbox: Hitbox,
     /// The link elements, with the link each stands for.
     targets: Vec<(usize, AnyElement)>,
-    tooltips: Vec<AnyElement>,
     /// A paragraph's text pieces ([`RichText::pieces`]): the text and its
     /// joint line rectangles, `None` for a blank piece.
     pieces: Vec<Option<(String, Option<Bounds<Pixels>>)>>,
@@ -344,6 +349,7 @@ pub(crate) struct Frame {
     handle: TextSelectionHandle,
     pressed: Rc<Cell<Option<usize>>>,
     focus: Rc<[FocusHandle]>,
+    hover: Rc<RefCell<Option<LinkHover>>>,
 }
 
 impl Element for RichText {
@@ -443,6 +449,7 @@ impl Element for RichText {
                         handle,
                         pressed: Rc::default(),
                         focus: Rc::default(),
+                        hover: Rc::default(),
                         _refresh: refresh,
                     }
                 });
@@ -457,6 +464,7 @@ impl Element for RichText {
                     handle: state.handle.clone(),
                     pressed: state.pressed.clone(),
                     focus: state.focus.clone(),
+                    hover: state.hover.clone(),
                 };
                 (frame, state)
             },
@@ -484,6 +492,8 @@ impl Element for RichText {
             .with_text_bounds(vec![bounds])
             .with_rendered_element(&frame.handle, window, cx);
         frame.handle.register(registration, window, cx);
+        let layout = self.styled.layout().clone();
+        LinkHover::prepaint(&frame.hover, &self.links, &layout, &hitbox, window);
         // Prepainted here, under this run's id, so the link nodes are its
         // children in the accessibility tree. Each covers only its link's
         // first line (every point of it is link text), and the empty
@@ -492,12 +502,9 @@ impl Element for RichText {
         // focused before, the body region, as WebKit leaves a clicked link
         // unfocused; keyboard focus, keys and accessibility actions do not
         // depend on the mask.
-        let layout = self.styled.layout().clone();
         let mut targets = Vec::with_capacity(self.links.len());
-        let mut tooltips = Vec::new();
         for (index, (link, focus)) in self.links.iter().zip(frame.focus.iter()).enumerate() {
-            let lines = line_rects(&layout, link.range.clone());
-            let Some(&line) = lines.first() else {
+            let Some(line) = line_rects(&layout, link.range.clone()).into_iter().next() else {
                 continue;
             };
             if focus.is_focused(window) {
@@ -505,34 +512,12 @@ impl Element for RichText {
                     *slot = Some(line);
                 }
             }
-            let title = link.title();
-            let target = self.link_target(index, link, title.clone(), focus, line.size);
+            let target = self.link_target(index, link, focus, line.size);
             let mut target = a11y::reveal(("reader-link-unit", index), target).into_any_element();
             window.with_content_mask(Some(UNHITTABLE), |window| {
                 target.prepaint_as_root(line.origin, line.size.into(), window, cx);
             });
             targets.push((index, target));
-            // Transparent hover targets share the link's drawn bounds.
-            // Their ordinary hitboxes leave clicks and drags on the run.
-            if let Some(title) = title {
-                for (part, bounds) in lines.into_iter().enumerate() {
-                    let title = title.clone();
-                    let mut tooltip = div()
-                        .id(SharedString::from(format!(
-                            "reader-link-tooltip-{index}-{part}"
-                        )))
-                        .w(bounds.size.width)
-                        .h(bounds.size.height)
-                        .tooltip(move |window, cx| {
-                            Tooltip::new(title.clone())
-                                .max_w(px(360.))
-                                .build(window, cx)
-                        })
-                        .into_any_element();
-                    tooltip.prepaint_as_root(bounds.origin, bounds.size.into(), window, cx);
-                    tooltips.push(tooltip);
-                }
-            }
         }
         let paragraph = self.level.is_none() && !self.links.is_empty();
         let pieces = if paragraph && window.is_a11y_active() {
@@ -554,7 +539,6 @@ impl Element for RichText {
         Prepainted {
             hitbox,
             targets,
-            tooltips,
             pieces,
             scale: window.scale_factor(),
         }
@@ -571,10 +555,7 @@ impl Element for RichText {
         cx: &mut App,
     ) {
         let Prepainted {
-            hitbox,
-            targets,
-            tooltips,
-            ..
+            hitbox, targets, ..
         } = prepainted;
         let (handle, pressed) = (&frame.handle, &frame.pressed);
         let layout = self.styled.layout().clone();
@@ -612,13 +593,12 @@ impl Element for RichText {
                 target.paint(window, cx);
             }
         });
-        for tooltip in tooltips {
-            tooltip.paint(window, cx);
-        }
         if self.links.is_empty() {
             return;
         }
-        if hitbox.is_hovered(window) && self.link_at(&layout, window.mouse_position()).is_some() {
+        let mut over = hitbox.is_hovered(window)
+            && Self::link_at(&self.links, &layout, window.mouse_position()).is_some();
+        if over {
             window.set_cursor_style(CursorStyle::PointingHand, hitbox);
         }
         // A click opens a link only when the press and the release land on
@@ -626,10 +606,7 @@ impl Element for RichText {
         let links = self.links.clone();
         let link_at = {
             let layout = layout.clone();
-            move |position: Point<Pixels>| {
-                let index = layout.index_for_position(position).ok()?;
-                links.iter().position(|link| link.range.contains(&index))
-            }
+            move |position: Point<Pixels>| Self::link_at(&links, &layout, position)
         };
         let link_at = Rc::new(link_at);
         {
@@ -643,6 +620,7 @@ impl Element for RichText {
         {
             let (hitbox, pressed, links) = (hitbox.clone(), pressed.clone(), self.links.clone());
             let on_link = self.on_link.clone();
+            let link_at = link_at.clone();
             window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
                 if phase != DispatchPhase::Bubble {
                     return;
@@ -658,23 +636,119 @@ impl Element for RichText {
                 }
             });
         }
-        // The pointer changes over a link without a frame of its own.
+        // One hover owner per run keeps the timer and tooltip across wrapped rows.
+        let hover = frame.hover.clone();
+        window.on_mouse_event(move |_: &MouseDownEvent, phase, window, cx| {
+            if phase == DispatchPhase::Capture {
+                LinkHover::update(&hover, None, window, cx);
+            }
+        });
+        let hover = frame.hover.clone();
+        window.on_mouse_event(move |_: &MouseExitEvent, phase, window, cx| {
+            if phase == DispatchPhase::Capture {
+                LinkHover::update(&hover, None, window, cx);
+            }
+        });
         let hitbox = hitbox.clone();
-        let mut over = self.link_at(&layout, window.mouse_position()).is_some();
         let links = self.links.clone();
-        window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, _| {
-            if phase != DispatchPhase::Bubble {
+        let hover = frame.hover.clone();
+        window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
+            if phase != DispatchPhase::Capture {
                 return;
             }
-            let now = hitbox.is_hovered(window)
-                && layout
-                    .index_for_position(event.position)
-                    .is_ok_and(|index| links.iter().any(|link| link.range.contains(&index)));
+            let link = hitbox
+                .is_hovered(window)
+                .then(|| link_at(event.position))
+                .flatten();
+            let target = link
+                .filter(|_| event.pressed_button.is_none())
+                .and_then(|index| links[index].title.as_ref().map(|title| (index, title)));
+            LinkHover::update(&hover, target, window, cx);
+            let now = link.is_some();
             if now != over {
                 over = now;
                 window.refresh();
             }
         });
+    }
+}
+
+struct LinkHover {
+    index: usize,
+    title: SharedString,
+    _delay: Task<()>,
+    tooltip: Option<AnyTooltip>,
+}
+
+impl LinkHover {
+    fn update(
+        hover: &Rc<RefCell<Option<Self>>>,
+        target: Option<(usize, &SharedString)>,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let mut current = hover.borrow_mut();
+        if current.as_ref().map(|link| (link.index, &link.title)) == target {
+            return;
+        }
+        *current = target.map(|(index, title)| {
+            let weak = Rc::downgrade(hover);
+            let delay = window.spawn(cx, async move |cx| {
+                cx.background_executor()
+                    .timer(Duration::from_millis(500))
+                    .await;
+                let Some(hover) = weak.upgrade() else { return };
+                let _ = cx.update(|window, cx| {
+                    if let Some(link) = hover.borrow_mut().as_mut() {
+                        let title = link.title.clone();
+                        let view = Tooltip::element(move |_, _| {
+                            a11y::label("reader-link-title", title.clone())
+                        })
+                        .max_w(px(360.))
+                        .build(window, cx);
+                        link.tooltip = Some(AnyTooltip {
+                            view,
+                            mouse_position: window.mouse_position(),
+                            // RichText rechecks its current layout before registering the tooltip.
+                            check_visible_and_update: Rc::new(|_, _, _| true),
+                        });
+                        window.refresh();
+                    }
+                });
+            });
+            Self {
+                index,
+                title: title.clone(),
+                _delay: delay,
+                tooltip: None,
+            }
+        });
+        window.refresh();
+    }
+
+    fn prepaint(
+        hover: &RefCell<Option<Self>>,
+        links: &[Link],
+        layout: &TextLayout,
+        hitbox: &Hitbox,
+        window: &mut Window,
+    ) {
+        let mut hover = hover.borrow_mut();
+        let Some(link) = hover.as_ref() else { return };
+        let position = window.mouse_position();
+        // Revalidate on redraw even if the pointer stayed still while the page scrolled.
+        if window.last_input_was_keyboard()
+            || !hitbox
+                .bounds
+                .intersect(&hitbox.content_mask.bounds)
+                .contains(&position)
+            || RichText::link_at(links, layout, position) != Some(link.index)
+            || links[link.index].title.as_ref() != Some(&link.title)
+        {
+            hover.take();
+        } else if let Some(tooltip) = &link.tooltip {
+            window.set_tooltip(tooltip.clone());
+        }
     }
 }
 
@@ -949,6 +1023,7 @@ mod tests {
                 spoken: at(text, "학교 누리집"),
                 url: "https://a.example/".into(),
                 name: "학교 누리집".into(),
+                title: Some("외부 링크: a.example".into()),
             }]
         );
         let link_mark = Mark {
@@ -1047,7 +1122,7 @@ mod tests {
             )],
         );
         assert_eq!(
-            rich.links[0].title().as_deref(),
+            rich.links[0].title.as_deref(),
             Some("외부 링크: example.org")
         );
     }
@@ -1059,7 +1134,7 @@ mod tests {
             vec![run(0.."공지".len(), link("https://bücher.example/"))],
         );
         assert_eq!(
-            rich.links[0].title().as_deref(),
+            rich.links[0].title.as_deref(),
             Some("외부 링크: xn--bcher-kva.example")
         );
     }
@@ -1092,6 +1167,105 @@ mod tests {
             colors(),
             Rc::new(|_, _, _| {}),
         )
+    }
+
+    #[cfg(target_os = "macos")]
+    mod hover {
+        use super::{link, rich, run, TextLayout};
+        use gpui_apple::AppleTextSystem;
+        use gpui_kit::{
+            div, point, px, test::TestQueryExt as _, Context, IntoElement, MouseButton,
+            MouseMoveEvent, ParentElement as _, Render, Role, Styled as _, TestApp, TestAppWindow,
+            Window,
+        };
+        use std::{sync::Arc, time::Duration};
+
+        const NAME: &str = "short independentword";
+        const TITLE: &str = "외부 링크: example.org";
+
+        #[derive(Default)]
+        struct WrappedLink(TextLayout);
+
+        impl Render for WrappedLink {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                let text = rich(
+                    NAME,
+                    vec![run(0..NAME.len(), link("https://example.org/path"))],
+                );
+                self.0 = text.styled.layout().clone();
+                div()
+                    .w(px(150.))
+                    .font_family(crate::fonts::MONO)
+                    .text_size(px(14.))
+                    .line_height(px(20.))
+                    .child(text)
+            }
+        }
+
+        fn wrapped_link() -> (TestApp, TestAppWindow<WrappedLink>) {
+            let mut app = TestApp::with_text_system(Arc::new(AppleTextSystem::new()));
+            app.update(gpui_kit::init);
+            let mut window = app.open_window(|_, _| WrappedLink::default());
+            window.draw();
+            window.update(|_, window, _| {
+                let target = window.find_by_label(NAME);
+                assert_eq!(target.role(), Some(Role::Link));
+                assert_eq!(target.description(), Some(TITLE));
+            });
+            (app, window)
+        }
+
+        fn tooltip_visible(window: &mut TestAppWindow<WrappedLink>) -> bool {
+            window.draw();
+            window.update(|_, window, _| {
+                window
+                    .find_all_by_role(Role::Label)
+                    .iter()
+                    .any(|label| label.value() == Some(TITLE))
+            })
+        }
+
+        #[test]
+        fn wrapped_link_does_not_show_a_title_over_trailing_blank_space() {
+            let (app, mut window) = wrapped_link();
+            let blank = point(px(140.), px(10.));
+            assert!(window.read(|view, _| view.0.index_for_position(blank).is_err()));
+            window.simulate_mouse_move(blank);
+            app.advance_clock(Duration::from_secs(1));
+            app.run_until_parked();
+            assert!(
+                !tooltip_visible(&mut window),
+                "the trailing blank shows a title"
+            );
+        }
+
+        #[test]
+        fn moving_between_wrapped_rows_keeps_the_visible_link_title() {
+            let (app, mut window) = wrapped_link();
+            window.simulate_mouse_move(point(px(8.), px(10.)));
+            app.advance_clock(Duration::from_secs(1));
+            app.run_until_parked();
+            assert!(
+                tooltip_visible(&mut window),
+                "the first row shows the title"
+            );
+            window.simulate_mouse_move(point(px(8.), px(30.)));
+            assert!(
+                tooltip_visible(&mut window),
+                "moving onto the second row must keep the title visible"
+            );
+            window.simulate_event(MouseMoveEvent {
+                position: point(px(12.), px(30.)),
+                pressed_button: Some(MouseButton::Left),
+                ..Default::default()
+            });
+            app.advance_clock(Duration::from_secs(1));
+            app.run_until_parked();
+            assert!(
+                !tooltip_visible(&mut window),
+                "dragging must hide the title"
+            );
+        }
     }
 
     #[test]
