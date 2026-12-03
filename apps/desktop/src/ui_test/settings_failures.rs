@@ -422,6 +422,11 @@ async fn unavailable_notification_permission_cannot_be_requested(cx: &mut TestAp
     );
     harness.until(cx, |window, _| shown(window, REQUEST)).await;
     harness.read(cx, |window, cx| {
+        assert!(has_label_text(window, "이 환경에서 사용할 수 없음"));
+        assert!(has_label_text(
+            window,
+            "이 환경에서는 권한을 확인할 수 없습니다."
+        ));
         assert_eq!(window.find_by_label(REQUEST).disabled(), Some(true));
         click_in(window, "page", REQUEST, cx);
     });
@@ -432,6 +437,94 @@ async fn unavailable_notification_permission_cannot_be_requested(cx: &mut TestAp
             >= 1
     );
     assert_eq!(harness.app.calls_for_test(TestCall::NotificationRequest), 0);
+    harness.finish(cx).await;
+}
+
+/// Opens 알림·백그라운드 with the OS authorization `before`, an explicit
+/// request answered by `after` in place of the OS, and 권한 요청 ready.
+#[cfg(not(windows))]
+async fn requesting(
+    cx: &mut TestAppContext,
+    before: Authorization,
+    after: Authorization,
+) -> Harness {
+    let harness = notifications(cx, before, &[], None).await;
+    harness.app.script_permission_request_for_test(after);
+    harness
+        .until(cx, |window, _| enabled(window, REQUEST))
+        .await;
+    assert_eq!(harness.app.calls_for_test(TestCall::NotificationRequest), 0);
+    harness
+}
+
+/// Clicks 권한 요청 and waits until its answer is in and the button works
+/// again.
+#[cfg(not(windows))]
+async fn request(harness: &Harness, cx: &mut TestAppContext) {
+    harness.read(cx, |window, cx| click_in(window, "page", REQUEST, cx));
+    harness
+        .until(cx, |window, _| {
+            harness.app.calls_for_test(TestCall::NotificationRequest) == 1
+                && enabled(window, REQUEST)
+        })
+        .await;
+}
+
+#[cfg(not(windows))]
+#[gpui_kit::test]
+async fn notification_permission_is_granted_only_after_an_explicit_request(
+    cx: &mut TestAppContext,
+) {
+    let harness = requesting(cx, Authorization::NotDetermined, Authorization::Authorized).await;
+    harness.read(cx, |window, _| {
+        assert!(has_label_text(window, "아직 결정되지 않음"));
+        assert!(!has_label_text(window, "허용됨"));
+    });
+    request(&harness, cx).await;
+    harness.read(cx, |window, _| {
+        assert!(has_label_text(window, "허용됨"));
+        assert!(!has_label_text(window, "아직 결정되지 않음"));
+    });
+    assert_eq!(harness.app.calls_for_test(TestCall::NotificationRequest), 1);
+    harness.finish(cx).await;
+}
+
+#[cfg(not(windows))]
+#[gpui_kit::test]
+async fn denied_notification_permission_stays_denied_after_a_request(cx: &mut TestAppContext) {
+    let harness = requesting(cx, Authorization::Denied, Authorization::Denied).await;
+    let denied = |window: &mut Window| {
+        assert!(has_label_text(window, "거부됨"));
+        assert!(has_label_text(
+            window,
+            "시스템 설정의 알림에서 Rhythm을 허용한 뒤 새로고침하세요."
+        ));
+        assert!(!has_label_text(window, "허용됨"));
+    };
+    harness.read(cx, |window, _| denied(window));
+    request(&harness, cx).await;
+    harness.read(cx, |window, _| denied(window));
+    assert_eq!(harness.app.calls_for_test(TestCall::NotificationRequest), 1);
+    harness.finish(cx).await;
+}
+
+#[cfg(not(windows))]
+#[gpui_kit::test]
+async fn an_unavailable_request_answer_does_not_claim_permission(cx: &mut TestAppContext) {
+    let harness = requesting(cx, Authorization::NotDetermined, Authorization::Unavailable).await;
+    harness.read(cx, |window, cx| click_in(window, "page", REQUEST, cx));
+    harness
+        .until(cx, |window, _| {
+            has_label_text(window, "이 환경에서 사용할 수 없음")
+        })
+        .await;
+    harness.read(cx, |window, _| {
+        assert!(!has_label_text(window, "허용됨"));
+        assert!(!shown(window, "알림 권한을 허용했습니다."));
+        // Nothing more can be requested.
+        assert_eq!(window.find_by_label(REQUEST).disabled(), Some(true));
+    });
+    assert_eq!(harness.app.calls_for_test(TestCall::NotificationRequest), 1);
     harness.finish(cx).await;
 }
 
@@ -652,6 +745,16 @@ async fn a_failed_restore_releases_the_operation(cx: &mut TestAppContext) {
                 && enabled(window, "백업 파일 저장")
         })
         .await;
+    // The failure stays on screen and is announced.
+    harness.read(cx, |window, _| {
+        assert_eq!(
+            alert_of(window, "backup-error"),
+            Some((
+                Some(Role::Alert),
+                "백업 데이터를 복원하지 못했습니다.".to_owned()
+            ))
+        );
+    });
     harness.finish(cx).await;
 }
 
@@ -670,6 +773,10 @@ async fn an_unavailable_restore_keeps_backup_creation(cx: &mut TestAppContext) {
         .until(cx, |window, _| shown(window, "다시 확인"))
         .await;
     harness.read(cx, |window, cx| {
+        assert!(has_label_text(
+            window,
+            "복원할 수 없습니다. 이 저장소는 복원을 지원하지 않습니다."
+        ));
         assert_eq!(
             window.find_by_label("백업 파일 선택").disabled(),
             Some(true)

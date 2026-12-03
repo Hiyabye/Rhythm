@@ -195,6 +195,15 @@ pub struct NotificationConnectionResult {
 }
 
 impl NotificationConnectionResult {
+    /// A request's answer, scripted by a test in place of the OS.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn for_test(status: Authorization, test_notification_requested: bool) -> Self {
+        Self {
+            status,
+            test_notification_requested,
+        }
+    }
+
     /// The authorization after the request.
     pub fn status(&self) -> Authorization {
         self.status
