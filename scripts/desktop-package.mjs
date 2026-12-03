@@ -20,8 +20,17 @@ export function requireTargetDir(targetDir, expectedTargetDir, platform) {
   }
 }
 
-export function refuseUpdaterKeys(env) {
-  if (env.TAURI_SIGNING_PRIVATE_KEY || env.RHYTHM_UPDATER_PUBKEY) {
-    throw new Error('GPUI updater packages come with #355. Unset TAURI_SIGNING_PRIVATE_KEY and RHYTHM_UPDATER_PUBKEY for a local distribution build.');
+export function hasUpdaterKeys(env) {
+  const privateKey = Boolean(env.TAURI_SIGNING_PRIVATE_KEY);
+  const publicKey = Boolean(env.RHYTHM_UPDATER_PUBKEY);
+  if (privateKey !== publicKey) {
+    throw new Error('Set both TAURI_SIGNING_PRIVATE_KEY and RHYTHM_UPDATER_PUBKEY, or leave both unset.');
   }
+  return privateKey;
+}
+
+export function withoutUpdaterSecrets(env) {
+  // Windows environment names are case-insensitive.
+  const privateSigningVars = /^TAURI_SIGNING_PRIVATE_KEY(?:_PASSWORD)?$/i;
+  return Object.fromEntries(Object.entries(env).filter(([name]) => !privateSigningVars.test(name)));
 }

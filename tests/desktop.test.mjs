@@ -5,6 +5,8 @@ import { createHash } from 'node:crypto';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { verifyArtifact } from '../scripts/verify-update.mjs';
+import { signingEnv } from './fixtures/updater-signing/fixture.mjs';
 
 const script = new URL('../scripts/desktop.mjs', import.meta.url).href;
 const repoFile = (path) => new URL('../' + path, import.meta.url);
@@ -35,7 +37,8 @@ function build(t, {
   writeFileSync(join(root, 'scripts/stage-llama.mjs'), String.raw`
 import { appendFileSync, existsSync, mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
 const staleDistribution = existsSync('target/release/distribution');
-appendFileSync(process.env.TEST_LOG, JSON.stringify({ command: 'stage-llama', staleDistribution }) + '\n');
+const hasPrivateEnv = Object.keys(process.env).some((name) => /^TAURI_SIGNING_PRIVATE_KEY(_PASSWORD)?$/i.test(name));
+appendFileSync(process.env.TEST_LOG, JSON.stringify({ command: 'stage-llama', staleDistribution, hasPrivateEnv }) + '\n');
 if (process.env.TEST_STAGE_STATUS !== '0') process.exit(Number(process.env.TEST_STAGE_STATUS));
 const metal = 'src-tauri/binaries/llama/metal';
 mkdirSync(metal, { recursive: true });
@@ -50,8 +53,10 @@ import { appendFileSync, cpSync, existsSync, mkdirSync, readlinkSync, writeFileS
 import { basename, join } from 'node:path';
 const [path, ...args] = process.argv.slice(2);
 const command = basename(path);
+const hasPrivateEnv = Object.keys(process.env).some((name) => /^TAURI_SIGNING_PRIVATE_KEY(_PASSWORD)?$/i.test(name));
 appendFileSync(process.env.TEST_LOG, JSON.stringify({
-  command, args, flags: process.env.CARGO_ENCODED_RUSTFLAGS,
+  command, args, flags: process.env.CARGO_ENCODED_RUSTFLAGS, hasPrivateEnv,
+  hasPublicKey: Boolean(process.env.RHYTHM_UPDATER_PUBKEY),
 }) + '\n');
 if (command === 'rustc') console.log('host: ' + process.env.TEST_RUST_HOST);
 if (command === 'cargo' && args[0] === 'metadata') console.log(process.env.TEST_METADATA);
@@ -73,14 +78,29 @@ if (command === 'hdiutil') {
   writeFileSync(args.at(-1), 'final-dmg');
   if (process.env.TEST_FAIL_AT === 'dmg') process.exit(18);
 }
+if (command === 'tar') {
+  if (args[0] === '-tvzf') {
+    assert.ok(existsSync(args[1]));
+    console.log(process.env.TEST_FAIL_AT === 'hardlink'
+      ? 'hrwxr-xr-x  0 owner group 0 Jan 1 12:00 App.app/hard link to App.app/original'
+      : '-rwxr-xr-x  0 owner group 1 Jan 1 12:00 App.app/original');
+    process.exit(0);
+  }
+  assert.equal(process.env.COPYFILE_DISABLE, '1');
+  const [metadata, xattrs, acls, flags, create, archive, cd, dir, end, app] = args;
+  assert.deepEqual([metadata, xattrs, acls, flags, create, cd, end],
+    ['--no-mac-metadata', '--no-xattrs', '--no-acls', '--no-fflags', '-czf', '-C', '--']);
+  assert.ok(existsSync(join(dir, app, 'Contents/MacOS/rhythm')));
+  writeFileSync(archive, 'stubbed tar archive bytes');
+}
 `);
-  for (const command of ['cargo', 'rustc', 'plutil', 'codesign', 'ditto', 'hdiutil']) {
+  for (const command of ['cargo', 'rustc', 'plutil', 'codesign', 'ditto', 'hdiutil', 'tar']) {
     writeFileSync(join(root, 'bin', command), `#!/bin/sh\nexec "${process.execPath}" "${source}" "$0" "$@"\n`, { mode: 0o755 });
   }
   const pkg = { name: 'rhythm-desktop', version, metadata: { rhythm: identity } };
   const env = {
     ...process.env,
-    TAURI_SIGNING_PRIVATE_KEY: '', RHYTHM_UPDATER_PUBKEY: '', CARGO_TARGET_DIR: '',
+    TAURI_SIGNING_PRIVATE_KEY: '', TAURI_SIGNING_PRIVATE_KEY_PASSWORD: '', RHYTHM_UPDATER_PUBKEY: '', CARGO_TARGET_DIR: '',
     ...extraEnv,
     PATH: join(root, 'bin') + ':' + process.env.PATH,
     TEST_LOG: join(root, 'calls'),
@@ -177,13 +197,44 @@ test('rejects former Tauri flags before staging', options, (t) => {
   }
 });
 
-test('either updater key blocks a distribution build before staging', options, (t) => {
+test('a distribution requires both updater keys or neither before staging', options, (t) => {
   for (const key of ['TAURI_SIGNING_PRIVATE_KEY', 'RHYTHM_UPDATER_PUBKEY']) {
     const result = build(t, { env: { [key]: 'disposable' } });
     assert.notEqual(result.status, 0);
-    assert.match(result.stderr, /GPUI updater packages come with #355/);
+    assert.match(result.stderr, /Set both TAURI_SIGNING_PRIVATE_KEY and RHYTHM_UPDATER_PUBKEY/);
     assert.deepEqual(result.commands, []);
   }
+});
+
+test('a keyed distribution publishes the signed app archive beside the DMG and checksum', options, (t) => {
+  const result = build(t, { env: signingEnv });
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(result.calls.filter(({ hasPrivateEnv }) => hasPrivateEnv).map(({ command }) => command), []);
+  assert.equal(result.calls.findLast(({ command }) => command === 'cargo').hasPublicKey, true);
+  const output = join(result.root, distribution);
+  const fileName = appName + '.tar.gz';
+  assert.deepEqual(readdirSync(output).sort(), [fileName, fileName + '.sig', image, image + '.sha256']);
+  const archive = result.calls.find(({ command }) => command === 'tar').args;
+  assert.deepEqual(archive.slice(-4), ['-C', join(realpathSync(result.root), 'target/release/bundle/macos'), '--', appName]);
+  assert.ok(result.commands.lastIndexOf('codesign') < result.commands.indexOf('tar'));
+  verifyArtifact({
+    bytes: readFileSync(join(output, fileName)), fileName,
+    signature: readFileSync(join(output, fileName + '.sig'), 'utf8'),
+    publicKey: signingEnv.RHYTHM_UPDATER_PUBKEY, version,
+  });
+
+  const invalid = build(t, { env: { ...signingEnv, TAURI_SIGNING_PRIVATE_KEY_PASSWORD: 'wrong' } });
+  assert.notEqual(invalid.status, 0);
+  assert.match(invalid.stderr, /Check the password and key/);
+  assert.ok(invalid.commands.includes('tar'));
+  assert.ok(!readdirSync(join(invalid.root, 'target/release')).some((name) => name.startsWith('distribution')));
+});
+
+test('a hard link in the macOS updater archive prevents publication', options, (t) => {
+  const result = build(t, { env: signingEnv, failAt: 'hardlink' });
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /Updater archive contains a hard link/);
+  assert.ok(!readdirSync(join(result.root, 'target/release')).some((name) => name.startsWith('distribution')));
 });
 
 test('reserves the Rhythm name for the production identifier in both directions', options, (t) => {
@@ -319,10 +370,11 @@ test('fails before DMG creation when the CodeDirectory flags lack hardened runti
 });
 
 test('debug bundles the app, while no-bundle compiles only, and neither distributes', options, (t) => {
-  const debug = build(t, { args: ['build', '--debug'] });
+  const env = { TAURI_SIGNING_PRIVATE_KEY: 'ignored' };
+  const debug = build(t, { args: ['build', '--debug'], env });
   assert.equal(debug.status, 0, debug.stderr);
   assert.ok(existsSync(join(debug.root, 'target/debug/bundle/macos', appName)));
-  const compile = build(t, { args: ['build', '--no-bundle'] });
+  const compile = build(t, { args: ['build', '--no-bundle'], env });
   assert.equal(compile.status, 0, compile.stderr);
   assert.deepEqual(compile.commands, ['rustc', 'cargo', 'stage-llama', 'cargo']);
   assert.ok(existsSync(join(compile.root, 'target/release/rhythm-desktop')));

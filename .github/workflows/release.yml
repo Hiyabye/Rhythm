@@ -128,7 +128,7 @@ jobs:
           set -euo pipefail
           node scripts/verify-update.mjs artifact --artifact target/release/distribution/Rhythm.app.tar.gz --version "$RELEASE_VERSION"
           node scripts/verify-update.mjs bundle --archive target/release/distribution/Rhythm.app.tar.gz --version "$RELEASE_VERSION"
-      # Only the distribution folder is published, never the Tauri bundle folder.
+      # Publish only the distribution folder.
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: rhythm-macos-arm64
@@ -183,7 +183,7 @@ jobs:
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
           node scripts/verify-update.mjs artifact --artifact "target/release/distribution/Rhythm_$($env:RELEASE_VERSION)_x64-setup.exe" --version $env:RELEASE_VERSION
-          node scripts/verify-update.mjs binary --file target/release/rhythm.exe
+          node scripts/verify-update.mjs binary --file target/release/rhythm-desktop.exe
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: rhythm-windows-x64

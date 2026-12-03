@@ -5,9 +5,10 @@ import {
 } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { packageIdentity, refuseUpdaterKeys, requireTargetDir } from './desktop-package.mjs';
+import { hasUpdaterKeys, packageIdentity, requireTargetDir, withoutUpdaterSecrets } from './desktop-package.mjs';
 import { windowsLicenses } from './licenses.mjs';
 import { checksumLine, remapFlags } from './release-common.mjs';
+import { signUpdateFile } from './sign-update.mjs';
 import { stageNsis } from './stage-nsis.mjs';
 
 const vcRuntime = ['msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll'];
@@ -71,15 +72,20 @@ function installerInclude(cwd, resources) {
   ].join('\n');
 }
 
-function publishInstaller(installer, name, distribution) {
+function publishInstaller(installer, name, version, distribution, updaterEnv) {
   const pending = mkdtempSync(distribution + '-');
   try {
     const finalInstaller = join(pending, name);
     copyFileSync(installer, finalInstaller);
     const { digest, text } = checksumLine(name, readFileSync(finalInstaller));
     writeFileSync(join(pending, name + '.sha256'), text);
+    const files = [name, name + '.sha256 (' + digest + ')'];
+    if (updaterEnv) {
+      signUpdateFile(finalInstaller, version, updaterEnv);
+      files.push(name + '.sig');
+    }
     renameSync(pending, distribution);
-    console.log('Distribution files in ' + distribution + ':\n  ' + name + '\n  ' + name + '.sha256 (' + digest + ')');
+    console.log('Distribution files in ' + distribution + ':\n  ' + files.join('\n  '));
   } finally {
     rmSync(pending, { recursive: true, force: true });
   }
@@ -100,16 +106,15 @@ export async function desktop({ platform = process.platform, arch = process.arch
     if (unknown !== undefined) throw new Error('Unknown Windows build flag: ' + unknown);
   }
   // Invalidate the previous result even if preflight or staging fails.
-  if (distribution) {
-    rmSync(distribution, { recursive: true, force: true });
-    refuseUpdaterKeys(env);
-  }
+  if (distribution) rmSync(distribution, { recursive: true, force: true });
+  const updaterEnv = distribution && hasUpdaterKeys(env) ? env : undefined;
+  const childEnv = withoutUpdaterSecrets(env);
   if (platform !== 'win32' || arch !== 'x64') throw new Error('Rhythm Windows builds require Windows 11 x64.');
   const flags = [env.RUSTFLAGS, env.CARGO_ENCODED_RUSTFLAGS, env.CARGO_BUILD_RUSTFLAGS,
     env.CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS].filter(Boolean).join(' ');
   if (/target-cpu\s*=\s*native/.test(flags)) throw new Error('Portable Windows releases cannot use target-cpu=native.');
 
-  function run(command, argv, { capture = false, commandEnv = env } = {}) {
+  function run(command, argv, { capture = false, commandEnv = childEnv } = {}) {
     const result = spawn(command, argv, {
       cwd, env: commandEnv, windowsHide: true, stdio: capture ? 'pipe' : 'inherit', encoding: 'utf8',
     });
@@ -159,11 +164,11 @@ export async function desktop({ platform = process.platform, arch = process.arch
     return;
   }
 
-  const commandEnv = release ? remapFlags(env, [
+  const commandEnv = release ? remapFlags(childEnv, [
     [home, 'C:\\home'],
-    [env.CARGO_HOME ?? join(home, '.cargo'), 'C:\\cargo'],
+    [childEnv.CARGO_HOME ?? join(home, '.cargo'), 'C:\\cargo'],
     [resolve(cwd), 'C:\\rhythm'],
-  ]) : env;
+  ]) : childEnv;
   run('cargo', ['build', '--locked', ...(release ? ['--release'] : []), '-p', 'rhythm-desktop'], { commandEnv });
   if (!bundle) return;
 
@@ -171,7 +176,7 @@ export async function desktop({ platform = process.platform, arch = process.arch
   const name = productName + '_' + version + '_x64-setup.exe';
   const scratch = mkdtempSync(join(profileDir, 'nsis-'));
   try {
-    const makensis = await stage({ cwd, extractDir: scratch, env, run });
+    const makensis = await stage({ cwd, extractDir: scratch, env: childEnv, run });
     const resources = installerResources(cwd, profileDir, llama, vc);
     const include = join(scratch, 'files.nsh');
     writeFileSync(include, '\uFEFF' + installerInclude(cwd, resources));
@@ -190,7 +195,7 @@ export async function desktop({ platform = process.platform, arch = process.arch
       ...Object.entries(defines).map(([key, value]) => '/D' + key + '=' + value),
       join(cwd, 'scripts', 'installer-template.nsi')]);
     if (distribution) {
-      publishInstaller(output, name, distribution);
+      publishInstaller(output, name, version, distribution, updaterEnv);
     } else {
       const installerDir = join(profileDir, 'bundle', 'nsis');
       mkdirSync(installerDir, { recursive: true });

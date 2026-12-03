@@ -2,6 +2,7 @@ import { copyFileSync, cpSync, mkdirSync, mkdtempSync, readFileSync, renameSync,
 import { join } from 'node:path';
 import { macosLicenses } from './licenses.mjs';
 import { checksumLine } from './release-common.mjs';
+import { signUpdateFile } from './sign-update.mjs';
 
 export const llamaResources = join('src-tauri', 'binaries', 'llama');
 
@@ -39,11 +40,12 @@ function infoPlist({ identifier, productName, version }) {
   ].join('\n');
 }
 
-export function bundleMacos(profileDir, identity, { distribution, run }) {
+export function bundleMacos(profileDir, identity, { distribution, updaterEnv, run }) {
   const bundle = join(profileDir, 'bundle');
   rmSync(bundle, { recursive: true, force: true });
   const appName = identity.productName + '.app';
-  const app = join(bundle, 'macos', appName);
+  const appDir = join(bundle, 'macos');
+  const app = join(appDir, appName);
   const contents = join(app, 'Contents');
   const executables = join(contents, 'MacOS');
   const resources = join(contents, 'Resources');
@@ -89,8 +91,20 @@ export function bundleMacos(profileDir, identity, { distribution, run }) {
     copyFileSync(dmg, finalDmg);
     const { digest, text } = checksumLine(name, readFileSync(finalDmg));
     writeFileSync(join(pending, name + '.sha256'), text);
+    const files = [name, name + '.sha256 (' + digest + ')'];
+    if (updaterEnv) {
+      const archiveName = appName + '.tar.gz';
+      const archive = join(pending, archiveName);
+      run('tar', ['--no-mac-metadata', '--no-xattrs', '--no-acls', '--no-fflags', '-czf', archive, '-C', appDir, '--', appName],
+        { envOverrides: { COPYFILE_DISABLE: '1' } });
+      // Tauri extracts entries individually after stripping the bundle prefix.
+      const listing = run('tar', ['-tvzf', archive], { capture: true });
+      if (/^h/m.test(listing.stdout)) throw new Error('Updater archive contains a hard link.');
+      signUpdateFile(archive, identity.version, updaterEnv);
+      files.push(archiveName, archiveName + '.sig');
+    }
     renameSync(pending, distribution);
-    console.log('Distribution files in ' + distribution + ':\n  ' + name + '\n  ' + name + '.sha256 (' + digest + ')');
+    console.log('Distribution files in ' + distribution + ':\n  ' + files.join('\n  '));
   } finally {
     rmSync(pending, { recursive: true, force: true });
   }

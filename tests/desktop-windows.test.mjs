@@ -7,6 +7,8 @@ import { dirname, join } from 'node:path';
 import { desktop } from '../scripts/desktop-windows.mjs';
 import { macosLicenses, windowsLicenses } from '../scripts/licenses.mjs';
 import { nsisPin, stageNsis } from '../scripts/stage-nsis.mjs';
+import { verifyArtifact } from '../scripts/verify-update.mjs';
+import { signingEnv } from './fixtures/updater-signing/fixture.mjs';
 
 const identifier = 'io.github.hiyabye.rhythm.gpui.validation';
 const productName = 'Rhythm GPUI';
@@ -77,8 +79,9 @@ function fixture(t, { fail, host = 'x86_64-pc-windows-msvc', cargoTarget, pkg = 
       }
       return { status: 0 };
     },
-    async stage({ extractDir }) {
+    async stage({ extractDir, env }) {
       calls.push(['nsis']);
+      result.stageEnv = env;
       if (fail === 'nsis') throw new Error('NSIS stage failed (8).');
       result.makensis = join(extractDir, 'nsis-' + nsisPin.version, 'Bin', 'makensis.exe');
       return result.makensis;
@@ -116,14 +119,37 @@ test('Windows rejects unsupported modes and flags before starting tools', async 
   }
 });
 
-test('distribution refuses either updater key and drops obsolete files before preflight', async (t) => {
+test('distribution requires both updater keys or neither and drops obsolete files before preflight', async (t) => {
   for (const key of ['TAURI_SIGNING_PRIVATE_KEY', 'RHYTHM_UPDATER_PUBKEY']) {
     const build = fixture(t, { env: { [key]: 'available' } });
     write(join(build.distribution, 'old.exe'), 'obsolete');
-    await assert.rejects(build.run, /Unset TAURI_SIGNING_PRIVATE_KEY and RHYTHM_UPDATER_PUBKEY/);
+    await assert.rejects(build.run, /Set both TAURI_SIGNING_PRIVATE_KEY and RHYTHM_UPDATER_PUBKEY/);
     assert.deepEqual(build.calls, []);
     assert.equal(existsSync(build.distribution), false);
   }
+});
+
+test('a keyed distribution publishes the installer, checksum and updater signature', async (t) => {
+  const build = fixture(t, { env: { ...signingEnv, tauri_signing_private_key: 'disposable alias' } });
+  await build.run();
+  const childEnvs = build.calls.filter(([, , , options]) => options)
+    .map(([step, , , options]) => [step, options.env]);
+  for (const [step, env] of [...childEnvs, ['nsis', build.stageEnv]]) {
+    assert.ok(!Object.keys(env).some((name) => /^TAURI_SIGNING_PRIVATE_KEY(_PASSWORD)?$/i.test(name)), step);
+    assert.equal(env.RHYTHM_UPDATER_PUBKEY, signingEnv.RHYTHM_UPDATER_PUBKEY);
+  }
+  const { distribution } = build;
+  assert.deepEqual(readdirSync(distribution).sort(), [installer, installer + '.sha256', installer + '.sig']);
+  verifyArtifact({
+    bytes: readFileSync(join(distribution, installer)), fileName: installer,
+    signature: readFileSync(join(distribution, installer + '.sig'), 'utf8'),
+    publicKey: signingEnv.RHYTHM_UPDATER_PUBKEY, version,
+  });
+
+  const invalid = fixture(t, { env: { ...signingEnv, TAURI_SIGNING_PRIVATE_KEY_PASSWORD: 'wrong' } });
+  await assert.rejects(invalid.run, /Check the password and key/);
+  assert.deepEqual(invalid.calls.map(([step]) => step), stageOrder);
+  assert.ok(!readdirSync(join(invalid.target, 'release')).some((name) => name.startsWith('distribution')));
 });
 
 test('Windows refuses mismatched identity and external Cargo target directories', async (t) => {
@@ -219,7 +245,7 @@ test('debug and no-bundle builds leave release distribution alone', async (t) =>
     [['--no-bundle'], ['--release'], false],
     [['--debug', '--no-bundle'], [], false],
   ]) {
-    const build = fixture(t, { args: ['build', ...flags] });
+    const build = fixture(t, { args: ['build', ...flags], env: { TAURI_SIGNING_PRIVATE_KEY: 'ignored' } });
     await build.run();
     assert.deepEqual(build.calls.map(([step]) => step), hasInstaller ? stageOrder : stageOrder.slice(0, 5));
     assert.deepEqual(build.calls[4][2], ['build', '--locked', ...cargoFlags, '-p', 'rhythm-desktop']);
