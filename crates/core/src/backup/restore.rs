@@ -761,6 +761,27 @@ pub struct RestoreOutcome {
     pub(super) models_needing_reinstall: u64,
 }
 
+impl RestoreOutcome {
+    pub fn documents(&self) -> u64 {
+        self.documents
+    }
+
+    /// Distinct verified resource files restored.
+    pub fn resources(&self) -> u64 {
+        self.resources
+    }
+
+    /// Resource rows the backup recorded as not downloaded.
+    pub fn unavailable_resources(&self) -> u64 {
+        self.unavailable_resources
+    }
+
+    /// Models that require installation or registration after restoration.
+    pub fn models_needing_reinstall(&self) -> u64 {
+        self.models_needing_reinstall
+    }
+}
+
 pub(super) fn restore_outcome(
     root: &Path,
     journal: &RestoreJournal,

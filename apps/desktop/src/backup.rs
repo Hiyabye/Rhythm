@@ -5,7 +5,7 @@
 
 use crate::a11y::RevealExt as _;
 use crate::{
-    a11y::{self, LiveRegion as _},
+    a11y::LiveRegion as _,
     archive::count,
     backend::Backend,
     clock::{self, ClockFormat},
@@ -82,8 +82,6 @@ pub(crate) struct BackupPane {
     cancelling: bool,
     /// `None` while the check runs, then why restore cannot run, if it cannot.
     restore_support: Option<Result<(), String>>,
-    /// This launch finished a restore that the previous one staged.
-    restored: bool,
     /// The backup picked and inspected, waiting for 이 백업으로 복원.
     selected: Option<(PathBuf, BackupPreview)>,
     /// The window's clock setting, for the backup's creation time.
@@ -94,17 +92,10 @@ pub(crate) struct BackupPane {
 
 impl BackupPane {
     pub(crate) fn new(cx: &mut Context<Self>) -> Self {
-        let restored = cx
-            .global::<Backend>()
-            .app
-            .backup()
-            .restore_outcome()
-            .is_some();
         let mut this = Self {
             operation: None,
             cancelling: false,
             restore_support: None,
-            restored,
             selected: None,
             clock: ClockFormat::Twelve,
             notice: None,
@@ -442,15 +433,6 @@ impl Render for BackupPane {
                 "backup-title",
                 group_title("백업 및 복원", Some(Hint::new("백업 및 복원", HINT))),
             )
-            .when(self.restored, |pane| {
-                pane.section(
-                    "backup-restored",
-                    a11y::text_node(
-                        div().pb_2().text_color(palette.secondary),
-                        "지난번에 준비한 복원을 마쳤습니다.",
-                    ),
-                )
-            })
             .section(
                 "backup-controls",
                 Group::new("backup")
