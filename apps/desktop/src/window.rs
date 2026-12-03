@@ -47,6 +47,7 @@ use gpui_kit::{
 use rhythm_core::{
     app::{Snapshot, UpdateInfo},
     archive::model::{ArchiveSummary, SourceGroup, SourceInfo, SyncStatus},
+    backup::RestoreOutcome,
     extensions,
     shell::Event,
     storage::{
@@ -71,6 +72,11 @@ impl Global for MainWindowRef {}
 struct LastPage(Page);
 
 impl Global for LastPage {}
+
+/// Launch-wide restore report, cleared when the user dismisses it.
+struct RestoreAnnouncement(Option<RestoreOutcome>);
+
+impl Global for RestoreAnnouncement {}
 
 /// An announcement and its dismissal outlive any one main window.
 #[derive(Default)]
@@ -357,6 +363,50 @@ fn visible_studium(cx: &App) -> Option<Entity<StudiumPage>> {
     main.studium.as_ref().map(|(page, _)| page.clone())
 }
 
+fn banner_frame(id: &'static str, role: Role, label: String, palette: &Palette) -> a11y::Node {
+    let error = role == Role::Alert;
+    let color = if error {
+        palette.danger
+    } else {
+        palette.accent
+    };
+    div()
+        .id(id)
+        .test_support()
+        .role(role)
+        .aria_label(label)
+        .h_flex()
+        .flex_wrap()
+        .items_center()
+        .gap_3()
+        .p_3()
+        .rounded(radius::PANEL)
+        .border_1()
+        .when(error, |banner| {
+            banner
+                .text_color(palette.danger)
+                .border_color(palette.danger)
+        })
+        .when(!error, |banner| {
+            banner.bg(palette.pane).border_color(palette.line)
+        })
+        .child(icon(Name::Info).size(px(16.)).text_color(color))
+}
+
+fn banner_copy(
+    [title_id, detail_id]: [&'static str; 2],
+    title: impl Into<SharedString>,
+    detail: impl Into<SharedString>,
+    color: Rgba,
+) -> Div {
+    div()
+        .v_flex()
+        .flex_1()
+        .min_w(px(180.))
+        .child(text::HEADLINE.apply(a11y::heading(title_id, 2, title)))
+        .child(text::BODY.apply(a11y::label(detail_id, detail).text_color(color)))
+}
+
 const SKIP_LINK: &str = "본문으로 건너뛰기";
 
 pub(crate) struct MainWindow {
@@ -381,6 +431,7 @@ pub(crate) struct MainWindow {
     scope_category: String,
     /// Drops sidebar reads that a newer one replaced.
     context_generation: u64,
+    context_error: Option<SharedString>,
     pub(crate) error: Option<SharedString>,
     /// The save notice of the last settings change, and a key that changes
     /// with each notice so it animates again.
@@ -510,6 +561,7 @@ impl MainWindow {
             scope: String::new(),
             scope_category: String::new(),
             context_generation: 0,
+            context_error: None,
             error: None,
             notice: None,
             notice_key: 0,
@@ -791,6 +843,7 @@ impl MainWindow {
                     }
                     TodayEvent::Settings(pane) => this.open_settings(*pane, cx),
                     TodayEvent::Setup => this.open_setup(cx),
+                    TodayEvent::RetryContext => this.refresh_context(cx),
                 });
             // The wide agenda is a sibling of the page scroll, so repaint
             // the window when its data changes.
@@ -807,6 +860,7 @@ impl MainWindow {
             .show_tasks(enabled.contains(&extensions::CYBERCAMPUS))
             .then(|| self.tasks.clone());
         today.update(cx, |today, cx| {
+            today.set_context_error(self.context_error.clone(), cx);
             today.update_context(
                 &enabled,
                 archive_empty,
@@ -1062,13 +1116,22 @@ impl MainWindow {
             Ok((summary, sources, groups, courses, tasks, feed))
         });
         cx.spawn(async move |this, cx| {
-            let Ok((summary, sources, groups, courses, tasks, feed)) = task.await else {
-                return;
-            };
+            let result = task.await;
             let _ = this.update(cx, |this, cx| {
                 if generation != this.context_generation {
                     return;
                 }
+                let (summary, sources, groups, courses, tasks, feed) = match result {
+                    Ok(context) => {
+                        this.context_error = None;
+                        context
+                    }
+                    Err(error) => {
+                        this.context_error = Some(reader::archive_error(&error).into());
+                        cx.notify();
+                        return;
+                    }
+                };
                 this.summary = Some(summary);
                 this.sources = sources.into();
                 this.groups = groups;
@@ -1295,14 +1358,17 @@ impl MainWindow {
                 None => app.settings().snapshot().await?,
             };
             let summary = app.archive().summary().await?;
-            Ok((snapshot, summary))
+            Ok((snapshot, summary, app.backup().restore_outcome()))
         });
         cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |this, cx| {
                 this.busy = false;
                 match result {
-                    Ok((snapshot, summary)) => {
+                    Ok((snapshot, summary, restore_outcome)) => {
+                        if !cx.has_global::<RestoreAnnouncement>() {
+                            cx.set_global(RestoreAnnouncement(restore_outcome));
+                        }
                         if let Some(notice) = notice {
                             this.notice = Some(notice.into());
                             this.notice_key += 1;
@@ -1770,6 +1836,87 @@ impl MainWindow {
         entries
     }
 
+    fn error_banner(&self, cx: &Context<Self>) -> Option<a11y::Live> {
+        let error = self.error.as_ref()?;
+        let title = "작업을 완료하지 못했습니다";
+        let palette = theme::palette(cx);
+        let mut banner = banner_frame(
+            "shell-error",
+            Role::Alert,
+            format!("{title}. {error}"),
+            palette,
+        )
+        .child(banner_copy(
+            ["shell-error-title", "shell-error-detail"],
+            title,
+            error.clone(),
+            palette.danger,
+        ));
+        if self.snapshot.is_none() {
+            banner = banner.child(
+                Button::new("shell-error-retry")
+                    .link()
+                    .small()
+                    .label("다시 시도")
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                        this.error = None;
+                        this.load(None, cx);
+                        cx.notify();
+                    })),
+            );
+        }
+        Some(banner.live(accesskit::Live::Assertive))
+    }
+
+    fn restore_banner(&self, cx: &Context<Self>) -> Option<a11y::Live> {
+        let outcome = cx.try_global::<RestoreAnnouncement>()?.0.as_ref()?;
+        let title = "백업 복원을 마쳤습니다";
+        let mut detail = format!(
+            "공지 {}건과 첨부 자료 {}개를 복원하고 무결성을 확인했습니다.",
+            count(outcome.documents()),
+            count(outcome.resources()),
+        );
+        if outcome.unavailable_resources() > 0 {
+            detail.push_str(&format!(
+                " 백업 당시 내려받지 못한 첨부 자료 {}개는 포함되지 않았습니다.",
+                count(outcome.unavailable_resources()),
+            ));
+        }
+        if outcome.models_needing_reinstall() > 0 {
+            detail.push_str(&format!(
+                " 사용할 수 없는 AI 모델 {}개는 다시 설치해 주세요.",
+                count(outcome.models_needing_reinstall()),
+            ));
+        }
+        detail.push_str(" 이전 데이터는 복구용으로 데이터 폴더에 남아 있습니다.");
+        let palette = theme::palette(cx);
+        Some(
+            banner_frame(
+                "restore-banner",
+                Role::Status,
+                format!("{title}. {detail}"),
+                palette,
+            )
+            .child(banner_copy(
+                ["restore-banner-title", "restore-banner-detail"],
+                title,
+                detail,
+                palette.secondary,
+            ))
+            .child(
+                Button::new("restore-banner-dismiss")
+                    .link()
+                    .small()
+                    .label("닫기")
+                    .on_click(cx.listener(|_, _: &ClickEvent, _, cx| {
+                        cx.global_mut::<RestoreAnnouncement>().0 = None;
+                        cx.notify();
+                    })),
+            )
+            .live(accesskit::Live::Polite),
+        )
+    }
+
     fn update_banner(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
         if matches!(self.page, Page::Settings(_)) {
             return None;
@@ -1784,60 +1931,44 @@ impl MainWindow {
         let detail = "설정 → 데이터 및 정보에서 내려받으면 서명을 확인하고 설치 여부를 묻습니다. 그 전에는 아무것도 바뀌지 않습니다.";
         let palette = theme::palette(cx);
         Some(
-            div()
-                .id("update-banner")
-                .test_support()
-                .role(Role::Status)
-                .aria_label(format!("{title}. {detail}"))
-                .h_flex()
-                .flex_wrap()
-                .items_center()
-                .gap_3()
-                .p_3()
-                .rounded(radius::PANEL)
-                .border_1()
-                .border_color(palette.line)
-                .bg(palette.pane)
-                .child(icon(Name::Info).size(px(16.)).text_color(palette.accent))
-                .child(
-                    div()
-                        .v_flex()
-                        .flex_1()
-                        .min_w(px(180.))
-                        .child(text::HEADLINE.apply(a11y::heading("update-banner-title", 2, title)))
-                        .child(
-                            text::BODY.apply(
-                                a11y::label("update-banner-detail", detail)
-                                    .text_color(palette.secondary),
-                            ),
-                        ),
-                )
-                .child(
-                    div()
-                        .h_flex()
-                        .gap_2()
-                        .child(
-                            Button::new("update-banner-open")
-                                .link()
-                                .small()
-                                .label("업데이트 보기")
-                                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                                    this.open_settings(Pane::Data, cx);
-                                    this.focus_to = Some(PageFocus::About);
-                                })),
-                        )
-                        .child(
-                            Button::new("update-banner-dismiss")
-                                .link()
-                                .small()
-                                .label("나중에")
-                                .on_click(move |_, _, cx| {
-                                    cx.global_mut::<UpdateAnnouncement>().dismissed_version =
-                                        Some(version.clone());
-                                }),
-                        ),
-                )
-                .live(accesskit::Live::Polite),
+            banner_frame(
+                "update-banner",
+                Role::Status,
+                format!("{title}. {detail}"),
+                palette,
+            )
+            .child(banner_copy(
+                ["update-banner-title", "update-banner-detail"],
+                title,
+                detail,
+                palette.secondary,
+            ))
+            .child(
+                div()
+                    .h_flex()
+                    .gap_2()
+                    .child(
+                        Button::new("update-banner-open")
+                            .link()
+                            .small()
+                            .label("업데이트 보기")
+                            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                                this.open_settings(Pane::Data, cx);
+                                this.focus_to = Some(PageFocus::About);
+                            })),
+                    )
+                    .child(
+                        Button::new("update-banner-dismiss")
+                            .link()
+                            .small()
+                            .label("나중에")
+                            .on_click(move |_, _, cx| {
+                                cx.global_mut::<UpdateAnnouncement>().dismissed_version =
+                                    Some(version.clone());
+                            }),
+                    ),
+            )
+            .live(accesskit::Live::Polite),
         )
     }
 
@@ -2357,8 +2488,11 @@ impl Render for MainWindow {
                     .when(reader.is_none(), |page| {
                         page.child(a11y::reveal("header-unit", self.header(cx)))
                     })
-                    .when_some(self.error.clone(), |page, error| {
-                        page.child(a11y::alert("shell-error", error).text_color(palette.danger))
+                    .when_some(self.error_banner(cx), |page, banner| {
+                        page.section("shell-error-unit", banner)
+                    })
+                    .when_some(self.restore_banner(cx), |page, banner| {
+                        page.section("restore-banner-unit", banner)
                     })
                     .when_some(self.update_banner(cx), |page, banner| {
                         page.section("update-banner-unit", banner)

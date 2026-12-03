@@ -30,6 +30,7 @@ pub(crate) enum TodayEvent {
     Settings(Pane),
     /// 초기 설정 열기 in the first-run guide.
     Setup,
+    RetryContext,
 }
 
 pub(crate) struct Today {
@@ -48,6 +49,7 @@ pub(crate) struct Today {
     archive_empty: bool,
     sources: Arc<[SourceInfo]>,
     picks: Option<PersonalizationRecommendations>,
+    context_error: Option<SharedString>,
     error: Option<String>,
     generation: u64,
     pending: HashSet<i64>,
@@ -83,6 +85,7 @@ impl Today {
             archive_empty: false,
             sources: Arc::default(),
             picks: None,
+            context_error: None,
             error: None,
             generation: 0,
             pending: HashSet::new(),
@@ -126,6 +129,17 @@ impl Today {
             AfterRemoval::Heading => self.heading_focus.clone(),
         };
         a11y::focus(&target, window, cx);
+    }
+
+    pub(crate) fn set_context_error(
+        &mut self,
+        error: Option<SharedString>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.context_error != error {
+            self.context_error = error;
+            cx.notify();
+        }
     }
 
     pub(crate) fn update_context(

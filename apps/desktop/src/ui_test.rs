@@ -149,32 +149,55 @@ impl Harness {
     }
 
     async fn open_profile(cx: &mut TestAppContext, start: Start<'_>, onboarded: bool) -> Self {
+        let (profile, backend, commands) = test_profile(&start, onboarded);
+        let harness = Self::open_unloaded(cx, start.page, profile, backend, commands);
+        harness.wait_for_snapshot(cx).await;
+        harness
+    }
+
+    fn open_unloaded(
+        cx: &mut TestAppContext,
+        page: Page,
+        profile: Profile,
+        backend: Backend,
+        commands: shell::Commands,
+    ) -> Self {
         // Core's calls run on a tokio runtime, which the test scheduler
         // cannot drive: it has to wait for them in real time.
         cx.executor().allow_parking();
-        let (profile, backend, commands) = test_profile(&start, onboarded);
         let app = backend.app.clone();
         let runtime = backend.runtime.clone();
         let (window, view) = cx.update(|cx| {
             init_ui(backend, commands, cx);
-            window::open_on(start.page, cx)
+            window::open_on(page, cx)
         });
-        let harness = Self {
+        Self {
             window,
             view,
             app,
             runtime,
             gpui: cx.to_async(),
             _profile: profile,
-        };
-        let view = harness.view.clone();
-        harness
-            .until(cx, move |_, cx| {
-                view.upgrade()
-                    .is_some_and(|view| view.read(cx).snapshot.is_some())
-            })
-            .await;
-        harness
+        }
+    }
+
+    async fn wait_for_snapshot(&self, cx: &mut TestAppContext) {
+        let view = self.view.clone();
+        self.until(cx, move |_, cx| {
+            view.upgrade()
+                .is_some_and(|view| view.read(cx).snapshot.is_some())
+        })
+        .await;
+    }
+
+    async fn reopen(&mut self, cx: &mut TestAppContext) {
+        cx.update_window(self.window, |_, window, _| window.remove_window())
+            .expect("the main window is open");
+        settle(cx, "the previous main window did not close", |_| {
+            self.view.upgrade().is_none()
+        })
+        .await;
+        (self.window, self.view) = cx.update(|cx| window::open_on(Page::Today, cx));
     }
 
     /// Runs `check` on the window after a fresh frame.
@@ -258,6 +281,18 @@ fn test_profile(start: &Start<'_>, onboarded: bool) -> (Profile, Backend, shell:
             .build()
             .expect("a tokio runtime"),
     );
+    let (app, commands) = open_core(&profile, &runtime, start);
+    runtime
+        .block_on(prepare(&app, start, onboarded))
+        .expect("the profile is prepared");
+    (profile, Backend { app, runtime }, commands)
+}
+
+fn open_core(
+    profile: &Profile,
+    runtime: &Runtime,
+    start: &Start<'_>,
+) -> (Arc<Rhythm>, shell::Commands) {
     let (shell, commands) = shell::GpuiShell::new();
     let mut app = Rhythm::open_in_dir_with_network(
         profile.0.join("data"),
@@ -298,11 +333,7 @@ fn test_profile(start: &Start<'_>, onboarded: bool) -> (Profile, Backend, shell:
             include_bytes!("../../../tests/fixtures/updater-signing/payload.txt"),
         );
     }
-    let app = Arc::new(app);
-    runtime
-        .block_on(prepare(&app, start, onboarded))
-        .expect("the profile is prepared");
-    (profile, Backend { app, runtime }, commands)
+    (Arc::new(app), commands)
 }
 
 fn init_ui(backend: Backend, commands: shell::Commands, cx: &mut App) {
@@ -656,13 +687,10 @@ async fn cancelling_update_confirmation_preserves_the_staged_install_action(
 
 mod update_banner {
     use super::{
-        click, click_in, enabled, focused, open_page, settle, shown, window, App, Harness, Page,
-        Role, Start, TestAppContext,
+        click, click_in, enabled, focused, open_page, settle, shown, window, App, Harness, Role,
+        Start, TestAppContext,
     };
-    use gpui_kit::{
-        test::{TestQueryExt as _, TestWindowExt as _},
-        AppContext as _,
-    };
+    use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
     use rhythm_core::{app::UpdateInfo, shell::Event};
 
     fn announce(version: &str, cx: &mut App) {
@@ -677,22 +705,13 @@ mod update_banner {
         );
     }
 
-    async fn reopen(harness: &mut Harness, cx: &mut TestAppContext) {
-        cx.update_window(harness.window, |_, window, _| window.remove_window())
-            .expect("the main window is open");
-        settle(cx, "the previous main window did not close", |_| {
-            harness.view.upgrade().is_none()
-        })
-        .await;
-        (harness.window, harness.view) = cx.update(|cx| window::open_on(Page::Today, cx));
-    }
-
     #[gpui_kit::test]
     async fn update_banner_is_absent_without_a_key(cx: &mut TestAppContext) {
         let harness = Harness::open(cx, Start::default()).await;
         cx.update(|cx| announce("9.9.9", cx));
         harness.read(cx, |window, _| {
             assert!(window.try_find("update-banner").is_none());
+            assert!(window.try_find("restore-banner").is_none());
         });
         harness.finish(cx).await;
     }
@@ -747,7 +766,7 @@ mod update_banner {
         harness.read(cx, |window, _| {
             assert!(window.try_find("update-banner").is_none());
         });
-        reopen(&mut harness, cx).await;
+        harness.reopen(cx).await;
         cx.update(|cx| announce("9.9.9", cx));
         harness.read(cx, |window, _| {
             assert!(window.try_find("update-banner").is_none());
@@ -756,7 +775,7 @@ mod update_banner {
         harness.read(cx, |window, _| {
             assert!(shown(window, "Rhythm 9.9.10 버전을 설치할 수 있습니다"));
         });
-        reopen(&mut harness, cx).await;
+        harness.reopen(cx).await;
         harness.read(cx, |window, _| {
             assert!(shown(window, "Rhythm 9.9.10 버전을 설치할 수 있습니다"));
         });
@@ -831,7 +850,7 @@ mod update_banner {
                 "a check that finds no update clears the old banner"
             );
         });
-        reopen(&mut harness, cx).await;
+        harness.reopen(cx).await;
         harness.read(cx, |window, _| {
             assert!(window.try_find("update-banner").is_none());
         });
@@ -1530,6 +1549,7 @@ async fn a_row_opens_the_reader_and_escape_returns_focus_to_it(cx: &mut TestAppC
     harness.finish(cx).await;
 }
 
+mod banners;
 mod calendar;
 mod lists;
 mod notice_reader;

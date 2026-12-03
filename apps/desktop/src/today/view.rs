@@ -57,9 +57,32 @@ impl Render for Today {
             .when(self.archive_empty, |this| {
                 this.section("today-first-run", first_run(palette, cx))
             })
+            .when_some(self.context_error.clone(), |this, error| {
+                this.section(
+                    "today-context-error-unit",
+                    a11y::alert("today-context-error", error)
+                        .h_flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap_3()
+                        .text_color(palette.danger)
+                        .child(
+                            Button::new("today-context-retry")
+                                .link()
+                                .small()
+                                .label("다시 시도")
+                                .on_click(cx.listener(|_, _: &ClickEvent, _, cx| {
+                                    cx.emit(TodayEvent::RetryContext);
+                                })),
+                        ),
+                )
+            })
             .when(self.recommendations, |this| {
                 this.when_some(self.error.clone(), |this, error| {
-                    this.section("today-error", div().text_color(palette.danger).child(error))
+                    this.section(
+                        "today-error-unit",
+                        a11y::alert("today-error", error).text_color(palette.danger),
+                    )
                 })
                 .when_some(self.picks.as_ref(), |this, picks| {
                     if picks.items.is_empty() {
