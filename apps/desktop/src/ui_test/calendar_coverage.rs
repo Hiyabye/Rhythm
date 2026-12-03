@@ -32,8 +32,32 @@ impl Drop for TestTime {
     }
 }
 
+/// For calendar tests: the calendar page reads `Local::now()` itself, which
+/// a held clock (below) does not move.
 fn today() -> NaiveDate {
     crate::clock::local_now().date_naive()
+}
+
+/// Today, read once for a test of 오늘 or 과제·마감. On macOS the app clock
+/// stays at that instant, so those views agree with the test's dates even
+/// when a run crosses midnight.
+struct HeldDay {
+    date: NaiveDate,
+    #[cfg(target_os = "macos")]
+    _clock: TestTime,
+}
+
+fn hold_today() -> HeldDay {
+    let now = chrono::Utc::now();
+    #[cfg(target_os = "macos")]
+    let clock = TestTime;
+    #[cfg(target_os = "macos")]
+    clock.set(now);
+    HeldDay {
+        date: now.with_timezone(&chrono::Local).date_naive(),
+        #[cfg(target_os = "macos")]
+        _clock: clock,
+    }
 }
 
 fn month_day(day: u32) -> NaiveDate {
@@ -675,8 +699,9 @@ async fn editing_a_todo_moves_it_and_keeps_the_destination_selected(cx: &mut Tes
 async fn reminders_open_their_todo_day_before_and_after_the_window_listens(
     cx: &mut TestAppContext,
 ) {
-    let pending_day = today().checked_add_months(chrono::Months::new(1)).unwrap();
-    let live_day = today() + Days::new(2);
+    let now = today();
+    let pending_day = now.checked_add_months(chrono::Months::new(1)).unwrap();
+    let live_day = now + Days::new(2);
     let seed = |store: &Store, _: &str| {
         store
             .calendar_create_todo(&TodoInput {

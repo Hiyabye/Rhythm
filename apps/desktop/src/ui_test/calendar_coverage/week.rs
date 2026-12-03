@@ -41,7 +41,8 @@ fn day_names(window: &mut Window) -> Vec<String> {
 async fn the_week_keeps_an_ongoing_notice_span_and_links_back_to_its_reader(
     cx: &mut TestAppContext,
 ) {
-    let day = today();
+    let held = hold_today();
+    let day = held.date;
     let seed = |store: &Store, board: &str| {
         let detail = format!(
             "행사 일시: {} 13:00 ~ {} 17:00",
@@ -101,7 +102,8 @@ async fn the_week_keeps_an_ongoing_notice_span_and_links_back_to_its_reader(
 
 #[gpui_kit::test]
 async fn the_week_lists_seven_days_and_puts_future_notice_dates_in_later(cx: &mut TestAppContext) {
-    let day = today();
+    let held = hold_today();
+    let day = held.date;
     let seed = |store: &Store, board: &str| {
         for index in 0..7 {
             let name = format!("오늘 소식 {index}");
@@ -143,7 +145,7 @@ async fn the_week_lists_seven_days_and_puts_future_notice_dates_in_later(cx: &mu
     )
     .await;
     ready(&harness, cx).await;
-    harness.read(cx, |window, cx| {
+    let ordinary = harness.read(cx, |window, _| {
         let names = day_names(window);
         assert_eq!(names.len(), 7);
         assert!(names[0].contains("오늘"));
@@ -167,8 +169,34 @@ async fn the_week_lists_seven_days_and_puts_future_notice_dates_in_later(cx: &mu
             .within("week-later-dates")
             .find_all_by_role(Role::Button);
         assert_eq!(later.len(), 1);
+        assert!(later[0].label().unwrap().ends_with("마감 다음 주 공지"));
+        rows[3].label().unwrap().to_owned()
+    });
+    // An ordinary publication row opens its reader and takes focus back.
+    harness.read(cx, |window, cx| {
+        click_in(window, "week-pane", &ordinary, cx)
+    });
+    harness
+        .until(cx, |window, _| {
+            window
+                .try_find("reader-title")
+                .is_some_and(|node| node.label() == Some(ordinary.as_str()))
+        })
+        .await;
+    harness.press(cx, "escape");
+    harness
+        .until(cx, |window, _| {
+            window.try_find("reader-title").is_none()
+                && buttons_on(window, day)
+                    .into_iter()
+                    .any(|row| row.label() == Some(ordinary.as_str()) && focused(row))
+        })
+        .await;
+    harness.read(cx, |window, cx| {
+        let later = window
+            .within("week-later-dates")
+            .find_all_by_role(Role::Button);
         let label = later[0].label().unwrap();
-        assert!(label.ends_with("마감 다음 주 공지"));
         click_in(window, "week-pane", label, cx);
     });
     harness
@@ -183,7 +211,8 @@ async fn the_week_lists_seven_days_and_puts_future_notice_dates_in_later(cx: &mu
 
 #[gpui_kit::test]
 async fn the_week_opens_todos_and_academic_events_on_the_clicked_day(cx: &mut TestAppContext) {
-    let day = today();
+    let held = hold_today();
+    let day = held.date;
     let todo_day = day + Days::new(1);
     let middle = day + Days::new(4);
     let seed = |store: &Store, _: &str| {

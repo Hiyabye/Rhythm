@@ -5,7 +5,8 @@ const HISTORY: &str = "제출했거나 마감이 지난 항목";
 
 #[gpui_kit::test]
 async fn tasks_show_soonest_first_and_keep_history_collapsed(cx: &mut TestAppContext) {
-    let day = today() + Days::new(2);
+    let held = hold_today();
+    let day = held.date + Days::new(2);
     let seed = |store: &Store, _: &str| {
         seed_tasks(
             store,
@@ -17,6 +18,12 @@ async fn tasks_show_soonest_first_and_keep_history_collapsed(cx: &mut TestAppCon
                     status: Some("정상제출".into()),
                     submitted_at: Some(format!("{}T15:30", day - Days::new(7))),
                     ..task("3", "끝낸 과제", format!("{}T23:59", day - Days::new(5)))
+                },
+                // Never submitted and past its deadline: folded, not dropped.
+                // (eClass's `pending` flag would keep it open, by design.)
+                TaskInput {
+                    pending: false,
+                    ..task("4", "놓친 과제", format!("{}T23:59", day - Days::new(4)))
                 },
             ],
         )
@@ -31,10 +38,13 @@ async fn tasks_show_soonest_first_and_keep_history_collapsed(cx: &mut TestAppCon
         },
     )
     .await;
-    let disclosure = format!("{HISTORY} 1개");
+    let disclosure = format!("{HISTORY} 2개");
+    // The page and the sidebar count load independently.
     harness
         .until(cx, |window, _| {
-            shown(window, UPCOMING) && shown(window, &disclosure)
+            shown(window, UPCOMING)
+                && shown(window, &disclosure)
+                && entry(window, "과제·마감").description().is_some()
         })
         .await;
     harness.read(cx, |window, _| {
@@ -54,16 +64,18 @@ async fn tasks_show_soonest_first_and_keep_history_collapsed(cx: &mut TestAppCon
     harness.until(cx, |window, _| shown(window, HISTORY)).await;
     harness.read(cx, |window, _| {
         let rows = window.within(HISTORY).find_all_by_role(Role::ListItem);
-        assert_eq!(rows.len(), 1);
-        assert!(rows[0].label().unwrap().starts_with("과제 끝낸 과제"));
-        assert!(rows[0].description().unwrap().contains("정상제출"));
+        assert_eq!(rows.len(), 2);
+        assert!(rows[0].label().unwrap().starts_with("과제 놓친 과제"));
+        assert!(rows[1].label().unwrap().starts_with("과제 끝낸 과제"));
+        assert!(rows[1].description().unwrap().contains("정상제출"));
     });
     harness.finish(cx).await;
 }
 
 #[gpui_kit::test]
 async fn eclass_deadlines_leave_the_grid_when_cybercampus_is_disabled(cx: &mut TestAppContext) {
-    let day = today() + Days::new(3);
+    let now = today();
+    let day = now + Days::new(3);
     let seed =
         |store: &Store, _: &str| seed_tasks(store, &[task("1", TASK, format!("{day}T23:59"))]);
     let harness = calendar(
@@ -72,7 +84,7 @@ async fn eclass_deadlines_leave_the_grid_when_cybercampus_is_disabled(cx: &mut T
         Some(&seed),
     )
     .await;
-    if day.month() != today().month() {
+    if day.month() != now.month() {
         press_button(&harness, cx, "다음 달").await;
     }
     harness
@@ -102,7 +114,8 @@ async fn eclass_deadlines_leave_the_grid_when_cybercampus_is_disabled(cx: &mut T
 async fn an_eclass_deadline_prefills_an_unlinked_todo_with_time_and_course(
     cx: &mut TestAppContext,
 ) {
-    let day = today() + Days::new(3);
+    let held = hold_today();
+    let day = held.date + Days::new(3);
     let seed =
         |store: &Store, _: &str| seed_tasks(store, &[task("1", TASK, format!("{day}T23:59"))]);
     let harness = Harness::open(
@@ -190,6 +203,19 @@ async fn task_countdowns_roll_over_at_korean_midnight_without_reload(cx: &mut Te
     harness
         .until(cx, |window, _| countdowns(window, "D-2", "D-3"))
         .await;
+    // A task stored after the page read its list: a refetch would show it.
+    harness.core(async |app| {
+        with_store(app.store_for_test(), |store| {
+            seed_tasks(
+                store,
+                &[
+                    task("1", "보고서", "2026-10-26T23:59".into()),
+                    task("2", "시험", "2026-10-27T23:59".into()),
+                    task("3", "새 과제", "2026-10-28T23:59".into()),
+                ],
+            )
+        })
+    });
     clock.set("2026-10-24T15:01:00Z".parse().unwrap());
     cx.executor().advance_clock(Duration::from_secs(60));
     harness
