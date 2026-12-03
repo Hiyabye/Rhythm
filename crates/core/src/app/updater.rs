@@ -23,6 +23,7 @@ const NOT_CONFIGURED: &str = "이 빌드에는 업데이트 서명 키가 없어
 const ALREADY_RUNNING: &str = "업데이트 작업이 이미 진행 중입니다.";
 const NO_UPDATE: &str = "설치할 업데이트가 없습니다. 다시 확인해 주세요.";
 const STATUS_ERROR: &str = "업데이트 상태를 확인하지 못했습니다.";
+const VERIFY_TASK_ERROR: &str = "현재 앱과 데이터는 그대로입니다. 잠시 후 다시 시도해 주세요.";
 const FIRST_WAKE: Duration = Duration::from_secs(60);
 const HOURLY_WAKE: Duration = Duration::from_secs(60 * 60);
 const AUTO_TIMEOUT: Duration = Duration::from_secs(30);
@@ -54,7 +55,7 @@ impl Updater<'_> {
         let found = client
             .check(running.token())
             .await
-            .map_err(Error::message)?
+            .map_err(|error| error.message_at("업데이트 정보를 확인하지 못했습니다."))?
             .map(|update| update.info);
         state.remember(found.as_ref())?;
         Ok(found)
@@ -90,12 +91,12 @@ impl Updater<'_> {
         let available = client
             .check(token)
             .await
-            .map_err(Error::message)?
+            .map_err(|error| error.message_at("업데이트 정보를 다시 확인하지 못했습니다."))?
             .ok_or(NO_UPDATE)?;
         let payload = client
             .download(available, token, &mut on_progress)
             .await
-            .map_err(Error::message)?;
+            .map_err(|error| error.message_at("업데이트를 내려받거나 검증하지 못했습니다."))?;
         on_progress(Progress::Verifying);
 
         // Keep both guards with the verifier even if the calling task is dropped.
@@ -106,7 +107,7 @@ impl Updater<'_> {
                 client.verify(payload, running.token())
             })
             .await
-            .map_err(|_| Error::Signature.message())?
+            .map_err(|_| VERIFY_TASK_ERROR)?
             .map_err(|error| error.message().into())
     }
 

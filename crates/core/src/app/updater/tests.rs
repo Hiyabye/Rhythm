@@ -1,10 +1,18 @@
 use super::*;
 use crate::{
-    app::{tests::config, Config, OpenError},
-    updater::tests::{pending_body, response, Script, KEY, PAYLOAD, SUPPORTED},
+    app::{
+        tests::{config, Views},
+        Config, OpenError,
+    },
+    updater::tests::{
+        pending_body, response, Script, KEY, MACOS_FILE, PAYLOAD, SUPPORTED, WINDOWS_FILE,
+    },
 };
 use std::path::Path;
-use tokio::time::advance;
+use tokio::{
+    sync::oneshot,
+    time::{advance, timeout},
+};
 
 fn keyed() -> Config {
     Config {
@@ -18,11 +26,13 @@ fn keyed() -> Config {
 
 fn open(root: &Path, script: &Script) -> App {
     let mut app = App::open_in_dir(root.join("data"), &root.join("resources"), keyed()).unwrap();
-    let state = Arc::get_mut(&mut app.updater).unwrap();
-    Arc::get_mut(state.client.as_mut().unwrap())
-        .unwrap()
-        .set_transport(script.clone());
+    client_mut(&mut app).set_transport(script.clone());
     app
+}
+
+fn client_mut(app: &mut App) -> &mut Client {
+    let state = Arc::get_mut(&mut app.updater).unwrap();
+    Arc::get_mut(state.client.as_mut().unwrap()).unwrap()
 }
 
 #[tokio::test(start_paused = true)]
@@ -137,7 +147,7 @@ async fn manual_check_remembers_success_and_clears_an_old_result_when_up_to_date
     script.push(Err(Error::Network));
     assert_eq!(
         app.updater().check().await.unwrap_err(),
-        Error::Network.message()
+        "업데이트 정보를 확인하지 못했습니다. 네트워크 연결을 확인한 뒤 다시 시도해 주세요. 현재 앱과 데이터는 그대로입니다."
     );
     assert_eq!(
         app.updater().auto_check().unwrap().available.is_some(),
@@ -192,7 +202,14 @@ async fn download_rechecks_with_maintenance_then_releases_on_cancel_and_success(
             PackageKind::WindowsNsis
         }
     );
-    assert_eq!(name, "payload.txt");
+    assert_eq!(
+        name,
+        if cfg!(target_os = "macos") {
+            MACOS_FILE
+        } else {
+            WINDOWS_FILE
+        }
+    );
     assert_eq!(bytes, PAYLOAD);
     assert!(matches!(
         events.first(),
@@ -217,6 +234,142 @@ async fn download_rechecks_with_maintenance_then_releases_on_cancel_and_success(
     );
     drop(app.exclusive_maintenance().await.unwrap());
     app.shutdown().await;
+}
+
+fn block_verification(app: &mut App) -> (oneshot::Receiver<()>, oneshot::Sender<()>) {
+    let (entered, wait_for_entry) = oneshot::channel();
+    let (release, wait_for_release) = oneshot::channel();
+    let barrier = Mutex::new(Some((entered, wait_for_release)));
+    client_mut(app).before_verify = Some(Box::new(move || {
+        let (entered, wait_for_release) = barrier.lock().unwrap().take().unwrap();
+        entered.send(()).unwrap();
+        let _ = wait_for_release.blocking_recv();
+    }));
+    (wait_for_entry, release)
+}
+
+#[tokio::test]
+async fn dropped_download_leaves_maintenance_with_the_verifier_until_it_exits() {
+    if !SUPPORTED {
+        return;
+    }
+    let profile = tempfile::tempdir().unwrap();
+    let script = Script::default();
+    script.manifest("9.9.9");
+    script.push(Ok(response(PAYLOAD)));
+    let mut app = open(profile.path(), &script);
+    let (entered, release) = block_verification(&mut app);
+    let app = Arc::new(app);
+    let download = tokio::spawn({
+        let app = app.clone();
+        async move { app.updater().download(|_| {}).await }
+    });
+    timeout(Duration::from_secs(5), entered)
+        .await
+        .unwrap()
+        .unwrap();
+
+    download.abort();
+    assert!(matches!(download.await, Err(error) if error.is_cancelled()));
+    assert!(app.updater.slot.running());
+    assert!(app.exclusive_maintenance().await.is_err());
+
+    release.send(()).unwrap();
+    timeout(Duration::from_secs(5), app.updater.slot.wait())
+        .await
+        .unwrap();
+    drop(app.exclusive_maintenance().await.unwrap());
+    app.shutdown().await;
+}
+
+#[tokio::test]
+async fn shutdown_joins_a_running_verification() {
+    if !SUPPORTED {
+        return;
+    }
+    let profile = tempfile::tempdir().unwrap();
+    let script = Script::default();
+    script.manifest("9.9.9");
+    script.push(Ok(response(PAYLOAD)));
+    let mut app = open(profile.path(), &script);
+    let (entered, release) = block_verification(&mut app);
+    let app = Arc::new(app);
+    let views = Arc::new(Views::default());
+    app.start(Some(views.clone()));
+    let download = tokio::spawn({
+        let app = app.clone();
+        async move { app.updater().download(|_| {}).await }
+    });
+    timeout(Duration::from_secs(5), entered)
+        .await
+        .unwrap()
+        .unwrap();
+    let mut shutdown = tokio::spawn({
+        let app = app.clone();
+        async move { app.shutdown().await }
+    });
+    assert!(timeout(Duration::from_millis(100), &mut shutdown)
+        .await
+        .is_err());
+    assert!(app.exiting());
+    assert!(app.updater.slot.running());
+    assert!(app.exclusive_maintenance().await.is_err());
+    // Exit must join the updater before it shuts down other app components.
+    assert_eq!(views.shutdowns.load(Ordering::Acquire), 0);
+
+    release.send(()).unwrap();
+    timeout(Duration::from_secs(5), shutdown)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(!app.updater.slot.running());
+    assert!(app.operation_gate.ensure_open().is_ok());
+    assert_eq!(views.shutdowns.load(Ordering::Acquire), 1);
+    assert_eq!(
+        download.await.unwrap().err().as_deref(),
+        Some(Error::Cancelled.message())
+    );
+}
+
+#[tokio::test]
+async fn verifier_task_failure_has_a_generic_error_and_releases_maintenance() {
+    if !SUPPORTED {
+        return;
+    }
+    let profile = tempfile::tempdir().unwrap();
+    let script = Script::default();
+    script.manifest("9.9.9");
+    script.push(Ok(response(PAYLOAD)));
+    let mut app = open(profile.path(), &script);
+    client_mut(&mut app).before_verify =
+        Some(Box::new(|| panic!("injected verifier task failure")));
+    assert_eq!(
+        app.updater().download(|_| {}).await.err().as_deref(),
+        Some("현재 앱과 데이터는 그대로입니다. 잠시 후 다시 시도해 주세요.")
+    );
+    assert!(!app.updater.slot.running());
+    drop(app.exclusive_maintenance().await.unwrap());
+}
+
+#[tokio::test]
+async fn network_errors_name_the_failed_download_stage() {
+    if !SUPPORTED {
+        return;
+    }
+    let profile = tempfile::tempdir().unwrap();
+    let script = Script::default();
+    let app = open(profile.path(), &script);
+    script.push(Err(Error::Network));
+    assert_eq!(
+        app.updater().download(|_| {}).await.err().as_deref(),
+        Some("업데이트 정보를 다시 확인하지 못했습니다. 네트워크 연결을 확인한 뒤 다시 시도해 주세요. 현재 앱과 데이터는 그대로입니다.")
+    );
+    script.manifest("9.9.9");
+    script.push(Err(Error::Network));
+    assert_eq!(
+        app.updater().download(|_| {}).await.err().as_deref(),
+        Some("업데이트를 내려받거나 검증하지 못했습니다. 네트워크 연결을 확인한 뒤 다시 시도해 주세요. 현재 앱과 데이터는 그대로입니다.")
+    );
 }
 
 #[tokio::test]
@@ -321,7 +474,13 @@ async fn automatic_timeout_does_not_record_or_hold_maintenance() {
     // The automatic request is still pending while maintenance can acquire.
     drop(app.exclusive_maintenance().await.unwrap());
     assert!(app.updater.slot.running());
-    tick(AUTO_TIMEOUT).await;
+    tick(Duration::from_millis(29_999)).await;
+    assert!(
+        app.updater.slot.running(),
+        "the check must still be running at 29.999 seconds"
+    );
+    assert_eq!(app.updater().auto_check().unwrap().available, None);
+    tick(Duration::from_millis(2)).await;
     assert!(!app.updater.slot.running());
     assert!(app.settings().update_check_due());
 

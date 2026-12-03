@@ -130,12 +130,12 @@ async fn open_in_dir_with_network_stores_the_scripted_school_body() {
 /// Counts what core asks of the shell's Studium views. `open` says whether a
 /// window is open for `capture_close` to capture.
 #[derive(Default)]
-struct Views {
+pub(super) struct Views {
     open: AtomicBool,
     starts: AtomicUsize,
     refreshes: AtomicUsize,
     quiesces: AtomicUsize,
-    shutdowns: AtomicUsize,
+    pub(super) shutdowns: AtomicUsize,
     closes: AtomicUsize,
 }
 

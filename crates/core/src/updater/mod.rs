@@ -31,6 +31,17 @@ pub enum PackageKind {
     WindowsNsis,
 }
 
+impl PackageKind {
+    fn matches_file(self, file_name: &str, version: &Version) -> bool {
+        match self {
+            Self::MacAppArchive => file_name
+                .strip_suffix(".app.tar.gz")
+                .is_some_and(|stem| !stem.is_empty()),
+            Self::WindowsNsis => file_name.ends_with(&format!("_{version}_x64-setup.exe")),
+        }
+    }
+}
+
 /// A package whose bytes, version and file name were authenticated.
 pub struct StagedUpdate {
     info: UpdateInfo,
@@ -65,12 +76,20 @@ pub(crate) enum Error {
 impl Error {
     pub(super) fn message(self) -> &'static str {
         match self {
-            Self::Network => "업데이트 서버에 연결하거나 응답을 받지 못했습니다. 네트워크 연결을 확인한 뒤 다시 시도해 주세요.",
+            Self::Network => "네트워크 연결을 확인한 뒤 다시 시도해 주세요. 현재 앱과 데이터는 그대로입니다.",
             Self::InvalidManifest => "업데이트 정보가 올바르지 않습니다. 잠시 후 다시 확인해 주세요.",
-            Self::Signature => "업데이트 파일의 서명을 확인하지 못했습니다. 공식 배포 파일인지 확인해 주세요.",
+            Self::Signature => "업데이트 파일의 서명이 이 앱의 공식 키와 달라 설치하지 않았습니다. 현재 앱과 데이터는 그대로입니다.",
             Self::NoTarget => "이 기기에 맞는 업데이트가 아직 없습니다.",
             Self::TooLarge => "업데이트 정보 또는 파일이 허용된 크기를 넘었습니다.",
             Self::Cancelled => "업데이트 작업을 취소했습니다.",
+        }
+    }
+
+    pub(super) fn message_at(self, stage: &str) -> String {
+        if self == Self::Network {
+            format!("{stage} {}", self.message())
+        } else {
+            self.message().into()
         }
     }
 }
@@ -79,6 +98,8 @@ pub(super) struct Client {
     key: PublicKey,
     current: Version,
     transport: Box<dyn Transport>,
+    #[cfg(test)]
+    pub(crate) before_verify: Option<Box<dyn Fn() + Send + Sync>>,
 }
 
 impl Client {
@@ -89,6 +110,8 @@ impl Client {
             current: Version::parse(version)
                 .map_err(|_| "이 빌드의 앱 버전이 올바르지 않습니다.".to_string())?,
             transport: Box::new(HttpsTransport(user_agent)),
+            #[cfg(test)]
+            before_verify: None,
         })
     }
 
@@ -132,6 +155,10 @@ impl Client {
         cancel: &CancelToken,
     ) -> Result<StagedUpdate, Error> {
         ensure_not_cancelled(cancel)?;
+        #[cfg(test)]
+        if let Some(before_verify) = &self.before_verify {
+            before_verify();
+        }
         let package = available.package;
         verify_signature(
             &self.key,
@@ -140,6 +167,13 @@ impl Client {
             &available.version,
             &package.file_name,
         )?;
+        // The unsigned manifest picks the kind. Bind it to the authenticated name.
+        if !package
+            .kind
+            .matches_file(&package.file_name, &available.version)
+        {
+            return Err(Error::Signature);
+        }
         ensure_not_cancelled(cancel)?;
         Ok(StagedUpdate {
             info: available.info,
@@ -178,7 +212,9 @@ fn verify_signature(
     file_name: &str,
 ) -> Result<(), Error> {
     let signature = Signature::decode(&decode_outer(signature)?).map_err(|_| Error::Signature)?;
-    key.verify(bytes, &signature, true)
+    // The authenticated comment does not cover the algorithm marker. Accept
+    // only prehashed signatures so the verifier cannot treat a digest as a package.
+    key.verify(bytes, &signature, false)
         .map_err(|_| Error::Signature)?;
 
     // Only the authenticated comment may bind the artifact to the manifest.

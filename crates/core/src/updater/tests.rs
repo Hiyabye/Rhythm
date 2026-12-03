@@ -21,6 +21,12 @@ use url::Url;
 pub(crate) const KEY: &str =
     include_str!("../../../../tests/fixtures/updater-signing/disposable.key.pub");
 const SIGNATURE: &str = include_str!("../../../../tests/fixtures/updater-signing/payload.txt.sig");
+const MACOS_SIGNATURE: &str =
+    include_str!("../../../../tests/fixtures/updater-signing/payload-macos.sig");
+const WINDOWS_SIGNATURE: &str =
+    include_str!("../../../../tests/fixtures/updater-signing/payload-windows.sig");
+pub(crate) const MACOS_FILE: &str = "Rhythm.app.tar.gz";
+pub(crate) const WINDOWS_FILE: &str = "Rhythm GPUI_9.9.9_x64-setup.exe";
 pub(crate) const PAYLOAD: &[u8] =
     include_bytes!("../../../../tests/fixtures/updater-signing/payload.txt");
 const PACKAGE_URL: &str = "https://github.com/Hiyabye/Rhythm/releases/download/v9.9.9/payload.txt";
@@ -141,19 +147,28 @@ impl Body for Chunks {
 }
 
 fn manifest(version: &str) -> Value {
-    let entry = json!({ "signature": SIGNATURE, "url": PACKAGE_URL, "extra": true });
+    let entry = |name, signature: &str| json!({ "signature": signature.trim_end(), "url": fixture_url(name), "extra": true });
+    let mac = entry(MACOS_FILE, MACOS_SIGNATURE);
+    let windows = entry(WINDOWS_FILE, WINDOWS_SIGNATURE);
     json!({
         "version": version,
         "pub_date": "2026-12-03T12:00:00.000Z",
         "notes": "업데이트",
         "platforms": {
-            "darwin-aarch64-app": entry,
-            "darwin-aarch64": entry,
-            "windows-x86_64-nsis": entry,
-            "windows-x86_64": entry
+            "darwin-aarch64-app": mac,
+            "darwin-aarch64": mac,
+            "windows-x86_64-nsis": windows,
+            "windows-x86_64": windows
         },
         "extra": { "future": true }
     })
+}
+
+fn fixture_url(name: &str) -> String {
+    format!(
+        "https://github.com/Hiyabye/Rhythm/releases/download/v9.9.9/{}",
+        name.replace(' ', "%20")
+    )
 }
 
 fn parse(value: &Value) -> Result<Manifest, Error> {
@@ -168,6 +183,133 @@ fn tauri_cli_fixture_authenticates_bytes_version_and_file() {
         verify_signature(&key, PAYLOAD, SIGNATURE, &version, "payload.txt"),
         Ok(())
     );
+}
+
+#[test]
+fn relabelled_minisign_signature_does_not_authenticate_the_digest_as_a_package() {
+    // BLAKE2b-512 of payload.txt, computed with Node's built-in crypto.
+    let digest = STANDARD
+        .decode("bL3I90ePgWXa1JNCvYn1Pgqqw3cosLipP53WLUUfCpxjBm3wFb20BYC4/VlsBcLYaL6GuwJB52g8HoQkPywsOQ==")
+        .unwrap();
+    assert_eq!(digest.len(), 64);
+    let text = decode_outer(SIGNATURE).unwrap();
+    let mut lines = text.lines();
+    let untrusted = lines.next().unwrap();
+    let mut artifact = STANDARD.decode(lines.next().unwrap()).unwrap();
+    assert_eq!(&artifact[..2], b"ED");
+    artifact[..2].copy_from_slice(b"Ed");
+    let text = format!(
+        "{untrusted}\n{}\n{}\n{}\n",
+        STANDARD.encode(artifact),
+        lines.next().unwrap(),
+        lines.next().unwrap()
+    );
+    let key = decode_key(KEY).unwrap();
+    let relabelled = Signature::decode(&text).unwrap();
+    assert!(key.verify(&digest, &relabelled, true).is_ok());
+    assert!(key.verify(&digest, &relabelled, false).is_err());
+    assert_eq!(
+        verify_signature(
+            &key,
+            &digest,
+            &STANDARD.encode(text),
+            &Version::new(9, 9, 9),
+            "payload.txt"
+        ),
+        Err(Error::Signature),
+        "the updater must require a prehashed signature"
+    );
+}
+
+#[test]
+fn signed_package_cannot_be_staged_as_the_other_platform_kind() {
+    let client = Client::new(KEY, "1.0.0", "Rhythm/test").unwrap();
+    for (kind, wrong_kind, file_name, signature) in [
+        (
+            PackageKind::MacAppArchive,
+            PackageKind::WindowsNsis,
+            MACOS_FILE,
+            MACOS_SIGNATURE,
+        ),
+        (
+            PackageKind::WindowsNsis,
+            PackageKind::MacAppArchive,
+            WINDOWS_FILE,
+            WINDOWS_SIGNATURE,
+        ),
+    ] {
+        let version = Version::new(9, 9, 9);
+        let verify_as = |kind| {
+            let package = Package {
+                kind,
+                url: Url::parse(&fixture_url(file_name)).unwrap(),
+                file_name: file_name.into(),
+                signature: signature.trim_end().into(),
+            };
+            let available = Available {
+                info: UpdateInfo {
+                    version: version.to_string(),
+                    current_version: "1.0.0".into(),
+                    date: None,
+                    notes: None,
+                },
+                version: version.clone(),
+                package,
+            };
+            client.verify(
+                Unverified {
+                    available,
+                    bytes: PAYLOAD.to_vec(),
+                },
+                &CancelToken::new(),
+            )
+        };
+        assert!(
+            verify_as(kind).is_ok(),
+            "{file_name} must stage as {kind:?}"
+        );
+        assert_eq!(
+            verify_as(wrong_kind).err(),
+            Some(Error::Signature),
+            "{file_name} must never stage as {wrong_kind:?}"
+        );
+    }
+}
+
+#[test]
+fn package_names_follow_the_release_filenames() {
+    let version = Version::parse("9.9.9-rc.1+build").unwrap();
+    for (kind, file_name, expected) in [
+        (PackageKind::MacAppArchive, "Rhythm.app.tar.gz", true),
+        (PackageKind::MacAppArchive, ".app.tar.gz", false),
+        (PackageKind::MacAppArchive, "Rhythm.app.tar.gz.exe", false),
+        (
+            PackageKind::WindowsNsis,
+            "Rhythm_9.9.9-rc.1+build_x64-setup.exe",
+            true,
+        ),
+        (
+            PackageKind::WindowsNsis,
+            "Rhythm GPUI_9.9.9-rc.1+build_x64-setup.exe",
+            true,
+        ),
+        (
+            PackageKind::WindowsNsis,
+            "Rhythm_9.9.9-rc.1_x64-setup.exe",
+            false,
+        ),
+        (
+            PackageKind::WindowsNsis,
+            "Rhythm_9.9.9-rc.1+build_arm64-setup.exe",
+            false,
+        ),
+    ] {
+        assert_eq!(
+            kind.matches_file(file_name, &version),
+            expected,
+            "{file_name}"
+        );
+    }
 }
 
 #[test]
@@ -348,7 +490,14 @@ fn compiled_target_prefers_specific_key_then_falls_back() {
         .remove(preferred);
     let selected = select(&value).unwrap().unwrap().package;
     assert_eq!(selected.kind, kind);
-    assert_eq!(selected.file_name, "payload.txt");
+    assert_eq!(
+        selected.file_name,
+        if kind == PackageKind::MacAppArchive {
+            MACOS_FILE
+        } else {
+            WINDOWS_FILE
+        }
+    );
     value["platforms"].as_object_mut().unwrap().remove(fallback);
     assert!(matches!(select(&value), Err(Error::NoTarget)));
 }
@@ -376,6 +525,11 @@ fn package_urls_require_a_release_tag_and_one_decodable_file_name() {
     }
 }
 
+// The standalone URL-policy test above also runs on targets without packages.
+#[cfg(any(
+    all(target_os = "macos", target_arch = "aarch64"),
+    all(target_os = "windows", target_arch = "x86_64"),
+))]
 #[tokio::test]
 async fn a_manifest_cannot_send_the_package_request_to_another_host() {
     let mut value = manifest("9.9.9");
@@ -387,14 +541,7 @@ async fn a_manifest_cannot_send_the_package_request_to_another_host() {
     let mut client = Client::new(KEY, "1.0.0", "Rhythm/test").unwrap();
     client.set_transport(script.clone());
     let error = client.check(&CancelToken::new()).await.err();
-    assert_eq!(
-        error,
-        Some(if SUPPORTED {
-            Error::InvalidManifest
-        } else {
-            Error::NoTarget
-        })
-    );
+    assert_eq!(error, Some(Error::InvalidManifest));
     assert_eq!(script.requests().len(), 1);
 }
 
