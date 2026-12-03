@@ -115,7 +115,19 @@ impl Client {
         })
     }
 
-    #[cfg(test)]
+    pub(super) fn use_validation_endpoint(
+        &mut self,
+        identifier: &str,
+        endpoint: &str,
+        user_agent: &'static str,
+    ) -> Result<(), String> {
+        self.transport = Box::new(transport::LoopbackTransport::new(
+            identifier, endpoint, user_agent,
+        )?);
+        Ok(())
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
     pub(super) fn set_transport(&mut self, transport: impl Transport + 'static) {
         self.transport = Box::new(transport);
     }
@@ -129,7 +141,7 @@ impl Client {
             |_| {},
         )
         .await?;
-        Manifest::parse(&bytes)?.available(&self.current)
+        Manifest::parse(&bytes)?.available(&self.current, self.transport.endpoint())
     }
 
     pub(super) async fn download(

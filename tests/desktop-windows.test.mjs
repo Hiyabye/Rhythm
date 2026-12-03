@@ -341,6 +341,19 @@ test('the static installer and vendored includes use only stock NSIS', () => {
   assert.match(script, /^Var ExistingVersionKind$/m);
 });
 
+test('update installs give the app a bounded grace period before the existing process check', () => {
+  const script = readFileSync(new URL('../scripts/installer-template.nsi', import.meta.url), 'utf8');
+  const process = readFileSync(new URL('../scripts/nsis/process.nsh', import.meta.url), 'utf8');
+  assert.match(script, /\$\{If\} \$UpdateMode = 1\s+!insertmacro WaitForUpdateAppExit [^\n]+\s+\$\{EndIf\}\s+!insertmacro CheckIfAppIsRunning/);
+  assert.equal([...script.matchAll(/!insertmacro WaitForUpdateAppExit/g)].length, 1);
+  const wait = process.match(/!macro WaitForUpdateAppExit [^\n]+\n([\s\S]+?)\n!macroend/)[1];
+  assert.match(wait, /RestartManager_RegisterFile[\s\S]+StrCpy \$R9 60[\s\S]+RmGetList/);
+  assert.match(wait, /\$0 != \$\{ERROR_MORE_DATA\}\s+\$\{ExitDo\}/);
+  assert.match(wait, /Sleep 250\s+IntOp \$R9 \$R9 - 1\s+\$\{LoopUntil\} \$R9 = 0/);
+  assert.match(wait, /RestartManager_EndSession/);
+  assert.doesNotMatch(wait, /RmShutdown/);
+});
+
 test('the CI install check covers the passive update and the real uninstaller exit code', () => {
   const check = readFileSync(new URL('../scripts/ci-install-check.ps1', import.meta.url), 'utf8');
   assert.match(check, /-ArgumentList '\/P \/UPDATE'/);

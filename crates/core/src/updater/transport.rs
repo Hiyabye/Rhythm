@@ -38,6 +38,10 @@ impl Request<'_> {
 /// One GET to a validated URL. Redirects, body limits and progress are managed
 /// above the transport, so the same policies apply to scripted responses.
 pub(crate) trait Transport: Send + Sync {
+    fn endpoint(&self) -> Option<&Url> {
+        None
+    }
+
     fn get<'a>(
         &'a self,
         url: &'a Url,
@@ -98,68 +102,122 @@ impl Transport for HttpsTransport {
 
             // Bind the request to the public addresses just checked. Disabling
             // decoding explicitly also covers reqwest features unified by a shell.
-            let client = reqwest::Client::builder()
-                .use_rustls_tls()
-                .https_only(true)
-                .no_proxy()
-                .redirect(reqwest::redirect::Policy::none())
-                .no_gzip()
-                .no_brotli()
-                .no_zstd()
-                .no_deflate()
-                .resolve_to_addrs(host, &addresses)
-                .connect_timeout(CONNECT_TIMEOUT)
-                .read_timeout(READ_TIMEOUT)
-                .user_agent(self.0)
-                .build()
-                .map_err(|_| Error::Network)?;
-            let response = client
-                .get(url.clone())
-                .header(header::ACCEPT, accept)
-                .header(header::ACCEPT_ENCODING, "identity")
-                .send()
-                .await
-                .map_err(|_| Error::Network)?;
-            match response.status() {
-                StatusCode::MOVED_PERMANENTLY
-                | StatusCode::FOUND
-                | StatusCode::SEE_OTHER
-                | StatusCode::TEMPORARY_REDIRECT
-                | StatusCode::PERMANENT_REDIRECT => {
-                    let location = response
-                        .headers()
-                        .get(header::LOCATION)
-                        .and_then(|location| location.to_str().ok())
-                        .ok_or(Error::Network)?;
-                    Ok(Response::Redirect(location.to_owned()))
-                }
-                StatusCode::OK => {
-                    let length = response
-                        .headers()
-                        .get(header::CONTENT_LENGTH)
-                        .map(|value| {
-                            value
-                                .to_str()
-                                .ok()
-                                .and_then(|text| text.parse().ok())
-                                .ok_or(Error::Network)
-                        })
-                        .transpose()?
-                        .or_else(|| response.content_length());
-                    Ok(Response::Body {
-                        encoding: response
-                            .headers()
-                            .get_all(header::CONTENT_ENCODING)
-                            .iter()
-                            .cloned()
-                            .collect(),
-                        length,
-                        body: Box::new(HttpsBody { response }),
-                    })
-                }
-                _ => Err(Error::Network),
-            }
+            get(
+                client(self.0)
+                    .https_only(true)
+                    .resolve_to_addrs(host, &addresses),
+                url,
+                accept,
+            )
+            .await
         })
+    }
+}
+
+pub(super) struct LoopbackTransport {
+    endpoint: Url,
+    user_agent: &'static str,
+}
+
+impl LoopbackTransport {
+    pub(super) fn new(
+        identifier: &str,
+        endpoint: &str,
+        user_agent: &'static str,
+    ) -> Result<Self, String> {
+        let endpoint = validation_endpoint(identifier, endpoint)
+            .ok_or("이 빌드의 검증용 업데이트 주소가 올바르지 않습니다.")?;
+        Ok(Self {
+            endpoint,
+            user_agent,
+        })
+    }
+}
+
+impl Transport for LoopbackTransport {
+    fn endpoint(&self) -> Option<&Url> {
+        Some(&self.endpoint)
+    }
+
+    fn get<'a>(
+        &'a self,
+        url: &'a Url,
+        accept: &'static str,
+    ) -> BoxFuture<'a, Result<Response, Error>> {
+        Box::pin(async move {
+            if url.origin() != self.endpoint.origin() {
+                return Err(Error::Network);
+            }
+            get(client(self.user_agent), url, accept).await
+        })
+    }
+}
+
+fn client(user_agent: &'static str) -> reqwest::ClientBuilder {
+    reqwest::Client::builder()
+        .use_rustls_tls()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .no_gzip()
+        .no_brotli()
+        .no_zstd()
+        .no_deflate()
+        .connect_timeout(CONNECT_TIMEOUT)
+        .read_timeout(READ_TIMEOUT)
+        .user_agent(user_agent)
+}
+
+async fn get(
+    builder: reqwest::ClientBuilder,
+    url: &Url,
+    accept: &'static str,
+) -> Result<Response, Error> {
+    let client = builder.build().map_err(|_| Error::Network)?;
+    let response = client
+        .get(url.clone())
+        .header(header::ACCEPT, accept)
+        .header(header::ACCEPT_ENCODING, "identity")
+        .send()
+        .await
+        .map_err(|_| Error::Network)?;
+    match response.status() {
+        StatusCode::MOVED_PERMANENTLY
+        | StatusCode::FOUND
+        | StatusCode::SEE_OTHER
+        | StatusCode::TEMPORARY_REDIRECT
+        | StatusCode::PERMANENT_REDIRECT => {
+            let location = response
+                .headers()
+                .get(header::LOCATION)
+                .and_then(|location| location.to_str().ok())
+                .ok_or(Error::Network)?;
+            Ok(Response::Redirect(location.to_owned()))
+        }
+        StatusCode::OK => {
+            let length = response
+                .headers()
+                .get(header::CONTENT_LENGTH)
+                .map(|value| {
+                    value
+                        .to_str()
+                        .ok()
+                        .and_then(|text| text.parse().ok())
+                        .ok_or(Error::Network)
+                })
+                .transpose()?
+                .or_else(|| response.content_length());
+            Ok(Response::Body {
+                encoding: response
+                    .headers()
+                    .get_all(header::CONTENT_ENCODING)
+                    .iter()
+                    .cloned()
+                    .collect(),
+                length,
+                body: Box::new(HttpsBody { response }),
+            })
+        }
+        _ => Err(Error::Network),
     }
 }
 
@@ -185,13 +243,18 @@ async fn fetch_inner(
     progress: impl FnMut(Progress) + Send,
 ) -> Result<Vec<u8>, Error> {
     let mut url = match &request {
-        Request::Manifest => Url::parse(ENDPOINT).expect("the updater endpoint is valid"),
+        Request::Manifest => transport
+            .endpoint()
+            .cloned()
+            .unwrap_or_else(|| Url::parse(ENDPOINT).expect("the updater endpoint is valid")),
         Request::Package(package) => package.url.clone(),
     };
     for hops in 0..=MAX_REDIRECTS {
         ensure_not_cancelled(cancel)?;
         match transport.get(&url, request.accept()).await? {
-            Response::Redirect(location) if hops < MAX_REDIRECTS => {
+            Response::Redirect(location)
+                if transport.endpoint().is_none() && hops < MAX_REDIRECTS =>
+            {
                 url = redirect_url(&url, &location)?;
             }
             Response::Redirect(_) => return Err(Error::Network),
@@ -258,6 +321,42 @@ async fn read_body(
     Ok(bytes)
 }
 
+fn validation_endpoint(identifier: &str, text: &str) -> Option<Url> {
+    // Case and trailing dots/spaces may alias the same profile on Windows.
+    if identifier
+        .trim_end_matches(['.', ' '])
+        .eq_ignore_ascii_case(crate::paths::IDENTIFIER)
+    {
+        return None;
+    }
+    parse_loopback(text).map(|(url, _)| url)
+}
+
+fn parse_loopback(text: &str) -> Option<(Url, &str)> {
+    // Check spelling before URL normalization can erase userinfo or path components.
+    let (port, path) = text.strip_prefix("http://127.0.0.1:")?.split_once('/')?;
+    if !port.bytes().all(|byte| byte.is_ascii_digit())
+        || port.parse::<u16>().ok()? == 0
+        || !safe_text_with_scheme(text, "http")
+        || text.contains(['?', '#'])
+    {
+        return None;
+    }
+    path.split('/')
+        .try_for_each(|segment| decode_segment(segment).map(drop))?;
+    Some((Url::parse(text).ok()?, path))
+}
+
+pub(super) fn loopback_package_url(text: &str, endpoint: &Url) -> Result<(Url, String), Error> {
+    let (url, path) = parse_loopback(text).ok_or(Error::InvalidManifest)?;
+    if url.origin() != endpoint.origin() {
+        return Err(Error::InvalidManifest);
+    }
+    let name = decode_segment(path.rsplit('/').next().unwrap_or_default())
+        .ok_or(Error::InvalidManifest)?;
+    Ok((url, name))
+}
+
 pub(super) fn package_url(text: &str) -> Result<(Url, String), Error> {
     let parsed = safe_text(text)
         .then(|| Url::parse(text).ok())
@@ -308,6 +407,10 @@ fn plain_https(url: &Url) -> bool {
 }
 
 fn safe_text(text: &str) -> bool {
+    safe_text_with_scheme(text, "https")
+}
+
+fn safe_text_with_scheme(text: &str, allowed_scheme: &str) -> bool {
     // URL normalization can erase an empty userinfo or rewrite backslashes.
     if text.is_empty()
         || text.len() > URL_LIMIT
@@ -322,7 +425,7 @@ fn safe_text(text: &str) -> bool {
         let Some((scheme, tail)) = text.split_once("://") else {
             return false;
         };
-        if !scheme.eq_ignore_ascii_case("https") {
+        if !scheme.eq_ignore_ascii_case(allowed_scheme) {
             return false;
         }
         Some(tail)

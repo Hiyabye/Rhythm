@@ -10,6 +10,10 @@ pub(crate) mod ai;
 pub(crate) mod boards;
 mod cybercampus;
 mod data;
+mod update;
+pub(crate) use update::available as update_available;
+#[cfg(test)]
+pub(crate) use update::{TestUpdateActions, UpdateAction};
 pub(crate) mod enter_guard;
 pub(crate) mod feed;
 mod interest_picker;

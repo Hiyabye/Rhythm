@@ -57,11 +57,15 @@ impl Manifest {
         })
     }
 
-    pub(super) fn available(self, current: &Version) -> Result<Option<Available>, Error> {
+    pub(super) fn available(
+        self,
+        current: &Version,
+        endpoint: Option<&Url>,
+    ) -> Result<Option<Available>, Error> {
         if !is_newer(&self.version, current) {
             return Ok(None);
         }
-        let package = self.package()?;
+        let package = self.package(endpoint)?;
         Ok(Some(Available {
             info: UpdateInfo {
                 version: self.version.to_string(),
@@ -74,7 +78,7 @@ impl Manifest {
         }))
     }
 
-    fn package(&self) -> Result<Package, Error> {
+    fn package(&self, endpoint: Option<&Url>) -> Result<Package, Error> {
         let (kind, keys) = if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
             (PackageKind::MacAppArchive, MAC_KEYS)
         } else if cfg!(all(target_os = "windows", target_arch = "x86_64")) {
@@ -86,7 +90,10 @@ impl Manifest {
             .iter()
             .find_map(|key| self.platforms.get(*key))
             .ok_or(Error::NoTarget)?;
-        let (url, file_name) = transport::package_url(&entry.url)?;
+        let (url, file_name) = match endpoint {
+            Some(endpoint) => transport::loopback_package_url(&entry.url, endpoint),
+            None => transport::package_url(&entry.url),
+        }?;
         Ok(Package {
             kind,
             file_name,
