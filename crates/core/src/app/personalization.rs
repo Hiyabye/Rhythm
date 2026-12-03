@@ -28,6 +28,8 @@ impl Personalization<'_> {
         &self,
         profile: PersonalizationProfile,
     ) -> Result<PersonalizationSnapshot, String> {
+        #[cfg(any(test, feature = "test-support"))]
+        self.0.test_call(super::TestCall::SaveProfile)?;
         self.pane(move |s| s.personalization_save_profile(&profile))
             .await
     }
@@ -36,6 +38,8 @@ impl Personalization<'_> {
         &self,
         interest: PersonalInterestInput,
     ) -> Result<PersonalizationSnapshot, String> {
+        #[cfg(any(test, feature = "test-support"))]
+        self.0.test_call(super::TestCall::SaveInterest)?;
         self.pane(move |s| s.personalization_save_interest(&interest))
             .await
     }

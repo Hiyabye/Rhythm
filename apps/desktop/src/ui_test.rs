@@ -1568,11 +1568,13 @@ async fn a_row_opens_the_reader_and_escape_returns_focus_to_it(cx: &mut TestAppC
 
 mod banners;
 mod calendar;
+mod failures;
 mod lists;
 mod notice_reader;
 mod pages;
 mod personalization;
 mod settings;
+mod settings_failures;
 mod setup;
 mod sidebar;
 mod trash;

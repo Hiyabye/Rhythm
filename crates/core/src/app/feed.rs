@@ -16,6 +16,8 @@ impl Feed<'_> {
     /// The feed's age, how the last sync ended and the boards the server keeps
     /// failing on.
     pub async fn status(&self) -> Result<FeedStatus, String> {
+        #[cfg(any(test, feature = "test-support"))]
+        self.0.test_call(super::TestCall::FeedStatus)?;
         let app = self.0;
         let _lease = app.operation_gate.shared().await?;
         if !with_store(&app.store, |s| s.enabled(NOTICES))? {
@@ -26,6 +28,8 @@ impl Feed<'_> {
 
     /// 지금 받기: syncs now, or waits for the sync already running.
     pub async fn sync(&self) -> Result<FeedStatus, String> {
+        #[cfg(any(test, feature = "test-support"))]
+        self.0.test_call(super::TestCall::FeedSync)?;
         let app = self.0;
         let _lease = app.operation_gate.shared().await?;
         if !with_store(&app.store, |s| s.enabled(NOTICES))? {

@@ -10,6 +10,8 @@ pub struct Backup<'a>(pub(super) &'a App);
 impl Backup<'_> {
     /// Why restore cannot run on this data directory's volume, if it cannot.
     pub fn restore_support(&self) -> Result<(), String> {
+        #[cfg(any(test, feature = "test-support"))]
+        self.0.test_call(super::TestCall::RestoreSupport)?;
         backup::restore_support(&self.0.data_root)
     }
 
@@ -70,6 +72,8 @@ impl Backup<'_> {
             return Err("복원을 시작하려면 확인이 필요합니다.".into());
         }
         let app = self.0;
+        #[cfg(any(test, feature = "test-support"))]
+        app.test_call(super::TestCall::BackupRestore)?;
         let operation = backup::begin(operation_id)?;
         backup::restore_support(&app.data_root)?;
         let maintenance = app.exclusive_maintenance().await?;
