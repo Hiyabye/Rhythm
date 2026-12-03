@@ -190,6 +190,14 @@ impl Harness {
         .expect("the main window is open")
     }
 
+    /// Waits until a dismissed confirmation has left the tree. Its controls
+    /// stay queryable while the exit animation plays on GPUI's test clock,
+    /// so a button sharing its label with the page would be ambiguous.
+    pub(crate) async fn until_dialog_closed(&self, cx: &mut TestAppContext) {
+        self.until(cx, |window, _| window.try_find("confirm-message").is_none())
+            .await;
+    }
+
     /// Presses `key` in the window.
     pub(crate) fn press(&self, cx: &mut TestAppContext, key: &str) {
         self.read(cx, |window, cx| window.press(key, cx));
@@ -627,7 +635,10 @@ async fn cancelling_update_confirmation_preserves_the_staged_install_action(
     harness.read(cx, |window, _| {
         assert!(focused(window.find_by_label("취소")))
     });
+    // Let the entrance run on GPUI's test clock so Escape plays the exit.
+    cx.executor().advance_clock(Duration::from_millis(300));
     harness.press(cx, "escape");
+    harness.until_dialog_closed(cx).await;
     let install = "설치 및 다시 시작";
     harness
         .until(cx, |window, _| enabled(window, install))
@@ -644,7 +655,9 @@ async fn cancelling_update_confirmation_preserves_the_staged_install_action(
         click_in(window, "page", install, cx);
     });
     harness.until(cx, |window, _| shown(window, "취소")).await;
+    cx.executor().advance_clock(Duration::from_millis(300));
     harness.press(cx, "escape");
+    harness.until_dialog_closed(cx).await;
     harness
         .until(cx, |window, _| enabled(window, install))
         .await;
@@ -1135,7 +1148,9 @@ mod update_retry {
         )
         .await;
         harness.until(cx, |window, _| shown(window, "취소")).await;
+        cx.executor().advance_clock(Duration::from_millis(300));
         harness.press(cx, "escape");
+        harness.until_dialog_closed(cx).await;
         harness
             .until(cx, |window, _| enabled(window, "설치 및 다시 시작"))
             .await;
