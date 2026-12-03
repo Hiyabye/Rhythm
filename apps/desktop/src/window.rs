@@ -81,23 +81,54 @@ struct UpdateAnnouncement {
 
 impl Global for UpdateAnnouncement {}
 
+/// A successful check can explicitly clear the announced version.
+pub(crate) fn set_update_announcement(available: Option<UpdateInfo>, cx: &mut App) {
+    cx.default_global::<UpdateAnnouncement>().available = available;
+}
+
 fn updater_configured(cx: &App) -> bool {
     cx.try_global::<Backend>()
         .is_some_and(|backend| backend.app.updater().configured())
 }
 
+#[cfg(test)]
+pub(crate) struct TestUpdateAnnouncementRead {
+    pub(crate) release: tokio::sync::oneshot::Receiver<()>,
+    pub(crate) finished: tokio::sync::oneshot::Sender<()>,
+}
+
+#[cfg(test)]
+impl Global for TestUpdateAnnouncementRead {}
+
 fn read_update_announcement(cx: &mut App) {
     let read = cx
         .global::<Backend>()
         .run(|app| async move { app.updater().auto_check() });
+    #[cfg(test)]
+    let held = cx
+        .has_global::<TestUpdateAnnouncementRead>()
+        .then(|| cx.remove_global::<TestUpdateAnnouncementRead>());
     cx.spawn(async move |cx| {
-        if let Ok(Some(info)) = read.await.map(|state| state.available) {
+        let result = read.await;
+        #[cfg(test)]
+        let finished = if let Some(held) = held {
+            let _ = held.release.await;
+            Some(held.finished)
+        } else {
+            None
+        };
+        if let Ok(Some(info)) = result.map(|state| state.available) {
             cx.update(|cx| {
-                // A live event or an earlier window's read already supplied it.
-                cx.default_global::<UpdateAnnouncement>()
-                    .available
-                    .get_or_insert(info);
+                // A live event or Settings result, including an explicit
+                // clear, takes precedence over this cached read.
+                if !cx.has_global::<UpdateAnnouncement>() {
+                    set_update_announcement(Some(info), cx);
+                }
             });
+        }
+        #[cfg(test)]
+        if let Some(finished) = finished {
+            let _ = finished.send(());
         }
     })
     .detach();
@@ -257,7 +288,7 @@ pub(crate) fn close(window: &mut Window, cx: &mut App) {
 pub(crate) fn apply_event(event: Event, cx: &mut App) {
     if let Event::UpdateAvailable(info) = event {
         if updater_configured(cx) {
-            cx.default_global::<UpdateAnnouncement>().available = Some(info.clone());
+            set_update_announcement(Some(info.clone()), cx);
         }
         crate::settings::update_available(info, cx);
         return;

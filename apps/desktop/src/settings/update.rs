@@ -8,6 +8,7 @@ use crate::{
     backend::Backend,
     dialog, progress, theme,
     updater::{self, Pending},
+    window::set_update_announcement,
 };
 use gpui_kit::{
     base::Disableable as _,
@@ -292,6 +293,7 @@ impl UpdatePane {
             let _ = this.update(cx, |this, cx| {
                 match result {
                     Ok(available) => {
+                        set_update_announcement(available.clone(), cx);
                         this.available = available;
                         this.checked = true;
                     }
@@ -384,6 +386,7 @@ impl UpdatePane {
                 match result {
                     Ok(staged) => {
                         let pending = Arc::new(Pending::from(staged));
+                        set_update_announcement(Some(pending.info.clone()), cx);
                         this.available = Some(pending.info.clone());
                         this.pending = Some(pending);
                         this.phase = Phase::Idle;
