@@ -106,6 +106,7 @@ impl TasksPage {
         let label = if open { OPEN } else { HISTORY };
         div()
             .id(label)
+            .test_support()
             .role(Role::List)
             .aria_label(label)
             .v_flex()
@@ -140,6 +141,7 @@ impl TasksPage {
         ));
         let row = div()
             .id(id.clone())
+            .test_support()
             .role(Role::ListItem)
             .aria_label(meta.name(task))
             .aria_description(meta.description())

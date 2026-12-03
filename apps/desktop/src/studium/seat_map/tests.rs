@@ -362,3 +362,112 @@ fn source_clock_uses_korean_month_day_and_seoul_time_with_seconds() {
         "확인 불가"
     );
 }
+
+#[gpui_kit::test]
+fn arrow_keys_pan_the_viewport_and_repeat_reset_keeps_keyboard_focus(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    use super::{MapInput, SeatMap};
+    use gpui_kit::{
+        test::TestWindowExt as _, AppContext as _, Bounds, Role, WindowBounds, WindowOptions,
+    };
+    use rhythm_core::studium::model::{RoomState, RoomStatus};
+
+    let (handle, entity) = cx.update(|cx| {
+        gpui_kit::init(cx);
+        crate::theme::set("light".into(), cx);
+        crate::fonts::register(cx);
+        gpui_kit::open_window(
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
+                    None,
+                    size(px(560.), px(650.)),
+                    cx,
+                ))),
+                ..Default::default()
+            },
+            cx,
+            |_, cx| cx.new(SeatMap::new),
+        )
+        .unwrap()
+    });
+    cx.update_window(handle, |_, window, cx| {
+        window.activate_window();
+        let mut data = observation();
+        let layout = data.layout.as_mut().unwrap();
+        layout.width *= 40;
+        layout.height *= 20;
+        for point in &mut layout.points {
+            point.x *= 40;
+            point.y *= 20;
+        }
+        let result = RoomState {
+            room_id: "5".into(),
+            status: RoomStatus::Ready,
+            result: Some(data),
+            error: None,
+            checked_at: None,
+        };
+        entity.update(cx, |map, cx| {
+            map.sync(
+                MapInput {
+                    room_id: "5",
+                    room_label: "로욜라 인벤툼 II",
+                    job_id: Some(1),
+                    result: Some(&result),
+                    favorites: &[],
+                    search: None,
+                    now: chrono::Utc::now(),
+                    clock: ClockFormat::Twelve,
+                },
+                window,
+                cx,
+            );
+        });
+        window.render_frame(cx);
+        assert_eq!(window.find("studium-map-toggle").expanded(), Some(false));
+        let toggle = entity.read(cx).toggle_focus.clone();
+        toggle.focus(window, cx);
+        window.press("enter", cx);
+        window.render_frame(cx);
+        assert_eq!(window.find("studium-map-toggle").expanded(), Some(true));
+        let zoom_in = entity.read(cx).zoom_in_focus.clone();
+        zoom_in.focus(window, cx);
+        window.render_frame(cx);
+        window.press("enter", cx);
+        window.render_frame(cx);
+        assert_eq!(
+            window.find("studium-map-zoom").label(),
+            Some("배치도 확대 비율 125%"),
+        );
+        for _ in 0..2 {
+            let viewport = entity.read(cx).viewport_focus.clone();
+            viewport.focus(window, cx);
+            window.render_frame(cx);
+            window.press("right", cx);
+            window.press("down", cx);
+            window.render_frame(cx);
+            // The viewport scrolls one painted canvas, so no accessibility
+            // node carries the position, and the clamp needs the laid-out
+            // `max_offset`. This focused map test reads the handle instead.
+            let offset = entity.read(cx).scroll.offset();
+            assert!(offset.x < px(0.), "Right pans the map horizontally");
+            assert!(offset.y < px(0.), "Down pans the map vertically");
+            let viewport = window.find("studium-map-viewport");
+            assert_eq!(viewport.role(), Some(Role::Region));
+            assert_eq!(viewport.focused(), Some(true));
+            window.press("shift-tab", cx);
+            window.render_frame(cx);
+            assert_eq!(window.find("studium-map-reset").focused(), Some(true));
+            window.press("enter", cx);
+            window.render_frame(cx);
+            assert_eq!(entity.read(cx).scroll.offset(), point(px(0.), px(0.)));
+            assert_eq!(
+                window.find("studium-map-zoom").label(),
+                Some("배치도 확대 비율 100%"),
+            );
+            assert_eq!(window.find("studium-map-reset").focused(), Some(true));
+        }
+    })
+    .unwrap();
+}
