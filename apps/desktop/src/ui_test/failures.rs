@@ -281,28 +281,39 @@ async fn an_obsolete_search_cannot_replace_a_newer_one(cx: &mut TestAppContext) 
         .await;
     // The first search waits at the gate; the newer one does not.
     let (open, gate) = tokio::sync::watch::channel(false);
-    cx.update(|cx| cx.set_global(crate::archive::ListReadGate(gate)));
+    let answers = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    cx.update(|cx| {
+        cx.set_global(crate::archive::ListReadGate(gate));
+        cx.set_global(crate::archive::ListReadAnswers(answers.clone()));
+    });
     search(&harness, cx, "없는검색어");
     harness
         .until(cx, |window, _| window.try_find("list-loading").is_some())
         .await;
     cx.update(|cx| cx.remove_global::<crate::archive::ListReadGate>());
     search(&harness, cx, "안내");
-    harness
-        .until(cx, |window, _| {
-            heading(window).as_deref() == Some("검색 결과 3")
-        })
-        .await;
-    let queries = harness.app.calls_for_test(TestCall::ArchiveQuery);
-    open.send(true).expect("the held search still waits");
-    // The held search runs now, and its answer is dropped.
-    settle(cx, "the obsolete search did not run", |_| {
-        harness.app.calls_for_test(TestCall::ArchiveQuery) > queries
-    })
+    // The heading follows the submitted query at once; the rows wait for
+    // the answer, which the counter reports.
+    let load = std::sync::atomic::Ordering::SeqCst;
+    settle(
+        cx,
+        "the newer search's answer never reached the list",
+        |_| answers.load(load) == 1,
+    )
     .await;
-    // Its answer reaches the list a moment later; give it that moment.
-    let answered = Instant::now() + Duration::from_millis(300);
-    settle(cx, "", |_| Instant::now() > answered).await;
+    harness.read(cx, |window, _| {
+        assert_eq!(heading(window).as_deref(), Some("검색 결과 3"));
+        assert_eq!(row_titles(window), NOTICES);
+    });
+    let handled = answers.load(load);
+    open.send(true).expect("the held search still waits");
+    // The held search runs now, and the list drops its answer.
+    settle(
+        cx,
+        "the obsolete search's answer never reached the list",
+        |_| answers.load(load) > handled,
+    )
+    .await;
     harness.read(cx, |window, _| {
         assert_eq!(heading(window).as_deref(), Some("검색 결과 3"));
         assert_eq!(row_titles(window), NOTICES);
@@ -695,7 +706,10 @@ async fn emptying_a_filtered_trash_names_everything_it_removes(cx: &mut TestAppC
             window.find_by_label("게시판 분류").expanded() == Some(true)
         })
         .await;
-    // The first category, 학사, narrows the list to one of the two.
+    // The 분류 select lists the categories of notices outside 휴지통 (core's
+    // `archive_categories` applies `NOT_TRASHED` even here), so 장학 is not
+    // offered; 학사 comes from the untrashed third notice and narrows the
+    // list to one of the two.
     harness.press(cx, "down");
     harness.press(cx, "enter");
     harness

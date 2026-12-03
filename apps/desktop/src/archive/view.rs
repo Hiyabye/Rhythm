@@ -1210,3 +1210,92 @@ fn footnote(palette: &Palette, text: String) -> a11y::Node {
         text,
     )
 }
+
+#[cfg(test)]
+mod tests {
+    // Not `super::*`, which brings GPUI's `test` attribute.
+    use super::Sort;
+    use crate::{
+        nav::Page,
+        ui_test::{Harness, Start},
+    };
+    use gpui_kit::{test::TestQueryExt as _, Role};
+    use rhythm_core::extensions;
+
+    const NOTE: &str = "검색어는 없지만 뜻이 비슷한 공지";
+    const FOOTNOTE: &str = "관련도순에서는 이 기기의 분류 모델로 뜻이 비슷한 공지도 함께 찾습니다.";
+
+    /// A notice found only by meaning (#356, after `tests/ui/archive.spec.ts`
+    /// "relevance search marks notices found only by meaning"): no model
+    /// runs here, so the list is handed the page a semantic search returns.
+    #[gpui_kit::test]
+    async fn meaning_only_results_are_marked_while_relevance_order_shows_them(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        const NOTICES: [&str; 2] = ["장학금 신청 안내", "교내 근로 모집"];
+        let harness = Harness::open(
+            cx,
+            Start {
+                page: Page::Search,
+                extensions: &[extensions::NOTICES, extensions::SEARCH],
+                notices: &NOTICES,
+                ..Start::default()
+            },
+        )
+        .await;
+        let row = |title: &str| format!("{title} 읽지 않음");
+        harness
+            .until(cx, |window, _| {
+                window.try_find_by_label(&row(NOTICES[1])).is_some()
+            })
+            .await;
+        let view = harness.view.upgrade().expect("the main window is open");
+        let list = harness.read(cx, |_, cx| view.read(cx).archive_list().unwrap().clone());
+        let footnote = |window: &gpui_kit::Window| {
+            window
+                .find_all_by_role(Role::Label)
+                .iter()
+                .any(|node| node.value().is_some_and(|text| text.ends_with(FOOTNOTE)))
+        };
+        harness.read(cx, |window, cx| {
+            assert!(!footnote(window));
+            list.update(cx, |list, cx| {
+                let meaning = list
+                    .result
+                    .items
+                    .iter()
+                    .find(|item| item.title == NOTICES[1])
+                    .expect("the listed notice")
+                    .id;
+                list.result.semantic = true;
+                list.result.meaning_only = vec![meaning];
+                cx.notify();
+            });
+        });
+        harness.read(cx, |window, _| {
+            let about = |title: &str| {
+                window
+                    .find_by_label(&row(title))
+                    .description()
+                    .unwrap_or_default()
+                    .to_owned()
+            };
+            assert!(about(NOTICES[1]).contains(NOTE), "{}", about(NOTICES[1]));
+            assert!(!about(NOTICES[0]).contains(NOTE));
+            assert!(
+                footnote(window),
+                "relevance order says it searches by meaning"
+            );
+        });
+        // Date order is text-only: the footnote goes.
+        harness.read(cx, |_, cx| {
+            list.update(cx, |list, cx| {
+                list.sort = Sort::Newest;
+                cx.notify();
+            })
+        });
+        harness.read(cx, |window, _| assert!(!footnote(window)));
+        drop((list, view));
+        harness.finish(cx).await;
+    }
+}

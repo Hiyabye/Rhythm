@@ -387,6 +387,7 @@ async fn notifications(
 /// 자동 동기화's switch; its group title has the same name.
 const SYNC: &str = "scheduler-enabled";
 
+#[cfg(not(windows))]
 const REQUEST: &str = "운영체제 알림 권한 요청";
 
 #[cfg(not(windows))]
@@ -413,6 +414,12 @@ async fn notification_permission_is_read_without_prompting(cx: &mut TestAppConte
 #[gpui_kit::test]
 async fn unavailable_notification_permission_cannot_be_requested(cx: &mut TestAppContext) {
     let harness = notifications(cx, Authorization::Unavailable, &[], None).await;
+    // Were the button wrongly enabled, the click must not reach the OS
+    // request from a bare test binary: the counter still records it.
+    harness.app.fail_for_test(
+        TestCall::NotificationRequest,
+        Some("테스트에서는 알림 권한을 요청하지 않습니다."),
+    );
     harness.until(cx, |window, _| shown(window, REQUEST)).await;
     harness.read(cx, |window, cx| {
         assert_eq!(window.find_by_label(REQUEST).disabled(), Some(true));
@@ -685,6 +692,11 @@ async fn an_unavailable_restore_keeps_backup_creation(cx: &mut TestAppContext) {
     harness.finish(cx).await;
 }
 
+/// Counts the calls setup itself makes: a source job, a feed sync, a model
+/// download (the network work) and the 알림 기록 read (local, but the
+/// compact step must not make it). Core's background loops (feed sync,
+/// classifier, scheduler) start only in `App::start`, which view tests never
+/// call, so they are outside what this test sees.
 #[gpui_kit::test]
 async fn a_fresh_setup_walkthrough_starts_no_network_work(cx: &mut TestAppContext) {
     let harness = Harness::open_first_run(cx).await;
