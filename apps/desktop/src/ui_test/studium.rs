@@ -1,7 +1,7 @@
 //! Headless Studium flows over real core state and a scripted seat server.
 
 use super::*;
-use crate::studium::{mini, worker::Views, MiniView};
+use crate::studium::{mini, worker::Views, MiniReadPause, MiniView};
 use chrono::Utc;
 use gpui_kit::{px, size, Bounds, Entity, WindowBounds, WindowOptions};
 use rhythm_core::{
@@ -92,7 +92,12 @@ fn body(html: &str, mime: &str) -> Fetch {
 }
 
 fn source_clock() -> String {
-    Utc::now()
+    source_clock_before(chrono::Duration::zero())
+}
+
+/// The seat server's time line for `age` before now, in whole seconds.
+fn source_clock_before(age: chrono::Duration) -> String {
+    (Utc::now() - age)
         .with_timezone(&chrono::FixedOffset::east_opt(9 * 3600).unwrap())
         .format("%Y-%m-%d %p %-I:%M:%S 현재")
         .to_string()
@@ -159,16 +164,20 @@ async fn open(cx: &mut TestAppContext, room_ids: &[&str], network: TestNetwork) 
     harness
 }
 
-fn start_display_worker(harness: &Harness, cx: &mut TestAppContext) -> Arc<Views> {
+fn display_views(harness: &Harness, cx: &mut TestAppContext) -> Arc<Views> {
     cx.update(|cx| {
-        let views = Views::new(
+        Views::new(
             harness.app.studium_view_parts(),
             harness.runtime.handle().clone(),
             cx,
-        );
-        views.clone().start().expect("the display worker starts");
-        views
+        )
     })
+}
+
+fn start_display_worker(harness: &Harness, cx: &mut TestAppContext) -> Arc<Views> {
+    let views = display_views(harness, cx);
+    views.clone().start().expect("the display worker starts");
+    views
 }
 
 fn stop_display_worker(harness: &Harness, cx: &mut TestAppContext, views: Arc<Views>) {
@@ -209,19 +218,27 @@ async fn automatic_start_checks_now_and_waits_across_navigation(cx: &mut TestApp
         .until(cx, |window, _| gate.entered() && enabled(window, PAUSE))
         .await;
     gate.release();
-    harness
-        .until(cx, |window, _| {
-            window
+    let waiting = |window: &mut Window, _: &mut App| {
+        enabled(window, PAUSE)
+            && window
                 .try_find("studium-automatic-status")
                 .is_some_and(|node| {
                     node.label()
                         .is_some_and(|label| label.starts_with("다음 자동 확인: "))
                 })
-        })
-        .await;
+    };
+    harness.until(cx, waiting).await;
     harness.read(cx, |window, cx| open_page(window, "오늘", cx));
+    harness
+        .until(cx, |window, _| title(window).as_deref() == Some("오늘"))
+        .await;
     harness.read(cx, |window, cx| open_page(window, "열람실", cx));
-    harness.until(cx, |window, _| enabled(window, PAUSE)).await;
+    settle(
+        cx,
+        "the waiting label is shown after reopening Studium",
+        |cx| harness.read(cx, waiting),
+    )
+    .await;
     harness.read(cx, |window, cx| click_in(window, "page", PAUSE, cx));
     harness
         .until(cx, |window, _| enabled(window, AUTOMATIC))
@@ -376,22 +393,44 @@ async fn repeat_alerts_refresh_the_same_room_without_starting_a_lookup(cx: &mut 
     let (network, requests) = script([]);
     let harness = open(cx, &["5", "6"], network).await;
     harness.read(cx, |window, cx| open_page(window, "오늘", cx));
-    for previous in ["12", "42"] {
-        harness.core(async |app| {
-            app.studium()
-                .save_favorites("6", &[previous.parse().unwrap()])
-                .await
-        });
-        harness.core(async |app| app.studium().set_view_room("6").await);
-        cx.update(|cx| window::apply_event(Event::StudiumClicked("6".into()), cx));
-        harness
-            .until(cx, |window, _| {
-                window
-                    .try_find_by_label("선호 좌석 번호")
-                    .is_some_and(|field| field.value() == Some(previous))
-            })
-            .await;
-    }
+    const SEARCH: &str = "빈 좌석 번호 검색";
+    const FAVORITES: &str = "선호 좌석 번호";
+    harness.core(async |app| app.studium().save_favorites("6", &[12]).await);
+    harness.core(async |app| app.studium().set_view_room("6").await);
+    cx.update(|cx| window::apply_event(Event::StudiumClicked("6".into()), cx));
+    harness
+        .until(cx, |window, _| {
+            window
+                .try_find_by_label(FAVORITES)
+                .is_some_and(|field| field.value() == Some("12"))
+        })
+        .await;
+    harness.read(cx, |window, cx| {
+        click_in(window, "page", SEARCH, cx);
+        window.input("84", cx);
+    });
+    harness
+        .until(cx, |window, _| {
+            window.find_by_label(SEARCH).value() == Some("84")
+        })
+        .await;
+
+    harness.core(async |app| app.studium().save_favorites("6", &[42]).await);
+    cx.update(|cx| window::apply_event(Event::StudiumClicked("6".into()), cx));
+    harness
+        .until(cx, |window, _| {
+            window
+                .try_find_by_label(FAVORITES)
+                .is_some_and(|field| field.value() == Some("42"))
+        })
+        .await;
+    harness.read(cx, |window, _| {
+        assert_eq!(
+            window.find_by_label(SEARCH).value(),
+            Some(""),
+            "a repeated same-room alert clears the populated search"
+        );
+    });
     assert!(requests.lock().unwrap().is_empty());
     harness.finish(cx).await;
 }
@@ -459,24 +498,7 @@ fn read_mini<R>(
     .expect("the mini window is open")
 }
 
-#[gpui_kit::test]
-async fn mini_keyboard_uses_the_shared_job_and_closing_leaves_it_running(cx: &mut TestAppContext) {
-    let time = source_clock();
-    let first = Gate::new();
-    let second = Gate::new();
-    let (network, requests) = script([
-        (COMMON, Ok(common(&time)), Some(first.clone())),
-        (COMMON, Ok(common(&time)), Some(second.clone())),
-        (LOYOLA, Ok(detail("5", &[84], &time)), None),
-    ]);
-    let harness = open(cx, &["5"], network).await;
-    cx.update(|cx| {
-        Views::new(
-            harness.app.studium_view_parts(),
-            harness.runtime.handle().clone(),
-            cx,
-        )
-    });
+async fn open_owned_mini(harness: &Harness, cx: &mut TestAppContext) -> AnyWindowHandle {
     harness.read(cx, |window, cx| {
         click_in(window, "page", "미니 창 열기", cx)
     });
@@ -490,7 +512,22 @@ async fn mini_keyboard_uses_the_shared_job_and_closing_leaves_it_running(cx: &mu
         handle.is_some()
     })
     .await;
-    let mini = handle.unwrap();
+    handle.unwrap()
+}
+
+#[gpui_kit::test]
+async fn mini_keyboard_uses_the_shared_job_and_closing_leaves_it_running(cx: &mut TestAppContext) {
+    let time = source_clock();
+    let first = Gate::new();
+    let second = Gate::new();
+    let (network, requests) = script([
+        (COMMON, Ok(common(&time)), Some(first.clone())),
+        (COMMON, Ok(common(&time)), Some(second.clone())),
+        (LOYOLA, Ok(detail("5", &[84], &time)), None),
+    ]);
+    let harness = open(cx, &["5"], network).await;
+    display_views(&harness, cx);
+    let mini = open_owned_mini(&harness, cx).await;
     settle(cx, "the mini window shows the lookup action", |cx| {
         read_mini(cx, mini, |window, _| enabled(window, START))
     })
@@ -686,6 +723,64 @@ async fn mini_retries_a_failed_local_read_without_starting_a_check(cx: &mut Test
 }
 
 #[gpui_kit::test]
+async fn mini_drains_the_display_workers_room_change_after_its_first_read(cx: &mut TestAppContext) {
+    let (network, requests) = script([]);
+    let harness = open(cx, &["5", "6"], network).await;
+    let views = display_views(&harness, cx);
+    let (captured, mut old_read) = tokio::sync::oneshot::channel();
+    let (resume, release) = tokio::sync::oneshot::channel();
+    cx.update(|cx| cx.set_global(MiniReadPause { captured, release }));
+    let mini = open_owned_mini(&harness, cx).await;
+    settle(
+        cx,
+        "mini captured its first snapshot before the room change",
+        |_| old_read.try_recv().is_ok(),
+    )
+    .await;
+
+    harness.core(async |app| app.studium().set_view_room("6").await);
+    views.clone().start().expect("the display worker starts");
+    // Both views get the same worker signal. Main showing room 6 proves it
+    // was dispatched during the pause, before the mini can apply room 5.
+    harness
+        .until(cx, |window, _| {
+            window
+                .try_find("studium-room-title")
+                .is_some_and(|node| node.label() == Some("K관 열람실"))
+        })
+        .await;
+    read_mini(cx, mini, |window, _| {
+        assert!(status(
+            window,
+            "mini-loading",
+            "좌석 현황을 불러오는 중입니다…"
+        ));
+    });
+    resume.send(()).unwrap();
+
+    settle(
+        cx,
+        "the mini shows K관 after draining the queued worker refresh",
+        |cx| {
+            read_mini(cx, mini, |window, _| {
+                window
+                    .try_find("mini-room")
+                    .is_some_and(|node| node.value() == Some("K관 열람실"))
+            })
+        },
+    )
+    .await;
+    assert!(requests.lock().unwrap().is_empty());
+    cx.update(mini::close_current);
+    settle(cx, "the mini was closed", |cx| {
+        cx.update(|cx| !cx.windows().contains(&mini))
+    })
+    .await;
+    stop_display_worker(&harness, cx, views);
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
 async fn mini_keeps_a_clock_event_that_arrives_during_its_first_read(cx: &mut TestAppContext) {
     let time = source_clock();
     let (network, requests) = script([
@@ -755,14 +850,34 @@ async fn saving_a_seat_alert_does_not_enable_notifications_or_query_seats(cx: &m
                 .is_some_and(|node| node.role() == Some(Role::Label))
         })
         .await;
+    // With maintenance holding admission, any notification read the refresh
+    // started (the proactive snapshot and the OS authorization run in one
+    // task) would come back as the maintenance error. None may start.
+    let maintenance = harness
+        .app
+        .studium_view_parts()
+        .gate
+        .close()
+        .expect("maintenance closes admission");
     harness.read(cx, |window, cx| {
         assert_eq!(window.find_by_label(TOGGLE).checked(), Some(true));
         click_in(window, "page", "알림 상태 새로 확인", cx);
     });
+    // Long enough for the permission test's identical gated read to fail.
+    for _ in 0..20 {
+        cx.run_until_parked();
+        cx.executor().timer(Duration::from_millis(10)).await;
+    }
     harness.read(cx, |window, _| {
+        assert!(enabled(window, "알림 상태 새로 확인"));
         assert!(status(window, "studium-notification-policy", POLICY));
+        assert!(
+            window.try_find("studium-notification-error").is_none(),
+            "the refresh reads nothing while 알림·백그라운드 is off"
+        );
         assert!(window.find_all_by_role(Role::Alert).is_empty());
     });
+    drop(maintenance);
     let snapshot = harness.core(async |app| app.studium().snapshot().await);
     assert!(snapshot.alert_rules["5"].enabled);
     assert!(!snapshot.running && !snapshot.automatic.active);
@@ -772,5 +887,190 @@ async fn saving_a_seat_alert_does_not_enable_notifications_or_query_seats(cx: &m
         .iter()
         .any(|extension| { extension.id == extensions::PROACTIVE && !extension.enabled }));
     assert!(requests.lock().unwrap().is_empty());
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
+async fn permission_refresh_reports_admission_failure_and_recovers(cx: &mut TestAppContext) {
+    const REFRESH: &str = "알림 상태 새로 확인";
+    const POLICY: &str = "전체 운영체제 알림이 꺼져 있어 좌석 알림을 보내지 않습니다.";
+    let (network, requests) = script([]);
+    let harness = open(cx, &["5"], network).await;
+    harness.core(async |app| {
+        app.settings()
+            .set_extension(extensions::PROACTIVE, true)
+            .await
+    });
+    harness.reload(cx);
+    harness
+        .until(cx, |window, _| {
+            enabled(window, REFRESH) && status(window, "studium-notification-policy", POLICY)
+        })
+        .await;
+
+    let gate = harness.app.studium_view_parts().gate;
+    let maintenance = gate.close().expect("maintenance closes admission");
+    harness.read(cx, |window, cx| click_in(window, "page", REFRESH, cx));
+    settle(
+        cx,
+        "permission refresh displays the asynchronous maintenance error",
+        |cx| {
+            harness.read(cx, |window, _| {
+                enabled(window, REFRESH)
+                    && window
+                        .try_find("studium-notification-error")
+                        .is_some_and(|node| {
+                            node.role() == Some(Role::Alert)
+                                && node
+                                    .label()
+                                    .is_some_and(|label| label.contains("백업, 복원 또는 업데이트"))
+                        })
+            })
+        },
+    )
+    .await;
+    assert!(requests.lock().unwrap().is_empty());
+
+    drop(maintenance);
+    harness.read(cx, |window, cx| click_in(window, "page", REFRESH, cx));
+    settle(cx, "the retried refresh clears the error", |cx| {
+        harness.read(cx, |window, _| {
+            enabled(window, REFRESH)
+                && status(window, "studium-notification-policy", POLICY)
+                && window.try_find("studium-notification-error").is_none()
+        })
+    })
+    .await;
+    assert!(requests.lock().unwrap().is_empty());
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
+async fn refused_idle_start_preserves_the_previous_number_list_and_can_retry(
+    cx: &mut TestAppContext,
+) {
+    let time = source_clock();
+    let (network, requests) = script([
+        (COMMON, Ok(common(&time)), None),
+        (LOYOLA, Ok(detail("5", &[84], &time)), None),
+        (COMMON, Ok(common(&time)), None),
+        (LOYOLA, Ok(detail("5", &[], &time)), None),
+    ]);
+    let harness = open(cx, &["5"], network).await;
+    harness.read(cx, |window, cx| click_in(window, "page", START, cx));
+    harness
+        .until(cx, |window, _| {
+            enabled(window, START)
+                && window
+                    .try_find("studium-numbers")
+                    .is_some_and(|node| node.value() == Some("빈 좌석 번호: 84번"))
+        })
+        .await;
+
+    let gate = harness.app.studium_view_parts().gate;
+    let maintenance = gate.close().expect("maintenance closes admission");
+    harness.read(cx, |window, cx| click_in(window, "page", START, cx));
+    settle(
+        cx,
+        "the refused start shows its error and 지금 확인 is usable again",
+        |cx| {
+            harness.read(cx, |window, _| {
+                enabled(window, START)
+                    && window.try_find("studium-error").is_some_and(|node| {
+                        node.role() == Some(Role::Alert)
+                            && node
+                                .label()
+                                .is_some_and(|label| label.contains("백업, 복원 또는 업데이트"))
+                    })
+            })
+        },
+    )
+    .await;
+    harness.read(cx, |window, _| {
+        assert_eq!(
+            window
+                .try_find("studium-numbers")
+                .and_then(|node| node.value().map(str::to_owned))
+                .as_deref(),
+            Some("빈 좌석 번호: 84번"),
+            "a refused start preserves the previous numbered observation",
+        );
+    });
+    assert_eq!(*requests.lock().unwrap(), ["/robots.txt", COMMON, LOYOLA]);
+
+    drop(maintenance);
+    harness.read(cx, |window, cx| click_in(window, "page", START, cx));
+    harness
+        .until(cx, |window, _| {
+            enabled(window, START)
+                && window.try_find("studium-error").is_none()
+                && window
+                    .try_find("studium-numbers")
+                    .is_some_and(|node| node.value() == Some("빈 좌석 번호: 빈 좌석 없음"))
+        })
+        .await;
+    assert_eq!(
+        *requests.lock().unwrap(),
+        ["/robots.txt", COMMON, LOYOLA, "/robots.txt", COMMON, LOYOLA]
+    );
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
+async fn source_time_turns_stale_on_the_page_clock_without_a_lookup(cx: &mut TestAppContext) {
+    // The cutoff is five minutes. 296 seconds keeps the first result fresh
+    // for a few seconds of real time; only the page's own clock can then
+    // make it stale, since nothing reads or fetches again.
+    let time = source_clock_before(chrono::Duration::seconds(296));
+    let (network, requests) = script([
+        (COMMON, Ok(common(&time)), None),
+        (LOYOLA, Ok(detail("5", &[84], &time)), None),
+    ]);
+    let harness = open(cx, &["5"], network).await;
+    harness.read(cx, |window, cx| click_in(window, "page", START, cx));
+    harness
+        .until(cx, |window, _| {
+            enabled(window, START)
+                && window
+                    .try_find("studium-numbers")
+                    .is_some_and(|node| node.value() == Some("빈 좌석 번호: 84번"))
+        })
+        .await;
+    harness.read(cx, |window, _| {
+        assert!(
+            window.try_find("studium-stale").is_none(),
+            "a source time within five minutes is fresh"
+        );
+    });
+    let job = harness
+        .core(async |app| app.studium().snapshot().await)
+        .job_id;
+
+    settle(
+        cx,
+        "the page clock marks the same source time as stale",
+        |cx| {
+            harness.read(cx, |window, _| {
+                window
+                    .try_find("studium-stale")
+                    .is_some_and(|node| node.role() == Some(Role::Status))
+            })
+        },
+    )
+    .await;
+    harness.read(cx, |window, _| {
+        assert_eq!(
+            window
+                .try_find("studium-numbers")
+                .and_then(|node| node.value().map(str::to_owned))
+                .as_deref(),
+            Some("빈 좌석 번호: 84번"),
+            "the stale result keeps its numbers"
+        );
+    });
+    let after = harness.core(async |app| app.studium().snapshot().await);
+    assert!(!after.running);
+    assert_eq!(after.job_id, job);
+    assert_eq!(*requests.lock().unwrap(), ["/robots.txt", COMMON, LOYOLA]);
     harness.finish(cx).await;
 }

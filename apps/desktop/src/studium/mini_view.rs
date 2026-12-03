@@ -181,6 +181,18 @@ pub(crate) struct MiniView {
     _poll: Task<()>,
 }
 
+/// Test seam: the next read a mini view starts reports `captured` once its
+/// result is in, then waits for `release` before applying it, so a test can
+/// signal the view while that read is still in flight.
+#[cfg(test)]
+pub(crate) struct MiniReadPause {
+    pub(crate) captured: tokio::sync::oneshot::Sender<()>,
+    pub(crate) release: tokio::sync::oneshot::Receiver<()>,
+}
+
+#[cfg(test)]
+impl Global for MiniReadPause {}
+
 impl MiniView {
     pub(crate) fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let room_select = cx.new(|cx| SelectState::new(Vec::new(), None, window, cx));
@@ -308,8 +320,17 @@ impl MiniView {
                 Ok((None, mini.snapshot().await?))
             }
         });
+        #[cfg(test)]
+        let pause = cx
+            .has_global::<MiniReadPause>()
+            .then(|| cx.remove_global::<MiniReadPause>());
         cx.spawn(async move |this, cx| {
             let result = read.await;
+            #[cfg(test)]
+            if let Some(pause) = pause {
+                let _ = pause.captured.send(());
+                let _ = pause.release.await;
+            }
             let _ = this.update(cx, |this, cx| {
                 if token == this.generation {
                     match result {

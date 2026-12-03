@@ -3,7 +3,7 @@
 pub(crate) mod mini;
 mod mini_view;
 #[cfg(test)]
-pub(crate) use mini_view::MiniView;
+pub(crate) use mini_view::{MiniReadPause, MiniView};
 mod model;
 mod seat_map;
 pub(crate) mod summary;

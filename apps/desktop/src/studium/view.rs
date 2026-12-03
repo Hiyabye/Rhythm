@@ -468,7 +468,7 @@ impl StudiumPage {
                 .when(old, |detail| detail.section("studium-stale", warning("studium-stale", "오래되었거나 PC 시계와 맞지 않는 정보입니다. 지금 확인을 눌러 다시 확인해 주세요.", palette)))
                 .when_some(search_count, |detail, matches| detail.section("studium-search-count", status("studium-search-count",
                     format!("전체 빈 좌석 {}석 · 검색 결과 {matches}개{}", data.remaining, if old { " · 이전 조회 기준" } else { "" }), palette)))
-                .section("studium-numbers", div().id("studium-numbers").role(Role::Label).aria_value(format!("빈 좌석 번호: {line}"))
+                .section("studium-numbers", div().id("studium-numbers").test_support().role(Role::Label).aria_value(format!("빈 좌석 번호: {line}"))
                     .v_flex().gap(px(6.)).child(help_style(palette).child("빈 좌석 번호"))
                     .child(div().line_height(relative(1.8)).font_weight(fonts::weight(500)).child(preferred_numbers(line, palette))))
                 .when(search != Search::Empty && data.seat_numbers.is_none(), |detail| detail.section("studium-search-unavailable", help("좌석 번호를 확인하지 못해 검색할 수 없습니다.", palette)))

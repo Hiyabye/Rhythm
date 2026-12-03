@@ -447,6 +447,9 @@ fn arrow_keys_pan_the_viewport_and_repeat_reset_keeps_keyboard_focus(
             window.press("right", cx);
             window.press("down", cx);
             window.render_frame(cx);
+            // The viewport scrolls one painted canvas, so no accessibility
+            // node carries the position, and the clamp needs the laid-out
+            // `max_offset`. This focused map test reads the handle instead.
             let offset = entity.read(cx).scroll.offset();
             assert!(offset.x < px(0.), "Right pans the map horizontally");
             assert!(offset.y < px(0.), "Down pans the map vertically");
