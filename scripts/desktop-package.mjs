@@ -28,3 +28,9 @@ export function hasUpdaterKeys(env) {
   }
   return privateKey;
 }
+
+export function withoutUpdaterSecrets(env) {
+  // Windows environment names are case-insensitive.
+  const privateSigningVars = /^TAURI_SIGNING_PRIVATE_KEY(?:_PASSWORD)?$/i;
+  return Object.fromEntries(Object.entries(env).filter(([name]) => !privateSigningVars.test(name)));
+}

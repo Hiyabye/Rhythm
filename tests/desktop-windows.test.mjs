@@ -79,8 +79,9 @@ function fixture(t, { fail, host = 'x86_64-pc-windows-msvc', cargoTarget, pkg = 
       }
       return { status: 0 };
     },
-    async stage({ extractDir }) {
+    async stage({ extractDir, env }) {
       calls.push(['nsis']);
+      result.stageEnv = env;
       if (fail === 'nsis') throw new Error('NSIS stage failed (8).');
       result.makensis = join(extractDir, 'nsis-' + nsisPin.version, 'Bin', 'makensis.exe');
       return result.makensis;
@@ -129,8 +130,14 @@ test('distribution requires both updater keys or neither and drops obsolete file
 });
 
 test('a keyed distribution publishes the installer, checksum and updater signature', async (t) => {
-  const build = fixture(t, { env: signingEnv });
+  const build = fixture(t, { env: { ...signingEnv, tauri_signing_private_key: 'disposable alias' } });
   await build.run();
+  const childEnvs = build.calls.filter(([, , , options]) => options)
+    .map(([step, , , options]) => [step, options.env]);
+  for (const [step, env] of [...childEnvs, ['nsis', build.stageEnv]]) {
+    assert.ok(!Object.keys(env).some((name) => /^TAURI_SIGNING_PRIVATE_KEY(_PASSWORD)?$/i.test(name)), step);
+    assert.equal(env.RHYTHM_UPDATER_PUBKEY, signingEnv.RHYTHM_UPDATER_PUBKEY);
+  }
   const { distribution } = build;
   assert.deepEqual(readdirSync(distribution).sort(), [installer, installer + '.sha256', installer + '.sig']);
   verifyArtifact({
@@ -140,7 +147,7 @@ test('a keyed distribution publishes the installer, checksum and updater signatu
   });
 
   const invalid = fixture(t, { env: { ...signingEnv, TAURI_SIGNING_PRIVATE_KEY_PASSWORD: 'wrong' } });
-  await assert.rejects(invalid.run, /private key checksum failed/);
+  await assert.rejects(invalid.run, /Check the password and key/);
   assert.deepEqual(invalid.calls.map(([step]) => step), stageOrder);
   assert.ok(!readdirSync(join(invalid.target, 'release')).some((name) => name.startsWith('distribution')));
 });

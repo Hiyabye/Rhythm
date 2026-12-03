@@ -96,7 +96,10 @@ export function bundleMacos(profileDir, identity, { distribution, updaterEnv, ru
       const archiveName = appName + '.tar.gz';
       const archive = join(pending, archiveName);
       run('tar', ['--no-mac-metadata', '--no-xattrs', '--no-acls', '--no-fflags', '-czf', archive, '-C', appDir, '--', appName],
-        { env: { ...process.env, COPYFILE_DISABLE: '1' } });
+        { envOverrides: { COPYFILE_DISABLE: '1' } });
+      // Tauri extracts entries individually after stripping the bundle prefix.
+      const listing = run('tar', ['-tvzf', archive], { capture: true });
+      if (/^h/m.test(listing.stdout)) throw new Error('Updater archive contains a hard link.');
       signUpdateFile(archive, identity.version, updaterEnv);
       files.push(archiveName, archiveName + '.sig');
     }

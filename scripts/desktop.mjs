@@ -3,7 +3,7 @@ import { cpSync, rmSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { bundleMacos, llamaResources } from './bundle-macos.mjs';
-import { hasUpdaterKeys, packageIdentity, requireTargetDir } from './desktop-package.mjs';
+import { hasUpdaterKeys, packageIdentity, requireTargetDir, withoutUpdaterSecrets } from './desktop-package.mjs';
 import { remapFlags } from './release-common.mjs';
 
 if (process.platform === 'win32') {
@@ -15,8 +15,11 @@ if (process.platform !== 'darwin') {
   throw new Error('Rhythm desktop builds support macOS and Windows 11 x64.');
 }
 
-function run(command, args, { env = process.env, capture = false } = {}) {
-  const result = spawnSync(command, args, { stdio: capture ? 'pipe' : 'inherit', encoding: 'utf8', env });
+const childEnv = withoutUpdaterSecrets(process.env);
+function run(command, args, { env = childEnv, envOverrides, capture = false } = {}) {
+  const result = spawnSync(command, args, {
+    stdio: capture ? 'pipe' : 'inherit', encoding: 'utf8', env: { ...env, ...envOverrides },
+  });
   if (result.error) throw result.error;
   if (result.status !== 0) {
     const error = capture ? result.stderr.trim() : '';
@@ -42,7 +45,7 @@ const distribution = release && bundle ? join(expectedTargetDir, 'release', 'dis
 if (distribution) rmSync(distribution, { recursive: true, force: true });
 const updaterEnv = distribution && hasUpdaterKeys(process.env) ? process.env : undefined;
 
-const rust = spawnSync('rustc', ['-vV'], { encoding: 'utf8' });
+const rust = spawnSync('rustc', ['-vV'], { encoding: 'utf8', env: childEnv });
 if (rust.status !== 0) {
   throw new Error('Rust toolchain not found. Install Rust and put cargo/rustc on PATH.');
 }
@@ -63,11 +66,11 @@ if (mode === 'dev') {
 } else {
   // The most specific remaps come last, since the last matching remap wins.
   const home = homedir();
-  const env = release ? remapFlags(process.env, [
+  const env = release ? remapFlags(childEnv, [
     [home, '/home'],
-    [process.env.CARGO_HOME ?? join(home, '.cargo'), '/cargo'],
+    [childEnv.CARGO_HOME ?? join(home, '.cargo'), '/cargo'],
     [resolve('.'), '/rhythm'],
-  ]) : process.env;
+  ]) : childEnv;
   run('cargo', ['build', '--locked', ...(release ? ['--release'] : []), '-p', 'rhythm-desktop'], { env });
   if (bundle) bundleMacos(join(targetDir, release ? 'release' : 'debug'), identity, { distribution, updaterEnv, run });
 }

@@ -37,7 +37,8 @@ function build(t, {
   writeFileSync(join(root, 'scripts/stage-llama.mjs'), String.raw`
 import { appendFileSync, existsSync, mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
 const staleDistribution = existsSync('target/release/distribution');
-appendFileSync(process.env.TEST_LOG, JSON.stringify({ command: 'stage-llama', staleDistribution }) + '\n');
+const hasPrivateEnv = Object.keys(process.env).some((name) => /^TAURI_SIGNING_PRIVATE_KEY(_PASSWORD)?$/i.test(name));
+appendFileSync(process.env.TEST_LOG, JSON.stringify({ command: 'stage-llama', staleDistribution, hasPrivateEnv }) + '\n');
 if (process.env.TEST_STAGE_STATUS !== '0') process.exit(Number(process.env.TEST_STAGE_STATUS));
 const metal = 'src-tauri/binaries/llama/metal';
 mkdirSync(metal, { recursive: true });
@@ -52,8 +53,10 @@ import { appendFileSync, cpSync, existsSync, mkdirSync, readlinkSync, writeFileS
 import { basename, join } from 'node:path';
 const [path, ...args] = process.argv.slice(2);
 const command = basename(path);
+const hasPrivateEnv = Object.keys(process.env).some((name) => /^TAURI_SIGNING_PRIVATE_KEY(_PASSWORD)?$/i.test(name));
 appendFileSync(process.env.TEST_LOG, JSON.stringify({
-  command, args, flags: process.env.CARGO_ENCODED_RUSTFLAGS,
+  command, args, flags: process.env.CARGO_ENCODED_RUSTFLAGS, hasPrivateEnv,
+  hasPublicKey: Boolean(process.env.RHYTHM_UPDATER_PUBKEY),
 }) + '\n');
 if (command === 'rustc') console.log('host: ' + process.env.TEST_RUST_HOST);
 if (command === 'cargo' && args[0] === 'metadata') console.log(process.env.TEST_METADATA);
@@ -76,6 +79,13 @@ if (command === 'hdiutil') {
   if (process.env.TEST_FAIL_AT === 'dmg') process.exit(18);
 }
 if (command === 'tar') {
+  if (args[0] === '-tvzf') {
+    assert.ok(existsSync(args[1]));
+    console.log(process.env.TEST_FAIL_AT === 'hardlink'
+      ? 'hrwxr-xr-x  0 owner group 0 Jan 1 12:00 App.app/hard link to App.app/original'
+      : '-rwxr-xr-x  0 owner group 1 Jan 1 12:00 App.app/original');
+    process.exit(0);
+  }
   assert.equal(process.env.COPYFILE_DISABLE, '1');
   const [metadata, xattrs, acls, flags, create, archive, cd, dir, end, app] = args;
   assert.deepEqual([metadata, xattrs, acls, flags, create, cd, end],
@@ -199,6 +209,8 @@ test('a distribution requires both updater keys or neither before staging', opti
 test('a keyed distribution publishes the signed app archive beside the DMG and checksum', options, (t) => {
   const result = build(t, { env: signingEnv });
   assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(result.calls.filter(({ hasPrivateEnv }) => hasPrivateEnv).map(({ command }) => command), []);
+  assert.equal(result.calls.findLast(({ command }) => command === 'cargo').hasPublicKey, true);
   const output = join(result.root, distribution);
   const fileName = appName + '.tar.gz';
   assert.deepEqual(readdirSync(output).sort(), [fileName, fileName + '.sig', image, image + '.sha256']);
@@ -213,9 +225,16 @@ test('a keyed distribution publishes the signed app archive beside the DMG and c
 
   const invalid = build(t, { env: { ...signingEnv, TAURI_SIGNING_PRIVATE_KEY_PASSWORD: 'wrong' } });
   assert.notEqual(invalid.status, 0);
-  assert.match(invalid.stderr, /private key checksum failed/);
+  assert.match(invalid.stderr, /Check the password and key/);
   assert.ok(invalid.commands.includes('tar'));
   assert.ok(!readdirSync(join(invalid.root, 'target/release')).some((name) => name.startsWith('distribution')));
+});
+
+test('a hard link in the macOS updater archive prevents publication', options, (t) => {
+  const result = build(t, { env: signingEnv, failAt: 'hardlink' });
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /Updater archive contains a hard link/);
+  assert.ok(!readdirSync(join(result.root, 'target/release')).some((name) => name.startsWith('distribution')));
 });
 
 test('reserves the Rhythm name for the production identifier in both directions', options, (t) => {
