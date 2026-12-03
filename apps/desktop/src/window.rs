@@ -106,6 +106,15 @@ pub(crate) struct TestUpdateAnnouncementRead {
 #[cfg(test)]
 impl Global for TestUpdateAnnouncementRead {}
 
+#[cfg(test)]
+pub(crate) struct TestArchiveContextRead {
+    pub(crate) running: SyncStatus,
+    pub(crate) release: tokio::sync::oneshot::Receiver<()>,
+}
+
+#[cfg(test)]
+impl Global for TestArchiveContextRead {}
+
 fn read_update_announcement(cx: &mut App) {
     let read = cx
         .global::<Backend>()
@@ -1093,22 +1102,42 @@ impl MainWindow {
                 .any(|source| source.subscribed && sidebar::is_cybercampus(source))
     }
 
-    /// Rereads the sidebar, header and Today; an emptied 휴지통 or
-    /// a board no longer subscribed leaves its page.
-    fn refresh_context(&mut self, cx: &mut Context<Self>) {
+    fn refresh_today(&self, cx: &mut Context<Self>) {
         if self.page == Page::Today {
             if let Some((today, _)) = &self.today {
                 today.update(cx, |today, cx| today.refresh(cx));
             }
         }
+    }
+
+    /// Rereads the sidebar, header and Today.
+    fn refresh_context(&mut self, cx: &mut Context<Self>) {
+        self.refresh_today(cx);
+        self.read_context(cx);
+    }
+
+    /// Rereads archive context and leaves pages that have become unreachable.
+    fn read_context(&mut self, cx: &mut Context<Self>) {
         self.context_generation += 1;
         self.context_refreshing = true;
         let generation = self.context_generation;
         let enabled = self.enabled();
         let cybercampus = enabled.contains(&extensions::CYBERCAMPUS);
         let notices = enabled.contains(&extensions::NOTICES);
+        #[cfg(test)]
+        let status_release = cx
+            .has_global::<TestArchiveContextRead>()
+            .then(|| cx.remove_global::<TestArchiveContextRead>())
+            .map(|held| {
+                self.set_archive_status(Ok(held.running));
+                held.release
+            });
         let task = cx.global::<Backend>().run(move |app| async move {
             let archive = app.archive();
+            #[cfg(test)]
+            if let Some(release) = status_release {
+                let _ = release.await;
+            }
             let status = archive.status().await;
             let summary = archive.summary().await?;
             let sources = archive.sources().await?;
@@ -1148,7 +1177,7 @@ impl MainWindow {
                         return;
                     }
                 };
-                let sync_finished = this.set_archive_status(status);
+                let archive_finished = this.set_archive_status(status);
                 this.summary = Some(summary);
                 this.sources = sources.into();
                 this.groups = groups;
@@ -1166,9 +1195,9 @@ impl MainWindow {
                         calendar.set_tasks(Arc::default(), None, cx);
                     }
                 });
-                this.set_feed(feed, cx);
+                let feed_finished = this.set_feed(feed, cx);
                 this.leave_unreachable();
-                if sync_finished {
+                if archive_finished || feed_finished {
                     this.refresh_after_sync(cx);
                 }
                 cx.notify();
@@ -1177,12 +1206,15 @@ impl MainWindow {
         .detach();
     }
 
-    fn set_feed(&mut self, feed: Option<FeedStatus>, cx: &mut Context<Self>) {
+    fn set_feed(&mut self, feed: Option<FeedStatus>, cx: &mut Context<Self>) -> bool {
+        let finished = self.feed.as_ref().is_some_and(|feed| feed.running)
+            && feed.as_ref().is_some_and(|feed| !feed.running);
         self.feed = feed;
         if let Some((list, _)) = &self.list {
             let feed = self.feed.clone();
             list.update(cx, |list, cx| list.set_feed(feed, cx));
         }
+        finished
     }
 
     /// Every two seconds: the Cybercampus job and the notice feed. The sync
@@ -1260,15 +1292,13 @@ impl MainWindow {
         let finished = match result {
             Ok((job, feed)) => {
                 let archive_finished = self.set_archive_status(Ok(job));
-                let feed_finished = self.feed.as_ref().is_some_and(|feed| feed.running)
-                    && feed.as_ref().is_some_and(|feed| !feed.running);
-                self.set_feed(feed, cx);
+                let feed_finished = self.set_feed(feed, cx);
                 archive_finished || feed_finished
             }
             Err(error) => self.set_archive_status(Err(error)),
         };
         if finished {
-            self.refresh_context(cx);
+            self.read_context(cx);
             self.refresh_after_sync(cx);
         }
         // Each poll would otherwise redraw the whole window.
@@ -1278,6 +1308,9 @@ impl MainWindow {
     }
 
     fn refresh_after_sync(&mut self, cx: &mut Context<Self>) {
+        // A context refresh may have started Today's reads before the sync
+        // committed. Start them again now that the accepted status is idle.
+        self.refresh_today(cx);
         self.refresh_list(cx);
         self.calendar.update(cx, |calendar, cx| calendar.reload(cx));
     }

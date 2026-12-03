@@ -234,6 +234,88 @@ async fn review_summary_failure_keeps_snapshot_setup_and_restore_report(cx: &mut
 }
 
 #[gpui_kit::test]
+async fn review_context_sync_completion_reloads_today_picks_and_week(cx: &mut TestAppContext) {
+    use crate::window::TestArchiveContextRead;
+    use rhythm_core::archive::model::SyncMode;
+
+    let harness = Harness::open(
+        cx,
+        Start {
+            extensions: &[
+                extensions::NOTICES,
+                extensions::RECOMMENDATIONS,
+                extensions::WEEK,
+            ],
+            seed: Some(&|_, _| Ok(())),
+            ..Start::default()
+        },
+    )
+    .await;
+    harness
+        .until(cx, |window, _| shown(window, "Rhythm 시작하기"))
+        .await;
+    let board = harness
+        .core(async |app| app.archive().sources().await)
+        .into_iter()
+        .find(|source| source.subscribed)
+        .expect("a subscribed board")
+        .definition
+        .id;
+    let insert = |index, title: &str| {
+        let mut item = super::notice(index, title);
+        item.published_at = crate::clock::local_now().date_naive().to_string();
+        with_store(harness.app.store_for_test(), |store| {
+            store.upsert_article(&board, &item, false)
+        })
+        .unwrap();
+    };
+    // Today shows five notices per day before the accessible overflow note.
+    for index in 0..6 {
+        insert(index, &format!("동기화 전 공지 {index}"));
+    }
+    let mut running = harness.core(async |app| app.archive().status().await);
+    assert!(!running.running);
+    running.running = true;
+    running.mode = Some(SyncMode::Incremental);
+    let (release, held) = tokio::sync::oneshot::channel();
+    cx.update(|cx| {
+        cx.set_global(TestArchiveContextRead {
+            running,
+            release: held,
+        });
+        harness.view.upgrade().unwrap().update(cx, |view, cx| {
+            view.refresh_after_reader_write(cx);
+        });
+    });
+    // Wait for the refresh's initial Today reads while its status read is
+    // held. Then commit a notice before the status read returns idle.
+    harness
+        .until(cx, |window, _| {
+            shown(window, "동기화 전 공지 5 관심 없어요")
+                && window
+                    .try_find("외 1건 · 받은 소식에서 모두 보기")
+                    .is_some()
+        })
+        .await;
+    insert(6, "동기화로 받은 공지");
+    release.send(()).unwrap();
+    settle(
+        cx,
+        "context sync completion reloads Today's picks and week with the committed notice",
+        |cx| {
+            harness.read(cx, |window, _| {
+                shown(window, "동기화로 받은 공지 관심 없어요")
+                    && window
+                        .try_find("외 2건 · 받은 소식에서 모두 보기")
+                        .is_some()
+            })
+        },
+    )
+    .await;
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
 async fn review_status_poll_announces_failure_and_clears_it_on_success(cx: &mut TestAppContext) {
     let harness = Harness::open(
         cx,
@@ -291,11 +373,14 @@ async fn review_week_only_retry_reads_status_and_shows_only_the_context_alert(
     harness.read(cx, |window, cx| {
         assert!(shown(window, "앞으로 7일"));
         assert!(window.try_find("today-error").is_none());
+        // A status poll can clear the old alert. The retry also reads the
+        // summary and exposes this new failure.
+        harness.app.archive().fail_reads_for_test(true, false);
         click_in(window, "page", "다시 시도", cx);
     });
-    harness.read(cx, |window, _| {
-        assert!(context_alert(window, STATUS_FAILURE))
-    });
+    harness
+        .until(cx, |window, _| context_alert(window, SUMMARY_FAILURE))
+        .await;
     harness.app.archive().fail_reads_for_test(false, false);
     harness.read(cx, |window, cx| click_in(window, "page", "다시 시도", cx));
     harness
