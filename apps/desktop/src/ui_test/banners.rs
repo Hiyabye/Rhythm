@@ -1,14 +1,20 @@
 use super::{
-    click, click_in, open_core, open_page, settle, shown, test_profile, title, with_store, App,
-    Backend, Harness, Page, Role, Start, Store, TestAppContext, Window,
+    click, click_in, open_core, open_page, prepare, settle, shown, test_profile, test_runtime,
+    title, with_store, App, Backend, Harness, Page, Profile, Role, Start, Store, TestAppContext,
+    Window, WAIT,
 };
 use gpui_kit::test::TestWindowExt as _;
 use rhythm_core::{extensions, storage::intelligence::AiModel};
+use std::{path::PathBuf, process::Command, sync::Arc};
 
 const MAINTENANCE: &str = "백업, 복원 또는 업데이트를 진행 중입니다. 완료 후 다시 시도해 주세요.";
 const RESTORED: &str = "백업 복원을 마쳤습니다";
 const SUMMARY_FAILURE: &str = "공지 개수를 확인하지 못했습니다.";
 const STATUS_FAILURE: &str = "공지 동기화 상태를 확인하지 못했습니다.";
+const RESTORE_PROFILE: &str = "RHYTHM_VIEW_TEST_RESTORE_PROFILE";
+const RESTORE_EXTENSIONS: &str = "RHYTHM_VIEW_TEST_RESTORE_EXTENSIONS";
+const RESTORE_POPULATED: &str = "RHYTHM_VIEW_TEST_RESTORE_POPULATED";
+const RESTORE_ONBOARDED: &str = "RHYTHM_VIEW_TEST_RESTORE_ONBOARDED";
 const SIMPLE_RESTORE: &str = concat!(
     "공지 1건과 첨부 자료 0개를 복원하고 무결성을 확인했습니다.",
     " 이전 데이터는 복구용으로 데이터 폴더에 남아 있습니다.",
@@ -89,17 +95,83 @@ fn restored_profile(
     populated: bool,
     onboarded: bool,
     extensions: &[&str],
-) -> (super::Profile, Backend, crate::shell::Commands) {
+) -> (Profile, Backend, crate::shell::Commands) {
+    let profile = Profile::new();
+    // The staged restore deliberately retains maintenance, including its
+    // store handles, until process exit. Wait for that exit before reopening.
+    let child = Command::new(std::env::current_exe().expect("the desktop test executable"))
+        .args([
+            "--ignored",
+            "--exact",
+            "ui_test::banners::stage_view_test_restore",
+        ])
+        .env(RESTORE_PROFILE, &profile.0)
+        .env(RESTORE_EXTENSIONS, extensions.join(","))
+        .env(RESTORE_POPULATED, if populated { "1" } else { "0" })
+        .env(RESTORE_ONBOARDED, if onboarded { "1" } else { "0" })
+        .output()
+        .expect("run and wait for the restore staging process");
+    assert!(
+        child.status.success(),
+        "restore staging process exited with {}\n{}\n{}",
+        child.status,
+        String::from_utf8_lossy(&child.stdout),
+        String::from_utf8_lossy(&child.stderr),
+    );
+
+    let data = profile.0.join("data");
+    assert!(
+        data.join(".rhythm-restore-journal.json").is_file(),
+        "the staging process wrote the restore journal"
+    );
+    // Process exit releases the handles even when SQLite did not run its
+    // last-close cleanup. On Windows, a surviving sidecar must open with
+    // sharing denied before recovery can move it.
+    #[cfg(windows)]
+    for filename in ["rhythm.sqlite3-wal", "rhythm.sqlite3-shm"] {
+        use std::os::windows::fs::OpenOptionsExt as _;
+        let path = data.join(filename);
+        if path.try_exists().expect("check the SQLite sidecar") {
+            std::fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .share_mode(0)
+                .open(&path)
+                .unwrap_or_else(|error| panic!("{filename} is still open: {error}"));
+        }
+    }
+
+    let runtime = Arc::new(test_runtime());
+    let (app, commands) = open_core(&profile.0, &runtime, &Start::default());
+    assert!(
+        app.backup().restore_outcome().is_some(),
+        "core finalized the staged restore"
+    );
+    (profile, Backend { app, runtime }, commands)
+}
+
+#[test]
+#[ignore = "stages a restore in a separate process for the banner view tests"]
+fn stage_view_test_restore() {
+    let profile =
+        PathBuf::from(std::env::var_os(RESTORE_PROFILE).expect("the restore test profile"));
+    let extensions = std::env::var(RESTORE_EXTENSIONS).expect("the restore test extensions");
+    let extensions: Vec<_> = extensions.split(',').collect();
+    let populated = std::env::var(RESTORE_POPULATED).as_deref() == Ok("1");
+    let onboarded = std::env::var(RESTORE_ONBOARDED).as_deref() == Ok("1");
     let start = Start {
-        extensions,
+        extensions: &extensions,
         notices: &["복원할 공지"],
         ..Start::default()
     };
-    let (profile, backend, commands) = test_profile(&start, onboarded);
+    let runtime = test_runtime();
+    let (app, commands) = open_core(&profile, &runtime, &start);
     drop(commands);
-    let Backend { app, runtime } = backend;
-    let data = profile.0.join("data");
+    let data = profile.join("data");
     runtime.block_on(async {
+        prepare(&app, &start, onboarded)
+            .await
+            .expect("the profile is prepared");
         if populated {
             let board = app
                 .archive()
@@ -114,25 +186,21 @@ fn restored_profile(
             })
             .expect("the populated restore fixture");
         }
-        let archive = profile.0.join("fixture.rhythm-backup");
-        let operation = |name| format!("view-restore-{populated}-{onboarded}-{name}");
+        let archive = profile.join("fixture.rhythm-backup");
         app.backup()
-            .create(archive.clone(), operation("create"))
+            .create(archive.clone(), "view-restore-create".into())
             .await
             .expect("create the backup");
         app.backup()
-            .restore(archive, true, operation("stage"), || {})
+            .restore(archive, true, "view-restore-stage".into(), || {})
             .await
             .expect("stage the restore");
-        app.shutdown().await;
+        tokio::time::timeout(WAIT, app.shutdown())
+            .await
+            .expect("core shuts down after staging");
     });
     drop(app);
-    let (app, commands) = open_core(&profile, &runtime, &start);
-    assert!(
-        app.backup().restore_outcome().is_some(),
-        "core finalized the staged restore"
-    );
-    (profile, Backend { app, runtime }, commands)
+    runtime.shutdown_timeout(WAIT);
 }
 
 async fn restored_harness(cx: &mut TestAppContext, populated: bool) -> Harness {

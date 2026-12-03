@@ -30,7 +30,7 @@ use rhythm_core::{
     storage::Store,
 };
 use std::{
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{
         atomic::{AtomicU64, Ordering},
         Arc,
@@ -274,29 +274,31 @@ impl Harness {
 
 fn test_profile(start: &Start<'_>, onboarded: bool) -> (Profile, Backend, shell::Commands) {
     let profile = Profile::new();
-    let runtime = Arc::new(
-        tokio::runtime::Builder::new_multi_thread()
-            .worker_threads(2)
-            .enable_all()
-            .build()
-            .expect("a tokio runtime"),
-    );
-    let (app, commands) = open_core(&profile, &runtime, start);
+    let runtime = Arc::new(test_runtime());
+    let (app, commands) = open_core(&profile.0, &runtime, start);
     runtime
         .block_on(prepare(&app, start, onboarded))
         .expect("the profile is prepared");
     (profile, Backend { app, runtime }, commands)
 }
 
+fn test_runtime() -> Runtime {
+    tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .expect("a tokio runtime")
+}
+
 fn open_core(
-    profile: &Profile,
+    profile: &Path,
     runtime: &Runtime,
     start: &Start<'_>,
 ) -> (Arc<Rhythm>, shell::Commands) {
     let (shell, commands) = shell::GpuiShell::new();
     let mut app = Rhythm::open_in_dir_with_network(
-        profile.0.join("data"),
-        &profile.0.join("resources"),
+        profile.join("data"),
+        &profile.join("resources"),
         Config {
             identifier: "io.github.hiyabye.rhythm.gpui.test".into(),
             user_agent: "Rhythm/test",
