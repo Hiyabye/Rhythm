@@ -10,6 +10,8 @@ pub(crate) mod ai;
 pub(crate) mod boards;
 mod cybercampus;
 mod data;
+mod update;
+pub(crate) use update::available as update_available;
 pub(crate) mod enter_guard;
 pub(crate) mod feed;
 mod interest_picker;

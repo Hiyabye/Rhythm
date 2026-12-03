@@ -11,7 +11,11 @@
 //! GPUI's `test` attribute, which shadows the built-in `#[test]`.
 
 use crate::{
-    a11y, backend::Backend, dialog, fonts, nav::Page, reader, shell, theme, window,
+    a11y,
+    backend::Backend,
+    dialog, fonts,
+    nav::{Page, Pane},
+    reader, shell, theme, window,
     window::MainWindow,
 };
 use gpui_kit::{
@@ -20,7 +24,7 @@ use gpui_kit::{
     Window,
 };
 use rhythm_core::{
-    app::{App as Rhythm, Config, TestNetwork},
+    app::{App as Rhythm, Config, TestNetwork, UpdaterConfig},
     archive::{model::ArticleInput, sync::with_store},
     extensions,
     storage::Store,
@@ -82,6 +86,8 @@ pub(crate) struct Start<'a> {
     pub(crate) seed: Option<Seed<'a>>,
     /// Scripted replies for archive and seat requests, offline by default.
     pub(crate) network: Option<TestNetwork>,
+    /// Version on the scripted, signed-fixture manifest.
+    pub(crate) updater: Option<&'static str>,
 }
 
 impl Default for Start<'_> {
@@ -92,6 +98,7 @@ impl Default for Start<'_> {
             notices: &[],
             seed: None,
             network: None,
+            updater: None,
         }
     }
 }
@@ -249,19 +256,45 @@ fn test_profile(start: &Start<'_>, onboarded: bool) -> (Profile, Backend, shell:
             .expect("a tokio runtime"),
     );
     let (shell, commands) = shell::GpuiShell::new();
-    let app = Rhythm::open_in_dir_with_network(
+    let mut app = Rhythm::open_in_dir_with_network(
         profile.0.join("data"),
         &profile.0.join("resources"),
         Config {
             identifier: "io.github.hiyabye.rhythm.gpui.test".into(),
             user_agent: "Rhythm/test",
-            updater: None,
+            updater: start.updater.map(|_| UpdaterConfig {
+                public_key: include_str!(
+                    "../../../tests/fixtures/updater-signing/disposable.key.pub"
+                )
+                .trim_end(),
+                current_version: "0.0.0",
+                endpoint: None,
+            }),
             runtime: runtime.handle().clone(),
             shell: Arc::new(shell),
         },
         start.network.clone().unwrap_or_else(TestNetwork::offline),
     )
     .expect("core opens on a temporary profile");
+    if let Some(version) = start.updater {
+        let manifest = serde_json::json!({
+            "version": version,
+            "platforms": {
+                "darwin-aarch64-app": {
+                    "url": "https://github.com/Hiyabye/Rhythm/releases/download/v9.9.9/Rhythm.app.tar.gz",
+                    "signature": include_str!("../../../tests/fixtures/updater-signing/payload-macos.sig").trim_end()
+                },
+                "windows-x86_64-nsis": {
+                    "url": "https://github.com/Hiyabye/Rhythm/releases/download/v9.9.9/Rhythm%20GPUI_9.9.9_x64-setup.exe",
+                    "signature": include_str!("../../../tests/fixtures/updater-signing/payload-windows.sig").trim_end()
+                },
+            }
+        });
+        app.script_updates(
+            manifest.to_string().into_bytes(),
+            include_bytes!("../../../tests/fixtures/updater-signing/payload.txt"),
+        );
+    }
     let app = Arc::new(app);
     runtime
         .block_on(prepare(&app, start, onboarded))
@@ -476,6 +509,143 @@ fn title(window: &mut Window) -> Option<String> {
     window
         .try_find("page-title")
         .and_then(|title| title.label().map(str::to_owned))
+}
+
+#[gpui_kit::test]
+async fn keyless_data_settings_only_offer_manual_update_steps(cx: &mut TestAppContext) {
+    let harness = Harness::open(
+        cx,
+        Start {
+            page: Page::Settings(Pane::Data),
+            ..Start::default()
+        },
+    )
+    .await;
+    harness.read(cx, |window, _| {
+        assert_eq!(window.find_by_label("설치 방법").role(), Some(Role::Button));
+        assert!(!shown(window, "업데이트 확인"));
+        assert!(!shown(window, "자동으로 업데이트 확인"));
+    });
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
+async fn keyed_data_settings_expose_the_persisted_switch_and_latest_status(
+    cx: &mut TestAppContext,
+) {
+    let harness = Harness::open(
+        cx,
+        Start {
+            page: Page::Settings(Pane::Data),
+            updater: Some("0.0.0"),
+            ..Start::default()
+        },
+    )
+    .await;
+    let auto = "자동으로 업데이트 확인";
+    harness.until(cx, |window, _| enabled(window, auto)).await;
+    harness.read(cx, |window, cx| {
+        assert!(!shown(window, "설치 방법"));
+        let switch = window.find_by_label(auto);
+        assert_eq!(switch.role(), Some(Role::Switch));
+        assert_eq!(switch.checked(), Some(true));
+        click_in(window, "page", auto, cx);
+    });
+    harness
+        .until(cx, |window, _| {
+            window.find_by_label(auto).checked() == Some(false)
+        })
+        .await;
+    assert!(!harness.core(async |app| app.settings().update_check()));
+    harness.read(cx, |window, cx| click(window, "일반", cx));
+    harness.read(cx, |window, cx| click(window, "데이터 및 정보", cx));
+    harness.until(cx, |window, _| enabled(window, auto)).await;
+    harness.read(cx, |window, cx| {
+        assert_eq!(window.find_by_label(auto).checked(), Some(false));
+        assert_eq!(
+            window.find_by_label("업데이트 확인").role(),
+            Some(Role::Button)
+        );
+        click_in(window, "page", "업데이트 확인", cx);
+        window.render_frame(cx);
+        let busy = window.find_by_label("확인 중…");
+        assert_eq!(busy.role(), Some(Role::Button));
+        assert_eq!(busy.disabled(), Some(true));
+    });
+    harness
+        .until(cx, |window, _| shown(window, "최신 버전입니다."))
+        .await;
+    harness.read(cx, |window, _| {
+        assert_eq!(
+            window.find_by_label("최신 버전입니다.").role(),
+            Some(Role::Status)
+        );
+    });
+    harness.finish(cx).await;
+}
+
+#[cfg(any(
+    all(target_os = "macos", target_arch = "aarch64"),
+    all(windows, target_arch = "x86_64")
+))]
+#[gpui_kit::test]
+async fn cancelling_update_confirmation_preserves_the_staged_install_action(
+    cx: &mut TestAppContext,
+) {
+    let harness = Harness::open(
+        cx,
+        Start {
+            page: Page::Settings(Pane::General),
+            updater: Some("9.9.9"),
+            ..Start::default()
+        },
+    )
+    .await;
+    assert!(harness
+        .core(async |app| app.updater().check().await)
+        .is_some());
+    harness.read(cx, |window, cx| click(window, "데이터 및 정보", cx));
+    let fetch = "다운로드 및 설치";
+    harness.until(cx, |window, _| enabled(window, fetch)).await;
+    harness.read(cx, |window, cx| {
+        assert_eq!(window.find_by_label(fetch).role(), Some(Role::Button));
+        click_in(window, "page", fetch, cx);
+        window.render_frame(cx);
+        assert_eq!(window.find_by_label("업데이트 중…").disabled(), Some(true));
+        assert_eq!(
+            window.find_by_label("업데이트 다운로드").role(),
+            Some(Role::ProgressIndicator)
+        );
+    });
+    harness.until(cx, |window, _| shown(window, "취소")).await;
+    harness.read(cx, |window, _| {
+        assert!(focused(window.find_by_label("취소")))
+    });
+    harness.press(cx, "escape");
+    let install = "설치 및 다시 시작";
+    harness
+        .until(cx, |window, _| enabled(window, install))
+        .await;
+    harness.read(cx, |window, cx| {
+        assert_eq!(window.find_by_label(install).role(), Some(Role::Button));
+        assert!(window.try_find("update-error").is_none());
+        assert_eq!(
+            window
+                .find_by_label("업데이트를 설치할 준비가 됐습니다.")
+                .role(),
+            Some(Role::Status)
+        );
+        click_in(window, "page", install, cx);
+    });
+    harness.until(cx, |window, _| shown(window, "취소")).await;
+    harness.press(cx, "escape");
+    harness
+        .until(cx, |window, _| enabled(window, install))
+        .await;
+    harness.read(cx, |window, _| {
+        assert!(window.try_find("update-error").is_none());
+    });
+    harness.finish(cx).await;
 }
 
 #[gpui_kit::test]

@@ -19,6 +19,7 @@ fn keyed() -> Config {
         updater: Some(UpdaterConfig {
             public_key: KEY,
             current_version: "1.0.0",
+            endpoint: None,
         }),
         ..config()
     }
@@ -33,6 +34,58 @@ fn open(root: &Path, script: &Script) -> App {
 fn client_mut(app: &mut App) -> &mut Client {
     let state = Arc::get_mut(&mut app.updater).unwrap();
     Arc::get_mut(state.client.as_mut().unwrap()).unwrap()
+}
+
+#[tokio::test]
+async fn the_loopback_override_is_accepted_only_for_a_nonproduction_loopback_build() {
+    let profile = tempfile::tempdir().unwrap();
+    let data = profile.path().join("data");
+    let configured = |identifier: &str, endpoint| {
+        let mut config = keyed();
+        config.identifier = identifier.into();
+        config.updater.as_mut().unwrap().endpoint = Some(endpoint);
+        config
+    };
+    const LOOPBACK: &str = "http://127.0.0.1:4117/local/latest.json";
+    // Exercise the same guarded configuration path as App::open, but keep
+    // even a build with the guard removed away from any real profile.
+    let open = |config| App::open_in_dir(data.clone(), profile.path(), config);
+    for production in [
+        crate::paths::IDENTIFIER,
+        "IO.github.hiyabye.Rhythm",
+        "io.github.hiyabye.rhythm.",
+    ] {
+        assert!(matches!(
+            open(configured(production, LOOPBACK)),
+            Err(OpenError::Failed(_))
+        ));
+    }
+    for bad in [
+        "https://127.0.0.1:4117/latest.json",
+        "http://127.0.0.1/latest.json",
+        "http://127.0.0.1:0/latest.json",
+        "http://127.0.0.1:65536/latest.json",
+        "http://127.0.0.1:4117",
+        "http://127.0.0.1:4117/",
+        "http://127.1:4117/latest.json",
+        "http://localhost:4117/latest.json",
+        "http://127.0.0.1:4117@127.0.0.1:4117/latest.json",
+        "http://@127.0.0.1:4117/latest.json",
+        "http://127.0.0.1:4117/latest.json?",
+        "http://127.0.0.1:4117/latest.json#",
+        "http://127.0.0.1:4117/%2E%2e/latest.json",
+    ] {
+        let config = configured("io.github.hiyabye.rhythm.updater.test", bad);
+        assert!(matches!(open(config), Err(OpenError::Failed(_))), "{bad}");
+    }
+    assert!(!data.exists());
+    let app = App::open_in_dir(
+        data,
+        profile.path(),
+        configured("io.github.hiyabye.rhythm.updater.test", LOOPBACK),
+    )
+    .unwrap();
+    assert!(app.updater().configured());
 }
 
 #[tokio::test(start_paused = true)]
@@ -80,6 +133,7 @@ async fn malformed_build_config_fails_open_before_creating_a_profile() {
             updater: Some(UpdaterConfig {
                 public_key: key,
                 current_version: version,
+                endpoint: None,
             }),
             ..config()
         };

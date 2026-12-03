@@ -35,6 +35,78 @@ pub(crate) const SUPPORTED: bool = cfg!(any(
     all(target_os = "windows", target_arch = "x86_64"),
 ));
 
+#[tokio::test]
+async fn loopback_transport_keeps_origin_redirects_and_sizes_bounded() {
+    use super::transport::{loopback_package_url, LoopbackTransport};
+    let endpoint = "http://127.0.0.1:4117/latest.json";
+    let transport = LoopbackTransport::new("validation", endpoint, "Rhythm/test").unwrap();
+    let url = transport.endpoint().unwrap();
+    assert_eq!(url.as_str(), endpoint);
+    let file = "http://127.0.0.1:4117/packages/Rhythm%20GPUI.app.tar.gz";
+    assert_eq!(
+        loopback_package_url(file, url).unwrap().1,
+        "Rhythm GPUI.app.tar.gz"
+    );
+    for bad in [
+        "http://127.0.0.1:4118/file",
+        "http://127.0.0.2:4117/file",
+        "https://127.0.0.1:4117/file",
+        "http://127.0.0.1:4117/packages/a%2Fb",
+        "http://127.0.0.1:4117/packages/file?x",
+    ] {
+        assert_eq!(
+            loopback_package_url(bad, url),
+            Err(Error::InvalidManifest),
+            "{bad}"
+        );
+    }
+    struct LocalScript(Url, Script);
+    impl Transport for LocalScript {
+        fn endpoint(&self) -> Option<&Url> {
+            Some(&self.0)
+        }
+        fn get<'a>(
+            &'a self,
+            url: &'a Url,
+            accept: &'static str,
+        ) -> BoxFuture<'a, Result<Response, Error>> {
+            self.1.get(url, accept)
+        }
+    }
+    let script = LocalScript(url.clone(), Script::default());
+    // This redirect would be accepted by the production policy.
+    script.1.push(Ok(Response::Redirect(PACKAGE_URL.into())));
+    script.1.push(Ok(response(b"ok")));
+    let cancel = CancelToken::default();
+    assert_eq!(
+        transport::fetch(&script, Request::Manifest, 3, &cancel, |_| {}).await,
+        Err(Error::Network)
+    );
+    assert_eq!(
+        script.1.requests(),
+        [(endpoint.to_string(), "application/json")]
+    );
+    let script = LocalScript(url.clone(), Script::default());
+    script.1.push(Ok(Response::Body {
+        encoding: Vec::new(),
+        length: Some(4),
+        body: Box::new(Chunks::new([b"x".to_vec()])),
+    }));
+    assert_eq!(
+        transport::fetch(&script, Request::Manifest, 3, &cancel, |_| {}).await,
+        Err(Error::TooLarge)
+    );
+    script.1.push(Ok(Response::Body {
+        encoding: Vec::new(),
+        length: None,
+        body: Box::new(Chunks::new([b"four".to_vec()])),
+    }));
+    assert_eq!(
+        transport::fetch(&script, Request::Manifest, 3, &cancel, |_| {}).await,
+        Err(Error::TooLarge)
+    );
+}
+
 #[derive(Clone, Default)]
 pub(crate) struct Script(Arc<ScriptState>);
 
@@ -386,7 +458,9 @@ fn static_manifest_accepts_alias_and_unknown_fields() {
     let object = value.as_object_mut().unwrap();
     let name = object.remove("version").unwrap();
     object.insert("name".into(), name);
-    let result = parse(&value).unwrap().available(&Version::new(1, 0, 0));
+    let result = parse(&value)
+        .unwrap()
+        .available(&Version::new(1, 0, 0), None);
     if SUPPORTED {
         let info = result.unwrap().unwrap().info;
         assert_eq!(info.version, "9.9.9");
@@ -453,7 +527,7 @@ fn only_higher_semver_precedence_is_an_update() {
     // Version comparison precedes package selection, even with no platform.
     assert!(parse(&json!({"version":"1.0.0","platforms":{}}))
         .unwrap()
-        .available(&Version::new(1, 0, 0))
+        .available(&Version::new(1, 0, 0), None)
         .unwrap()
         .is_none());
 }
@@ -462,7 +536,7 @@ fn only_higher_semver_precedence_is_an_update() {
 fn compiled_target_prefers_specific_key_then_falls_back() {
     let mut value = manifest("9.9.9");
     let current = Version::new(1, 0, 0);
-    let select = |value: &Value| parse(value).unwrap().available(&current);
+    let select = |value: &Value| parse(value).unwrap().available(&current, None);
     let (preferred, fallback, kind) = if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
         (
             "darwin-aarch64-app",

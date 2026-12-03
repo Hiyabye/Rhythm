@@ -37,12 +37,13 @@ mod today;
 mod tray;
 #[cfg(test)]
 mod ui_test;
+mod updater;
 mod window;
 mod window_level;
 
 use backend::Backend;
 use gpui_kit::*;
-use rhythm_core::app::{App as Rhythm, Config, OpenError};
+use rhythm_core::app::{App as Rhythm, Config, UpdaterConfig};
 use std::sync::Arc;
 
 /// `Rhythm/0.0.0` until the cutover gives this crate the release version.
@@ -59,6 +60,8 @@ const IDENTIFIER: &str = "io.github.hiyabye.rhythm.gpui.validation";
 const PRODUCT_NAME: &str = "Rhythm GPUI";
 
 fn main() {
+    // Read and remove before the runtime starts any threads or children.
+    let relaunch = instance::take_update_relaunch();
     #[cfg(windows)]
     {
         // Before any notification URI is read: its prefixes come from here.
@@ -84,23 +87,38 @@ fn main() {
     };
     let (shell, commands) = shell::GpuiShell::new();
     // Before the UI starts: it takes the data-directory lock, then opens the store.
-    let opened = Rhythm::open(Config {
-        identifier: IDENTIFIER.into(),
-        user_agent: USER_AGENT,
-        updater: None,
-        runtime: runtime.handle().clone(),
-        shell: Arc::new(shell),
-    });
-    // Another Rhythm owns the data folder: hand it this launch and leave. If
-    // it cannot be reached, the lock message explains the refused launch.
-    if matches!(opened, Err(OpenError::Locked(_))) {
+    let shell = Arc::new(shell);
+    let open = || {
+        Rhythm::open(Config {
+            identifier: IDENTIFIER.into(),
+            user_agent: USER_AGENT,
+            updater: option_env!("RHYTHM_UPDATER_PUBKEY")
+                .map(str::trim)
+                .filter(|key| !key.is_empty())
+                .map(|public_key| UpdaterConfig {
+                    public_key,
+                    current_version: env!("CARGO_PKG_VERSION"),
+                    endpoint: option_env!("RHYTHM_UPDATER_ENDPOINT"),
+                }),
+            runtime: runtime.handle().clone(),
+            shell: shell.clone(),
+        })
+    };
+    let forward = || {
         let handed = rhythm_core::paths::data_root(IDENTIFIER)
             .map(|root| runtime.block_on(instance::forward(&root, &args)));
         match handed {
-            Ok(Ok(())) => std::process::exit(0),
-            Ok(Err(error)) | Err(error) => eprintln!("{error}"),
+            Ok(Ok(())) => true,
+            Ok(Err(error)) | Err(error) => {
+                eprintln!("{error}");
+                false
+            }
         }
-    }
+    };
+    let Some(opened) = instance::open_or_forward(relaunch, open, forward, std::thread::sleep)
+    else {
+        return;
+    };
     // Read before the first window, so a saved light or dark theme never
     // flashes the other one.
     let saved_theme = opened

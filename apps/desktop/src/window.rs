@@ -219,6 +219,10 @@ pub(crate) fn close(window: &mut Window, cx: &mut App) {
 
 /// Applies a core event to the app and the open main window.
 pub(crate) fn apply_event(event: Event, cx: &mut App) {
+    if let Event::UpdateAvailable(info) = event {
+        crate::settings::update_available(info, cx);
+        return;
+    }
     if let Event::ThemeChanged(setting) = &event {
         theme::set(setting.clone(), cx);
     }
@@ -256,7 +260,6 @@ pub(crate) fn apply_event(event: Event, cx: &mut App) {
             Event::NoticeClicked(_) | Event::ReminderClicked(_) | Event::StudiumClicked(_) => {
                 return
             }
-            // PR 3 handles core updater notifications in GPUI.
             Event::UpdateAvailable(_) => return,
         }
         cx.notify();
@@ -335,6 +338,7 @@ pub(crate) struct MainWindow {
     /// renders, and whether its 설치 방법 steps are open.
     pub(crate) auto_trash: Option<TrashSelect>,
     pub(crate) update_steps_open: bool,
+    pub(crate) update_pane_open: bool,
     /// Clicks that arrived before the snapshot, routed once it loads, and
     /// those kept while the setup flow shows, routed when it ends.
     pending: Deferred,
@@ -445,6 +449,7 @@ impl MainWindow {
             busy: false,
             auto_trash: None,
             update_steps_open: false,
+            update_pane_open: false,
             pending: {
                 let mut pending = Deferred::default();
                 if cx.has_global::<PendingRoute>() {
@@ -2103,6 +2108,10 @@ pub(crate) fn placeholder(cx: &App) -> impl IntoElement {
 
 impl Render for MainWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.page != Page::Settings(Pane::Data) || self.reader.is_some() || self.setup.is_some()
+        {
+            self.update_pane_open = false;
+        }
         if self.setup.is_some() {
             return self.render_setup(window, cx);
         }

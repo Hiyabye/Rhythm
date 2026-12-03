@@ -1,7 +1,6 @@
 //! 데이터 및 정보, ported from `App.svelte` and `UpdaterSettings.svelte`:
 //! 오래된 공지 정리, 로컬 데이터, the backup pane (`backup.rs`) and 정보 with
-//! the app version and, since this app has no updater yet (#355), the
-//! manual update steps of a build without an updater key.
+//! the app version, updater controls or manual steps for a keyless build.
 
 use super::widgets::{
     disclosure, footnote, group_title, sync_select, trailing_select, Choice, Group, Hint, Row,
@@ -167,6 +166,7 @@ impl MainWindow {
             None => Hint::new("로컬 데이터", LOCAL_DATA_HINT),
         };
         let open = self.update_steps_open;
+        let updater_opened = !std::mem::replace(&mut self.update_pane_open, true);
         let (steps, steps_footnote) = update_steps();
         // Every part is scrolled into view as keyboard focus reaches it.
         div()
@@ -208,51 +208,65 @@ impl MainWindow {
             .section("data-about-title", group_title("정보", None))
             .section(
                 "data-about",
-                Group::new("data-about")
-                    .row(
-                        Row::new("Rhythm")
-                            .lead(beat(palette.accent))
-                            .detail(about_detail()),
-                    )
-                    .row(
-                        Row::new("앱 업데이트")
-                            .detail(UPDATE_DETAIL)
-                            .stacked()
-                            .control(
-                                div()
-                                    .v_flex()
-                                    .items_start()
-                                    .child(disclosure(
-                                        "manual-update-steps",
-                                        "설치 방법",
-                                        open,
-                                        cx.listener(|this, _: &ClickEvent, _, cx| {
-                                            this.update_steps_open = !this.update_steps_open;
-                                            cx.notify();
-                                        }),
-                                        cx,
-                                    ))
-                                    .child(
-                                        Collapsible::new().open(open).content(
-                                            div()
-                                                .v_flex()
-                                                .child(
-                                                    // `.manual-update`
-                                                    div().v_flex().mt(px(4.)).pl(px(18.)).children(
-                                                        steps.iter().enumerate().map(
-                                                            |(index, step)| {
-                                                                step_line(index, *step, cx)
-                                                            },
-                                                        ),
-                                                    ),
-                                                )
-                                                .child(footnote(steps_footnote, cx)),
+                match super::update::pane(updater_opened, cx) {
+                    Some(pane) => pane.into_any_element(),
+                    None => Group::new("data-about")
+                        .row(about_row(cx))
+                        .row(
+                            Row::new("앱 업데이트")
+                                .detail(UPDATE_DETAIL)
+                                .stacked()
+                                .control(
+                                    div()
+                                        .v_flex()
+                                        .items_start()
+                                        .child(
+                                            disclosure(
+                                                "manual-update-steps",
+                                                "설치 방법",
+                                                open,
+                                                cx.listener(|this, _: &ClickEvent, _, cx| {
+                                                    this.update_steps_open =
+                                                        !this.update_steps_open;
+                                                    cx.notify();
+                                                }),
+                                                cx,
+                                            )
+                                            .test_support(),
+                                        )
+                                        .child(
+                                            Collapsible::new().open(open).content(
+                                                div()
+                                                    .v_flex()
+                                                    .child(
+                                                        // `.manual-update`
+                                                        div()
+                                                            .v_flex()
+                                                            .mt(px(4.))
+                                                            .pl(px(18.))
+                                                            .children(
+                                                                steps.iter().enumerate().map(
+                                                                    |(index, step)| {
+                                                                        step_line(index, *step, cx)
+                                                                    },
+                                                                ),
+                                                            ),
+                                                    )
+                                                    .child(footnote(steps_footnote, cx)),
+                                            ),
                                         ),
-                                    ),
-                            ),
-                    ),
+                                ),
+                        )
+                        .into_any_element(),
+                },
             )
     }
+}
+
+pub(super) fn about_row(cx: &App) -> Row {
+    Row::new("Rhythm")
+        .lead(beat(theme::palette(cx).accent))
+        .detail(about_detail())
 }
 
 /// One numbered step (`.manual-update`), its command in the code style.

@@ -81,7 +81,8 @@ pub struct Config {
 
 impl Config {
     fn take_updater(&mut self) -> Result<updater::State, OpenError> {
-        updater::State::new(self.updater.take(), self.user_agent).map_err(OpenError::Failed)
+        updater::State::new(self.updater.take(), self.user_agent, &self.identifier)
+            .map_err(OpenError::Failed)
     }
 }
 

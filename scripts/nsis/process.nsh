@@ -14,6 +14,27 @@ Var FailedToKillAppMessage
 ; Handle of the restart manager session, empty if it could not be started
 Var RestartManagerSession
 
+; Updaters start this installer before quitting. Let the normal app
+; shutdown finish before CheckIfAppIsRunning resorts to force shutdown.
+!macro WaitForUpdateAppExit executablePath
+  !insertmacro RestartManager_StartSession $RestartManagerSession
+  ${If} $RestartManagerSession != ""
+    !insertmacro RestartManager_RegisterFile $RestartManagerSession "${executablePath}"
+    ${If} $0 = 0
+      StrCpy $R9 60
+      ${Do}
+        System::Call 'RSTRTMGR::RmGetList(p $RestartManagerSession, *i .r1, *i .r2, p 0, *i .r3) i .r0'
+        ${If} $0 != ${ERROR_MORE_DATA}
+          ${ExitDo}
+        ${EndIf}
+        Sleep 250
+        IntOp $R9 $R9 - 1
+      ${LoopUntil} $R9 = 0
+    ${EndIf}
+    !insertmacro RestartManager_EndSession $RestartManagerSession
+  ${EndIf}
+!macroend
+
 !macro CheckIfAppIsRunning executablePath
   !define UniqueID ${__LINE__}
 

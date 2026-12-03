@@ -425,6 +425,9 @@ Section Install
     !insertmacro NSIS_HOOK_PREINSTALL
   !endif
 
+  ${If} $UpdateMode = 1
+    !insertmacro WaitForUpdateAppExit "$INSTDIR\${MAINBINARYNAME}.exe"
+  ${EndIf}
   !insertmacro CheckIfAppIsRunning "$INSTDIR\${MAINBINARYNAME}.exe"
 
   ; Rhythm: ggml loads every CPU-variant DLL beside llama-server.exe at runtime,

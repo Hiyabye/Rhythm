@@ -5,7 +5,7 @@
 //! private `run/` folder; Windows a named pipe for this identifier and session.
 
 use gpui_kit::App;
-use rhythm_core::lifecycle::LaunchMode;
+use rhythm_core::{app::OpenError, lifecycle::LaunchMode};
 use std::{path::Path, time::Duration};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
@@ -18,6 +18,149 @@ const CONNECT_FOR: Duration = Duration::from_secs(3);
 const EXCHANGE_FOR: Duration = Duration::from_secs(2);
 /// The first launch's answer once it has the arguments.
 const ACK: u8 = 1;
+pub(crate) const UPDATE_RELAUNCH: &str = "RHYTHM_UPDATE_RELAUNCH";
+
+pub(crate) fn take_update_relaunch() -> bool {
+    let marked = std::env::var_os(UPDATE_RELAUNCH).is_some();
+    // The caller runs before starting threads.
+    std::env::remove_var(UPDATE_RELAUNCH);
+    marked
+}
+
+/// An acknowledged launch has already been delivered. An update relaunch
+/// must instead own the profile as soon as its predecessor drops the lock.
+pub(crate) fn open_or_forward<T>(
+    relaunch: bool,
+    mut open: impl FnMut() -> Result<T, OpenError>,
+    forward: impl FnOnce() -> bool,
+    mut wait: impl FnMut(Duration),
+) -> Option<Result<T, OpenError>> {
+    let mut result = open();
+    if !matches!(result, Err(OpenError::Locked(_))) {
+        return Some(result);
+    }
+    if !relaunch && forward() {
+        return None;
+    }
+    let attempts = if relaunch { 100 } else { 50 };
+    for _ in 0..attempts {
+        wait(Duration::from_millis(100));
+        result = open();
+        if !matches!(result, Err(OpenError::Locked(_))) {
+            break;
+        }
+    }
+    Some(result)
+}
+
+#[cfg(test)]
+mod update_launch_tests {
+    use super::{open_or_forward, take_update_relaunch, OpenError, UPDATE_RELAUNCH};
+    use std::{cell::Cell, process::Command, time::Duration};
+
+    #[test]
+    fn relaunch_waits_for_the_lock_without_forwarding() {
+        let opens = Cell::new(0);
+        let waits = Cell::new(0);
+        let result = open_or_forward(
+            true,
+            || {
+                opens.set(opens.get() + 1);
+                if opens.get() == 3 {
+                    Ok(())
+                } else {
+                    Err(OpenError::Locked("busy".into()))
+                }
+            },
+            || panic!("a relaunch must not forward"),
+            |interval| {
+                assert_eq!(interval, Duration::from_millis(100));
+                waits.set(waits.get() + 1);
+            },
+        );
+        assert!(matches!(result, Some(Ok(()))));
+        assert_eq!(waits.get(), 2);
+    }
+
+    #[test]
+    fn ordinary_launch_forwards_then_only_waits_if_no_one_answers() {
+        assert!(open_or_forward::<()>(
+            false,
+            || Err(OpenError::Locked("busy".into())),
+            || true,
+            |_| panic!("the launch was delivered"),
+        )
+        .is_none());
+        let results = Cell::new(0);
+        assert!(matches!(
+            open_or_forward(
+                false,
+                || if results.get() == 0 {
+                    Err(OpenError::Locked("busy".into()))
+                } else {
+                    Ok(())
+                },
+                || false,
+                |_| results.set(results.get() + 1),
+            ),
+            Some(Ok(()))
+        ));
+        assert_eq!(results.get(), 1);
+    }
+
+    #[test]
+    fn retry_is_bounded_and_only_retries_locked_errors() {
+        for (relaunch, attempts) in [(true, 100), (false, 50)] {
+            let mut waited = Duration::ZERO;
+            assert!(matches!(
+                open_or_forward::<()>(
+                    relaunch,
+                    || Err(OpenError::Locked("busy".into())),
+                    || false,
+                    |interval| waited += interval,
+                ),
+                Some(Err(OpenError::Locked(_)))
+            ));
+            assert_eq!(waited, Duration::from_millis(100 * attempts));
+        }
+        assert!(matches!(
+            open_or_forward::<()>(
+                true,
+                || Err(OpenError::Failed("build error".into())),
+                || panic!(),
+                |_| panic!(),
+            ),
+            Some(Err(OpenError::Failed(_)))
+        ));
+    }
+
+    #[test]
+    fn update_relaunch_marker_is_consumed() {
+        if std::env::var_os(UPDATE_RELAUNCH).is_some() {
+            assert!(take_update_relaunch());
+            assert!(!take_update_relaunch());
+            assert!(std::env::var_os(UPDATE_RELAUNCH).is_none());
+            return;
+        }
+        // Only a dedicated test process mutates its environment. It executes
+        // no app startup, opens no store, and runs only this test.
+        let outcome = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "instance::update_launch_tests::update_relaunch_marker_is_consumed",
+                "--test-threads=1",
+            ])
+            .env(UPDATE_RELAUNCH, "123")
+            .output()
+            .unwrap();
+        assert!(
+            outcome.status.success(),
+            "{}",
+            String::from_utf8_lossy(&outcome.stdout)
+        );
+        assert!(String::from_utf8_lossy(&outcome.stdout).contains("1 passed"));
+    }
+}
 
 /// Hands `args` (without the executable) to the running app. An error means
 /// it could not be reached, and the caller explains the taken lock instead.

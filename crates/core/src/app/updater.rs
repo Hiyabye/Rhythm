@@ -19,6 +19,9 @@ use std::{
 };
 use tokio::{sync::Notify, task::JoinHandle, time::Instant};
 
+#[cfg(any(test, feature = "test-support"))]
+mod test_support;
+
 const NOT_CONFIGURED: &str = "이 빌드에는 업데이트 서명 키가 없어 앱에서 업데이트할 수 없습니다.";
 const ALREADY_RUNNING: &str = "업데이트 작업이 이미 진행 중입니다.";
 const NO_UPDATE: &str = "설치할 업데이트가 없습니다. 다시 확인해 주세요.";
@@ -33,6 +36,8 @@ const CANCEL_POLL: Duration = Duration::from_millis(50);
 pub struct UpdaterConfig {
     pub public_key: &'static str,
     pub current_version: &'static str,
+    /// Compile-time loopback manifest for a non-production build.
+    pub endpoint: Option<&'static str>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -129,9 +134,17 @@ impl State {
     pub(super) fn new(
         config: Option<UpdaterConfig>,
         user_agent: &'static str,
+        identifier: &str,
     ) -> Result<Self, String> {
         let client = config
-            .map(|config| Client::new(config.public_key, config.current_version, user_agent))
+            .map(|config| {
+                let mut client =
+                    Client::new(config.public_key, config.current_version, user_agent)?;
+                if let Some(endpoint) = config.endpoint {
+                    client.use_validation_endpoint(identifier, endpoint, user_agent)?;
+                }
+                Ok::<_, String>(client)
+            })
             .transpose()?
             .map(Arc::new);
         Ok(Self {
