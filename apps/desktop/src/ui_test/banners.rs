@@ -1,0 +1,563 @@
+use super::{
+    click, click_in, open_core, open_page, prepare, settle, shown, test_profile, test_runtime,
+    title, with_store, App, Backend, Harness, Page, Profile, Role, Start, Store, TestAppContext,
+    Window, WAIT,
+};
+use gpui_kit::test::TestWindowExt as _;
+use rhythm_core::{extensions, storage::intelligence::AiModel};
+use std::{path::PathBuf, process::Command, sync::Arc};
+
+const MAINTENANCE: &str = "백업, 복원 또는 업데이트를 진행 중입니다. 완료 후 다시 시도해 주세요.";
+const RESTORED: &str = "백업 복원을 마쳤습니다";
+const SUMMARY_FAILURE: &str = "공지 개수를 확인하지 못했습니다.";
+const STATUS_FAILURE: &str = "공지 동기화 상태를 확인하지 못했습니다.";
+const RESTORE_PROFILE: &str = "RHYTHM_VIEW_TEST_RESTORE_PROFILE";
+const RESTORE_EXTENSIONS: &str = "RHYTHM_VIEW_TEST_RESTORE_EXTENSIONS";
+const RESTORE_POPULATED: &str = "RHYTHM_VIEW_TEST_RESTORE_POPULATED";
+const RESTORE_ONBOARDED: &str = "RHYTHM_VIEW_TEST_RESTORE_ONBOARDED";
+const SIMPLE_RESTORE: &str = concat!(
+    "공지 1건과 첨부 자료 0개를 복원하고 무결성을 확인했습니다.",
+    " 이전 데이터는 복구용으로 데이터 폴더에 남아 있습니다.",
+);
+
+fn restored_parts(window: &mut Window, detail: &str) {
+    let node = window.try_find("restore-banner");
+    assert_eq!(
+        node.as_ref().and_then(|node| node.role()),
+        Some(Role::Status),
+        "a finalized restore exposes a window status"
+    );
+    assert_eq!(
+        node.as_ref().and_then(|node| node.label()),
+        Some(format!("{RESTORED}. {detail}").as_str())
+    );
+    assert!(shown(window, RESTORED));
+}
+
+fn seed_restore(store: &Store, board: &str, root: &std::path::Path) -> Result<(), String> {
+    for index in 1..1_000 {
+        store.upsert_article(board, &super::notice(index, "복원할 공지"), false)?;
+    }
+    let id = store
+        .document_id(board, "ui-test-0")?
+        .expect("the first notice");
+    let revision = store.document(id, None)?.revision_id;
+    let downloaded = store.add_resource_for_test(
+        id,
+        revision,
+        "https://www.sogang.ac.kr/ready.pdf",
+        "ready.pdf",
+        "attachment",
+    )?;
+    store.add_resource_for_test(
+        id,
+        revision,
+        "https://www.sogang.ac.kr/pending.pdf",
+        "pending.pdf",
+        "attachment",
+    )?;
+    let path = "resources/aa/ready.pdf";
+    std::fs::create_dir_all(root.join("resources/aa")).expect("the resource directory");
+    std::fs::write(root.join(path), b"abc").expect("the verified resource fixture");
+    store.resource_result(
+        downloaded,
+        "downloaded",
+        Some("application/pdf"),
+        Some(3),
+        Some(path),
+        Some("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"),
+        None,
+    )?;
+    store.ai_upsert_model(&AiModel {
+        id: "fixture".into(),
+        catalog_id: None,
+        name: "fixture".into(),
+        ownership: "managed".into(),
+        kind: "embedding".into(),
+        path: "models/fixture.gguf".into(),
+        storage_directory: None,
+        sha256: None,
+        expected_sha256: None,
+        expected_bytes: None,
+        bytes: 0,
+        source_revision: None,
+        source_filename: None,
+        status: "missing".into(),
+        downloaded_bytes: 0,
+        resume_etag: None,
+        error: None,
+        created_at: String::new(),
+        updated_at: String::new(),
+    })
+}
+
+fn restored_profile(
+    populated: bool,
+    onboarded: bool,
+    extensions: &[&str],
+) -> (Profile, Backend, crate::shell::Commands) {
+    let profile = Profile::new();
+    // The staged restore deliberately retains maintenance, including its
+    // store handles, until process exit. Wait for that exit before reopening.
+    let child = Command::new(std::env::current_exe().expect("the desktop test executable"))
+        .args([
+            "--ignored",
+            "--exact",
+            "ui_test::banners::stage_view_test_restore",
+        ])
+        .env(RESTORE_PROFILE, &profile.0)
+        .env(RESTORE_EXTENSIONS, extensions.join(","))
+        .env(RESTORE_POPULATED, if populated { "1" } else { "0" })
+        .env(RESTORE_ONBOARDED, if onboarded { "1" } else { "0" })
+        .output()
+        .expect("run and wait for the restore staging process");
+    assert!(
+        child.status.success(),
+        "restore staging process exited with {}\n{}\n{}",
+        child.status,
+        String::from_utf8_lossy(&child.stdout),
+        String::from_utf8_lossy(&child.stderr),
+    );
+
+    let data = profile.0.join("data");
+    assert!(
+        data.join(".rhythm-restore-journal.json").is_file(),
+        "the staging process wrote the restore journal"
+    );
+    // Process exit releases the handles even when SQLite did not run its
+    // last-close cleanup. On Windows, a surviving sidecar must open with
+    // sharing denied before recovery can move it.
+    #[cfg(windows)]
+    for filename in ["rhythm.sqlite3-wal", "rhythm.sqlite3-shm"] {
+        use std::os::windows::fs::OpenOptionsExt as _;
+        let path = data.join(filename);
+        if path.try_exists().expect("check the SQLite sidecar") {
+            std::fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .share_mode(0)
+                .open(&path)
+                .unwrap_or_else(|error| panic!("{filename} is still open: {error}"));
+        }
+    }
+
+    let runtime = Arc::new(test_runtime());
+    let (app, commands) = open_core(&profile.0, &runtime, &Start::default());
+    assert!(
+        app.backup().restore_outcome().is_some(),
+        "core finalized the staged restore"
+    );
+    (profile, Backend { app, runtime }, commands)
+}
+
+#[test]
+#[ignore = "stages a restore in a separate process for the banner view tests"]
+fn stage_view_test_restore() {
+    let profile =
+        PathBuf::from(std::env::var_os(RESTORE_PROFILE).expect("the restore test profile"));
+    let extensions = std::env::var(RESTORE_EXTENSIONS).expect("the restore test extensions");
+    let extensions: Vec<_> = extensions.split(',').collect();
+    let populated = std::env::var(RESTORE_POPULATED).as_deref() == Ok("1");
+    let onboarded = std::env::var(RESTORE_ONBOARDED).as_deref() == Ok("1");
+    let start = Start {
+        extensions: &extensions,
+        notices: &["복원할 공지"],
+        ..Start::default()
+    };
+    let runtime = test_runtime();
+    let (app, commands) = open_core(&profile, &runtime, &start);
+    drop(commands);
+    let data = profile.join("data");
+    runtime.block_on(async {
+        prepare(&app, &start, onboarded)
+            .await
+            .expect("the profile is prepared");
+        if populated {
+            let board = app
+                .archive()
+                .sources()
+                .await
+                .unwrap()
+                .into_iter()
+                .find(|source| source.subscribed)
+                .expect("a subscribed board");
+            with_store(app.store_for_test(), |store| {
+                seed_restore(store, &board.definition.id, &data)
+            })
+            .expect("the populated restore fixture");
+        }
+        let archive = profile.join("fixture.rhythm-backup");
+        app.backup()
+            .create(archive.clone(), "view-restore-create".into())
+            .await
+            .expect("create the backup");
+        app.backup()
+            .restore(archive, true, "view-restore-stage".into(), || {})
+            .await
+            .expect("stage the restore");
+        tokio::time::timeout(WAIT, app.shutdown())
+            .await
+            .expect("core shuts down after staging");
+    });
+    drop(app);
+    runtime.shutdown_timeout(WAIT);
+}
+
+async fn restored_harness(cx: &mut TestAppContext, populated: bool) -> Harness {
+    let (profile, backend, commands) = restored_profile(populated, true, &[extensions::NOTICES]);
+    let harness = Harness::open_unloaded(cx, Page::Today, profile, backend, commands);
+    harness.wait_for_snapshot(cx).await;
+    harness
+}
+
+#[gpui_kit::test]
+async fn restore_report_shows_on_today_and_settings_until_dismissed(cx: &mut TestAppContext) {
+    let mut harness = restored_harness(cx, true).await;
+    let detail = concat!(
+        "공지 1,000건과 첨부 자료 1개를 복원하고 무결성을 확인했습니다.",
+        " 백업 당시 내려받지 못한 첨부 자료 1개는 포함되지 않았습니다.",
+        " 사용할 수 없는 AI 모델 1개는 다시 설치해 주세요.",
+        " 이전 데이터는 복구용으로 데이터 폴더에 남아 있습니다.",
+    );
+    harness.read(cx, |window, _| {
+        assert_eq!(title(window).as_deref(), Some("오늘"));
+        restored_parts(window, detail);
+    });
+    harness.reopen(cx).await;
+    harness.wait_for_snapshot(cx).await;
+    harness.read(cx, |window, cx| {
+        restored_parts(window, detail);
+        open_page(window, "설정", cx);
+    });
+    harness.read(cx, |window, cx| click(window, "데이터 및 정보", cx));
+    harness.read(cx, |window, cx| {
+        assert_eq!(
+            window.find("settings-pane-title").label(),
+            Some("데이터 및 정보")
+        );
+        restored_parts(window, detail);
+        assert!(window
+            .try_find("지난번에 준비한 복원을 마쳤습니다.")
+            .is_none());
+        click(window, "닫기", cx);
+    });
+    harness.read(cx, |window, _| {
+        assert!(window.try_find("restore-banner").is_none())
+    });
+    harness.reopen(cx).await;
+    harness.wait_for_snapshot(cx).await;
+    harness.read(cx, |window, _| {
+        assert!(window.try_find("restore-banner").is_none())
+    });
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
+async fn restore_report_omits_optional_counts_when_zero(cx: &mut TestAppContext) {
+    let harness = restored_harness(cx, false).await;
+    harness.read(cx, |window, _| restored_parts(window, SIMPLE_RESTORE));
+    harness.finish(cx).await;
+}
+
+fn context_alert(window: &mut Window, message: &str) -> bool {
+    window
+        .try_find("today-context-error")
+        .is_some_and(|node| node.role() == Some(Role::Alert) && node.label() == Some(message))
+}
+
+#[gpui_kit::test]
+async fn review_summary_failure_keeps_snapshot_setup_and_restore_report(cx: &mut TestAppContext) {
+    let (profile, backend, commands) =
+        restored_profile(false, false, &[extensions::NOTICES, extensions::WEEK]);
+    backend.app.archive().fail_reads_for_test(true, false);
+    let harness = Harness::open_unloaded(cx, Page::Today, profile, backend, commands);
+    harness
+        .until(cx, |window, _| {
+            window.try_find("setup-title").is_some() || window.try_find("shell-error").is_some()
+        })
+        .await;
+    harness.read(cx, |window, cx| {
+        assert!(
+            harness.view.upgrade().unwrap().read(cx).snapshot.is_some(),
+            "a successful settings snapshot survives the archive summary failure"
+        );
+        assert!(shown(window, "Rhythm에 오신 것을 환영합니다"));
+        click_in(window, "setup-flow", "건너뛰기", cx);
+    });
+    harness
+        .until(cx, |window, _| context_alert(window, SUMMARY_FAILURE))
+        .await;
+    harness.read(cx, |window, _| {
+        assert!(window.try_find("shell-error").is_none());
+        restored_parts(window, SIMPLE_RESTORE);
+    });
+    harness.app.archive().fail_reads_for_test(false, false);
+    harness.read(cx, |window, cx| click_in(window, "page", "다시 시도", cx));
+    harness
+        .until(cx, |window, _| {
+            window.try_find("today-context-error").is_none()
+        })
+        .await;
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
+async fn review_context_sync_completion_reloads_today_picks_and_week(cx: &mut TestAppContext) {
+    use crate::window::TestArchiveContextRead;
+    use rhythm_core::archive::model::SyncMode;
+
+    let harness = Harness::open(
+        cx,
+        Start {
+            extensions: &[
+                extensions::NOTICES,
+                extensions::RECOMMENDATIONS,
+                extensions::WEEK,
+            ],
+            seed: Some(&|_, _| Ok(())),
+            ..Start::default()
+        },
+    )
+    .await;
+    harness
+        .until(cx, |window, _| shown(window, "Rhythm 시작하기"))
+        .await;
+    let board = harness
+        .core(async |app| app.archive().sources().await)
+        .into_iter()
+        .find(|source| source.subscribed)
+        .expect("a subscribed board")
+        .definition
+        .id;
+    let insert = |index, title: &str| {
+        let mut item = super::notice(index, title);
+        item.published_at = crate::clock::local_now().date_naive().to_string();
+        with_store(harness.app.store_for_test(), |store| {
+            store.upsert_article(&board, &item, false)
+        })
+        .unwrap();
+    };
+    // Today shows five notices per day before the accessible overflow note.
+    for index in 0..6 {
+        insert(index, &format!("동기화 전 공지 {index}"));
+    }
+    let mut running = harness.core(async |app| app.archive().status().await);
+    assert!(!running.running);
+    running.running = true;
+    running.mode = Some(SyncMode::Incremental);
+    let (release, held) = tokio::sync::oneshot::channel();
+    cx.update(|cx| {
+        cx.set_global(TestArchiveContextRead {
+            running,
+            release: held,
+        });
+        harness.view.upgrade().unwrap().update(cx, |view, cx| {
+            view.refresh_after_reader_write(cx);
+        });
+    });
+    // Wait for the refresh's initial Today reads while its status read is
+    // held. Then commit a notice before the status read returns idle.
+    harness
+        .until(cx, |window, _| {
+            shown(window, "동기화 전 공지 5 관심 없어요")
+                && window
+                    .try_find("외 1건 · 받은 소식에서 모두 보기")
+                    .is_some()
+        })
+        .await;
+    insert(6, "동기화로 받은 공지");
+    release.send(()).unwrap();
+    settle(
+        cx,
+        "context sync completion reloads Today's picks and week with the committed notice",
+        |cx| {
+            harness.read(cx, |window, _| {
+                shown(window, "동기화로 받은 공지 관심 없어요")
+                    && window
+                        .try_find("외 2건 · 받은 소식에서 모두 보기")
+                        .is_some()
+            })
+        },
+    )
+    .await;
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
+async fn review_status_poll_announces_failure_and_clears_it_on_success(cx: &mut TestAppContext) {
+    let harness = Harness::open(
+        cx,
+        Start {
+            extensions: &[extensions::RECOMMENDATIONS],
+            ..Start::default()
+        },
+    )
+    .await;
+    harness
+        .until(cx, |window, _| shown(window, "Rhythm 시작하기"))
+        .await;
+    let maintenance = harness.core(async |app| app.exclusive_maintenance().await);
+    settle(
+        cx,
+        "a rejected archive status poll shows the context alert",
+        |cx| harness.read(cx, |window, _| context_alert(window, MAINTENANCE)),
+    )
+    .await;
+    drop(maintenance);
+    harness
+        .until(cx, |window, _| {
+            window.try_find("today-context-error").is_none()
+        })
+        .await;
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
+async fn review_week_only_retry_reads_status_and_shows_only_the_context_alert(
+    cx: &mut TestAppContext,
+) {
+    let harness = Harness::open(
+        cx,
+        Start {
+            extensions: &[extensions::WEEK],
+            ..Start::default()
+        },
+    )
+    .await;
+    harness.app.archive().fail_reads_for_test(false, true);
+    cx.update(|cx| {
+        harness
+            .view
+            .upgrade()
+            .unwrap()
+            .update(cx, |view, cx| view.refresh_after_reader_write(cx))
+    });
+    settle(
+        cx,
+        "the week-only context refresh reports an isolated status error",
+        |cx| harness.read(cx, |window, _| context_alert(window, STATUS_FAILURE)),
+    )
+    .await;
+    harness.read(cx, |window, cx| {
+        assert!(shown(window, "앞으로 7일"));
+        assert!(window.try_find("today-error").is_none());
+        // A status poll can clear the old alert. The retry also reads the
+        // summary and exposes this new failure.
+        harness.app.archive().fail_reads_for_test(true, false);
+        click_in(window, "page", "다시 시도", cx);
+    });
+    harness
+        .until(cx, |window, _| context_alert(window, SUMMARY_FAILURE))
+        .await;
+    harness.app.archive().fail_reads_for_test(false, false);
+    harness.read(cx, |window, cx| click_in(window, "page", "다시 시도", cx));
+    harness
+        .until(cx, |window, _| {
+            window.try_find("today-context-error").is_none()
+        })
+        .await;
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
+async fn shell_error_retries_a_failed_first_snapshot(cx: &mut TestAppContext) {
+    let (profile, backend, commands) = test_profile(&Start::default(), true);
+    let maintenance = backend
+        .runtime
+        .block_on(backend.app.exclusive_maintenance())
+        .unwrap();
+    let harness = Harness::open_unloaded(cx, Page::Today, profile, backend, commands);
+    harness
+        .until(cx, |window, _| window.try_find("shell-error").is_some())
+        .await;
+    harness.read(cx, |window, cx: &mut App| {
+        assert_eq!(window.find("shell-error").role(), Some(Role::Alert));
+        assert!(harness.view.upgrade().unwrap().read(cx).snapshot.is_none());
+        assert_eq!(
+            window
+                .try_find("shell-error-title")
+                .and_then(|node| node.label().map(str::to_owned))
+                .as_deref(),
+            Some("작업을 완료하지 못했습니다"),
+            "a failed first snapshot exposes the shell error heading",
+        );
+        assert!(window
+            .find("shell-error")
+            .label()
+            .unwrap()
+            .contains(MAINTENANCE));
+        assert_eq!(window.find("shell-error-retry").label(), Some("다시 시도"));
+    });
+    drop(maintenance);
+    harness.read(cx, |window, cx| click(window, "다시 시도", cx));
+    harness.wait_for_snapshot(cx).await;
+    harness.read(cx, |window, _| {
+        assert!(window.try_find("shell-error").is_none())
+    });
+
+    let maintenance = harness.core(async |app| app.exclusive_maintenance().await);
+    harness.reload(cx);
+    harness
+        .until(cx, |window, _| window.try_find("shell-error").is_some())
+        .await;
+    harness.read(cx, |window, _| {
+        assert!(window.try_find("shell-error-retry").is_none())
+    });
+    drop(maintenance);
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
+async fn today_announces_context_and_recommendation_errors_and_retries(cx: &mut TestAppContext) {
+    const PICK_ACTION: &str = "새 장학금 안내 관심 없어요";
+    let harness = Harness::open(
+        cx,
+        Start {
+            extensions: &[extensions::NOTICES, extensions::RECOMMENDATIONS],
+            seed: Some(&|store, board| {
+                let mut item = super::notice(0, "새 장학금 안내");
+                item.published_at = chrono::Local::now().date_naive().to_string();
+                store.upsert_article(board, &item, false).map(drop)
+            }),
+            ..Start::default()
+        },
+    )
+    .await;
+    harness
+        .until(cx, |window, _| shown(window, PICK_ACTION))
+        .await;
+    let maintenance = harness.core(async |app| app.exclusive_maintenance().await);
+    cx.update(|cx| {
+        harness
+            .view
+            .upgrade()
+            .unwrap()
+            .update(cx, |view, cx| view.refresh_after_reader_write(cx))
+    });
+    settle(
+        cx,
+        "오늘 did not expose separate archive context and recommendation alerts",
+        |cx| {
+            harness.read(cx, |window, _| {
+                ["today-context-error", "today-error"]
+                    .into_iter()
+                    .all(|id| {
+                        window.try_find(id).is_some_and(|node| {
+                            node.role() == Some(Role::Alert) && node.label() == Some(MAINTENANCE)
+                        })
+                    })
+            })
+        },
+    )
+    .await;
+    drop(maintenance);
+    harness.read(cx, |window, cx| click_in(window, "page", "다시 시도", cx));
+    harness
+        .until(cx, |window, _| {
+            shown(window, PICK_ACTION)
+                && window.try_find("today-context-error").is_none()
+                && window.try_find("today-error").is_none()
+        })
+        .await;
+    harness.finish(cx).await;
+}
