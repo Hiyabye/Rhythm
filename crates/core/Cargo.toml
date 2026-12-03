@@ -24,6 +24,8 @@ chrono = { version = "0.4", default-features = false, features = ["std", "clock"
 url = "2"
 tempfile = { version = "3", optional = true }
 base64 = "0.22"
+minisign-verify = "0.3"
+semver = "1"
 rhythm-embed = { path = "../embed" }
 rhythm-feed = { path = "../feed" }
 rhythm-sources = { path = "../sources", features = ["studium"] }

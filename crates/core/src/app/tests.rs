@@ -28,10 +28,11 @@ fn open(root: &Path) -> Result<App, OpenError> {
     Ok(app)
 }
 
-fn config() -> Config {
+pub(super) fn config() -> Config {
     Config {
         identifier: "io.github.hiyabye.rhythm.test".into(),
         user_agent: "Rhythm/test",
+        updater: None,
         runtime: Handle::current(),
         shell: Arc::new(NoWindow),
     }

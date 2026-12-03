@@ -11,6 +11,9 @@ export const macosLicenses = new Map([
     'mac-usernotifications-MIT.txt',
     'mac-usernotifications-Apache-2.0.txt',
     'llama.cpp-MIT.txt',
+    'Tauri-template-MIT.txt',
+    'minisign-verify-MIT.txt',
+    'semver-MIT.txt',
     'gpui-pre-Apache-2.0.txt',
     'gpui-component-Apache-2.0.txt',
     'Lucide-ISC.txt',
@@ -20,7 +23,6 @@ export const macosLicenses = new Map([
 export const windowsLicenses = new Map([
   ...macosLicenses,
   ...[
-    'Tauri-template-MIT.txt',
     'Microsoft-VC-Runtime-NOTICE.txt',
   ].map((name) => [name, 'assets/licenses/' + name]),
 ]);

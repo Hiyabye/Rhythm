@@ -39,5 +39,7 @@ fn emit(app: &AppHandle, event: Event) {
         Event::StudiumClicked(room) => app.emit("studium://notification-clicked", room),
         Event::ThemeChanged(theme) => app.emit("rhythm://theme-changed", theme),
         Event::ClockFormatChanged(format) => app.emit("rhythm://clock-format-changed", format),
+        // PR 3 handles core updater notifications in GPUI.
+        Event::UpdateAvailable(_) => Ok(()),
     };
 }

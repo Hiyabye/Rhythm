@@ -240,6 +240,7 @@ fn main() {
             let opened = App::open(rhythm_core::app::Config {
                 identifier: app.config().identifier.clone(),
                 user_agent: USER_AGENT,
+                updater: None,
                 runtime: tauri::async_runtime::handle().inner().clone(),
                 shell: Arc::new(shell::AppShell(app.handle().clone())),
             });

@@ -318,7 +318,8 @@ test('app contains the executable, plist, icon, llama.cpp and all notices', opti
   const expected = new Map(Object.entries(tauri.bundle.resources)
     .filter(([, dest]) => dest.startsWith('licenses/'))
     .map(([source, dest]) => [dest.split('/').at(-1), source.replace(/^\.\.\//, '')]));
-  for (const name of ['gpui-pre-Apache-2.0.txt', 'gpui-component-Apache-2.0.txt', 'Lucide-ISC.txt']) {
+  for (const name of ['gpui-pre-Apache-2.0.txt', 'gpui-component-Apache-2.0.txt', 'Lucide-ISC.txt',
+    'Tauri-template-MIT.txt', 'minisign-verify-MIT.txt', 'semver-MIT.txt']) {
     expected.set(name, 'assets/licenses/' + name);
   }
   const notices = absolute('Resources', 'licenses');

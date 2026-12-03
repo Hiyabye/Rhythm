@@ -18,6 +18,7 @@ pub mod proactive;
 pub mod shell;
 pub mod storage;
 pub mod studium;
+mod updater;
 #[cfg(windows)]
 pub mod windows_autostart;
 #[cfg(any(windows, test, feature = "test-support"))]
