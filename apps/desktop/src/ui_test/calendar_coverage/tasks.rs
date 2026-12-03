@@ -39,12 +39,13 @@ async fn tasks_show_soonest_first_and_keep_history_collapsed(cx: &mut TestAppCon
     )
     .await;
     let disclosure = format!("{HISTORY} 2개");
-    // The page and the sidebar count load independently.
+    // The page and the sidebar count load independently. The open entry
+    // always says 현재 페이지, so wait for the count itself.
     harness
         .until(cx, |window, _| {
             shown(window, UPCOMING)
                 && shown(window, &disclosure)
-                && entry(window, "과제·마감").description().is_some()
+                && entry(window, "과제·마감").description() == Some("현재 페이지, 남은 과제 2개")
         })
         .await;
     harness.read(cx, |window, _| {
@@ -53,10 +54,6 @@ async fn tasks_show_soonest_first_and_keep_history_collapsed(cx: &mut TestAppCon
         assert!(rows[0].label().unwrap().starts_with("과제 먼저 할 과제"));
         assert!(rows[1].label().unwrap().starts_with("과제 나중 과제"));
         assert!(rows[1].description().unwrap().contains("9주차"));
-        assert_eq!(
-            entry(window, "과제·마감").description(),
-            Some("현재 페이지, 남은 과제 2개")
-        );
         assert!(!shown(window, HISTORY));
         assert!(!shown(window, "먼저 할 과제 캘린더에 할 일로 추가"));
     });
