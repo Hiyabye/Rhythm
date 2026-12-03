@@ -22,6 +22,7 @@ use crate::a11y;
 use gpui_kit::{
     accesskit,
     base::{TextSelection, TextSelectionHandle, TextSelectionRegistration, TextSelectionRun},
+    component::tooltip::Tooltip,
     div,
     prelude::FluentBuilder as _,
     px, transparent_black, A11ySubtreeBuilder, AnyElement, App, BorderStyle, Bounds, ContentMask,
@@ -32,7 +33,7 @@ use gpui_kit::{
     SharedString, Size, Stateful, StatefulInteractiveElement as _, StrikethroughStyle, Styled as _,
     StyledText, Subscription, TextLayout, UnderlineStyle, WeakFocusHandle, Window,
 };
-use rhythm_core::archive::reader::Inline;
+use rhythm_core::{app::original_link, archive::reader::Inline};
 use std::{cell::Cell, ops::Range, rc::Rc};
 
 /// Follows each link, as the WebView reader marks one.
@@ -58,6 +59,13 @@ pub(crate) struct Link {
     pub spoken: Range<usize>,
     pub url: SharedString,
     pub name: SharedString,
+}
+
+impl Link {
+    fn title(&self) -> Option<SharedString> {
+        let url = original_link(&self.url).ok()?;
+        Some(format!("외부 링크: {}", url.host_str()?).into())
+    }
 }
 
 /// An [`Inline`] as drawn: the text with an arrow after each link, its marks
@@ -166,8 +174,7 @@ impl Display {
     }
 }
 
-/// The host of an HTTP(S) address (with its port, if any), which a link
-/// node gives as its description.
+/// The authority without credentials, used as the name of a link without text.
 pub(crate) fn host(url: &str) -> Option<&str> {
     let (_, rest) = url.split_once("://")?;
     let authority = rest.split(['/', '?', '#']).next()?;
@@ -276,6 +283,7 @@ impl RichText {
         &self,
         index: usize,
         link: &Link,
+        title: Option<SharedString>,
         focus: &FocusHandle,
         size: Size<Pixels>,
     ) -> Stateful<Div> {
@@ -288,9 +296,7 @@ impl RichText {
             .id(("reader-link", index))
             .role(Role::Link)
             .aria_label(link.name.clone())
-            .when_some(host(&link.url), |target, host| {
-                target.aria_description(host.to_owned())
-            })
+            .when_some(title, |target, title| target.aria_description(title))
             .track_focus(focus)
             .w(size.width)
             .h(size.height)
@@ -326,6 +332,7 @@ pub(crate) struct Prepainted {
     hitbox: Hitbox,
     /// The link elements, with the link each stands for.
     targets: Vec<(usize, AnyElement)>,
+    tooltips: Vec<AnyElement>,
     /// A paragraph's text pieces ([`RichText::pieces`]): the text and its
     /// joint line rectangles, `None` for a blank piece.
     pieces: Vec<Option<(String, Option<Bounds<Pixels>>)>>,
@@ -487,8 +494,10 @@ impl Element for RichText {
         // depend on the mask.
         let layout = self.styled.layout().clone();
         let mut targets = Vec::with_capacity(self.links.len());
+        let mut tooltips = Vec::new();
         for (index, (link, focus)) in self.links.iter().zip(frame.focus.iter()).enumerate() {
-            let Some(line) = line_rects(&layout, link.range.clone()).into_iter().next() else {
+            let lines = line_rects(&layout, link.range.clone());
+            let Some(&line) = lines.first() else {
                 continue;
             };
             if focus.is_focused(window) {
@@ -496,12 +505,34 @@ impl Element for RichText {
                     *slot = Some(line);
                 }
             }
-            let target = self.link_target(index, link, focus, line.size);
+            let title = link.title();
+            let target = self.link_target(index, link, title.clone(), focus, line.size);
             let mut target = a11y::reveal(("reader-link-unit", index), target).into_any_element();
             window.with_content_mask(Some(UNHITTABLE), |window| {
                 target.prepaint_as_root(line.origin, line.size.into(), window, cx);
             });
             targets.push((index, target));
+            // Transparent hover targets share the link's drawn bounds.
+            // Their ordinary hitboxes leave clicks and drags on the run.
+            if let Some(title) = title {
+                for (part, bounds) in lines.into_iter().enumerate() {
+                    let title = title.clone();
+                    let mut tooltip = div()
+                        .id(SharedString::from(format!(
+                            "reader-link-tooltip-{index}-{part}"
+                        )))
+                        .w(bounds.size.width)
+                        .h(bounds.size.height)
+                        .tooltip(move |window, cx| {
+                            Tooltip::new(title.clone())
+                                .max_w(px(360.))
+                                .build(window, cx)
+                        })
+                        .into_any_element();
+                    tooltip.prepaint_as_root(bounds.origin, bounds.size.into(), window, cx);
+                    tooltips.push(tooltip);
+                }
+            }
         }
         let paragraph = self.level.is_none() && !self.links.is_empty();
         let pieces = if paragraph && window.is_a11y_active() {
@@ -523,6 +554,7 @@ impl Element for RichText {
         Prepainted {
             hitbox,
             targets,
+            tooltips,
             pieces,
             scale: window.scale_factor(),
         }
@@ -539,7 +571,10 @@ impl Element for RichText {
         cx: &mut App,
     ) {
         let Prepainted {
-            hitbox, targets, ..
+            hitbox,
+            targets,
+            tooltips,
+            ..
         } = prepainted;
         let (handle, pressed) = (&frame.handle, &frame.pressed);
         let layout = self.styled.layout().clone();
@@ -577,6 +612,9 @@ impl Element for RichText {
                 target.paint(window, cx);
             }
         });
+        for tooltip in tooltips {
+            tooltip.paint(window, cx);
+        }
         if self.links.is_empty() {
             return;
         }
@@ -997,6 +1035,33 @@ mod tests {
         assert_eq!(host("https://a.example#frag"), Some("a.example"));
         assert_eq!(host("https:///path"), None);
         assert_eq!(host("not a url"), None);
+    }
+
+    #[test]
+    fn parity_link_title_uses_the_hostname_without_the_port_or_path() {
+        let rich = rich(
+            "공지",
+            vec![run(
+                0.."공지".len(),
+                link("http://EXAMPLE.org:8080/path?q=1#top"),
+            )],
+        );
+        assert_eq!(
+            rich.links[0].title().as_deref(),
+            Some("외부 링크: example.org")
+        );
+    }
+
+    #[test]
+    fn parity_link_title_serializes_an_international_hostname_like_a_browser() {
+        let rich = rich(
+            "공지",
+            vec![run(0.."공지".len(), link("https://bücher.example/"))],
+        );
+        assert_eq!(
+            rich.links[0].title().as_deref(),
+            Some("외부 링크: xn--bcher-kva.example")
+        );
     }
 
     fn colors() -> Colors {

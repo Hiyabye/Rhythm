@@ -973,6 +973,15 @@ fn wanted_images(document: &Document, resources: &[ResourceRecord]) -> Vec<i64> 
     ids
 }
 
+fn inline_image_node(order: u64, alt: &str) -> a11y::Node {
+    div()
+        .id(("reader-image", order as usize))
+        .test_support()
+        .when(!alt.is_empty(), |image| {
+            image.role(Role::Image).aria_label(alt.to_owned())
+        })
+}
+
 /// The resource an image block names. Archives from v0.2.0 may hold an
 /// inline image only as an attachment of the same URL; core checks the
 /// bytes either way.
@@ -1644,25 +1653,10 @@ impl NoticeReader {
         palette: &Palette,
     ) -> AnyElement {
         let resource = image_resource(url, resources);
-        let file = resource
-            .map(|r| r.filename.as_str())
-            .filter(|name| !name.is_empty());
-        // GPUI's `img` takes no text alternative, so the wrapper is the
-        // image node, named by the alt text (or the file name).
-        let wrapper = div()
-            .id(("reader-image", order as usize))
-            .test_support()
-            .role(Role::Image);
+        // GPUI's img takes no text alternative, so the wrapper carries the
+        // role and name when the archived alt text describes the image.
         if let Some(picture) = resource.and_then(|r| self.pictures.get(&r.id)) {
-            return wrapper
-                .aria_label(
-                    if alt.is_empty() {
-                        file.unwrap_or("본문 이미지")
-                    } else {
-                        alt
-                    }
-                    .to_owned(),
-                )
+            return inline_image_node(order, alt)
                 .w(px(picture.width))
                 .max_w_full()
                 .aspect_ratio(picture.width / picture.height)
@@ -1670,13 +1664,19 @@ impl NoticeReader {
                 .child(img(ImageSource::Render(picture.image.clone())).size_full())
                 .into_any_element();
         }
+        let file = resource
+            .map(|r| r.filename.as_str())
+            .filter(|name| !name.is_empty());
         let name = if !alt.is_empty() {
             alt
         } else {
             file.unwrap_or("로컬 파일 없음")
         };
         let placeholder = format!("[이미지: {name} · 첨부 자료에서 상태 확인]");
-        wrapper
+        div()
+            .id(("reader-image", order as usize))
+            .test_support()
+            .role(Role::Image)
             .aria_label(placeholder.clone())
             .p(px(14.))
             .border_1()
@@ -2066,7 +2066,23 @@ impl Render for NoticeReader {
 
 #[cfg(test)]
 mod tests {
-    use super::page_offset;
+    use super::{inline_image_node, page_offset};
+    use gpui_kit::{accesskit, Element, Role};
+
+    #[test]
+    fn parity_inline_image_uses_its_alt_as_its_name() {
+        let image = inline_image_node(0, "행사 포스터");
+        assert_eq!(image.a11y_role(), Some(Role::Image));
+        let mut node = accesskit::Node::new(Role::Image);
+        image.write_a11y_info(&mut node);
+        assert_eq!(node.label(), Some("행사 포스터"));
+    }
+
+    #[test]
+    fn parity_inline_image_with_empty_alt_is_decorative() {
+        let image = inline_image_node(0, "");
+        assert_eq!(image.a11y_role(), None);
+    }
 
     // A page scrolled 500px down a 2000px range, in a 600px view.
     fn at(key: &str, shift: bool) -> Option<f32> {
