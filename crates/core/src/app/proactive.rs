@@ -29,6 +29,8 @@ impl Proactive<'_> {
     /// Saves the notification and scheduler settings. The lifecycle ones keep
     /// their stored values: they have their own commands.
     pub async fn save(&self, settings: ProactiveSettings) -> Result<ProactiveSnapshot, String> {
+        #[cfg(any(test, feature = "test-support"))]
+        self.0.test_call(super::TestCall::ProactiveSave)?;
         self.with_on(move |s, app| {
             let persisted_settings = s.proactive_settings()?;
             let settings = preserve_lifecycle_settings(settings, &persisted_settings);
@@ -39,12 +41,16 @@ impl Proactive<'_> {
     }
 
     pub async fn history(&self, limit: Option<usize>) -> Result<Vec<ProactiveHistoryItem>, String> {
+        #[cfg(any(test, feature = "test-support"))]
+        self.0.test_call(super::TestCall::ProactiveHistory)?;
         self.with_on(move |s, _| s.proactive_history(limit.unwrap_or(50)))
             .await
     }
 
     /// Clears the shown history; rate accounting and dedupe stay.
     pub async fn clear_history(&self) -> Result<ProactiveSnapshot, String> {
+        #[cfg(any(test, feature = "test-support"))]
+        self.0.test_call(super::TestCall::ProactiveClearHistory)?;
         self.with_on(|s, app| {
             s.proactive_clear_history()?;
             snapshot(s, app.proactive.take_activation()?)
@@ -55,6 +61,14 @@ impl Proactive<'_> {
     /// The operating system's notification authorization, without prompting.
     pub async fn authorization(&self) -> Result<Authorization, String> {
         self.with_on(|_, _| Ok(())).await?;
+        #[cfg(any(test, feature = "test-support"))]
+        {
+            self.0
+                .test_call(super::TestCall::NotificationAuthorization)?;
+            if let Some(status) = self.0.scripted_permission() {
+                return Ok(status);
+            }
+        }
         Ok(permission::notification_authorization_status().await)
     }
 
@@ -64,6 +78,8 @@ impl Proactive<'_> {
     /// updates never wait for it.
     pub async fn request_permission(&self) -> Result<NotificationConnectionResult, String> {
         self.with_on(|_, _| Ok(())).await?;
+        #[cfg(any(test, feature = "test-support"))]
+        self.0.test_call(super::TestCall::NotificationRequest)?;
         permission::request_permission().await
     }
 

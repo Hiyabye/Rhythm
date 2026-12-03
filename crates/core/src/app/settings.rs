@@ -67,6 +67,8 @@ impl Settings<'_> {
     /// Ends the first-run setup flow. A rerun from Settings ends the same way,
     /// so completion is never cleared.
     pub async fn complete_onboarding(&self) -> Result<Snapshot, String> {
+        #[cfg(any(test, feature = "test-support"))]
+        self.0.test_call(super::TestCall::CompleteOnboarding)?;
         let _lease = self.0.operation_gate.shared().await?;
         self.0
             .store

@@ -87,6 +87,8 @@ impl Ai<'_> {
     /// Makes `path`, a folder the user picked, the place new model downloads
     /// go. Installed models and interrupted downloads keep their folders.
     pub async fn set_model_directory(&self, path: PathBuf) -> Result<(), String> {
+        #[cfg(any(test, feature = "test-support"))]
+        self.0.test_call(super::TestCall::AiSetModelDirectory)?;
         let _lease = self.0.operation_gate.shared().await?;
         self.on()?;
         let _gate = self.0.ai_gate.lock().await;
@@ -109,6 +111,8 @@ impl Ai<'_> {
 
     /// Starts downloading a catalog model: the only network work of this area.
     pub async fn install(&self, catalog_id: String) -> Result<(), String> {
+        #[cfg(any(test, feature = "test-support"))]
+        self.0.test_call(super::TestCall::AiInstall)?;
         let app = self.0;
         let lease = app.operation_gate.shared().await?;
         self.on()?;

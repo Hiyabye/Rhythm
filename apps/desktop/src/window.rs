@@ -2364,6 +2364,12 @@ impl MainWindow {
         self.ai.as_ref().map(|(pane, _)| pane)
     }
 
+    /// The open list page, for view tests that hand it a page.
+    #[cfg(test)]
+    pub(crate) fn archive_list(&self) -> Option<&Entity<ArchiveList>> {
+        self.list.as_ref().map(|(list, _)| list)
+    }
+
     /// Makes 게시판 or 사이버캠퍼스 when its pane opens (so each opening
     /// reads the boards again, as the Svelte components load when they
     /// mount), drops it when it closes, and hands it the extension switch

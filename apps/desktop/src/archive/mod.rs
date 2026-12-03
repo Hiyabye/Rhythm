@@ -53,6 +53,14 @@ pub(crate) struct ListReadGate(pub(crate) tokio::sync::watch::Receiver<bool>);
 #[cfg(test)]
 impl Global for ListReadGate {}
 
+/// While set, counts the page reads whose answer the list has handled (shown
+/// or dropped as obsolete), counted from when each read started.
+#[cfg(test)]
+pub(crate) struct ListReadAnswers(pub(crate) std::sync::Arc<std::sync::atomic::AtomicUsize>);
+
+#[cfg(test)]
+impl Global for ListReadAnswers {}
+
 pub(crate) enum ListEvent {
     /// A row was clicked.
     Open(i64),
@@ -409,6 +417,10 @@ impl ArchiveList {
         let ai = self.ai_on();
         #[cfg(test)]
         let gate = cx.try_global::<ListReadGate>().map(|gate| gate.0.clone());
+        #[cfg(test)]
+        let answers = cx
+            .try_global::<ListReadAnswers>()
+            .map(|answers| answers.0.clone());
         let task = cx.global::<Backend>().run(move |app| async move {
             #[cfg(test)]
             if let Some(mut gate) = gate {
@@ -492,6 +504,10 @@ impl ArchiveList {
                 }
                 cx.notify();
             });
+            #[cfg(test)]
+            if let Some(answers) = answers {
+                answers.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            }
         })
         .detach();
     }

@@ -41,6 +41,8 @@ impl Archive<'_> {
     }
 
     pub async fn subscribe(&self, id: &str, subscribed: bool) -> Result<SubscribeResult, String> {
+        #[cfg(any(test, feature = "test-support"))]
+        self.0.test_call(super::TestCall::ArchiveSubscribe)?;
         let app = self.0;
         let _lease = app.operation_gate.shared().await?;
         with_store(&app.store, |s| {
@@ -90,6 +92,8 @@ impl Archive<'_> {
     }
 
     pub async fn query(&self, query: ArchiveQuery) -> Result<ArchivePage, String> {
+        #[cfg(any(test, feature = "test-support"))]
+        self.0.test_call(super::TestCall::ArchiveQuery)?;
         let store = self.0.store.clone();
         let _lease = self.0.operation_gate.shared().await?;
         tokio::task::spawn_blocking(move || with_store(&store, |s| s.archive_query(&query)))
@@ -102,6 +106,11 @@ impl Archive<'_> {
     /// the ranking is text-only. The query never leaves the device.
     pub async fn ranked_query(&self, query: ArchiveQuery) -> Result<ArchivePage, String> {
         let app = self.0;
+        #[cfg(any(test, feature = "test-support"))]
+        {
+            app.test_call(super::TestCall::ArchiveRankedQuery)?;
+            app.test_call(super::TestCall::ArchiveQuery)?;
+        }
         let _lease = app.operation_gate.shared().await?;
         crate::storage::search_terms(&query.query)?;
         let semantic = app
@@ -168,6 +177,8 @@ impl Archive<'_> {
         is_read: Option<bool>,
         saved: Option<bool>,
     ) -> Result<(), String> {
+        #[cfg(any(test, feature = "test-support"))]
+        self.0.test_call(super::TestCall::ArchiveState)?;
         let _lease = self.0.operation_gate.shared().await?;
         with_store(&self.0.store, |s| s.set_document_state(id, is_read, saved))
     }
@@ -199,6 +210,8 @@ impl Archive<'_> {
         source_ids: Option<Vec<String>>,
         mode: SyncMode,
     ) -> Result<SyncStatus, String> {
+        #[cfg(any(test, feature = "test-support"))]
+        self.0.test_call(super::TestCall::ArchiveStart)?;
         let app = self.0;
         let source_ids = collected_ids(source_ids)?;
         let lease = app.operation_gate.shared().await?;
@@ -245,6 +258,8 @@ impl Archive<'_> {
     /// A downloaded image's bytes, after its hash and raster bytes are
     /// checked.
     pub async fn local_image(&self, id: i64) -> Result<LocalImage, String> {
+        #[cfg(any(test, feature = "test-support"))]
+        self.0.test_call(super::TestCall::ArchiveLocalImage)?;
         let app = self.0;
         let _lease = app.operation_gate.shared().await?;
         let (_, bytes) = sync::local_resource(&app.store, &app.data_root, id).await?;

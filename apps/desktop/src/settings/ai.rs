@@ -1095,6 +1095,78 @@ mod tests {
         harness.finish(cx).await;
     }
 
+    /// 설치 폴더 선택 (#356, after `tests/ui/ai.spec.ts`): the folder chosen
+    /// in the panel becomes the one new downloads go to.
+    #[gpui_kit::test]
+    async fn a_chosen_model_folder_becomes_the_download_folder(cx: &mut gpui_kit::TestAppContext) {
+        use crate::{
+            nav::{Page, Pane},
+            ui_test::{Harness, Start},
+        };
+        use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
+        use rhythm_core::{app::TestCall, extensions};
+
+        let harness = Harness::open(
+            cx,
+            Start {
+                page: Page::Settings(Pane::Ai),
+                extensions: &[extensions::AI],
+                ..Start::default()
+            },
+        )
+        .await;
+        let folder = harness.app.data_root().join("모델 폴더");
+        std::fs::create_dir_all(&folder).expect("the chosen folder");
+        let folder = folder.canonicalize().expect("the chosen folder");
+        let view = harness.view.upgrade().expect("the main window is open");
+        let pane = harness.read(cx, |_, cx| view.read(cx).ai_pane().unwrap().clone());
+        harness.read(cx, |_, cx| {
+            pane.update(cx, |pane, cx| {
+                pane.advanced_open = true;
+                cx.notify();
+            })
+        });
+        drop((pane, view));
+        harness
+            .until(cx, |window, _| {
+                window
+                    .try_find_by_label("설치 폴더 선택")
+                    .is_some_and(|button| button.disabled() != Some(true))
+            })
+            .await;
+        harness.read(cx, |window, cx| window.click("ai-choose-folder", cx));
+        // The panel opens once core has said the folder may change.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while !cx.did_prompt_for_paths() {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the folder panel did not open"
+            );
+            cx.run_until_parked();
+            cx.executor()
+                .timer(std::time::Duration::from_millis(10))
+                .await;
+        }
+        let chosen = folder.clone();
+        cx.simulate_path_prompt_response(move |options| {
+            assert!(options.directories && !options.files && !options.multiple);
+            Some(vec![chosen])
+        });
+        harness
+            .until(cx, |window, _| {
+                window
+                    .try_find_by_label("설치 폴더를 바꿨습니다. 기존 모델은 옮기지 않습니다.")
+                    .is_some()
+            })
+            .await;
+        assert_eq!(harness.app.calls_for_test(TestCall::AiSetModelDirectory), 1);
+        assert_eq!(
+            harness.core(async |app| app.ai().model_directory().await),
+            folder
+        );
+        harness.finish(cx).await;
+    }
+
     fn model(id: &str, kind: &str, status: &str, ownership: &str) -> AiModel {
         AiModel {
             id: id.into(),

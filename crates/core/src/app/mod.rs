@@ -20,6 +20,8 @@ mod personalization;
 mod proactive;
 mod settings;
 mod studium;
+#[cfg(any(test, feature = "test-support"))]
+mod test_calls;
 #[cfg(test)]
 mod tests;
 mod updater;
@@ -39,6 +41,8 @@ pub use personalization::Personalization;
 pub use proactive::Proactive;
 pub use settings::{storage_error, Lifecycle, Settings, Snapshot};
 pub use studium::{Studium, StudiumMini};
+#[cfg(any(test, feature = "test-support"))]
+pub use test_calls::TestCall;
 pub use updater::{
     AutoCheck, PackageKind, Progress as UpdateProgress, StagedUpdate, UpdateInfo, Updater,
     UpdaterConfig,
@@ -145,6 +149,8 @@ pub struct App {
     fail_archive_summary: AtomicBool,
     #[cfg(any(test, feature = "test-support"))]
     fail_archive_status: AtomicBool,
+    #[cfg(any(test, feature = "test-support"))]
+    test_calls: test_calls::TestCalls,
     feed: Arc<crate::feed::Controller>,
     updater: Arc<updater::State>,
     studium: Arc<crate::studium::controller::Controller>,
@@ -332,6 +338,8 @@ impl App {
             fail_archive_summary: AtomicBool::default(),
             #[cfg(any(test, feature = "test-support"))]
             fail_archive_status: AtomicBool::default(),
+            #[cfg(any(test, feature = "test-support"))]
+            test_calls: Default::default(),
             feed,
             updater: Arc::new(updater),
             studium,
