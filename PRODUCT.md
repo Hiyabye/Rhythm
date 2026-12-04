@@ -82,7 +82,7 @@ Voice: all user-facing UI, feedback and errors are in natural Korean. Internal i
 - Real archived Sogang notices exist only in the user's local profile. Fixtures in `crates/sources/src/fixtures/` hold official notice content that keeps its original rights.
 - No testimonials, user counts, benchmarks or press exist. Do not invent any.
 - Inference speed was measured on one machine only ([AI evaluation](docs/AI_EVALUATION.md)). It is not a performance promise.
-- Mocked-IPC Playwright UI tests (`npm run test:ui`) build and serve the real frontend for visual checks. They do not verify native behavior.
+- GPUI view tests run the real main window on a headless test platform and check accessibility labels, roles and focus, not painted pixels. The opt-in screenshot generator renders synthetic data offscreen. Neither verifies native behavior.
 
 ## Product Principles
 
@@ -99,6 +99,6 @@ Keep these commitments:
 - Keyboard operation with visible focus, a skip link, landmarks and ordered headings.
 - Status and alert semantics, and accessible names on icon buttons.
 - No state shown by color alone, and 4.5:1 normal-text contrast in light and dark themes.
-- Reduced-motion styles, and light, dark and system themes.
+- Reduced motion that follows the OS setting, and light, dark and system themes.
 
 Not yet verified: spoken VoiceOver output, OS text size and zoom, and increased contrast.
