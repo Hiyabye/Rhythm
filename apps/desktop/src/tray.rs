@@ -105,9 +105,9 @@ pub(crate) fn show_summary(next: Summary, cx: &mut App) -> Result<(), String> {
 fn icon() -> Result<Icon, String> {
     // The Tauri app's icons, until the cutover moves them (#356).
     #[cfg(target_os = "macos")]
-    let png = include_bytes!("../../../src-tauri/icons/tray-template.png");
+    let png = include_bytes!("../../../assets/icons/tray-template.png");
     #[cfg(not(target_os = "macos"))]
-    let png = include_bytes!("../../../src-tauri/icons/32x32.png");
+    let png = include_bytes!("../../../assets/icons/32x32.png");
     let image = image::load_from_memory_with_format(png, image::ImageFormat::Png)
         .map_err(|error| error.to_string())?
         .into_rgba8();

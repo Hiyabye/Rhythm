@@ -50,7 +50,7 @@ test('macOS stages llama-server and only the libraries it loads, as regular file
   try {
     await promise;
     assert.deepEqual(fetched, ['https://github.com/ggml-org/llama.cpp/releases/download/b1/llama-b1-bin-macos-arm64.tar.gz']);
-    const staged = join(cwd, 'src-tauri/binaries/llama/metal');
+    const staged = join(cwd, 'apps/desktop/binaries/llama/metal');
     assert.deepEqual(readdirSync(staged).sort(), ['LICENSE', 'libggml.0.dylib', 'libllama.0.dylib', 'llama-server']);
     assert.ok(readFileSync(join(cwd, 'target/llama-cache', pins.assets.metal.file)).equals(archive));
   } finally {
@@ -63,7 +63,7 @@ test('a verified cached archive is reused without downloading', async () => {
   try {
     await first.promise;
     // Stale output from an earlier pin must not survive restaging.
-    writeFileSync(join(first.cwd, 'src-tauri/binaries/llama/metal/old.dylib'), 'old');
+    writeFileSync(join(first.cwd, 'apps/desktop/binaries/llama/metal/old.dylib'), 'old');
     const fetched = [];
     await stageLlama({ cwd: first.cwd, platform: 'darwin', arch: 'arm64', pins, log: () => {},
       fetchImpl: async (url) => { fetched.push(url); return response(archive); },
@@ -73,7 +73,7 @@ test('a verified cached archive is reused without downloading', async () => {
         for (const name of ['llama-server', 'LICENSE']) writeFileSync(join(directory, 'llama-b1', name), name);
       } });
     assert.deepEqual(fetched, []);
-    assert.ok(!existsSync(join(first.cwd, 'src-tauri/binaries/llama/metal/old.dylib')));
+    assert.ok(!existsSync(join(first.cwd, 'apps/desktop/binaries/llama/metal/old.dylib')));
   } finally {
     first.cleanup();
   }
@@ -85,7 +85,7 @@ test('an archive that does not match its pin is rejected and nothing is staged',
     try {
       await assert.rejects(promise, /pinned/);
       assert.deepEqual(readdirSync(join(cwd, 'target/llama-cache')), []);
-      assert.ok(!existsSync(join(cwd, 'src-tauri/binaries/llama/metal')));
+      assert.ok(!existsSync(join(cwd, 'apps/desktop/binaries/llama/metal')));
     } finally {
       cleanup();
     }
@@ -108,7 +108,7 @@ test('server errors and network failures are retried with backoff', async () => 
     await promise;
     assert.equal(fetched.length, 4);
     assert.deepEqual(waits, [5000, 10000, 20000]);
-    assert.ok(existsSync(join(cwd, 'src-tauri/binaries/llama/metal/llama-server')));
+    assert.ok(existsSync(join(cwd, 'apps/desktop/binaries/llama/metal/llama-server')));
   } finally {
     cleanup();
   }
@@ -135,15 +135,15 @@ test('Windows stages the CPU build with every DLL except other tools, and the VC
   const { cwd, fetched, promise, cleanup } = stage({ platform: 'win32', readdir: (directory) => readdirSync(directory),
     archiveFiles: ['llama-server.exe', 'LICENSE-LLVM-OpenMP', 'llama-server-impl.dll', 'llama-cli-impl.dll',
       'llama-bench-impl.dll', 'ggml.dll', 'ggml-cpu-haswell.dll', 'llama-cli.exe'] });
-  mkdirSync(join(cwd, 'src-tauri/binaries/vc-runtime'), { recursive: true });
+  mkdirSync(join(cwd, 'apps/desktop/binaries/vc-runtime'), { recursive: true });
   for (const name of ['msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll']) {
-    writeFileSync(join(cwd, 'src-tauri/binaries/vc-runtime', name), name);
+    writeFileSync(join(cwd, 'apps/desktop/binaries/vc-runtime', name), name);
   }
   try {
     await promise;
     assert.deepEqual(fetched, ['https://github.com/ggml-org/llama.cpp/releases/download/b1/llama-b1-bin-win-cpu-x64.zip']);
-    assert.deepEqual(readdirSync(join(cwd, 'src-tauri/binaries/llama')), ['cpu']);
-    assert.deepEqual(readdirSync(join(cwd, 'src-tauri/binaries/llama/cpu')).sort(), [
+    assert.deepEqual(readdirSync(join(cwd, 'apps/desktop/binaries/llama')), ['cpu']);
+    assert.deepEqual(readdirSync(join(cwd, 'apps/desktop/binaries/llama/cpu')).sort(), [
       'LICENSE-LLVM-OpenMP', 'ggml-cpu-haswell.dll', 'ggml.dll', 'llama-server-impl.dll',
       'llama-server.exe', 'msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll',
     ]);

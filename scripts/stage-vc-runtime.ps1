@@ -11,7 +11,7 @@ $crt = @(Get-ChildItem -LiteralPath (Join-Path $RedistDir 'x64') -Directory -Fil
 if ($crt.Count -eq 0) { throw "No Microsoft.VC*.CRT folder under $RedistDir\x64." }
 $source = $crt[0].FullName
 $files = @(Get-RhythmVcRuntime $source)
-$destination = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\src-tauri\binaries\vc-runtime'))
+$destination = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\apps\desktop\binaries\vc-runtime'))
 New-Item -ItemType Directory -Force $destination | Out-Null
 foreach ($item in $files) {
     Copy-Item -LiteralPath (Join-Path $source $item.name) -Destination (Join-Path $destination $item.name) -Force

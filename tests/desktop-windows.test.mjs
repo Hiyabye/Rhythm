@@ -61,10 +61,10 @@ function fixture(t, { fail, host = 'x86_64-pc-windows-msvc', cargoTarget, pkg = 
             }],
           }) };
         case 'vc-runtime':
-          for (const dll of dlls) write(join(cwd, 'src-tauri', 'binaries', 'vc-runtime', dll), dll);
+          for (const dll of dlls) write(join(cwd, 'apps', 'desktop', 'binaries', 'vc-runtime', dll), dll);
           break;
         case 'llama':
-          for (const file of llamaFiles) write(join(cwd, 'src-tauri', 'binaries', 'llama', file), file);
+          for (const file of llamaFiles) write(join(cwd, 'apps', 'desktop', 'binaries', 'llama', file), file);
           break;
         case 'build':
           write(join(target, argv.includes('--release') ? 'release' : 'debug', 'rhythm-desktop.exe'), Buffer.alloc(1536));
@@ -205,7 +205,7 @@ test('makensis receives the metadata and exact payload, and release publishes bo
   await build.run();
   const { defines, include, cwd, target, distribution } = build;
   const scratch = dirname(defines.OUTFILE);
-  const src = join(cwd, 'src-tauri', 'binaries');
+  const src = join(cwd, 'apps', 'desktop', 'binaries');
   const expected = [
     ['rhythm.exe', join(target, 'release', 'rhythm-desktop.exe')],
     ...dlls.map((dll) => [dll, join(src, 'vc-runtime', dll)]),

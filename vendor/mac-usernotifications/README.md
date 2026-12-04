@@ -1,6 +1,6 @@
 # mac-usernotifications 0.3.1 (local response cleanup patch)
 
-Rhythm uses this fixed 0.3.1 copy for notice and Studium notifications. It keeps the upstream `MIT OR Apache-2.0` license. The license texts are in `LICENSE-MIT` and `LICENSE-Apache`. The upstream README is kept as `README.upstream.md`.
+Rhythm uses this fixed 0.3.1 copy under `vendor/mac-usernotifications/` for notice and Studium notifications. It keeps the upstream `MIT OR Apache-2.0` license. The license texts are in `LICENSE-MIT` and `LICENSE-Apache`. The upstream README is kept as `README.upstream.md`.
 
 ## Provenance
 

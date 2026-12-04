@@ -1,5 +1,5 @@
 // Stages the pinned upstream llama.cpp build for the host into
-// src-tauri/binaries/llama/<variant>/, which Tauri bundles as resources.
+// apps/desktop/binaries/llama/<variant>/ for the desktop bundle.
 // Archives are downloaded once into target/llama-cache/ and must match the
 // size and SHA-256 recorded in scripts/llama-cpp.json before anything is used.
 import { spawnSync } from 'node:child_process';
@@ -116,7 +116,7 @@ export async function stageLlama({ cwd = process.cwd(), platform = process.platf
   copy = copyFileSync, log = console.log, wait = sleep } = {}) {
   const variants = variantsFor(platform, arch);
   const cache = resolve(cwd, 'target', 'llama-cache');
-  const output = resolve(cwd, 'src-tauri', 'binaries', 'llama');
+  const output = resolve(cwd, 'apps', 'desktop', 'binaries', 'llama');
   mkdirSync(cache, { recursive: true });
   // Remove earlier variants and builds so the bundle holds exactly this pin.
   rmSync(output, { recursive: true, force: true });
@@ -139,7 +139,7 @@ export async function stageLlama({ cwd = process.cwd(), platform = process.platf
     mkdirSync(destination, { recursive: true });
     for (const name of names) copy(join(root, name), join(destination, name));
     if (platform === 'win32') {
-      for (const name of vcRuntime) copy(join(cwd, 'src-tauri', 'binaries', 'vc-runtime', name), join(destination, name));
+      for (const name of vcRuntime) copy(join(cwd, 'apps', 'desktop', 'binaries', 'vc-runtime', name), join(destination, name));
     }
     rmSync(unpacked, { recursive: true, force: true });
     log(`Staged llama.cpp ${pins.build} (${variant}) in ${destination}.`);
