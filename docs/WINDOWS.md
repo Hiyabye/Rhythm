@@ -1,30 +1,29 @@
 # Windows 11 x64
 
-Rhythm supports Windows 11 x64 alongside macOS Apple Silicon. The port came from contributor PR #1; what has actually been observed on Windows is in [Windows validation](WINDOWS_VALIDATION.md). A working build environment does not verify the installer or the app's runtime behavior.
+Rhythm supports Windows 11 x64 alongside macOS Apple Silicon. The app is the GPUI desktop app (`apps/desktop`), which renders through DirectX and needs no WebView runtime. The port came from contributor PR #1; what has actually been observed on Windows is in [Windows validation](WINDOWS_VALIDATION.md). A working build environment does not verify the installer or the app's runtime behavior.
 
 ## What ships
 
-- An unsigned per-user NSIS installer. SmartScreen warnings are expected. The GPUI build uses the `Rhythm GPUI` validation product and its own profile. A fresh installation goes under `%LOCALAPPDATA%\Programs\<Product>`. Existing installations keep their registered directory. The installed executable is `rhythm.exe`. The installer registers the uninstall entry, Start Menu shortcut, and notification identity and protocol. Uninstall keeps user data and models.
+- An unsigned per-user NSIS installer. SmartScreen warnings are expected. A production build installs as `Rhythm`; a validation build ([which builds](ARCHITECTURE.md#gpui-app-v3), Identity) installs as the separate `Rhythm Validation` product with its own identifier, profile, notification identity and protocol. A fresh installation goes under `%LOCALAPPDATA%\Programs\<Product>`. Existing installations keep their registered directory. The installed executable is `rhythm.exe`. The installer registers the uninstall entry, Start Menu shortcut, and notification identity and protocol. Uninstall keeps user data and models.
 - The pinned llama.cpp CPU build lives in `llama\cpu\` with its VC runtime DLLs. The installer replaces that directory on every install because ggml loads CPU-variant DLLs from there. It also removes the obsolete `llama\vulkan\` directory used by releases before 2.0.
 - The app's three Microsoft VC runtime DLLs (`msvcp140.dll`, `vcruntime140.dll`, `vcruntime140_1.dll`) sit beside `rhythm.exe`. Staging copies them from the Visual Studio redistributable after signature and hash checks. Bundled notices live in `licenses\`.
-- The static `scripts/installer-template.nsi` and `scripts/installer-hooks.nsh` preserve the installer switches used by passive updates in v2.x. The GPUI updater passes `/P /UPDATE /R`. Before replacing files in update mode, NSIS polls Windows Restart Manager every 250 ms for up to 15 seconds so the running app can finish normal shutdown. The existing running-app check can then close the app if it still holds its executable. `/R` starts Rhythm after installation succeeds. GPUI distribution builds produce the installer and its checksum. Historical updater evidence is in [Windows validation](WINDOWS_VALIDATION.md#in-app-update).
+- The static `scripts/installer-template.nsi` and `scripts/installer-hooks.nsh` preserve the installer switches used by passive updates in v2.x. The app's updater passes `/P /UPDATE /R`. Before replacing files in update mode, NSIS polls Windows Restart Manager every 250 ms for up to 15 seconds so the running app can finish normal shutdown. The existing running-app check can then close the app if it still holds its executable. `/R` starts Rhythm after installation succeeds. Distribution builds produce the installer and its checksum; the NSIS compiler is the pinned NSIS 3.13 release that `scripts/stage-nsis.mjs` downloads and verifies. An in-app update on Windows has not been observed yet ([Windows validation](WINDOWS_VALIDATION.md)).
 
 ## Build environment
 
-- Windows 11 x64, Node.js 22.12+ and npm.
+- Windows 11 x64, and Node.js 22.12+ with npm to run the build scripts.
 - Visual Studio Build Tools with x64 MSVC and the Windows 11 SDK (observed: Build Tools 17.14.44, MSVC 14.44.35207, SDK 10.0.26100.0).
 - Stable Rust `x86_64-pc-windows-msvc`, 1.100+.
 - The scripts download and verify pinned llama.cpp and NSIS archives on the first build that needs them.
 
 ### Project-local toolchain (optional)
 
-`scripts/setup-windows.ps1` checks the OS, free space (at least 10 GiB on C: and 30 GiB on D:; dependencies, model weights and build outputs add more), Node/npm and WebView2, then installs Visual Studio Build Tools and Rust into a `.build-tools` folder next to the checkout (the repository must be on D:). It downloads only from Microsoft and rust-lang.org over HTTPS, checks the Visual Studio bootstrapper's Authenticode signature and the rustup SHA-256, never reboots, and stops instead of overwriting an unexpected installation. Installing Build Tools needs an administrator PowerShell. It installs no GPU tools; none are needed.
+`scripts/setup-windows.ps1` checks the OS, free space (at least 10 GiB on C: and 30 GiB on D:; dependencies, model weights and build outputs add more) and Node/npm, then installs Visual Studio Build Tools and Rust into a `.build-tools` folder next to the checkout (the repository must be on D:). It downloads only from Microsoft and rust-lang.org over HTTPS, checks the Visual Studio bootstrapper's Authenticode signature and the rustup SHA-256, never reboots, and stops instead of overwriting an unexpected installation. Installing Build Tools needs an administrator PowerShell. It installs no GPU tools; none are needed.
 
 ```powershell
 & .\scripts\setup-windows.ps1     # once
 . .\scripts\windows-env.ps1       # in every build shell; changes no persistent PATH
-npm ci
-npm run desktop
+npm run desktop                   # the root package has no dependencies, so no npm install
 ```
 
 `windows-env.ps1` sets the optional toolchain paths and exports the current PowerShell as `RHYTHM_POWERSHELL`. To use a system toolchain, put Cargo and the MSVC tools on PATH:
@@ -37,8 +36,8 @@ npm run desktop:build
 ## Build behavior
 
 - The desktop commands stage the VC runtime under `RHYTHM_POWERSHELL` (default `powershell.exe`) before staging llama.cpp. They keep the selected host’s execution policy and use Windows’ `System32\tar.exe` to extract ZIP files.
-- `npm run desktop` copies the staged llama.cpp tree and app-local VC runtime DLLs into `target/debug/` and runs `cargo run --locked -p rhythm-desktop` with the supplied app arguments.
-- `npm run desktop:build` builds `rhythm-desktop` and writes `<Product>_<version>_x64-setup.exe` and its `.sha256` to `target/release/distribution/`. `--debug` puts a debug installer in `target/debug/bundle/nsis/`. `--no-bundle` compiles the selected profile after staging without creating an installer.
+- `npm run desktop` copies the staged llama.cpp tree and app-local VC runtime DLLs into `target/debug/` and runs `cargo run --locked -p rhythm` (a debug build, so the validation app) with the supplied app arguments.
+- `npm run desktop:build` builds `rhythm` and writes `<Product>_<version>_x64-setup.exe` and its `.sha256` to `target/release/distribution/`. `--debug` puts a debug installer in `target/debug/bundle/nsis/`. `--no-bundle` compiles the selected profile after staging without creating an installer.
 - The build requires the checkout's `target/` directory and rejects `target-cpu=native` for portability.
 
 ## Embedding server
