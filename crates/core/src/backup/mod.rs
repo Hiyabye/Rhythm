@@ -459,7 +459,7 @@ fn create_cancellable(
     for (name, source, expected) in &sources {
         check_cancellation(Some(cancellation))?;
         let mut input = File::open(source).map_err(|_| {
-            format!("백업할 파일을 열지 못했습니다. 파일 권한을 확인해 주세요: {name}")
+            format!("백업할 파일을 열지 못했습니다: {name}. 파일 권한을 확인해 주세요.")
         })?;
         zip.start_file(name.as_str(), options)
             .map_err(|_| "백업 압축 파일을 만들지 못했습니다.")?;
