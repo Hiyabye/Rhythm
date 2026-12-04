@@ -16,7 +16,7 @@ Area instructions for `crates/core/src/studium/` (in `rhythm-core`), the GPUI ap
 - **Alerts:** request notification permission only from the existing explicit settings controls; a reserved but uncertain OS handoff is never replayed automatically.
 - **Map:** never execute source HTML/CSS/scripts or add map requests; keep ○/×/★/underline states independent of color; avoid hundreds of focus targets.
 - **Fixtures** must be synthetic; never commit private Studium source or captured school HTML.
-- **Evidence:** fake senders, mocked IPC/clicks and native compilation do not verify native display, click, lifecycle, tray or macOS behavior. Scope native claims to the [recorded validation runs](../../../../docs/ROADMAP.md#verification-status); DOM-triggered native IPC does not establish physical input on recreated WebView2 windows, OS tray menus, monitor recovery or installed-app behavior.
+- **Evidence:** fake senders, GPUI view tests and native compilation do not verify native display, click, lifecycle, tray or macOS behavior. Scope native claims to the [recorded validation runs](../../../../docs/ROADMAP.md#verification-status); view-test presses do not establish physical input, OS tray menus, monitor recovery or installed-app behavior.
 
 ## Focused checks
 
