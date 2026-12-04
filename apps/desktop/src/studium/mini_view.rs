@@ -273,7 +273,7 @@ impl MiniView {
         this
     }
 
-    /// The display worker's signal (`studium://state-changed`).
+    /// The display worker's signal that the seat state changed.
     pub(crate) fn request_refresh(&mut self, cx: &mut Context<Self>) {
         self.reads.pending = true;
         self.refresh(false, false, cx);

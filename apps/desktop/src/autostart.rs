@@ -1,5 +1,5 @@
 //! The OS login item (#344), named by `rhythm_core::lifecycle::autostart_name`
-//! so this validation build never reads or replaces the installed app's entry.
+//! so a validation build never reads or replaces the production app's entry.
 //! macOS writes the same LaunchAgent the v2.x releases write, so an
 //! existing registration keeps working after the update; Windows reuses
 //! `rhythm_core::windows_autostart`. It changes only on the user's switch and

@@ -25,8 +25,8 @@ export function variantsFor(platform, arch) {
 
 const sha256 = (file) => sha256Hex(readFileSync(file));
 
-// GitHub's release CDN intermittently answers CI runners with 5xx; retry those
-// and network errors with backoff, but fail at once on any other status.
+// GitHub's release CDN intermittently answers CI runners with 5xx or 429; retry
+// those and network errors with backoff, but fail at once on any other status.
 // The NSIS stage (stage-nsis.mjs) downloads from the same CDN.
 const DOWNLOAD_ATTEMPTS = 5;
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
