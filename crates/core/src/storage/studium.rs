@@ -52,9 +52,9 @@ impl Store {
         Ok(geometry)
     }
 
-    /// Native close/cleanup captures geometry under admission before calling
-    /// this internal method. It must also work just after extension disable.
-    /// The mini-window UI has no raw geometry write command.
+    /// The shell saves the native mini window's geometry under admission
+    /// when the window closes or the app exits; it must also work just after
+    /// the extension is disabled.
     pub fn studium_save_mini_geometry(&self, geometry: &MiniGeometry) -> Result<(), String> {
         geometry.validate()?;
         let transaction = self

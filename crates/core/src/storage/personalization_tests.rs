@@ -786,6 +786,47 @@ fn an_english_interest_matches_whole_words_only_in_the_indexed_body() {
 }
 
 #[test]
+fn a_term_spelled_differently_twice_still_matches_the_indexed_body() {
+    let (_directory, store) = store();
+    let body = format!("{}모집 분야는 ai 연구", "무관한 본문 내용 ".repeat(60));
+    store
+        .connection
+        .execute(
+            "UPDATE documents SET title='일반 소식',category='일반',body_text=?1 WHERE id=1",
+            [&body],
+        )
+        .unwrap();
+    // One index probe serves both spellings: the interest's `AI` and the
+    // profile's `ai` fold to the same term.
+    save_interest(&store, "AI", 5);
+    store
+        .personalization_save_profile(&PersonalizationProfile {
+            university: String::new(),
+            department: "ai".into(),
+            study_level: String::new(),
+        })
+        .unwrap();
+
+    let recommendations = store.personalization_recommendations(3).unwrap();
+    let item = recommendations
+        .items
+        .iter()
+        .find(|item| item.item.id == 1)
+        .unwrap();
+    assert!(item
+        .reasons
+        .iter()
+        .any(|reason| reason.contains("관심 분야 ‘AI’")));
+    assert!(
+        item.reasons
+            .iter()
+            .any(|reason| reason == "프로필 정보와 일치"),
+        "{:?}",
+        item.reasons
+    );
+}
+
+#[test]
 fn short_interest_terms_retrieve_old_documents_outside_recent_candidates() {
     let (_directory, store) = store();
     add_document(
@@ -937,6 +978,29 @@ fn negative_feedback_is_document_scoped_and_beats_positive_relevance() {
         .interests
         .iter()
         .any(|interest| interest.origin == "learned"));
+}
+#[test]
+fn feedback_dated_after_today_still_counts_as_recent() {
+    let (_directory, store) = store();
+    save_interest(&store, "장학", 5);
+    store
+        .personalization_set_feedback(2, Some("not_interested"))
+        .unwrap();
+    // The clock was set back after the feedback was given.
+    store
+        .connection
+        .execute(
+            "UPDATE personalization_feedback SET updated_at=?1",
+            [format!("{}T00:00:00Z", date_offset(-3))],
+        )
+        .unwrap();
+    let recommendations = store.personalization_recommendations(3).unwrap();
+    let last = recommendations.items.last().unwrap();
+    assert_eq!(last.item.id, 2);
+    assert!(last
+        .reasons
+        .iter()
+        .any(|reason| reason.contains("관심 없음")));
 }
 #[test]
 fn unsubscribed_sources_are_not_recommended() {

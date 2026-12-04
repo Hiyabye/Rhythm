@@ -195,6 +195,7 @@ pub(super) fn map_candidate(
 pub(super) struct ScoringContext {
     snapshot: PersonalizationSnapshot,
     terms: Vec<String>,
+    /// Folded term → its index in `terms` (bit in `full_text_matches`).
     term_indices: HashMap<String, usize>,
     has_preferences: bool,
     /// `None` while the AI extension is off or no saved/interested notice has
@@ -277,7 +278,13 @@ pub(super) struct ScoredCandidate {
 pub(super) fn score_candidate(context: &ScoringContext, candidate: &Candidate) -> ScoredCandidate {
     let item = &candidate.item;
     let feedback = candidate.feedback.as_deref();
-    let feedback_age = candidate.feedback_updated_at.as_deref().and_then(date_days);
+    // Feedback dated after today (the clock was set back) is today's: a
+    // negative age would fall outside every window and drop it entirely.
+    let feedback_age = candidate
+        .feedback_updated_at
+        .as_deref()
+        .and_then(date_days)
+        .map(|age| age.max(0));
     let last_revision_age = candidate.last_revision_at.as_deref().and_then(date_days);
     let mut score = 0i32;
     let mut reasons = Vec::new();
@@ -301,7 +308,7 @@ pub(super) fn score_candidate(context: &ScoringContext, candidate: &Candidate) -
                 matches_folded(&searchable_folded, term)
                     || context
                         .term_indices
-                        .get(term)
+                        .get(&folded(term))
                         .is_some_and(|index| candidate.full_text_matches & (1u32 << *index) != 0)
             });
         if matched {
@@ -382,7 +389,7 @@ pub(super) fn score_candidate(context: &ScoringContext, candidate: &Candidate) -
             && (matches_folded(&searchable_folded, value)
                 || context
                     .term_indices
-                    .get(value.as_str())
+                    .get(&folded(value))
                     .is_some_and(|index| candidate.full_text_matches & (1u32 << *index) != 0))
         {
             score += amount;
@@ -479,10 +486,12 @@ impl Store {
                 terms.push(term.clone());
             }
         }
+        // Keyed like the deduplication above: a spelling that folds to a
+        // kept term shares its index probe.
         let term_indices = terms
             .iter()
             .enumerate()
-            .map(|(index, term)| (term.clone(), index))
+            .map(|(index, term)| (folded(term), index))
             .collect::<HashMap<_, _>>();
         let similarity = if self.enabled(crate::extensions::AI)? {
             self.similarity_anchors()?

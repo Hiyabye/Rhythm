@@ -298,6 +298,37 @@ fn a_snapshot_then_segments_mirror_the_feed() {
 }
 
 #[test]
+fn a_committed_removal_still_returns_its_files_when_the_recompute_fails() {
+    let (_directory, store) = database();
+    let gone = feed_notice("gone", "사라질 공지");
+    store
+        .feed_apply_snapshot(1, &[upsert(1, &gone)], &[])
+        .unwrap();
+    store
+        .connection
+        .execute(
+            "UPDATE resources SET status='downloaded',local_path='resources/ab/cd',bytes=1,sha256=?2
+             WHERE document_id=?1",
+            params![document(&store, "gone"), "0".repeat(64)],
+        )
+        .unwrap();
+    // Make the recompute fail after the file's own transaction.
+    store
+        .connection
+        .execute_batch(
+            "ALTER TABLE personalization_activity RENAME TO personalization_activity_gone;",
+        )
+        .unwrap();
+    assert!(store.recompute_learned().is_err());
+
+    let applied = store.feed_apply_snapshot(2, &[], &[]).unwrap();
+    assert_eq!(applied.removed, 1);
+    assert_eq!(applied.orphaned, vec!["resources/ab/cd".to_string()]);
+    assert!(row(&store, "gone").is_none());
+    assert_eq!(store.feed_cursor().unwrap(), Some(2));
+}
+
+#[test]
 fn a_snapshot_removes_only_notices_that_came_from_the_feed() {
     let (_directory, store) = database();
     // A v1 notice the feed never described, and two feed notices.

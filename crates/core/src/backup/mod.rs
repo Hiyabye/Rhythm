@@ -339,9 +339,11 @@ fn referenced_resources(
             if let Component::Normal(component) = part {
                 current.push(component);
                 let metadata = fs::symlink_metadata(&current)
-                    .map_err(|_| "데이터베이스가 참조하는 첨부 자료가 없습니다.")?;
+                    .map_err(|_| format!("데이터베이스가 참조하는 첨부 자료가 없습니다: {name}"))?;
                 if unsafe_link(&metadata) {
-                    return Err("첨부 자료 경로에 안전하지 않은 링크가 있습니다.".into());
+                    return Err(format!(
+                        "첨부 자료 경로에 안전하지 않은 링크가 있습니다: {name}"
+                    ));
                 }
             }
         }
@@ -456,8 +458,9 @@ fn create_cancellable(
     let mut resource_bytes = 0u64;
     for (name, source, expected) in &sources {
         check_cancellation(Some(cancellation))?;
-        let mut input = File::open(source)
-            .map_err(|_| "백업할 파일을 열지 못했습니다. 파일 권한을 확인해 주세요.")?;
+        let mut input = File::open(source).map_err(|_| {
+            format!("백업할 파일을 열지 못했습니다: {name}. 파일 권한을 확인해 주세요.")
+        })?;
         zip.start_file(name.as_str(), options)
             .map_err(|_| "백업 압축 파일을 만들지 못했습니다.")?;
         let mut hash = Sha256::new();
@@ -466,7 +469,7 @@ fn create_cancellable(
             check_cancellation(Some(cancellation))?;
             let n = input
                 .read(&mut buffer)
-                .map_err(|_| "백업 파일을 읽지 못했습니다.")?;
+                .map_err(|_| format!("백업 파일을 읽지 못했습니다: {name}"))?;
             if n == 0 {
                 break;
             }
@@ -481,7 +484,9 @@ fn create_cancellable(
         let sha256 = format!("{:x}", hash.finalize());
         if let Some((expected_bytes, expected_hash)) = expected {
             if bytes != *expected_bytes || &sha256 != expected_hash {
-                return Err("보관된 첨부 자료가 데이터베이스와 일치하지 않습니다.".into());
+                return Err(format!(
+                    "보관된 첨부 자료가 데이터베이스와 일치하지 않습니다: {name}"
+                ));
             }
             resource_bytes += bytes;
         }
