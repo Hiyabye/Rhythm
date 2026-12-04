@@ -678,11 +678,12 @@ async fn cancellation_unsupported_and_duplicate_admission() {
     let cancel = CancelToken::new();
     cancel.cancel();
     let mut m = inventory(&e);
-    assert!(
-        install(&store, dir.path(), &e, &mut m, &cancel, &Fake::new(bytes))
-            .await
-            .is_err()
-    );
+    let fake = Fake::new(bytes);
+    let error = install(&store, dir.path(), &e, &mut m, &cancel, &fake)
+        .await
+        .unwrap_err();
+    assert!(error.contains("취소"), "{error}");
+    assert_eq!(fake.requests.load(Ordering::SeqCst), 0);
     assert!(!dir.path().join("models").exists());
     let c = Controller::default();
     // Use an ID the catalog does not offer, never a downloadable entry:

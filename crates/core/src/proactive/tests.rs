@@ -124,42 +124,91 @@ fn scheduler_does_not_admit_after_stop_or_when_task_becomes_inactive() {
     assert!(!scheduler::can_admit_task(&stop, &enabled, true, true));
 }
 
-#[test]
-fn scheduler_rechecks_each_batch_admission_after_stop_pause_or_disable() {
-    let (sender, stop) = tokio::sync::watch::channel(false);
-    let active = ProactiveSettings {
-        scheduler_enabled: true,
-        ..ProactiveSettings::default()
-    };
-
-    let mut admissions = 0;
-    for index in 0..3 {
-        if !scheduler::can_admit_task(&stop, &active, true, true) {
-            break;
-        }
-        admissions += 1;
-        if index == 0 {
-            sender.send(true).unwrap();
-        }
-    }
-    assert_eq!(admissions, 1);
-
-    for inactive in [
-        ProactiveSettings {
-            scheduler_paused: true,
-            ..active.clone()
+/// A due task picked before a stop, pause, disable or unsubscribe is checked
+/// again when its turn comes: it is recorded as cancelled and sends nothing.
+#[tokio::test]
+async fn a_due_task_is_rechecked_at_its_turn_after_stop_pause_or_disable() {
+    use crate::{
+        archive::{
+            self,
+            cybercampus::{credentials::Credentials, fake::Fake, Connector},
+            sync::Controller,
         },
-        ProactiveSettings::default(),
+        storage::{
+            proactive::{ProactiveOutcome, ProactiveTaskInput},
+            Store,
+        },
+    };
+    use std::sync::{Arc, Mutex};
+
+    for case in [
+        "pause",
+        "scheduler off",
+        "extension off",
+        "unsubscribe",
+        "stop",
     ] {
-        let (_, stop) = tokio::sync::watch::channel(false);
-        let mut admissions = 0;
-        for prefs in [&active, &inactive] {
-            if !scheduler::can_admit_task(&stop, prefs, true, true) {
-                break;
-            }
-            admissions += 1;
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store::open(&directory.path().join("rhythm.sqlite3")).unwrap();
+        store.set_enabled("proactive", true).unwrap();
+        store.catalog(&archive::definitions()).unwrap();
+        store.set_enabled("cybercampus", true).unwrap();
+        store.subscribe("cybercampus", true).unwrap();
+        let mut settings = store.proactive_settings().unwrap();
+        settings.scheduler_enabled = true;
+        store.proactive_save_settings(&settings).unwrap();
+        let task_id = "source:cybercampus";
+        store
+            .proactive_save_task(&ProactiveTaskInput {
+                task_id: task_id.into(),
+                interval_minutes: 15,
+                enabled: true,
+            })
+            .unwrap();
+        let task = store.proactive_task(task_id).unwrap().unwrap();
+        match case {
+            "pause" => settings.scheduler_paused = true,
+            "scheduler off" => settings.scheduler_enabled = false,
+            "extension off" => store.set_enabled("cybercampus", false).unwrap(),
+            "unsubscribe" => store.subscribe("cybercampus", false).unwrap(),
+            _ => {}
         }
-        assert_eq!(admissions, 1);
+        store.proactive_save_settings(&settings).unwrap();
+        let shared = Arc::new(Mutex::new(store));
+        let controller = Controller::with_connector(Connector::memory());
+        controller
+            .cybercampus
+            .vault
+            .save(&Credentials::new("20990001", "right").unwrap())
+            .unwrap();
+        let transport = Arc::new(Fake::default());
+        let (stop_sender, mut stop) = tokio::sync::watch::channel(case == "stop");
+
+        let outcome = scheduler::run_scheduled_task(
+            &shared,
+            &controller,
+            directory.path(),
+            &transport,
+            &task,
+            &mut stop,
+        )
+        .await
+        .unwrap();
+        drop(stop_sender);
+
+        assert_eq!(outcome, ProactiveOutcome::Cancelled, "{case}");
+        assert!(transport.requests().is_empty(), "{case}");
+        let recorded = shared
+            .lock()
+            .unwrap()
+            .proactive_task(task_id)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            recorded.last_outcome,
+            Some(ProactiveOutcome::Cancelled),
+            "{case}"
+        );
     }
 }
 #[test]
@@ -604,6 +653,10 @@ fn settings_change_waits_until_validated_handoff_finishes() {
     let (started_tx, started_rx) = std::sync::mpsc::channel();
     let (changed_tx, changed_rx) = std::sync::mpsc::channel();
     let mut worker = None;
+    // The store stays locked from the final check through the OS handoff, so
+    // the change cannot land in between. `try_lock` checks that directly
+    // instead of hoping the worker reaches its `lock` before the assertion.
+    let held = || matches!(shared.try_lock(), Err(std::sync::TryLockError::WouldBlock));
     scheduler::handoff_validated(
         &shared,
         vec![item],
@@ -618,14 +671,18 @@ fn settings_change_waits_until_validated_handoff_finishes() {
                 changed_tx.send(()).unwrap();
             }));
             started_rx.recv().unwrap();
+            assert!(held());
+            assert!(store.proactive_settings().unwrap().notifications_enabled);
+            Ok(())
+        },
+        |_| {
+            assert!(held());
             assert!(matches!(
                 changed_rx.try_recv(),
                 Err(std::sync::mpsc::TryRecvError::Empty)
             ));
-            assert!(store.proactive_settings().unwrap().notifications_enabled);
             Ok(())
         },
-        |_| Ok(()),
     )
     .unwrap();
     worker.unwrap().join().unwrap();

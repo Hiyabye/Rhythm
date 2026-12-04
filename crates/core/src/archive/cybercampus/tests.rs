@@ -398,29 +398,53 @@ async fn a_successful_login_resets_the_unrecognised_count() {
     assert!(!stopped(&setup));
 }
 
-/// An eClass that never answers: only transport errors.
-struct Offline;
-impl client::Http for Offline {
+/// The scripted eClass, except that the login POST fails in transport: the
+/// session page answers, so each attempt reaches the login request itself.
+struct LoginUnreachable<'a>(&'a Fake);
+impl client::Http for LoginUnreachable<'_> {
     async fn send(
         &self,
-        _url: &Url,
-        _method: &Method,
-        _cookie: Option<String>,
-        _limit: usize,
-        _cancel: &AtomicBool,
+        url: &Url,
+        method: &Method,
+        cookie: Option<String>,
+        limit: usize,
+        cancel: &AtomicBool,
     ) -> Result<Response, String> {
-        Err("사이버캠퍼스에 안전하게 연결하지 못했습니다.".into())
+        if url.path() == "/ilos/lo/login.acl" {
+            self.0.logins.fetch_add(1, Ordering::SeqCst);
+            return Err("사이버캠퍼스에 안전하게 연결하지 못했습니다.".into());
+        }
+        self.0.send(url, method, cookie, limit, cancel).await
     }
 }
 #[tokio::test]
 async fn transport_failures_do_not_count_as_unrecognised_answers() {
     let setup = setup(Some("right"));
     let cancel = AtomicBool::new(false);
+    let unreachable = LoginUnreachable(&setup.fake);
     for _ in 0..5 {
         setup
             .connector
             .session
-            .login(&Offline, &setup.store, &credentials("right"), &cancel)
+            .login(&unreachable, &setup.store, &credentials("right"), &cancel)
+            .await
+            .unwrap_err();
+    }
+    assert_eq!(setup.fake.logins.load(Ordering::SeqCst), 5);
+    assert!(!stopped(&setup));
+    // Not counted at all: two unrecognised answers afterwards still leave
+    // automatic logins on (the third in a row would stop them).
+    setup
+        .fake
+        .login_pages
+        .lock()
+        .unwrap()
+        .extend([MAINTENANCE.to_string(), MAINTENANCE.into()]);
+    for _ in 0..2 {
+        setup
+            .connector
+            .session
+            .login(&setup.fake, &setup.store, &credentials("right"), &cancel)
             .await
             .unwrap_err();
     }
