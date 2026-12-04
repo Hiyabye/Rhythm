@@ -3,7 +3,11 @@
 //! are drawn as raw SVG data, so no asset source is needed; the color comes
 //! from the element's text color.
 
-use gpui_kit::component::Icon;
+use crate::theme::radius;
+use gpui_kit::{
+    component::{Icon, StyledExt as _},
+    div, px, IntoElement, ParentElement, Rgba, Styled,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Name {
@@ -76,4 +80,18 @@ pub(crate) fn icon(name: Name) -> Icon {
         name.path()
     );
     Icon::default().data(svg.as_bytes())
+}
+
+/// The decorative Beat mark (`.beat`): four bars of 7, 15, 11 and 6 px.
+pub(crate) fn beat(color: Rgba) -> impl IntoElement {
+    div()
+        .h_flex()
+        .items_center()
+        .gap(px(2.))
+        .h(px(16.))
+        .flex_shrink_0()
+        .children(
+            [7., 15., 11., 6.]
+                .map(|height| div().w(px(3.)).h(px(height)).rounded(radius::BAR).bg(color)),
+        )
 }

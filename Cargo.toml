@@ -1,9 +1,10 @@
 [workspace]
 members = ["apps/desktop", "src-tauri", "crates/collector", "crates/core", "crates/embed", "crates/feed", "crates/sources"]
-exclude = ["src-tauri/vendor/mac-usernotifications"]
+exclude = ["src-tauri/vendor/mac-usernotifications", "vendor/gpui-component"]
 resolver = "2"
 
 [patch.crates-io]
+gpui-component = { path = "vendor/gpui-component" }
 mac-usernotifications = { path = "src-tauri/vendor/mac-usernotifications" }
 
 [profile.release]

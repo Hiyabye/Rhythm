@@ -44,7 +44,7 @@ use widgets::{
     footnote, group_title, pane_title, segmented, switch_row, Group, Hint, Row, Segment,
 };
 
-pub(crate) use data::{beat, TrashSelect};
+pub(crate) use data::TrashSelect;
 
 /// `save` in `App.svelte`.
 pub(crate) const SAVED: &str = "설정을 저장했습니다.";

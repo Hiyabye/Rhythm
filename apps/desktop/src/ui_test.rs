@@ -353,7 +353,7 @@ fn open_core(
 }
 
 fn init_ui(backend: Backend, commands: shell::Commands, cx: &mut App) {
-    gpui_kit::init(cx);
+    crate::init_gpui_kit(cx);
     dialog::init(cx);
     a11y::init(cx);
     reader::init(cx);

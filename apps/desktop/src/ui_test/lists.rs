@@ -205,6 +205,33 @@ fn search(harness: &Harness, cx: &mut TestAppContext, query: &str) {
 }
 
 #[gpui_kit::test]
+async fn a_selected_archive_filter_names_its_clear_button_in_korean(cx: &mut TestAppContext) {
+    let harness = Harness::open(
+        cx,
+        Start {
+            page: Page::Inbox,
+            extensions: &[extensions::NOTICES],
+            notices: &SEARCHED,
+            ..Start::default()
+        },
+    )
+    .await;
+    harness
+        .until(cx, |window, _| window.try_find("feed-sogang").is_some())
+        .await;
+    harness.read(cx, |window, cx| window.click("feed-sogang", cx));
+    harness
+        .until(cx, |window, _| window.try_find("clean").is_some())
+        .await;
+    harness.read(cx, |window, _| {
+        let clear = window.find("clean");
+        assert_eq!(clear.role(), Some(Role::Button));
+        assert_eq!(clear.label(), Some("지우기"));
+    });
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
 async fn a_search_lists_only_its_matches_and_clearing_it_lists_everything(cx: &mut TestAppContext) {
     let harness = Harness::open(
         cx,

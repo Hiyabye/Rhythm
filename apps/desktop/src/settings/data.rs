@@ -6,12 +6,7 @@ use super::widgets::{
     disclosure, footnote, group_heading, sync_select, trailing_select, Choice, Group, Hint, Row,
 };
 use crate::a11y::RevealExt as _;
-use crate::{
-    a11y,
-    reader::tenths,
-    theme::{self, radius},
-    window::MainWindow,
-};
+use crate::{a11y, icon::beat, reader::tenths, theme, window::MainWindow};
 use gpui_kit::{
     component::{
         collapsible::Collapsible,
@@ -312,20 +307,6 @@ fn step_line(index: usize, (text, code): Step, cx: &App) -> impl IntoElement {
                 .text_size(px(12.))
                 .text_color(palette.secondary)
                 .child(StyledText::new(text).with_highlights(marked)),
-        )
-}
-
-/// The beat mark (`.beat`): four bars of 7, 15, 11 and 6 px.
-pub(crate) fn beat(color: Rgba) -> impl IntoElement {
-    div()
-        .h_flex()
-        .items_center()
-        .gap(px(2.))
-        .h(px(16.))
-        .flex_shrink_0()
-        .children(
-            [7., 15., 11., 6.]
-                .map(|height| div().w(px(3.)).h(px(height)).rounded(radius::BAR).bg(color)),
         )
 }
 
