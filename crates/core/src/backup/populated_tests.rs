@@ -1210,7 +1210,8 @@ fn backup_rejects_a_resource_changed_after_its_digest_was_recorded() {
 }
 
 /// Writes the populated fixture as a native test profile; never point it at
-/// real app data. Run with RHYTHM_NATIVE_PROFILE_DIR=<fresh>/io.github.hiyabye.rhythm.
+/// real app data. Run with RHYTHM_NATIVE_PROFILE_DIR=<fresh scratch dir> and
+/// open it with a validation build and RHYTHM_VALIDATION_DATA_DIR=<that dir>.
 #[cfg(unix)]
 #[test]
 #[ignore = "writes an isolated native verification profile on request"]
