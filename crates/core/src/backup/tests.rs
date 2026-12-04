@@ -440,17 +440,38 @@ fn backup_refuses_resource_symlinks() {
     let db = directory.path().join("snapshot.db");
     let resources = directory.path().join("resources");
     fs::create_dir(&resources).unwrap();
-    fs::write(&db, b"db").unwrap();
-    symlink(&db, resources.join("linked")).unwrap();
-    assert!(create(
-        &directory.path().join("backup.zip"),
-        &db,
-        &resources,
-        "now".into(),
-        6,
-        0
-    )
-    .is_err());
+    let target = directory.path().join("outside.png");
+    fs::write(&target, b"resource bytes").unwrap();
+    database(&db, 0, Some(("resources/linked.png", b"resource bytes")));
+    symlink(&target, resources.join("linked.png")).unwrap();
+    let archive = directory.path().join("backup.zip");
+    assert_eq!(
+        create(&archive, &db, &resources, "now".into(), 6, 0).unwrap_err(),
+        "첨부 자료 경로에 안전하지 않은 링크가 있습니다: resources/linked.png"
+    );
+    assert!(!archive.exists());
+}
+
+#[test]
+fn a_missing_resource_file_is_named_when_it_blocks_a_backup() {
+    let directory = tempfile::tempdir().unwrap();
+    let db = directory.path().join("snapshot.db");
+    let resources = directory.path().join("resources");
+    fs::create_dir(&resources).unwrap();
+    database(&db, 0, Some(("resources/ab/gone.png", b"resource bytes")));
+    let archive = directory.path().join("backup.zip");
+    assert_eq!(
+        create(&archive, &db, &resources, "now".into(), 6, 0).unwrap_err(),
+        "데이터베이스가 참조하는 첨부 자료가 없습니다: resources/ab/gone.png"
+    );
+    // A file whose bytes changed is named too.
+    fs::create_dir(resources.join("ab")).unwrap();
+    fs::write(resources.join("ab/gone.png"), b"other bytes").unwrap();
+    assert_eq!(
+        create(&archive, &db, &resources, "now".into(), 6, 0).unwrap_err(),
+        "보관된 첨부 자료가 데이터베이스와 일치하지 않습니다: resources/ab/gone.png"
+    );
+    assert!(!archive.exists());
 }
 
 #[cfg(any(unix, windows))]

@@ -124,10 +124,17 @@ pub(super) fn validate_staged_database_cancellable(
         }
         referenced.insert(name.clone());
         let path = staging.join(&name);
-        let (actual_size, actual_hash) = hash_file(&path, cancellation)
-            .map_err(|_| "백업에 데이터베이스가 참조하는 첨부 자료가 없습니다.".to_owned())?;
+        let (actual_size, actual_hash) = hash_file(&path, cancellation).map_err(|error| {
+            if error == CANCELLED {
+                error
+            } else {
+                format!("백업에 데이터베이스가 참조하는 첨부 자료가 없습니다: {name}")
+            }
+        })?;
         if actual_size != size as u64 || actual_hash != expected_hash {
-            return Err("백업 첨부 자료가 데이터베이스와 일치하지 않습니다.".into());
+            return Err(format!(
+                "백업 첨부 자료가 데이터베이스와 일치하지 않습니다: {name}"
+            ));
         }
     }
     drop(rows);
@@ -474,8 +481,13 @@ pub(super) fn managed_model_matches(
     {
         return Ok(false);
     }
-    let (bytes, hash) = hash_file(&path, Some(cancellation))
-        .map_err(|_| "로컬 모델 파일의 무결성을 확인하지 못했습니다.".to_owned())?;
+    let (bytes, hash) = hash_file(&path, Some(cancellation)).map_err(|error| {
+        if error == CANCELLED {
+            error
+        } else {
+            "로컬 모델 파일의 무결성을 확인하지 못했습니다.".to_owned()
+        }
+    })?;
     Ok(bytes == expected_bytes.unwrap_or_default() as u64
         && expected_hash.is_some_and(|expected| hash.eq_ignore_ascii_case(expected)))
 }
