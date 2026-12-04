@@ -72,16 +72,27 @@ test('a matching artifact, signature and key verify', () => {
   assert.equal(check(dir, signature).version, version);
 });
 
-test('the minisign checksum matches the decrypted Tauri fixture key', () => {
-  const [, inner] = Buffer.from(signingEnv.TAURI_SIGNING_PRIVATE_KEY, 'base64').toString('utf8').split('\n');
+function checkSecretKeyChecksum(privateKey, password) {
+  const [, inner] = Buffer.from(privateKey, 'base64').toString('utf8').split('\n');
   const key = Buffer.from(inner, 'base64');
+  assert.equal(key.length, 158);
+  assert.equal(key.toString('ascii', 0, 6), 'EdScB2');
   const secret = key.subarray(54);
   const mask = scryptSync(
-    signingEnv.TAURI_SIGNING_PRIVATE_KEY_PASSWORD, key.subarray(6, 38), secret.length,
+    password, key.subarray(6, 38), secret.length,
     scryptOptions(key.readBigUInt64LE(38), key.readBigUInt64LE(46)),
   );
   for (let i = 0; i < secret.length; i++) secret[i] ^= mask[i];
   assert.deepEqual(minisignSecretChecksum(secret.subarray(0, 72)), secret.subarray(72));
+}
+
+test('the minisign checksum matches the decrypted Tauri fixture key', () => {
+  checkSecretKeyChecksum(signingEnv.TAURI_SIGNING_PRIVATE_KEY, signingEnv.TAURI_SIGNING_PRIVATE_KEY_PASSWORD);
+});
+
+test('the minisign checksum matches a generated password-protected key', () => {
+  const env = generatedSigningEnv();
+  checkSecretKeyChecksum(env.TAURI_SIGNING_PRIVATE_KEY, env.TAURI_SIGNING_PRIVATE_KEY_PASSWORD);
 });
 
 test('the signer decrypts a generated key only with the correct password', () => {
@@ -127,12 +138,14 @@ test('the Node CLI signs with a key generated with an empty password', () => {
     fileURLToPath(new URL('../scripts/disposable-updater-key.mjs', import.meta.url)), keyPath, '--password', '',
   ], { encoding: 'utf8', windowsHide: true });
   assert.equal(keygen.status, 0, keygen.stderr);
+  const privateKey = readFileSync(keyPath, 'utf8');
+  checkSecretKeyChecksum(privateKey, '');
   const publicKey = readFileSync(keyPath + '.pub', 'utf8');
   const result = spawnSync(process.execPath, [
     fileURLToPath(new URL('../scripts/sign-update.mjs', import.meta.url)), '--file', file, '--version', version,
   ], {
     env: {
-      ...process.env, TAURI_SIGNING_PRIVATE_KEY: readFileSync(keyPath, 'utf8'),
+      ...process.env, TAURI_SIGNING_PRIVATE_KEY: privateKey,
       TAURI_SIGNING_PRIVATE_KEY_PASSWORD: '', RHYTHM_UPDATER_PUBKEY: publicKey,
     },
     encoding: 'utf8', windowsHide: true,
