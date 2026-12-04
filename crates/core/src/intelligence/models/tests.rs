@@ -230,6 +230,57 @@ async fn existing_file_in_chosen_folder_is_never_adopted_for_deletion() {
     assert_eq!(model.storage_directory.as_deref(), Some(selected.as_str()));
 }
 #[tokio::test]
+async fn a_corrupt_final_file_in_the_default_folder_is_downloaded_again() {
+    let (root, store, entry, bytes) = fixture();
+    let mut model = inventory(&entry);
+    let full =
+        super::super::model_storage::managed_path(root.path(), &model.path, None, true).unwrap();
+    let mut corrupt = bytes.clone();
+    *corrupt.last_mut().unwrap() ^= 1;
+    std::fs::write(&full, &corrupt).unwrap();
+    let transport = Fake::new(bytes.clone());
+    install(
+        &store,
+        root.path(),
+        &entry,
+        &mut model,
+        &CancelToken::new(),
+        &transport,
+    )
+    .await
+    .unwrap();
+    assert_eq!(model.status, "installed");
+    assert_eq!(std::fs::read(&full).unwrap(), bytes);
+    assert_eq!(transport.requests.load(Ordering::SeqCst), 1);
+}
+#[tokio::test]
+async fn a_corrupt_final_file_in_a_chosen_folder_is_never_deleted() {
+    let (root, store, entry, bytes) = fixture();
+    let destination = tempfile::tempdir().unwrap();
+    let selected = choose_directory(&store, destination.path());
+    let mut model = inventory(&entry);
+    model.storage_directory = Some(selected);
+    // Rhythm's own download, so the file would be adopted if it verified.
+    model.downloaded_bytes = entry.bytes;
+    let full = destination.path().join(format!("{}.gguf", entry.sha256));
+    let mut corrupt = bytes.clone();
+    *corrupt.last_mut().unwrap() ^= 1;
+    std::fs::write(&full, &corrupt).unwrap();
+    let transport = Fake::new(bytes.clone());
+    assert!(install(
+        &store,
+        root.path(),
+        &entry,
+        &mut model,
+        &CancelToken::new(),
+        &transport,
+    )
+    .await
+    .is_err());
+    assert_eq!(std::fs::read(&full).unwrap(), corrupt);
+    assert_eq!(transport.requests.load(Ordering::SeqCst), 0);
+}
+#[tokio::test]
 async fn changing_default_keeps_custom_and_legacy_partial_downloads_in_place() {
     for custom_origin in [false, true] {
         let (root, store, entry, bytes) = fixture();
