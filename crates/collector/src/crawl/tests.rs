@@ -601,14 +601,32 @@ async fn a_failed_page_one_probe_leaves_the_cursor_and_the_failure() {
     // A block page instead of the first listing proves nothing about the end.
     let first = parser::list_url(&definition(MAIN), 1).unwrap().to_string();
     fake.extra.lock().unwrap().insert(
-        first,
+        first.clone(),
         ("<html>blocked</html>".into(), "application/json".into()),
     );
-    let result = run(&state, &fake, MAIN, Budget::default()).await;
+    // The history pass itself, not `run`: there the incremental pass would
+    // fail on the same page 1 before the history probe is ever reached.
+    let crawl = Crawl {
+        state: &state,
+        transport: &fake,
+        cancel: &AtomicBool::new(false),
+        budget: Budget::default(),
+        policies: &Policies::default(),
+    };
+    let mut board = state.board(MAIN).unwrap();
+    let result = crawl
+        .pass(&definition(MAIN), &mut board, Pass::Historical)
+        .await;
     assert!(result.is_err());
+    let paths = fake.paths();
+    let fifth = parser::list_url(&definition(MAIN), 5).unwrap().to_string();
+    assert!(
+        paths.contains(&fifth) && paths.contains(&first),
+        "{paths:?}"
+    );
     let board = state.board(MAIN).unwrap();
     assert!(!board.history_complete);
-    assert_eq!((board.status.as_str(), board.next_page), ("failed", 5));
+    assert_eq!(board.next_page, 5);
     assert!(notices(&state).is_empty());
 }
 
@@ -1398,6 +1416,55 @@ async fn without_a_deadline_each_board_gets_one_history_turn() {
         .filter(|(_, id)| *id < 10)
         .collect();
     assert_eq!(history, [(2, 9), (1, 9)]);
+}
+
+#[tokio::test]
+async fn a_board_whose_incremental_pass_failed_gets_no_history_turn() {
+    let (state, fake, boards) = owing_history();
+    let once = Budget {
+        articles: Some(1),
+        ..Budget::default()
+    };
+    run_boards(&state, &fake, &boards, once, &AtomicBool::new(false)).await;
+    let main = state.board(MAIN).unwrap();
+    assert!(!main.history_complete);
+    // A block page in place of MAIN's first listing fails its next
+    // incremental pass; GENERAL's still succeeds.
+    let first = parser::list_url(&definition(MAIN), 1).unwrap().to_string();
+    fake.extra.lock().unwrap().insert(
+        first.clone(),
+        ("<html>blocked</html>".into(), "application/json".into()),
+    );
+    fake.calls.lock().unwrap().clear();
+    let report = run_boards(&state, &fake, &boards, once, &AtomicBool::new(false)).await;
+    let outcome = |id: &str| {
+        report
+            .outcomes
+            .iter()
+            .find(|(board, _)| board == id)
+            .unwrap()
+            .1
+            .clone()
+    };
+    assert!(outcome(MAIN).is_err());
+    assert!(outcome(GENERAL).is_ok());
+    let main_pages: Vec<_> = (1..=10)
+        .map(|page| {
+            parser::list_url(&definition(MAIN), page)
+                .unwrap()
+                .to_string()
+        })
+        .collect();
+    let listed: Vec<_> = fake
+        .paths()
+        .into_iter()
+        .filter(|url| main_pages.contains(url))
+        .collect();
+    assert_eq!(listed, [first], "MAIN got a history turn");
+    let fetched = details(&fake);
+    assert!(fetched.iter().all(|(board, _)| *board == 1), "{fetched:?}");
+    let after = state.board(MAIN).unwrap();
+    assert_eq!(after.next_page, main.next_page);
 }
 
 fn main_detail(id: u64) -> String {
