@@ -15,7 +15,7 @@ const hostVariants = { 'darwin-arm64': ['metal'], 'win32-x64': ['cpu'] };
 // The app-local VC runtime that scripts/stage-vc-runtime.ps1 stages (its
 // verifier, vc-runtime.ps1, keeps the same list). The Windows llama.cpp DLLs
 // import it and the archives lack it; the app and its installer ship it too.
-export const vcRuntime =['msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll'];
+export const vcRuntime = ['msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll'];
 
 export function variantsFor(platform, arch) {
   const variants = hostVariants[`${platform}-${arch}`];
