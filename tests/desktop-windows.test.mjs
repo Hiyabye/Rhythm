@@ -342,7 +342,7 @@ test('Windows dev replaces the llama tree, stages VC DLLs beside the binary and 
   for (const dll of dlls) assert.equal(readFileSync(join(debug, dll), 'utf8'), dll);
 });
 
-function nsisFixture(t, content, { missing = false } = {}) {
+function nsisFixture(t, content, { missing = false, replies } = {}) {
   const cwd = tempRoot(t);
   const extractDir = join(cwd, 'target', 'release', 'unpack');
   const bytes = Buffer.from('fake pinned zip');
@@ -351,13 +351,19 @@ function nsisFixture(t, content, { missing = false } = {}) {
   const makensis = join(extractDir, 'nsis-' + pin.version, 'Bin', 'makensis.exe');
   const downloads = [];
   const commands = [];
+  const waits = [];
   mkdirSync(extractDir, { recursive: true });
   return {
-    archive, bytes, makensis, downloads, commands,
+    archive, bytes, makensis, downloads, commands, waits,
     run: () => stageNsis({
       cwd, extractDir, pin, env: { SystemRoot: 'D:\\Windows' },
+      wait: async (ms) => { waits.push(ms); },
+      log: () => {},
       fetchImpl: async (url) => {
         downloads.push(url);
+        const reply = replies ? replies.shift() : undefined;
+        if (reply instanceof Error) throw reply;
+        if (typeof reply === 'number') return new Response('', { status: reply });
         return new Response(content ?? bytes);
       },
       run(command, argv) {
@@ -378,6 +384,21 @@ test('NSIS stage validates the downloaded bytes and reuses a verified cache', as
   assert.equal(await stage.run(), stage.makensis);
   assert.deepEqual(stage.downloads, [nsisPin.url]);
   assert.equal(stage.commands.length, 2);
+});
+
+test('NSIS stage retries server errors and network failures, but not client errors', async (t) => {
+  const stage = nsisFixture(t, undefined, { replies: [504, new TypeError('fetch failed'), 429] });
+  assert.equal(await stage.run(), stage.makensis);
+  assert.equal(stage.downloads.length, 4);
+  assert.deepEqual(stage.waits, [5000, 10000, 20000]);
+  assert.deepEqual(readFileSync(stage.archive), stage.bytes);
+
+  const missing = nsisFixture(t, undefined, { replies: [404] });
+  await assert.rejects(missing.run, /Download failed \(404\)/);
+  assert.equal(missing.downloads.length, 1);
+  assert.deepEqual(missing.waits, []);
+  assert.equal(existsSync(missing.archive), false);
+  assert.deepEqual(missing.commands, []);
 });
 
 test('NSIS stage rejects invalid size, same-size wrong hash and a missing pinned tool', async (t) => {
