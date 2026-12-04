@@ -18,7 +18,7 @@
 use crate::{
     sha256_hex,
     state::{State, Unclassified, Unembedded},
-    workers_ai::{Embedder, BATCH, DIMENSIONS, MODEL},
+    workers_ai::{Embedder, Failed, BATCH, DIMENSIONS, MODEL},
 };
 
 pub const BACKFILL_PER_RUN: usize = 1_000;
@@ -149,7 +149,12 @@ async fn prototypes<E: Embedder>(
                     report.neurons += embedded.neurons;
                     vectors.extend(embedded.vectors.iter().map(|vector| encode(vector)));
                 }
-                Err(error) => return Ok(Err(error)),
+                // Part of a prototype set is no use, but it was billed.
+                Err(Failed { done, error }) => {
+                    state.add_neurons(day, done.neurons)?;
+                    report.neurons += done.neurons;
+                    return Ok(Err(error));
+                }
             }
         }
         state.store_prototypes(scope, &vectors)?;
@@ -212,9 +217,11 @@ async fn embed<E: Embedder>(
             .iter()
             .map(|notice| rhythm_embed::input(&notice.title, &notice.body_text))
             .collect();
-        let embedded = match ai.embed(&texts).await {
-            Ok(embedded) => embedded,
-            Err(error) => return Ok(Err(error)),
+        // The vectors a failed batch already returned belong to its leading
+        // notices: they are kept, and their Neurons counted, before stopping.
+        let (embedded, failure) = match ai.embed(&texts).await {
+            Ok(embedded) => (embedded, None),
+            Err(Failed { done, error }) => (done, Some(error)),
         };
         let vectors: Vec<_> = batch
             .iter()
@@ -224,9 +231,12 @@ async fn embed<E: Embedder>(
         state.store_embeddings(scope, day, &vectors, embedded.neurons)?;
         report.neurons += embedded.neurons;
         if backfill_budget.is_some() {
-            report.backfill += batch.len();
+            report.backfill += vectors.len();
         } else {
-            report.fresh += batch.len();
+            report.fresh += vectors.len();
+        }
+        if let Some(error) = failure {
+            return Ok(Err(error));
         }
     }
     Ok(Ok(()))
@@ -263,7 +273,11 @@ async fn canary<E: Embedder>(
                 neurons += embedded.neurons;
                 vectors.extend(embedded.vectors);
             }
-            Err(error) => return Ok(Err(error)),
+            // Part of the canary is no use, but it was billed.
+            Err(Failed { done, error }) => {
+                state.add_neurons(day, done.neurons)?;
+                return Ok(Err(error));
+            }
         }
     }
     let reference = state.canary_reference()?;

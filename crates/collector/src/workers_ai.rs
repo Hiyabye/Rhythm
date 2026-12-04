@@ -15,15 +15,25 @@ const NEURONS_PER_TOKEN: f64 = 1_075.0 / 1_000_000.0;
 const ATTEMPTS: u32 = 3;
 
 /// Unit vectors in input order and the Neurons the request used.
+#[derive(Debug, Default)]
 pub struct Embedded {
     pub vectors: Vec<Vec<f32>>,
     pub neurons: f64,
 }
 
+/// A failed embedding and what it returned before the error: the vectors of
+/// the leading texts, in order, and the Neurons they used. A batch split into
+/// smaller requests can fail after its first part was answered and billed.
+#[derive(Debug)]
+pub struct Failed {
+    pub done: Embedded,
+    pub error: String,
+}
+
 /// Any error stops embedding for the run (quota, 429, authentication or an
 /// unusable response); crawling and publishing go on without new vectors.
 pub trait Embedder {
-    fn embed(&self, texts: &[String]) -> impl Future<Output = Result<Embedded, String>>;
+    fn embed(&self, texts: &[String]) -> impl Future<Output = Result<Embedded, Failed>>;
 }
 
 pub struct WorkersAi {
@@ -66,7 +76,7 @@ impl WorkersAi {
 }
 
 impl Embedder for WorkersAi {
-    async fn embed(&self, texts: &[String]) -> Result<Embedded, String> {
+    async fn embed(&self, texts: &[String]) -> Result<Embedded, Failed> {
         split(self, texts).await
     }
 }
@@ -130,8 +140,9 @@ impl Request for WorkersAi {
 /// summed over its texts: measured 2026-11-18 after the first production run
 /// hit it, 27,565 tokens passed and about 33,000 failed (`3030 input too
 /// big`). A single input is at most 7 KiB (`rhythm_embed::input`), at most
-/// about 5,500 tokens in the same measurement, so the halving ends.
-async fn split<R: Request>(requests: &R, texts: &[String]) -> Result<Embedded, String> {
+/// about 5,500 tokens in the same measurement, so the halving ends. Parts are
+/// sent in order, so on an error the parts already answered are a prefix.
+async fn split<R: Request>(requests: &R, texts: &[String]) -> Result<Embedded, Failed> {
     let mut embedded = Embedded {
         vectors: Vec::with_capacity(texts.len()),
         neurons: 0.0,
@@ -148,7 +159,12 @@ async fn split<R: Request>(requests: &R, texts: &[String]) -> Result<Embedded, S
                 let (first, second) = part.split_at(part.len() / 2);
                 parts.extend([second, first]);
             }
-            Err(Failure::TooBig(error) | Failure::Other(error)) => return Err(error),
+            Err(Failure::TooBig(error) | Failure::Other(error)) => {
+                return Err(Failed {
+                    done: embedded,
+                    error,
+                })
+            }
         }
     }
     Ok(embedded)
@@ -341,8 +357,11 @@ mod tests {
             limit: 100,
             calls: Default::default(),
         };
-        let error = split(&fake, &texts(&[10, 500])).await.err().unwrap();
-        assert!(error.contains("too big"), "{error}");
+        let failed = split(&fake, &texts(&[10, 500])).await.err().unwrap();
+        assert!(failed.error.contains("too big"), "{}", failed.error);
+        // The first text was answered before the second failed.
+        assert_eq!(axes(&failed.done), [0]);
+        assert_eq!(failed.done.neurons, 1.0);
         assert_eq!(*fake.calls.borrow(), [2, 1, 1]);
 
         struct Quota;
@@ -351,8 +370,9 @@ mod tests {
                 Err(Failure::Other("4006 daily free allocation used".into()))
             }
         }
-        let error = split(&Quota, &texts(&[10, 10])).await.err().unwrap();
-        assert!(error.contains("4006"), "{error}");
+        let failed = split(&Quota, &texts(&[10, 10])).await.err().unwrap();
+        assert!(failed.error.contains("4006"), "{}", failed.error);
+        assert!(failed.done.vectors.is_empty());
     }
 
     #[test]

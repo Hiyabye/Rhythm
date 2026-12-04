@@ -716,6 +716,33 @@ async fn known_notices_are_rechecked_only_within_thirty_regular_rows() {
 }
 
 #[tokio::test]
+async fn a_notice_reported_gone_is_refetched_past_the_window_and_restored() {
+    let state = State::open_in_memory().unwrap();
+    let fake = Fake::new(vec![
+        (1..=50).collect(),
+        (51..=100).collect(),
+        (101..=150).collect(),
+    ]);
+    historical(&state, &fake, Budget::default()).await;
+    // Both are listed far below the 30-row edit window: 40 was removed, 45
+    // was reported missing just now (so the audit does not ask again yet).
+    exec(
+        &state,
+        &format!(
+            "UPDATE notices SET missing_since={DAY_AGO},removed_at={DAY_AGO} WHERE external_id='40';
+             UPDATE notices SET missing_since=strftime('%Y-%m-%dT%H:%M:%fZ','now')
+              WHERE external_id='45';"
+        ),
+    );
+    fake.calls.lock().unwrap().clear();
+    run(&state, &fake, MAIN, Budget::default()).await.unwrap();
+    let fetched: HashSet<u64> = details(&fake).into_iter().map(|(_, id)| id).collect();
+    assert_eq!(fetched, (1..=31).chain([40, 45]).collect());
+    assert_eq!(deletion(&state, "40"), (None, None));
+    assert_eq!(deletion(&state, "45"), (None, None));
+}
+
+#[tokio::test]
 async fn a_main_notice_over_four_mib_is_archived() {
     let state = State::open_in_memory().unwrap();
     let fake = Fake::new(vec![vec![2, 3]]);
@@ -759,6 +786,40 @@ async fn the_first_incremental_pass_seeds_three_pages_as_history() {
     assert!(!board.history_complete);
     assert_eq!(board.next_page, 1);
     assert!(!fake.paths().iter().any(|url| url.contains("pageNum=4")));
+}
+
+#[tokio::test]
+async fn a_seed_larger_than_the_article_budget_completes_over_runs() {
+    let state = State::open_in_memory().unwrap();
+    let fake = Fake::new(vec![vec![1, 2], vec![1, 3], vec![1, 4], vec![1, 5]]);
+    let budget = Budget {
+        articles: Some(2),
+        ..Budget::default()
+    };
+    let mut runs = 0;
+    while !state.seed_complete(MAIN).unwrap() {
+        runs += 1;
+        assert!(runs <= 3, "the seed restarts from page 1 on every run");
+        let crawl = Crawl {
+            state: &state,
+            transport: &fake,
+            cancel: &AtomicBool::new(false),
+            budget,
+            policies: &Policies::default(),
+        };
+        let mut board = state.board(MAIN).unwrap();
+        crawl
+            .pass(&definition(MAIN), &mut board, Pass::Incremental)
+            .await
+            .unwrap();
+    }
+    assert_eq!(runs, 2);
+    assert_eq!(notices(&state).len(), 4);
+    assert!(notices(&state).iter().all(|n| n.historical));
+    // Every notice of the three seed pages was fetched once.
+    let mut fetched: Vec<u64> = details(&fake).into_iter().map(|(_, id)| id).collect();
+    fetched.sort();
+    assert_eq!(fetched, [1, 2, 3, 4]);
 }
 
 #[tokio::test]
