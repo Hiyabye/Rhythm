@@ -118,7 +118,7 @@ impl Calendar<'_> {
     pub async fn export(&self, destination: &Path) -> Result<CalendarExport, String> {
         let _lease = self.0.operation_gate.shared().await?;
         with_store(&self.0.store, |s| s.calendar_on())?;
-        calendar_export::export(&self.0.store, destination).await
+        calendar_export::export(&self.0.store, destination, self.0.user_agent).await
     }
 
     /// One-shot fallback for a reminder click that arrived before the UI

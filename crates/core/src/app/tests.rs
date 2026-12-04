@@ -380,6 +380,40 @@ async fn a_source_subscribes_only_while_its_extension_is_on() {
     app.shutdown().await;
 }
 
+/// The `.ics` names the app's version from the shell's user agent, not
+/// core's own package version.
+#[tokio::test]
+async fn the_calendar_export_names_the_app_version() {
+    use crate::{extensions::CALENDAR, storage::calendar::TodoInput};
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    let app = App::open_in_dir(
+        root.join("data"),
+        &root.join("resources"),
+        Config {
+            user_agent: "Rhythm/3.0.0",
+            ..config()
+        },
+    )
+    .unwrap();
+    app.feed.postpone();
+    app.settings().set_extension(CALENDAR, true).await.unwrap();
+    let todo = TodoInput {
+        title: "보고서 제출".into(),
+        day: "2026-12-03".into(),
+        ..TodoInput::default()
+    };
+    app.calendar().create_todo(&todo).await.unwrap();
+    let file = root.join("calendar.ics");
+    app.calendar().export(&file).await.unwrap();
+    let text = std::fs::read_to_string(&file).unwrap();
+    assert_eq!(
+        text.split("\r\n").nth(2),
+        Some("PRODID:-//Rhythm//Rhythm 3.0.0//KO")
+    );
+    app.shutdown().await;
+}
+
 #[tokio::test]
 async fn the_calendar_opens_only_while_its_extension_is_on() {
     use crate::{
