@@ -78,7 +78,7 @@ pub async fn offer<T: Transport>(
     cancel: &AtomicBool,
 ) -> Result<Offers, String> {
     let today = parse_day(today).ok_or("invalid date")?;
-    std::fs::create_dir_all(folder).map_err(|e| e.to_string())?;
+    std::fs::create_dir_all(folder).map_err(|e| format!("{}: {e}", folder.display()))?;
     let mut offers = Offers::default();
     let mut weeks = Vec::new();
     let mut written = Vec::new();
