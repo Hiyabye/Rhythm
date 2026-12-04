@@ -929,6 +929,22 @@ async fn hold_feed(app: &Arc<App>) -> tokio::task::JoinHandle<Result<bool, Strin
     task
 }
 
+/// Once exit has begun, a call that was already on its way must not start an
+/// archive job, a body fetch or a feed sync, and admitting a job must not undo
+/// the cancellation exit sent.
+#[tokio::test]
+async fn exit_refuses_jobs_that_arrive_after_it_began() {
+    let directory = tempfile::tempdir().unwrap();
+    let app = open(directory.path()).unwrap();
+    app.shutdown().await;
+    let exiting = crate::operation_gate::EXITING;
+    assert_eq!(app.archive.reserve().unwrap_err(), exiting);
+    assert!(app.archive.cancel_requested());
+    assert_eq!(app.archive().fetch_body(1).await.unwrap_err(), exiting);
+    assert_eq!(app.archive().fetch_resources(1).await.unwrap_err(), exiting);
+    assert_eq!(app.feed().sync().await.unwrap_err(), exiting);
+}
+
 // Pins that exit and maintenance each cancel and join a running job. Only the
 // feed sync can be held through public API and a fake transport; the archive
 // job (needs an eClass login), body fetches (need a stored pending notice) and

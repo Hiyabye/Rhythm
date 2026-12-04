@@ -580,6 +580,10 @@ impl App {
     /// each. The shell calls it once when the process is about to end.
     pub async fn shutdown(&self) {
         self.maintenance_shutdown.store(true, Ordering::Release);
+        // A call already past the admission gate must not start an archive
+        // job or a body fetch now; `Feed::sync` checks the flag above.
+        self.archive.close();
+        self.archive.bodies.close();
         self.updater.shutdown().await;
         // Serialize cancellation against a start already admitted by the
         // gate but not yet registered. Starts recheck shutdown under Store.
