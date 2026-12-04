@@ -21,6 +21,66 @@ pub(crate) fn is_activation(
         )
 }
 
+/// How long an OS handoff (a macOS `send`) may take before its outcome is
+/// treated as unknown.
+#[cfg(any(target_os = "macos", test))]
+pub(crate) const HANDOFF_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
+
+/// How a bounded OS handoff ended.
+#[cfg(any(target_os = "macos", test))]
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Handoff<T> {
+    Sent(T),
+    /// The owner stopped (disable, maintenance, exit) first.
+    Stopped,
+    /// No answer within [`HANDOFF_TIMEOUT`].
+    TimedOut,
+}
+
+/// Awaits `send` until it answers, `stop` resolves or [`HANDOFF_TIMEOUT`]
+/// passes, so a send the OS never answers cannot hold its owner's stop. A
+/// stopped or timed-out handoff may still reach the user: the caller records
+/// it as attempted and never replays it.
+#[cfg(any(target_os = "macos", test))]
+pub(crate) async fn bounded<T>(
+    send: impl std::future::Future<Output = T>,
+    stop: impl std::future::Future<Output = ()>,
+) -> Handoff<T> {
+    tokio::select! {
+        biased;
+        _ = stop => Handoff::Stopped,
+        sent = tokio::time::timeout(HANDOFF_TIMEOUT, send) => match sent {
+            Ok(sent) => Handoff::Sent(sent),
+            Err(_) => Handoff::TimedOut,
+        },
+    }
+}
+
+#[cfg(test)]
+mod handoff_tests {
+    use super::{bounded, Handoff, HANDOFF_TIMEOUT};
+
+    #[tokio::test(start_paused = true)]
+    async fn a_send_that_never_answers_ends_at_the_timeout_or_the_stop() {
+        let started = tokio::time::Instant::now();
+        let outcome = bounded(std::future::pending::<()>(), std::future::pending()).await;
+        assert_eq!(outcome, Handoff::TimedOut);
+        assert_eq!(started.elapsed(), HANDOFF_TIMEOUT);
+
+        let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+        let waiting = tokio::spawn(bounded(std::future::pending::<()>(), async {
+            let _ = stopped.await;
+        }));
+        tokio::task::yield_now().await;
+        drop(stop);
+        assert_eq!(waiting.await.unwrap(), Handoff::Stopped);
+        assert_eq!(
+            bounded(async { 7 }, std::future::pending()).await,
+            Handoff::Sent(7)
+        );
+    }
+}
+
 #[cfg(all(test, target_os = "macos"))]
 mod tests {
     use super::is_activation;

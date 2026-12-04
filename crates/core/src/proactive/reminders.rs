@@ -67,13 +67,25 @@ pub(super) async fn deliver(
                 continue;
             };
             let (title, body) = text(&reminder, &clock);
-            let handle = mac_usernotifications::Notification::new()
+            let send = mac_usernotifications::Notification::new()
                 .title(title)
                 .message(body)
                 .timeout(std::time::Duration::from_secs(1_800))
-                .send()
-                .await
-                .map_err(|_| UNCERTAIN.to_string())?;
+                .send();
+            let mut stopping = stop.clone();
+            // The reservation already latched the reminder, so a stopped or
+            // timed-out handoff is never sent again.
+            let handle = match crate::notification::bounded(send, async {
+                let _ = stopping.wait_for(|stopped| *stopped).await;
+            })
+            .await
+            {
+                crate::notification::Handoff::Sent(sent) => {
+                    sent.map_err(|_| UNCERTAIN.to_string())?
+                }
+                crate::notification::Handoff::Stopped => return Ok(()),
+                crate::notification::Handoff::TimedOut => return Err(UNCERTAIN.into()),
+            };
             let store = store.clone();
             let shell = shell.clone();
             let pending = notifications.pending_reminder.clone();
