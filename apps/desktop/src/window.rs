@@ -1711,7 +1711,8 @@ impl MainWindow {
             .bg(palette.sidebar)
             .child(
                 // `.brand`; the Beat mark is decorative and the icon column
-                // hides the word, as the WebView's compact sidebar does.
+                // hides the word. Wide-only margin puts the mark at 20 px
+                // from the top and left, as the WebView does.
                 div()
                     .h_flex()
                     .items_center()
@@ -1719,7 +1720,9 @@ impl MainWindow {
                     .flex_shrink_0()
                     .pt(px(2.))
                     .when(icon_column, |brand| brand.justify_center().pb(px(14.)))
-                    .when(!icon_column, |brand| brand.px(px(10.)).pb(px(16.)))
+                    .when(!icon_column, |brand| {
+                        brand.mt(px(10.)).ml(px(2.)).px(px(10.)).pb(px(16.))
+                    })
                     .text_size(px(14.))
                     .font_weight(crate::fonts::weight(650))
                     .text_color(palette.text_2)

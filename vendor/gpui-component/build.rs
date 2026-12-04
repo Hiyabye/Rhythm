@@ -1,3 +1,4 @@
+// Rhythm: rebuild the t! macro output when the patched Korean locale changes.
 use std::env;
 
 fn main() {
@@ -7,5 +8,6 @@ fn main() {
         .expect("gpui-kit-assets publishes its icon directory through Cargo metadata");
     println!("cargo:rustc-env=GPUI_KIT_DEFAULT_ICONS_DIR={icons_dir}");
     println!("cargo:rerun-if-changed={icons_dir}");
+    println!("cargo:rerun-if-changed=locales");
     println!("cargo:rerun-if-changed=build.rs");
 }

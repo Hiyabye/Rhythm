@@ -12,21 +12,23 @@ Rhythm uses this fixed 0.12.0 copy through its root `[patch.crates-io]` entry so
 
 ## Local changes
 
-**Korean locale.** `locales/ui.yml` adds a `ko` entry to every one of its 124 keys. Labels use short Korean macOS-style wording and Rhythm's Edit menu terms; months and weekdays use `1월`…`12월` and `일`…`토`, and sentences use polite Korean. No translation keys or existing locales were changed.
+**Korean locale.** `locales/ui.yml` adds a `ko` entry to every one of its 124 keys. Labels use short Korean macOS-style wording and Rhythm's Edit menu terms; months and weekdays use `1월`…`12월` and `일`…`토`, and sentences use polite Korean. No translation keys or existing locales were changed. A file-header comment records Rhythm's modification.
 
-**Vendoring metadata.** The published `README.md` was renamed to `README.upstream.md` so this file could record the patch. `Cargo.toml`, `Cargo.toml.orig`, source files, dependencies, features and the public API are unchanged.
+**Rebuild tracking.** `build.rs` declares `cargo:rerun-if-changed=locales`, with a comment recording the local patch. Cargo therefore expands the `t!` macros again when a Korean value changes instead of leaving stale strings in an incremental build.
+
+**Vendoring metadata.** The published `README.md` was renamed to `README.upstream.md` so this file could record the patch. `Cargo.toml`, `Cargo.toml.orig`, the Rust sources under `src/`, dependencies, features and the public API are unchanged.
 
 **Calendar header limitation.** Korean month and weekday names come from the new locale entries, but `gpui-base` 0.12.0 owns the calendar header and appends its month button before its year button. `gpui-component` only supplies labels and item styling, so this patch does not change that order or claim a year-first `2026년 12월` header. Correcting it requires a separate base-crate change, not a locale-only patch here.
 
-Rhythm selects the locale with `gpui_kit::component::set_locale("ko")` immediately after `gpui_kit::init` in both the app and its view-test setup.
+Rhythm's shared `init_gpui_kit` helper selects the locale with `gpui_kit::component::set_locale("ko")` immediately after `gpui_kit::init` in both the app and its view-test setup.
 
 ## Re-applying on a gpui-kit upgrade
 
 1. Identify the `gpui-component` version required by the new exact `gpui-kit` pin. Verify the cached `.crate`'s SHA-256 against that version's registry checksum in `Cargo.lock` before replacing this directory.
-2. Extract the published files, keep every upstream license and notice, and rename the new upstream README to `README.upstream.md`. Restore this README and the root patch and workspace exclusion if the replacement removed them.
+2. Extract the published files, keep every upstream license and notice, and rename the new upstream README to `README.upstream.md`. Restore this README, the modification comments, the locale rebuild-tracking line in `build.rs`, and the root patch and workspace exclusion if the replacement removed them.
 3. Port every `ko` entry to the new `locales/ui.yml`, translating any newly added keys as well. Update the expected key count in `packaging_tests::every_component_locale_key_has_a_korean_translation` to the new upstream total; that test must cover every key, not only controls Rhythm uses today.
-4. Compare the new component and base calendar sources. Re-check the month/year ordering instead of assuming the limitation still applies or was fixed. Port any separately approved local source change; none is present in this copy.
-5. Update `Cargo.lock` offline and confirm that only the `gpui-component` package entry changed. Run the tests below and Rhythm's `cargo fmt`, Clippy, full `rhythm-desktop` test and CI path checks before committing the upgrade.
+4. Compare the new component and base calendar sources. Re-check the month/year ordering instead of assuming the limitation still applies or was fixed. Port any separately approved local source change; no Rust source under `src/` is patched in this copy.
+5. After the `gpui-kit` upgrade has been resolved, re-applying only this patch should change only the `gpui-component` package entry in `Cargo.lock`. The upgrade itself also changes `gpui-kit` and related package entries as Cargo resolves them. Update the lockfile offline, inspect those distinctions, then run the tests below and Rhythm's `cargo fmt`, Clippy, full `rhythm-desktop` test and CI path checks before committing the upgrade.
 
 ## Testing
 
@@ -37,4 +39,4 @@ cargo test --locked -p rhythm-desktop packaging_tests::every_component_locale_ke
 cargo test --locked -p rhythm-desktop ui_test::lists::a_selected_archive_filter_names_its_clear_button_in_korean -- --exact
 ```
 
-The first test parses `locales/ui.yml` line by line and rejects a missing or empty Korean entry. The second opens the real archive filter harness and checks the selected filter clear button's accessible role and Korean name. Neither test starts the app's background loops or uses the real profile.
+The first test parses `locales/ui.yml` line by line and rejects a missing Korean entry or an empty value, including empty quotes. The second opens the real archive filter harness and checks the selected filter clear button's accessible role and Korean name. Neither test starts the app's background loops or uses the real profile.

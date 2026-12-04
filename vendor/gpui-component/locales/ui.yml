@@ -1,3 +1,4 @@
+# Rhythm added the Korean (`ko`) entries in this file.
 _version: 2
 Attachment:
   Remove:
@@ -486,7 +487,7 @@ Input:
     zh-TW: 增加
   Replace:
     en: Replace
-    ko: "대체"
+    ko: "바꾸기"
     ja: "置換"
     pt-BR: "Substituir"
     ru: "Заменить"
@@ -495,7 +496,7 @@ Input:
     zh-TW: 取代
   Replace All:
     en: Replace All
-    ko: "모두 대체"
+    ko: "모두 바꾸기"
     ja: "すべて置換"
     pt-BR: "Substituir tudo"
     ru: "Заменить все"
@@ -558,7 +559,7 @@ Input:
     zh-TW: 找不到建議
   Learn Spelling:
     en: Learn Spelling
-    ko: "맞춤법 학습"
+    ko: "사전에 추가"
     ja: "スペルを学習"
     pt-BR: "Aprender ortografia"
     ru: "Запомнить написание"
@@ -1130,7 +1131,7 @@ Diff:
     zh-HK: 檔案末尾沒有換行
   Viewer:
     en: Diff for %{name}
-    ko: "%{name}의 차이"
+    ko: "%{name}의 변경 내역"
     ja: "%{name} の差分"
     pt-BR: "Diff de %{name}"
     ru: "Изменения в %{name}"
@@ -1138,7 +1139,7 @@ Diff:
     zh-HK: "%{name} 的差異"
   ViewerFiles:
     en: Diff for %{count} files
-    ko: "파일 %{count}개의 차이"
+    ko: "파일 %{count}개의 변경 내역"
     ja: "%{count} 個のファイルの差分"
     pt-BR: "Diff de %{count} arquivos"
     ru: "Изменения в файлах: %{count}"
