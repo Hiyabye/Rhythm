@@ -435,7 +435,7 @@ impl MainWindow {
                         if let Some(setup) = this.setup.as_mut() {
                             setup.finishing = false;
                         }
-                        this.error = Some(error.into());
+                        this.error = Some(archive_error(&error).into());
                     }
                 }
                 cx.notify();

@@ -1489,7 +1489,7 @@ impl MainWindow {
                             this.follow(route, cx);
                         }
                     }
-                    Err(error) => this.error = Some(error.into()),
+                    Err(error) => this.error = Some(reader::archive_error(&error).into()),
                 }
                 if std::mem::take(&mut this.reread_after_save) {
                     this.reread_settings(cx);
@@ -1517,7 +1517,7 @@ impl MainWindow {
                 }
                 match result {
                     Ok(snapshot) => this.snapshot = Some(snapshot),
-                    Err(error) => this.error = Some(error.into()),
+                    Err(error) => this.error = Some(reader::archive_error(&error).into()),
                 }
                 cx.notify();
             });

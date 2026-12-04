@@ -631,7 +631,7 @@ impl NoticeReader {
             let finished = started.is_ok() && !running;
             let _ = this.update(cx, |this, cx| {
                 match started {
-                    Ok(status) => this.feedback = Some(status.message),
+                    Ok(status) => this.feedback = Some(archive_error(&status.message)),
                     Err(error) => this.error = Some(archive_error(&error)),
                 }
                 this.retrying = running;
