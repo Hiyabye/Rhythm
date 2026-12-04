@@ -655,8 +655,12 @@ impl<T: Transport> Crawl<'_, T> {
                     past_window = windowed && regular_rows >= EDIT_ROWS;
                     regular_rows += 1;
                 }
+                // A stored notice is not refetched outside the edit window,
+                // unless it was reported gone: listed again, it is restored.
                 if !seen.insert(entry.external_id.clone())
-                    || (exists && (historical || past_window))
+                    || (exists
+                        && (historical || past_window)
+                        && !state.reported_gone(&definition.id, &entry.external_id)?)
                 {
                     continue;
                 }
