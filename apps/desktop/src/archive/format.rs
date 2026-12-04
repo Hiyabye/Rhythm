@@ -129,7 +129,6 @@ pub(crate) fn fold_rows(
     rows
 }
 
-/// `마감 12월 1일 오후 6:00 · D-9`, `오늘 마감`, `마감 지남 · 11월 20일`.
 /// Whether the deadline has passed. `closed` is as of the page's read; a
 /// day before today has passed since, on a page left open past midnight.
 pub(crate) fn deadline_closed(deadline: &ItemDeadline, today: NaiveDate) -> bool {
@@ -137,6 +136,7 @@ pub(crate) fn deadline_closed(deadline: &ItemDeadline, today: NaiveDate) -> bool
         || NaiveDate::parse_from_str(&deadline.day, "%Y-%m-%d").is_ok_and(|day| day < today)
 }
 
+/// `마감 12월 1일 오후 6:00 · D-9`, `오늘 마감`, `마감 지남 · 11월 20일`.
 pub(crate) fn deadline_label(
     deadline: &ItemDeadline,
     today: NaiveDate,
