@@ -305,8 +305,8 @@ fn protocol_registered_to_exe(executable: &std::path::Path) -> bool {
 struct RuntimeGuard;
 impl RuntimeGuard {
     fn initialize() -> Result<Self, String> {
-        // A Tauri command can run on an existing STA or on an uninitialized
-        // worker. A failed first call is never balanced; only success is.
+        // The calling thread may already belong to an STA or may be uninitialized.
+        // Only a successful initialization needs a matching uninitialize call.
         unsafe {
             RoInitialize(RO_INIT_MULTITHREADED).or_else(|error| {
                 if error.code().0 == 0x80010106_u32 as i32 {

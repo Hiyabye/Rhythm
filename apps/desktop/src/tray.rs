@@ -1,4 +1,4 @@
-//! The tray icon and its menu (`tray-icon`, the crate the Tauri app uses).
+//! The tray icon and its menu use the `tray-icon` crate.
 //! It is created on the UI thread once GPUI's loop runs, which pumps the OS
 //! messages it needs; menu clicks arrive on a channel a GPUI task drains.
 //! While Studium is on, the display worker puts the read-only 열람실 현황
