@@ -314,11 +314,11 @@ test('app contains the executable, plist, icon, llama.cpp and all notices', opti
   assert.ok(statSync(join(llama, 'llama-server')).mode & 0o100);
   assert.equal(readlinkSync(join(llama, 'libllama.dylib')), 'libllama.1.dylib');
 
-  const tauri = JSON.parse(readFileSync(repoFile('src-tauri/tauri.conf.json'), 'utf8'));
-  const expected = new Map(Object.entries(tauri.bundle.resources)
-    .filter(([, dest]) => dest.startsWith('licenses/'))
-    .map(([source, dest]) => [dest.split('/').at(-1), source.replace(/^\.\.\//, '')]));
-  for (const name of ['gpui-pre-Apache-2.0.txt', 'gpui-component-Apache-2.0.txt', 'Lucide-ISC.txt',
+  const expected = new Map([['Rhythm-GPL-3.0.txt', 'LICENSE']]);
+  for (const name of ['Pretendard-OFL.txt', 'eclass-cli-MIT.txt', 'chrono-LICENSE.txt',
+    'encoding_rs-NOTICE.txt', 'native-tls-MIT.txt', 'hyper-tls-MIT.txt', 'tokio-native-tls-MIT.txt',
+    'mac-usernotifications-MIT.txt', 'mac-usernotifications-Apache-2.0.txt', 'llama.cpp-MIT.txt',
+    'gpui-pre-Apache-2.0.txt', 'gpui-component-Apache-2.0.txt', 'Lucide-ISC.txt',
     'Tauri-template-MIT.txt', 'minisign-verify-MIT.txt', 'semver-MIT.txt']) {
     expected.set(name, 'assets/licenses/' + name);
   }
