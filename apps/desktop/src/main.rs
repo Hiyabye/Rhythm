@@ -48,7 +48,7 @@ use gpui_kit::*;
 use rhythm_core::app::{App as Rhythm, Config, UpdaterConfig};
 use std::sync::Arc;
 
-/// `Rhythm/0.0.0` until the cutover gives this crate the release version.
+/// `Rhythm/<version>`: this crate carries the release version.
 const USER_AGENT: &str = concat!("Rhythm/", env!("CARGO_PKG_VERSION"));
 
 /// The build's identity (`identity.rs`, chosen by `build.rs`). Only a

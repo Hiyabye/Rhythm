@@ -41,6 +41,28 @@ test('the release version check also requires the GPUI Cargo version to match', 
   assert.deepEqual(validate('3.0.0'), ['version=3.0.0\n']);
 });
 
+test('the committed version files pass the release version check for their own tag', () => {
+  const workflow = read('.github/workflows/release.yml');
+  const [, script] = workflow.match(/name: Verify tag and version metadata\n[\s\S]*?node <<'NODE'\n([\s\S]*?)\n\s+NODE/);
+  const version = JSON.parse(read('package.json')).version;
+  const output = [];
+  runInNewContext(script, {
+    process: { env: { RELEASE_TAG: 'v' + version, GITHUB_OUTPUT: 'output' } },
+    console: { log() {} },
+    require(name) {
+      assert.equal(name, 'node:fs');
+      return {
+        readFileSync: (path) => read(path),
+        appendFileSync(path, value) {
+          assert.equal(path, 'output');
+          output.push(value);
+        },
+      };
+    },
+  });
+  assert.deepEqual(output, [`version=${version}\n`]);
+});
+
 test('the Node CI job runs both script suites', () => {
   const workflow = read('.github/workflows/ci.yml');
   const job = workflow.split('\n  node:\n')[1].split('\n  worker:\n')[0];

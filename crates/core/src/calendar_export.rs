@@ -19,9 +19,14 @@ pub struct CalendarExport {
     pub deadlines: usize,
 }
 
-/// Writes the `.ics` file to `destination`. The store lock is released
-/// before the file is written; the caller holds an admission lease.
-pub async fn export(store: &SharedStore, destination: &Path) -> Result<CalendarExport, String> {
+/// Writes the `.ics` file to `destination`. `user_agent` is the app's
+/// `Rhythm/<version>`, whose version names the producer. The store lock is
+/// released before the file is written; the caller holds an admission lease.
+pub async fn export(
+    store: &SharedStore,
+    destination: &Path,
+    user_agent: &str,
+) -> Result<CalendarExport, String> {
     if destination.as_os_str().is_empty() {
         return Err("내보낼 파일 위치를 선택해 주세요.".into());
     }
@@ -33,7 +38,7 @@ pub async fn export(store: &SharedStore, destination: &Path) -> Result<CalendarE
         };
         Ok((s.calendar_open_todos()?, tasks))
     })?;
-    let (text, summary) = ics(&todos, &tasks, Utc::now());
+    let (text, summary) = ics(&todos, &tasks, Utc::now(), &prodid(user_agent));
     if summary.todos + summary.deadlines == 0 {
         return Err("내보낼 할 일이나 마감이 없습니다.".into());
     }
@@ -145,20 +150,36 @@ fn all_day(out: &mut String, day: NaiveDate) {
     );
 }
 
+/// The `PRODID` line for the app's `Rhythm/<version>` user agent. Core's own
+/// package version is not the app's, so the version comes only from the user
+/// agent; without one there, the line names no version.
+fn prodid(user_agent: &str) -> String {
+    let version = user_agent
+        .strip_prefix("Rhythm/")
+        .and_then(|rest| rest.split_whitespace().next())
+        .filter(|version| {
+            version
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || b".-+".contains(&byte))
+        });
+    match version {
+        Some(version) => format!("PRODID:-//Rhythm//Rhythm {version}//KO"),
+        None => "PRODID:-//Rhythm//Rhythm//KO".into(),
+    }
+}
+
 /// The `.ics` text for the todos and the open deadlines among `tasks`.
 fn ics(
     todos: &[CalendarTodo],
     tasks: &[CybercampusTask],
     now: DateTime<Utc>,
+    prodid: &str,
 ) -> (String, CalendarExport) {
     let stamp = now.format("%Y%m%dT%H%M%SZ").to_string();
     let mut out = String::new();
     line(&mut out, "BEGIN:VCALENDAR");
     line(&mut out, "VERSION:2.0");
-    line(
-        &mut out,
-        &format!("PRODID:-//Rhythm//Rhythm {}//KO", env!("CARGO_PKG_VERSION")),
-    );
+    line(&mut out, prodid);
     line(&mut out, "CALSCALE:GREGORIAN");
     line(&mut out, "METHOD:PUBLISH");
     line(&mut out, "X-WR-CALNAME:Rhythm");
@@ -317,6 +338,7 @@ mod tests {
             &[todo(3, "2026-12-31", None, "장학금 서류"), memo, done],
             &[],
             now(),
+            &prodid("Rhythm/3.0.0"),
         );
         assert_eq!(
             summary,
@@ -330,7 +352,7 @@ mod tests {
             [
                 "BEGIN:VCALENDAR",
                 "VERSION:2.0",
-                &format!("PRODID:-//Rhythm//Rhythm {}//KO", env!("CARGO_PKG_VERSION")),
+                "PRODID:-//Rhythm//Rhythm 3.0.0//KO",
                 "CALSCALE:GREGORIAN",
                 "METHOD:PUBLISH",
                 "X-WR-CALNAME:Rhythm",
@@ -369,7 +391,7 @@ mod tests {
             task("6", Some("2026-11-16")),
             task("7", Some("2026-11-15")),
         ];
-        let (text, summary) = ics(&[], &tasks, now());
+        let (text, summary) = ics(&[], &tasks, now(), &prodid("Rhythm/3.0.0"));
         assert_eq!(
             summary,
             CalendarExport {
@@ -407,9 +429,31 @@ mod tests {
     }
 
     #[test]
+    fn the_producer_names_only_the_app_version_from_the_user_agent() {
+        assert_eq!(prodid("Rhythm/3.0.0"), "PRODID:-//Rhythm//Rhythm 3.0.0//KO");
+        assert_eq!(
+            prodid("Rhythm/3.1.0-rc.1 (local university notice archive)"),
+            "PRODID:-//Rhythm//Rhythm 3.1.0-rc.1//KO"
+        );
+        // No version, or not one: no version is invented.
+        for user_agent in ["Rhythm/", "Rhythm", "Other/1.0.0", "Rhythm/3.0.0;x", ""] {
+            assert_eq!(
+                prodid(user_agent),
+                "PRODID:-//Rhythm//Rhythm//KO",
+                "{user_agent}"
+            );
+        }
+    }
+
+    #[test]
     fn long_lines_fold_at_75_octets_on_character_boundaries() {
         let title = "가".repeat(60);
-        let (text, _) = ics(&[todo(1, "2026-11-10", None, &title)], &[], now());
+        let (text, _) = ics(
+            &[todo(1, "2026-11-10", None, &title)],
+            &[],
+            now(),
+            &prodid("Rhythm/3.0.0"),
+        );
         for physical in text.split("\r\n") {
             assert!(physical.len() <= 75, "{physical:?}");
         }
