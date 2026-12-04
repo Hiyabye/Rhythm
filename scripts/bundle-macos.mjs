@@ -91,8 +91,9 @@ export function bundleMacos(profileDir, identity, { distribution, updaterEnv, ru
     const archive = join(pending, archiveName);
     run('tar', ['--no-mac-metadata', '--no-xattrs', '--no-acls', '--no-fflags', '-czf', archive, '-C', appDir, '--', appName],
       { envOverrides: { COPYFILE_DISABLE: '1' } });
-    // Installed v2.x apps update through tauri-plugin-updater, which extracts
-    // entries individually after stripping the bundle prefix.
+    // Both updaters refuse hard links: installed v2.x apps (tauri-plugin-updater)
+    // extract entries one by one after stripping the bundle prefix, and the GPUI
+    // updater accepts only files, directories and symlinks (src/updater/macos.rs).
     const listing = run('tar', ['-tvzf', archive], { capture: true });
     if (/^h/m.test(listing.stdout)) throw new Error('Updater archive contains a hard link.');
     signUpdateFile(archive, identity.version, updaterEnv);
