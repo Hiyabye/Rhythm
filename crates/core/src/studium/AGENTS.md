@@ -24,3 +24,5 @@ Area instructions for `crates/core/src/studium/` (in `rhythm-core`), the GPUI ap
 cargo test --locked -p rhythm-desktop studium
 cargo test --locked -p rhythm-core studium
 ```
+
+The ignored checks in `live_tests.rs` reach the school server. Run them only with explicit approval and never commit their output.

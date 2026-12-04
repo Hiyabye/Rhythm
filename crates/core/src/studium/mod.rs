@@ -1,5 +1,7 @@
 pub mod controller;
 pub mod jobs;
+#[cfg(test)]
+mod live_tests;
 pub mod model;
 pub mod network;
 pub mod notification;
