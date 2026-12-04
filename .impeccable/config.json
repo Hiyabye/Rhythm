@@ -2,6 +2,43 @@
   "detector": {
     "ignoreRules": [],
     "ignoreFiles": [],
-    "ignoreValues": []
+    "ignoreValues": [
+      {
+        "rule": "design-system-font",
+        "value": "맑은 고딕",
+        "files": [
+          "crates/sources/src/fixtures/k2web-liberalarts-detail-425315.html"
+        ],
+        "createdAt": "2026-12-04T16:37:17.377Z",
+        "reason": "Claude: archived Sogang k2web page used as parser test data, not Rhythm UI"
+      },
+      {
+        "rule": "design-system-font",
+        "value": "맑은 고딕",
+        "files": [
+          "crates/sources/src/fixtures/k2web-gsot-detail-420698.html"
+        ],
+        "createdAt": "2026-12-04T16:37:17.401Z",
+        "reason": "Claude: archived Sogang k2web page used as parser test data, not Rhythm UI"
+      },
+      {
+        "rule": "design-system-font",
+        "value": "맑은 고딕",
+        "files": [
+          "crates/sources/src/fixtures/k2web-gsinfo-detail-374796.html"
+        ],
+        "createdAt": "2026-12-04T16:37:17.431Z",
+        "reason": "Claude: archived Sogang k2web page used as parser test data, not Rhythm UI"
+      },
+      {
+        "rule": "design-system-font",
+        "value": "돋움체",
+        "files": [
+          "crates/sources/src/fixtures/k2web-liberalarts-detail-425315.html"
+        ],
+        "createdAt": "2026-12-04T16:37:17.460Z",
+        "reason": "Claude: archived Sogang k2web page used as parser test data, not Rhythm UI"
+      }
+    ]
   }
 }
