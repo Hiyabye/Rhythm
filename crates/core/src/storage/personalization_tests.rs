@@ -437,6 +437,38 @@ fn behavioral_topic_extraction_excludes_known_sensitive_terms() {
     assert!(english.contains("scholarship"));
 }
 #[test]
+fn sensitive_markers_inside_unrelated_english_words_do_not_block_topics() {
+    for (title, topic) in [
+        ("environmental engineering seminar", "environmental"),
+        ("experimental physics lab", "experimental"),
+        ("fundamental research grant", "fundamental"),
+        ("grace period notice", "grace"),
+        ("trace analysis workshop", "trace"),
+    ] {
+        assert!(topics(title, None).contains(topic), "{title}");
+    }
+    // The markers themselves, their inflections and compounds stay excluded.
+    for (title, marker) in [
+        ("mental health program", "mental"),
+        ("mentally demanding work", "mental"),
+        ("race equity forum", "race"),
+        ("races of the region", "race"),
+        ("transgender students meeting", "gender"),
+        ("homosexual rights seminar", "sexual"),
+        ("female engineers network", "male"),
+    ] {
+        let found = topics(title, None);
+        assert!(
+            found.iter().all(|topic| !topic.contains(marker)),
+            "{title}: {found:?}"
+        );
+    }
+    // Korean markers still match anywhere in a token.
+    assert!(topics("성적우수장학금 안내", None)
+        .iter()
+        .all(|topic| !topic.contains("성적")));
+}
+#[test]
 fn learning_requires_distinct_documents_and_feedback_updates_are_idempotent() {
     let (_directory, store) = store();
     store
