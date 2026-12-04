@@ -1,7 +1,7 @@
-import { copyFileSync, cpSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { copyFileSync, cpSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { macosLicenses } from './licenses.mjs';
-import { checksumLine } from './release-common.mjs';
+import { publishDistribution } from './release-common.mjs';
 import { signUpdateFile } from './sign-update.mjs';
 
 export const llamaResources = join('apps', 'desktop', 'binaries', 'llama');
@@ -85,27 +85,18 @@ export function bundleMacos(profileDir, identity, { distribution, updaterEnv, ru
     rmSync(stage, { recursive: true, force: true });
   }
 
-  const pending = mkdtempSync(distribution + '-');
-  try {
-    const finalDmg = join(pending, name);
-    copyFileSync(dmg, finalDmg);
-    const { digest, text } = checksumLine(name, readFileSync(finalDmg));
-    writeFileSync(join(pending, name + '.sha256'), text);
-    const files = [name, name + '.sha256 (' + digest + ')'];
-    if (updaterEnv) {
-      const archiveName = appName + '.tar.gz';
-      const archive = join(pending, archiveName);
-      run('tar', ['--no-mac-metadata', '--no-xattrs', '--no-acls', '--no-fflags', '-czf', archive, '-C', appDir, '--', appName],
-        { envOverrides: { COPYFILE_DISABLE: '1' } });
-      // Tauri extracts entries individually after stripping the bundle prefix.
-      const listing = run('tar', ['-tvzf', archive], { capture: true });
-      if (/^h/m.test(listing.stdout)) throw new Error('Updater archive contains a hard link.');
-      signUpdateFile(archive, identity.version, updaterEnv);
-      files.push(archiveName, archiveName + '.sig');
-    }
-    renameSync(pending, distribution);
-    console.log('Distribution files in ' + distribution + ':\n  ' + files.join('\n  '));
-  } finally {
-    rmSync(pending, { recursive: true, force: true });
-  }
+  publishDistribution(distribution, dmg, name, (pending) => {
+    if (!updaterEnv) return [];
+    const archiveName = appName + '.tar.gz';
+    const archive = join(pending, archiveName);
+    run('tar', ['--no-mac-metadata', '--no-xattrs', '--no-acls', '--no-fflags', '-czf', archive, '-C', appDir, '--', appName],
+      { envOverrides: { COPYFILE_DISABLE: '1' } });
+    // Both updaters refuse hard links: installed v2.x apps (tauri-plugin-updater)
+    // extract entries one by one after stripping the bundle prefix, and the GPUI
+    // updater accepts only files, directories and symlinks (src/updater/macos.rs).
+    const listing = run('tar', ['-tvzf', archive], { capture: true });
+    if (/^h/m.test(listing.stdout)) throw new Error('Updater archive contains a hard link.');
+    signUpdateFile(archive, identity.version, updaterEnv);
+    return [archiveName, archiveName + '.sig'];
+  });
 }
