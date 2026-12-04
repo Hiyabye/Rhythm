@@ -1,17 +1,64 @@
+import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
-export function packageIdentity(packages) {
+export const productionIdentifier = 'io.github.hiyabye.rhythm';
+export const validationSwitch = 'RHYTHM_VALIDATION_BUILD';
+
+/**
+ * The same choice as `Kind::select` in apps/desktop/src/identity.rs, which
+ * compiles the identity in: debug builds are always the validation app, and
+ * a release build is the production app unless the switch is exactly 1.
+ */
+export function identityKind(release, env) {
+  const value = env[validationSwitch];
+  if (value !== undefined && value !== '1') {
+    throw new Error(validationSwitch + ' must be 1 or unset, found ' + JSON.stringify(value) + '.');
+  }
+  return release && value === undefined ? 'production' : 'validation';
+}
+
+/** Reads both identities from `[package.metadata.rhythm.*]` and returns the one for `kind`. */
+export function packageIdentity(packages, kind) {
   const pkg = packages.find(({ name }) => name === 'rhythm');
-  const { identifier, 'product-name': productName } = pkg?.metadata?.rhythm ?? {};
-  if (typeof identifier !== 'string' || !/^[a-zA-Z0-9.-]+$/.test(identifier)
-      || typeof productName !== 'string' || !productName.trim() || /[/\\:\u0000-\u001f]/.test(productName)) {
-    throw new Error('Invalid rhythm package.metadata.rhythm identifier or product-name.');
+  const identities = {};
+  for (const table of ['production', 'validation']) {
+    const { identifier, 'product-name': productName } = pkg?.metadata?.rhythm?.[table] ?? {};
+    if (typeof identifier !== 'string' || !/^[a-zA-Z0-9.-]+$/.test(identifier)
+        || typeof productName !== 'string' || !productName.trim() || /[/\\:\u0000-\u001f]/.test(productName)) {
+      throw new Error('Invalid rhythm package.metadata.rhythm.' + table + ' identifier or product-name.');
+    }
+    const production = identifier === productionIdentifier;
+    if ((production && productName !== 'Rhythm') || (!production && /^rhythm(?:$|_)/i.test(productName))) {
+      throw new Error('Only the production identifier io.github.hiyabye.rhythm can use product names equal to Rhythm or starting with Rhythm_, and it must use Rhythm.');
+    }
+    // `.validation` keeps the validation app off the real profile, even where
+    // case or trailing dots alias names.
+    if (table === 'production' ? !production : !identifier.endsWith('.validation')) {
+      throw new Error('package.metadata.rhythm.production must use ' + productionIdentifier +
+        ' and package.metadata.rhythm.validation an identifier ending with .validation.');
+    }
+    identities[table] = { identifier, productName };
   }
-  const production = identifier === 'io.github.hiyabye.rhythm';
-  if ((production && productName !== 'Rhythm') || (!production && /^rhythm(?:$|_)/i.test(productName))) {
-    throw new Error('Only the production identifier io.github.hiyabye.rhythm can use product names equal to Rhythm or starting with Rhythm_, and it must use Rhythm.');
+  return { kind, ...identities[kind], validationIdentifier: identities.validation.identifier, version: pkg.version };
+}
+
+/**
+ * The binary must embed the identifier its bundle is named for, so a stale or
+ * mismatched build never ships under the other name. The production
+ * identifier is a prefix of the validation one, so a production binary must
+ * also lack the validation identifier.
+ */
+export function checkBinaryIdentity(binary, { kind, identifier, validationIdentifier }) {
+  const bytes = readFileSync(binary);
+  const embeds = (text) => bytes.includes(Buffer.from(text));
+  if (!embeds(identifier) || (kind === 'production' && embeds(validationIdentifier))) {
+    throw new Error(binary + ' was not compiled with the ' + kind + ' identity ' + identifier + '.');
   }
-  return { identifier, productName, version: pkg.version };
+}
+
+/** Says which app a desktop command builds or runs. */
+export function describeIdentity({ kind, identifier, productName }) {
+  return 'Rhythm desktop identity: ' + kind + ', ' + productName + ' (' + identifier + ')';
 }
 
 export function requireTargetDir(targetDir, expectedTargetDir, platform) {

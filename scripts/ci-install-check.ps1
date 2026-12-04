@@ -1,13 +1,15 @@
-# Install and uninstall only the GPUI validation package on the CI runner.
+# Install and uninstall only the validation package on the CI runner. CI
+# builds it with RHYTHM_VALIDATION_BUILD=1; a release build without the switch
+# would be the production app.
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 $metadata = cargo metadata --manifest-path (Join-Path $root 'Cargo.toml') --no-deps --format-version 1 --locked
 if ($LASTEXITCODE -ne 0) { throw "cargo metadata failed ($LASTEXITCODE)." }
 $desktop = ($metadata | ConvertFrom-Json).packages | Where-Object { $_.name -eq 'rhythm' }
-$identifier = $desktop.metadata.rhythm.identifier
-$product = $desktop.metadata.rhythm.'product-name'
-if ($identifier -cne 'io.github.hiyabye.rhythm.gpui.validation' -or $product -cne 'Rhythm GPUI') {
-    throw 'The CI install check requires the GPUI validation identifier and product name.'
+$identifier = $desktop.metadata.rhythm.validation.identifier
+$product = $desktop.metadata.rhythm.validation.'product-name'
+if ($identifier -cne 'io.github.hiyabye.rhythm.gpui.validation' -or $product -cne 'Rhythm Validation') {
+    throw 'The CI install check requires the validation identifier and product name.'
 }
 
 $installer = Join-Path $root "target\release\distribution\$($product)_$($desktop.version)_x64-setup.exe"

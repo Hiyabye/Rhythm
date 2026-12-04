@@ -16,6 +16,9 @@ mod clock;
 mod dialog;
 mod fonts;
 mod icon;
+// `build.rs` picks the build's identity with it; the crate only tests it.
+#[cfg(test)]
+mod identity;
 mod instance;
 mod lifecycle;
 mod meals;
@@ -48,15 +51,17 @@ use std::sync::Arc;
 /// `Rhythm/0.0.0` until the cutover gives this crate the release version.
 const USER_AGENT: &str = concat!("Rhythm/", env!("CARGO_PKG_VERSION"));
 
-/// A validation identifier until the cutover, so this binary never opens the
-/// real profile. Being `.validation`, it also honors
-/// `RHYTHM_VALIDATION_DATA_DIR` (`rhythm_core::paths`).
-const IDENTIFIER: &str = "io.github.hiyabye.rhythm.gpui.validation";
+/// The build's identity (`identity.rs`, chosen by `build.rs`). Debug builds
+/// and release builds with `RHYTHM_VALIDATION_BUILD=1` are the validation app,
+/// which honors `RHYTHM_VALIDATION_DATA_DIR` (`rhythm_core::paths`); other
+/// release builds are the production app and open the real profile.
+const IDENTIFIER: &str = env!("RHYTHM_BUILD_IDENTIFIER");
 
-/// Names only the Windows Start Menu shortcut the notification identity
-/// looks for; not `Rhythm`, so this build never reads the installed app's.
+/// On Windows it names the Start Menu shortcut the notification identity
+/// looks for; only the production app is `Rhythm`, so the validation app never
+/// reads the installed app's.
 #[cfg(any(windows, test))]
-const PRODUCT_NAME: &str = "Rhythm GPUI";
+const PRODUCT_NAME: &str = env!("RHYTHM_BUILD_PRODUCT_NAME");
 
 fn init_gpui_kit(cx: &mut App) {
     gpui_kit::init(cx);
@@ -187,6 +192,7 @@ fn main() {
 
 #[cfg(test)]
 mod packaging_tests {
+    use super::identity::{self, Identity, Kind};
     use super::{IDENTIFIER, PRODUCT_NAME};
 
     #[test]
@@ -230,21 +236,21 @@ mod packaging_tests {
     }
 
     #[test]
-    fn packaging_metadata_matches_runtime_identity() {
-        let manifest = include_str!("../Cargo.toml");
-        let metadata = manifest
-            .split_once("[package.metadata.rhythm]")
-            .expect("GPUI packaging metadata")
-            .1
-            .lines()
-            .skip(1)
-            .take_while(|line| !line.trim_start().starts_with('['));
-        for (key, expected) in [("identifier", IDENTIFIER), ("product-name", PRODUCT_NAME)] {
-            let value = metadata
-                .clone()
-                .filter_map(|line| line.split_once('='))
-                .find_map(|(name, value)| (name.trim() == key).then_some(value.trim()));
-            assert_eq!(value, Some(format!("\"{expected}\"").as_str()), "{key}");
+    fn compiled_identity_matches_the_manifest_for_this_build() {
+        let kind = Kind::select(
+            cfg!(debug_assertions),
+            option_env!("RHYTHM_VALIDATION_BUILD"),
+        )
+        .unwrap();
+        if cfg!(debug_assertions) {
+            assert_eq!(kind, Kind::Validation);
         }
+        assert_eq!(
+            identity::from_manifest(include_str!("../Cargo.toml"), kind),
+            Ok(Identity {
+                identifier: IDENTIFIER,
+                product_name: PRODUCT_NAME,
+            })
+        );
     }
 }

@@ -12,17 +12,23 @@ const script = new URL('../scripts/desktop.mjs', import.meta.url).href;
 const repoFile = (path) => new URL('../' + path, import.meta.url);
 const production = 'io.github.hiyabye.rhythm';
 const identifier = production + '.gpui.validation';
-const productName = 'Rhythm GPUI Test';
+const identities = {
+  production: { identifier: production, 'product-name': 'Rhythm' },
+  validation: { identifier, 'product-name': 'Rhythm Validation' },
+};
+// A release build without the switch is the production app.
+const productName = 'Rhythm';
 const version = '9.8.7';
 const appName = productName + '.app';
 const image = productName + '_' + version + '_aarch64.dmg';
+const validationApp = 'Rhythm Validation.app';
 const distribution = join('target', 'release', 'distribution');
 const options = { skip: process.platform === 'win32' ? 'POSIX command stubs' : false };
 
 function build(t, {
   platform = 'darwin', rustHost = 'aarch64-apple-darwin', args = ['build'],
   env: extraEnv = {}, stageStatus = 0, signatureFlags = 'adhoc,runtime',
-  identity = { identifier, 'product-name': productName }, target = 'target', failAt, setup,
+  metadata = identities, target = 'target', failAt, setup, binaryIdentifier,
 } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'rhythm-desktop-test-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
@@ -56,7 +62,7 @@ const command = basename(path);
 const hasPrivateEnv = Object.keys(process.env).some((name) => /^TAURI_SIGNING_PRIVATE_KEY(_PASSWORD)?$/i.test(name));
 appendFileSync(process.env.TEST_LOG, JSON.stringify({
   command, args, flags: process.env.CARGO_ENCODED_RUSTFLAGS, hasPrivateEnv,
-  hasPublicKey: Boolean(process.env.RHYTHM_UPDATER_PUBKEY),
+  hasPublicKey: Boolean(process.env.RHYTHM_UPDATER_PUBKEY), validationSwitch: process.env.RHYTHM_VALIDATION_BUILD,
 }) + '\n');
 if (command === 'rustc') console.log('host: ' + process.env.TEST_RUST_HOST);
 if (command === 'cargo' && args[0] === 'metadata') console.log(process.env.TEST_METADATA);
@@ -65,7 +71,11 @@ if (command === 'cargo' && args[0] === 'build') {
   const profile = args.includes('--release') ? 'release' : 'debug';
   const output = join('target', profile);
   mkdirSync(output, { recursive: true });
-  writeFileSync(join(output, 'rhythm'), 'cargo-binary', { mode: 0o755 });
+  // Like build.rs: debug builds and the switch compile the validation identity in.
+  const validation = !args.includes('--release') || process.env.RHYTHM_VALIDATION_BUILD === '1';
+  const compiled = process.env.TEST_BINARY_IDENTIFIER || JSON.parse(process.env.TEST_METADATA)
+    .packages.find(({ name }) => name === 'rhythm').metadata.rhythm[validation ? 'validation' : 'production'].identifier;
+  writeFileSync(join(output, 'rhythm'), 'cargo-binary ' + compiled, { mode: 0o755 });
 }
 if (command === 'codesign' && args[0] === '-dvv') {
   console.error('CodeDirectory v=20500 flags=0x10002(' + process.env.TEST_SIGNATURE_FLAGS + ') hashes=3');
@@ -97,9 +107,11 @@ if (command === 'tar') {
   for (const command of ['cargo', 'rustc', 'plutil', 'codesign', 'ditto', 'hdiutil', 'tar']) {
     writeFileSync(join(root, 'bin', command), `#!/bin/sh\nexec "${process.execPath}" "${source}" "$0" "$@"\n`, { mode: 0o755 });
   }
-  const pkg = { name: 'rhythm', version, metadata: { rhythm: identity } };
+  const pkg = { name: 'rhythm', version, metadata: { rhythm: metadata } };
+  const inherited = { ...process.env };
+  delete inherited.RHYTHM_VALIDATION_BUILD;
   const env = {
-    ...process.env,
+    ...inherited,
     TAURI_SIGNING_PRIVATE_KEY: '', TAURI_SIGNING_PRIVATE_KEY_PASSWORD: '', RHYTHM_UPDATER_PUBKEY: '', CARGO_TARGET_DIR: '',
     ...extraEnv,
     PATH: join(root, 'bin') + ':' + process.env.PATH,
@@ -108,6 +120,7 @@ if (command === 'tar') {
     TEST_STAGE_STATUS: String(stageStatus),
     TEST_SIGNATURE_FLAGS: signatureFlags,
     TEST_FAIL_AT: failAt ?? '',
+    TEST_BINARY_IDENTIFIER: binaryIdentifier ?? '',
     TEST_METADATA: JSON.stringify({
       target_directory: realpathSync(root) + '/' + target,
       packages: [{ name: 'rhythm-core', version: '2.4.1' }, pkg],
@@ -238,17 +251,88 @@ test('a hard link in the macOS updater archive prevents publication', options, (
 });
 
 test('reserves the Rhythm name for the production identifier in both directions', options, (t) => {
-  for (const identity of [
-    { identifier, 'product-name': 'Rhythm' },
-    { identifier, 'product-name': 'rHYTHM' },
-    { identifier, 'product-name': 'Rhythm_Test' },
-    { identifier, 'product-name': 'rhythm_Test' },
-    { identifier: production, 'product-name': productName },
+  const validation = (fields) => ({ ...identities, validation: { ...identities.validation, ...fields } });
+  for (const metadata of [
+    validation({ 'product-name': 'Rhythm' }),
+    validation({ 'product-name': 'rHYTHM' }),
+    validation({ 'product-name': 'Rhythm_Test' }),
+    validation({ 'product-name': 'rhythm_Test' }),
+    validation({ identifier: production }),
+    { ...identities, production: { identifier: production, 'product-name': 'Rhythm Validation' } },
   ]) {
-    const result = build(t, { identity });
+    const result = build(t, { metadata });
     assert.notEqual(result.status, 0);
     assert.match(result.stderr, /Only the production identifier/);
     assert.deepEqual(result.commands, ['rustc', 'cargo']);
+  }
+});
+
+test('the production table holds the production app and the validation table a .validation identifier', options, (t) => {
+  for (const metadata of [
+    { ...identities, production: { identifier, 'product-name': 'Rhythm Test' } },
+    { ...identities, validation: { identifier: 'IO.github.hiyabye.rhythm', 'product-name': 'Rhythm Test' } },
+    { ...identities, validation: { identifier: production + '.test', 'product-name': 'Rhythm Test' } },
+    { production: identities.production },
+  ]) {
+    for (const args of [['dev'], ['build'], ['build', '--debug']]) {
+      const result = build(t, { metadata, args });
+      assert.notEqual(result.status, 0);
+      assert.match(result.stderr, /must use io\.github\.hiyabye\.rhythm and .* ending with \.validation|Invalid rhythm package\.metadata\.rhythm\.validation/);
+      assert.deepEqual(result.commands, ['rustc', 'cargo']);
+    }
+  }
+});
+
+test('release builds the production app; debug, dev and the switch build the validation app', options, (t) => {
+  const plistOf = (root, profile, app) =>
+    readFileSync(join(root, 'target', profile, 'bundle/macos', app, 'Contents/Info.plist'), 'utf8');
+  const release = build(t);
+  assert.equal(release.status, 0, release.stderr);
+  assert.match(release.stdout, /identity: production, Rhythm \(io\.github\.hiyabye\.rhythm\)\n/);
+  assert.deepEqual(readdirSync(join(release.root, distribution)).sort(), [image, image + '.sha256']);
+  assert.deepEqual(readdirSync(join(release.root, 'target/release/bundle/macos')), [appName]);
+  assert.match(plistOf(release.root, 'release', appName), /<key>CFBundleIdentifier<\/key>\n  <string>io\.github\.hiyabye\.rhythm<\/string>/);
+  assert.equal(release.calls.findLast(({ command }) => command === 'cargo').validationSwitch, undefined);
+
+  const switched = build(t, { env: { RHYTHM_VALIDATION_BUILD: '1' } });
+  assert.equal(switched.status, 0, switched.stderr);
+  assert.match(switched.stdout, /identity: validation, Rhythm Validation \(io\.github\.hiyabye\.rhythm\.gpui\.validation\)\n/);
+  const validationImage = 'Rhythm Validation_' + version + '_aarch64.dmg';
+  assert.deepEqual(readdirSync(join(switched.root, distribution)).sort(), [validationImage, validationImage + '.sha256']);
+  assert.deepEqual(readdirSync(join(switched.root, 'target/release/bundle/macos')), [validationApp]);
+  assert.match(plistOf(switched.root, 'release', validationApp), new RegExp('<string>' + identifier.replaceAll('.', '\\.') + '</string>'));
+  // Cargo compiles the same identity in, so it must see the switch too.
+  const cargo = switched.calls.findLast(({ command }) => command === 'cargo');
+  assert.deepEqual([cargo.args, cargo.validationSwitch], [['build', '--locked', '--release', '-p', 'rhythm'], '1']);
+
+  for (const args of [['build', '--debug'], ['dev']]) {
+    const result = build(t, { args });
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /identity: validation, Rhythm Validation /, args.join(' '));
+  }
+});
+
+test('an invalid validation switch is refused before staging in every mode', options, (t) => {
+  for (const value of ['0', '', 'true', ' 1']) {
+    for (const args of [['dev'], ['build'], ['build', '--debug'], ['build', '--no-bundle']]) {
+      const result = build(t, { args, env: { RHYTHM_VALIDATION_BUILD: value } });
+      assert.notEqual(result.status, 0);
+      assert.match(result.stderr, /RHYTHM_VALIDATION_BUILD must be 1 or unset/);
+      assert.deepEqual(result.commands, []);
+    }
+  }
+});
+
+test('a binary compiled with the other identity is never bundled', options, (t) => {
+  for (const [env, binaryIdentifier, kind] of [
+    [{}, identifier, 'production'],
+    [{ RHYTHM_VALIDATION_BUILD: '1' }, production, 'validation'],
+  ]) {
+    const result = build(t, { env, binaryIdentifier });
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, new RegExp('was not compiled with the ' + kind + ' identity'));
+    assert.ok(!result.commands.includes('codesign'));
+    assert.ok(!existsSync(join(result.root, distribution)));
   }
 });
 
@@ -302,10 +386,10 @@ test('a checksum write failure leaves neither a distribution nor its temporary s
 test('app contains the executable, plist, icon, llama.cpp and all notices', options, (t) => {
   const result = build(t, { args: ['build', '--debug'] });
   assert.equal(result.status, 0, result.stderr);
-  const contents = join(realpathSync(result.root), 'target/debug/bundle/macos', appName, 'Contents');
+  const contents = join(realpathSync(result.root), 'target/debug/bundle/macos', validationApp, 'Contents');
   const absolute = (...path) => join(contents, ...path);
   assert.deepEqual(readdirSync(absolute('MacOS')), ['rhythm']);
-  assert.equal(readFileSync(absolute('MacOS', 'rhythm'), 'utf8'), 'cargo-binary');
+  assert.equal(readFileSync(absolute('MacOS', 'rhythm'), 'utf8'), 'cargo-binary ' + identifier);
   assert.ok(statSync(absolute('MacOS', 'rhythm')).mode & 0o100);
   assert.equal(readFileSync(absolute('Resources', 'icon.icns'), 'utf8'), 'app-icon');
 
@@ -333,12 +417,12 @@ test('app contains the executable, plist, icon, llama.cpp and all notices', opti
     .map(([, key, value, enabled]) => [key, enabled ? true : value]));
   assert.deepEqual(values, {
     CFBundleDevelopmentRegion: 'English',
-    CFBundleDisplayName: productName,
+    CFBundleDisplayName: 'Rhythm Validation',
     CFBundleExecutable: 'rhythm',
     CFBundleIconFile: 'icon.icns',
     CFBundleIdentifier: identifier,
     CFBundleInfoDictionaryVersion: '6.0',
-    CFBundleName: productName,
+    CFBundleName: 'Rhythm Validation',
     CFBundlePackageType: 'APPL',
     CFBundleShortVersionString: version,
     CFBundleVersion: version,
@@ -374,7 +458,7 @@ test('debug bundles the app, while no-bundle compiles only, and neither distribu
   const env = { TAURI_SIGNING_PRIVATE_KEY: 'ignored' };
   const debug = build(t, { args: ['build', '--debug'], env });
   assert.equal(debug.status, 0, debug.stderr);
-  assert.ok(existsSync(join(debug.root, 'target/debug/bundle/macos', appName)));
+  assert.ok(existsSync(join(debug.root, 'target/debug/bundle/macos', validationApp)));
   const compile = build(t, { args: ['build', '--no-bundle'], env });
   assert.equal(compile.status, 0, compile.stderr);
   assert.deepEqual(compile.commands, ['rustc', 'cargo', 'stage-llama', 'cargo']);

@@ -10,10 +10,16 @@ import { nsisPin, stageNsis } from '../scripts/stage-nsis.mjs';
 import { verifyArtifact } from '../scripts/verify-update.mjs';
 import { signingEnv } from './fixtures/updater-signing/fixture.mjs';
 
-const identifier = 'io.github.hiyabye.rhythm.gpui.validation';
-const productName = 'Rhythm GPUI';
+const production = 'io.github.hiyabye.rhythm';
+const validation = 'io.github.hiyabye.rhythm.gpui.validation';
+const identities = {
+  production: { identifier: production, 'product-name': 'Rhythm' },
+  validation: { identifier: validation, 'product-name': 'Rhythm Validation' },
+};
 const version = '0.0.0';
-const installer = 'Rhythm GPUI_0.0.0_x64-setup.exe';
+// A release build without the switch is the production app.
+const installer = 'Rhythm_0.0.0_x64-setup.exe';
+const validationInstaller = 'Rhythm Validation_0.0.0_x64-setup.exe';
 const dlls = ['msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll'];
 const llamaFiles = ['cpu/llama-server.exe', 'cpu/ggml.dll', 'cpu/support/license.txt'];
 const stageOrder = ['host', 'metadata', 'vc-runtime', 'llama', 'build', 'nsis', 'makensis'];
@@ -30,13 +36,17 @@ function write(path, content) {
   writeFileSync(path, content);
 }
 
-function fixture(t, { fail, host = 'x86_64-pc-windows-msvc', cargoTarget, pkg = {}, ...overrides } = {}) {
+function fixture(t, { fail, host = 'x86_64-pc-windows-msvc', cargoTarget, pkg = {}, binaryIdentifier, ...overrides } = {}) {
   const cwd = tempRoot(t);
   const target = join(cwd, 'target');
   const distribution = join(target, 'release', 'distribution');
   const home = join(cwd, 'home');
   const calls = [];
-  const result = { cwd, target, home, distribution, calls };
+  const result = { cwd, target, home, distribution, calls, logs: [] };
+  const metadata = pkg.metadata ?? {
+    production: { ...identities.production, ...pkg.production },
+    validation: { ...identities.validation, ...pkg.validation },
+  };
   const settings = {
     platform: 'win32', arch: 'x64', env: {}, args: ['build'], cwd, home,
     spawn(command, argv, options) {
@@ -55,8 +65,7 @@ function fixture(t, { fail, host = 'x86_64-pc-windows-msvc', cargoTarget, pkg = 
         case 'metadata':
           return { status: 0, stdout: JSON.stringify({
             target_directory: cargoTarget ?? target,
-            packages: [{ name: 'rhythm', version,
-              metadata: { rhythm: { identifier, 'product-name': productName, ...pkg.metadata } },
+            packages: [{ name: 'rhythm', version, metadata: { rhythm: metadata },
               ...(pkg.version ? { version: pkg.version } : {}),
             }],
           }) };
@@ -66,9 +75,13 @@ function fixture(t, { fail, host = 'x86_64-pc-windows-msvc', cargoTarget, pkg = 
         case 'llama':
           for (const file of llamaFiles) write(join(cwd, 'apps', 'desktop', 'binaries', 'llama', file), file);
           break;
-        case 'build':
-          write(join(target, argv.includes('--release') ? 'release' : 'debug', 'rhythm.exe'), Buffer.alloc(1536));
+        case 'build': {
+          // Like build.rs: debug builds and the switch compile the validation identity in.
+          const kind = argv.includes('--release') && options.env.RHYTHM_VALIDATION_BUILD !== '1' ? 'production' : 'validation';
+          const compiled = Buffer.from(binaryIdentifier ?? metadata[kind].identifier);
+          write(join(target, argv.includes('--release') ? 'release' : 'debug', 'rhythm.exe'), Buffer.concat([compiled, Buffer.alloc(1536 - compiled.length)]));
           break;
+        }
         case 'makensis': {
           result.defines = Object.fromEntries(argv.filter((arg) => arg.startsWith('/D'))
             .map((arg) => arg.slice(2).split(/=(.*)/s, 2)));
@@ -85,6 +98,9 @@ function fixture(t, { fail, host = 'x86_64-pc-windows-msvc', cargoTarget, pkg = 
       if (fail === 'nsis') throw new Error('NSIS stage failed (8).');
       result.makensis = join(extractDir, 'nsis-' + nsisPin.version, 'Bin', 'makensis.exe');
       return result.makensis;
+    },
+    log(line) {
+      result.logs.push(line);
     },
     ...overrides,
   };
@@ -153,20 +169,69 @@ test('a keyed distribution publishes the installer, checksum and updater signatu
 });
 
 test('Windows refuses mismatched identity and external Cargo target directories', async (t) => {
-  for (const [metadata, expected] of [
-    [{ 'product-name': 'Rhythm' }, /Only the production identifier/],
-    [{ 'product-name': 'Rhythm_override' }, /Only the production identifier/],
-    [{ identifier: 'io.github.hiyabye.rhythm' }, /Only the production identifier/],
-    [{ identifier: 'IO.github.hiyabye.rhythm' }, /exact production identifier/],
-    [{ 'product-name': identifier }, /distinct from its profile/],
+  for (const [pkg, expected] of [
+    [{ validation: { 'product-name': 'Rhythm' } }, /Only the production identifier/],
+    [{ validation: { 'product-name': 'Rhythm_override' } }, /Only the production identifier/],
+    [{ validation: { identifier: production } }, /Only the production identifier/],
+    [{ production: { 'product-name': 'Rhythm Validation' } }, /Only the production identifier/],
+    [{ validation: { identifier: 'IO.github.hiyabye.rhythm' } }, /ending with \.validation/],
+    [{ production: { identifier: validation, 'product-name': 'Rhythm Test' } }, /must use io\.github\.hiyabye\.rhythm/],
+    [{ metadata: { production: identities.production } }, /Invalid rhythm package\.metadata\.rhythm\.validation/],
+    [{ validation: { 'product-name': validation } }, /distinct from its profile/],
   ]) {
-    const build = fixture(t, { pkg: { metadata } });
+    const build = fixture(t, { pkg, env: { RHYTHM_VALIDATION_BUILD: '1' } });
     await assert.rejects(build.run, expected);
     assert.deepEqual(build.calls.map(([step]) => step), ['host', 'metadata']);
   }
   const build = fixture(t, { cargoTarget: join(tmpdir(), 'elsewhere') });
   await assert.rejects(build.run, /Windows desktop builds require Cargo's target directory/);
   assert.deepEqual(build.calls.map(([step]) => step), ['host', 'metadata']);
+});
+
+test('Windows release builds the production app; debug, dev and the switch build the validation app', async (t) => {
+  const release = fixture(t);
+  await release.run();
+  assert.deepEqual(release.logs, ['Rhythm desktop identity: production, Rhythm (io.github.hiyabye.rhythm)']);
+  assert.deepEqual([release.defines.BUNDLEID, release.defines.PRODUCTNAME], [production, 'Rhythm']);
+  assert.deepEqual(readdirSync(release.distribution).sort(), [installer, installer + '.sha256']);
+  assert.equal(release.calls[4][3].env.RHYTHM_VALIDATION_BUILD, undefined);
+
+  const switched = fixture(t, { env: { RHYTHM_VALIDATION_BUILD: '1' } });
+  await switched.run();
+  assert.deepEqual(switched.logs, ['Rhythm desktop identity: validation, Rhythm Validation (' + validation + ')']);
+  assert.deepEqual([switched.defines.BUNDLEID, switched.defines.PRODUCTNAME], [validation, 'Rhythm Validation']);
+  assert.deepEqual(readdirSync(switched.distribution).sort(), [validationInstaller, validationInstaller + '.sha256']);
+  // Cargo compiles the same identity in, so it must see the switch too.
+  assert.equal(switched.calls[4][3].env.RHYTHM_VALIDATION_BUILD, '1');
+
+  for (const args of [['build', '--debug'], ['dev']]) {
+    const build = fixture(t, { args });
+    await build.run();
+    assert.deepEqual(build.logs, ['Rhythm desktop identity: validation, Rhythm Validation (' + validation + ')'], args.join(' '));
+  }
+});
+
+test('Windows refuses an invalid validation switch before starting tools', async (t) => {
+  for (const value of ['0', '', 'true', ' 1']) {
+    for (const args of [['dev'], ['build'], ['build', '--debug'], ['build', '--no-bundle']]) {
+      const build = fixture(t, { args, env: { RHYTHM_VALIDATION_BUILD: value } });
+      write(join(build.distribution, 'stale-setup.exe'), 'obsolete');
+      await assert.rejects(build.run, /RHYTHM_VALIDATION_BUILD must be 1 or unset/);
+      assert.deepEqual(build.calls, []);
+    }
+  }
+});
+
+test('Windows never packages a binary compiled with the other identity', async (t) => {
+  for (const [env, binaryIdentifier, kind] of [
+    [{}, validation, 'production'],
+    [{ RHYTHM_VALIDATION_BUILD: '1' }, production, 'validation'],
+  ]) {
+    const build = fixture(t, { env, binaryIdentifier });
+    await assert.rejects(build.run, new RegExp('was not compiled with the ' + kind + ' identity'));
+    assert.deepEqual(build.calls.map(([step]) => step), stageOrder.slice(0, 5));
+    assert.equal(existsSync(build.distribution), false);
+  }
 });
 
 test('Windows stages VC runtime, llama, Cargo, pinned NSIS and makensis in order', async (t) => {
@@ -213,7 +278,7 @@ test('makensis receives the metadata and exact payload, and release publishes bo
     ...llamaFiles.map((file) => ['llama\\' + file.replaceAll('/', '\\'), join(src, 'llama', file)]),
   ];
   assert.deepEqual(defines, {
-    BUNDLEID: identifier, PRODUCTNAME: productName, MANUFACTURER: 'github', VERSION: version,
+    BUNDLEID: production, PRODUCTNAME: 'Rhythm', MANUFACTURER: 'github', VERSION: version,
     INSTALLMODE: 'currentUser', ESTIMATEDSIZE: '2',
     OUTFILE: join(scratch, installer), FILES_INCLUDE: join(scratch, 'files.nsh'),
   });
@@ -234,7 +299,7 @@ test('makensis receives the metadata and exact payload, and release publishes bo
   assert.equal(bytes.toString(), 'fake NSIS installer bytes');
   assert.equal(readFileSync(join(distribution, installer + '.sha256'), 'utf8'), digest(bytes) + '  ' + installer + '\n');
 
-  const other = fixture(t, { pkg: { metadata: { 'product-name': 'Rhythm Test' }, version: '9.8.7' } });
+  const other = fixture(t, { pkg: { validation: { 'product-name': 'Rhythm Test' }, version: '9.8.7' }, env: { RHYTHM_VALIDATION_BUILD: '1' } });
   await other.run();
   assert.deepEqual(readdirSync(other.distribution).sort(), ['Rhythm Test_9.8.7_x64-setup.exe', 'Rhythm Test_9.8.7_x64-setup.exe.sha256']);
 });
@@ -250,7 +315,7 @@ test('debug and no-bundle builds leave release distribution alone', async (t) =>
     assert.deepEqual(build.calls.map(([step]) => step), hasInstaller ? stageOrder : stageOrder.slice(0, 5));
     assert.deepEqual(build.calls[4][2], ['build', '--locked', ...cargoFlags, '-p', 'rhythm']);
     assert.equal(existsSync(build.distribution), false);
-    const debugInstaller = join(build.target, 'debug', 'bundle', 'nsis', installer);
+    const debugInstaller = join(build.target, 'debug', 'bundle', 'nsis', validationInstaller);
     assert.equal(existsSync(debugInstaller), hasInstaller);
     if (flags.includes('--debug')) assert.equal(build.calls[4][3].env.CARGO_ENCODED_RUSTFLAGS, undefined);
   }
