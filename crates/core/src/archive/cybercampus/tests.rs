@@ -1008,6 +1008,30 @@ async fn a_notice_that_never_parses_blocks_neither_deadlines_nor_the_seed_nor_a_
 }
 
 #[tokio::test]
+async fn an_archived_notice_whose_edit_never_parses_is_not_viewed_on_every_sync() {
+    let setup = setup(Some("right"));
+    run(&setup).await.unwrap();
+    assert_eq!(views_of(&setup, "9000001"), 1);
+
+    // The row changes and the edited page no longer parses.
+    *setup.fake.notice_list.lock().unwrap() =
+        Some(fixture("notice_list.html").replace("첫 수업은 온라인으로", "첫 수업은 대면으로"));
+    *setup.fake.first_view.lock().unwrap() =
+        Some(FIRST_VIEW.replace("9월 1일 (화) 09:00", "날짜 없음"));
+    setup.fake.clear();
+    run(&setup).await.unwrap();
+    assert_eq!(views_of(&setup, "9000001"), 1);
+
+    setup.fake.clear();
+    run(&setup).await.unwrap();
+    assert_eq!(
+        views_of(&setup, "9000001"),
+        0,
+        "the unchanged row is not viewed again"
+    );
+}
+
+#[tokio::test]
 async fn a_transient_notice_failure_still_fails_the_course_and_keeps_the_seed_open() {
     let setup = setup(Some("right"));
     setup.fake.failing.lock().unwrap().push(VIEW);
