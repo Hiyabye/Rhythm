@@ -789,6 +789,40 @@ async fn the_first_incremental_pass_seeds_three_pages_as_history() {
 }
 
 #[tokio::test]
+async fn a_seed_larger_than_the_article_budget_completes_over_runs() {
+    let state = State::open_in_memory().unwrap();
+    let fake = Fake::new(vec![vec![1, 2], vec![1, 3], vec![1, 4], vec![1, 5]]);
+    let budget = Budget {
+        articles: Some(2),
+        ..Budget::default()
+    };
+    let mut runs = 0;
+    while !state.seed_complete(MAIN).unwrap() {
+        runs += 1;
+        assert!(runs <= 3, "the seed restarts from page 1 on every run");
+        let crawl = Crawl {
+            state: &state,
+            transport: &fake,
+            cancel: &AtomicBool::new(false),
+            budget,
+            policies: &Policies::default(),
+        };
+        let mut board = state.board(MAIN).unwrap();
+        crawl
+            .pass(&definition(MAIN), &mut board, Pass::Incremental)
+            .await
+            .unwrap();
+    }
+    assert_eq!(runs, 2);
+    assert_eq!(notices(&state).len(), 4);
+    assert!(notices(&state).iter().all(|n| n.historical));
+    // Every notice of the three seed pages was fetched once.
+    let mut fetched: Vec<u64> = details(&fake).into_iter().map(|(_, id)| id).collect();
+    fetched.sort();
+    assert_eq!(fetched, [1, 2, 3, 4]);
+}
+
+#[tokio::test]
 async fn a_failed_seed_stays_pending_until_a_safe_completion() {
     let state = State::open_in_memory().unwrap();
     let fake = Fake::new(vec![vec![1, 2], vec![1, 3], vec![1, 4], vec![1, 5]]);
