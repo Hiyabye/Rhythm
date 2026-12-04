@@ -38,21 +38,25 @@ pub(crate) enum Handoff<T> {
 }
 
 /// Awaits `send` until it answers, `stop` resolves or [`HANDOFF_TIMEOUT`]
-/// passes, so a send the OS never answers cannot hold its owner's stop. A
-/// stopped or timed-out handoff may still reach the user: the caller records
-/// it as attempted and never replays it.
+/// passes, so a send the OS never answers cannot hold its owner's stop.
+/// `send` is always polled first: the macOS sender hands the request to the
+/// OS on that first poll, so even a stop that is already set lets the handoff
+/// begin. A stopped or timed-out handoff may therefore still reach the user;
+/// the caller records it as attempted and never replays it.
 #[cfg(any(target_os = "macos", test))]
 pub(crate) async fn bounded<T>(
     send: impl std::future::Future<Output = T>,
     stop: impl std::future::Future<Output = ()>,
 ) -> Handoff<T> {
+    let send = tokio::time::timeout(HANDOFF_TIMEOUT, send);
+    tokio::pin!(send);
     tokio::select! {
         biased;
-        _ = stop => Handoff::Stopped,
-        sent = tokio::time::timeout(HANDOFF_TIMEOUT, send) => match sent {
+        sent = &mut send => match sent {
             Ok(sent) => Handoff::Sent(sent),
             Err(_) => Handoff::TimedOut,
         },
+        _ = stop => Handoff::Stopped,
     }
 }
 
@@ -78,6 +82,20 @@ mod handoff_tests {
             bounded(async { 7 }, std::future::pending()).await,
             Handoff::Sent(7)
         );
+    }
+
+    /// The macOS sender hands the request to the OS on its first poll, so a
+    /// stop that is already set must not keep that poll from happening: the
+    /// caller records the handoff as attempted and never sends it again.
+    #[tokio::test]
+    async fn a_stop_already_set_still_starts_the_handoff() {
+        let started = std::sync::atomic::AtomicBool::new(false);
+        let send = std::future::poll_fn(|_| {
+            started.store(true, std::sync::atomic::Ordering::SeqCst);
+            std::task::Poll::<()>::Pending
+        });
+        assert_eq!(bounded(send, async {}).await, Handoff::Stopped);
+        assert!(started.load(std::sync::atomic::Ordering::SeqCst));
     }
 }
 

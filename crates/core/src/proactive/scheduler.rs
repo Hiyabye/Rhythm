@@ -1161,9 +1161,13 @@ async fn discover_and_deliver(
         .iter()
         .map(|item| (item.event_id, item.attempt_count))
         .collect::<Vec<_>>();
+    // A clone: waiting on the loop's own receiver would mark the stop seen,
+    // and the loop's `stop.changed()` would then miss it.
+    #[cfg(target_os = "macos")]
+    let mut stopping = stop.clone();
     #[cfg(target_os = "macos")]
     let sent = match crate::notification::bounded(notification::show_digest(&deliver), async {
-        let _ = stop.wait_for(|stopped| *stopped).await;
+        let _ = stopping.wait_for(|stopped| *stopped).await;
     })
     .await
     {
