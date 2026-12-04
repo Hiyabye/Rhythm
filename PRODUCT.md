@@ -6,7 +6,7 @@
 
 web
 
-Rhythm is a Tauri 2 desktop app. The UI is Svelte 5 in the system webview (WebKit on macOS, WebView2 on Windows). Supported targets are macOS on Apple Silicon and Windows 11 x64. It is not a website and not a native iOS/Android app.
+Rhythm is a native desktop app written in Rust with the GPUI toolkit (`apps/desktop`), which draws the whole UI itself (Metal on macOS, DirectX on Windows). Supported targets are macOS on Apple Silicon and Windows 11 x64. It is not a website and not a native iOS/Android app.
 
 ## Users
 
@@ -67,8 +67,8 @@ Information architecture: every feature beyond the core shell is a built-in exte
 - **Lifecycle:** Close-to-background, login start, hidden login start, the scheduler and notifications are all off by default. The automatic update check (only in builds with the updater key) is on by default by user decision. It only announces, and installing always needs confirmation.
 - **Backup:** One `.rhythm-backup` file, unencrypted, without model weights. Restore quits the app and finishes on the next manual launch.
 - **Destructive actions** need a confirmation that names what changes and what is kept.
-- **Distribution:** An ad-hoc-signed macOS DMG (not notarized) and an unsigned per-user Windows installer. These are deliberate choices, not gaps. Releases carry Tauri-updater-signed packages for in-app updates, which the user confirms before installing. The in-app install path is verified only under validation identifiers with a loopback manifest (one Mac, one Windows PC). Builds without the key show manual steps.
-- **Frontend:** Svelte 5 runes, TypeScript, Tailwind plus semantic CSS (`src/app.css`), Pretendard bundled locally with no font CDN. The webview cannot rely on remote assets.
+- **Distribution:** An ad-hoc-signed macOS DMG (not notarized) and an unsigned per-user Windows installer. These are deliberate choices, not gaps. Releases carry updater-signed packages for in-app updates, which the user confirms before installing. The in-app install path is verified only on macOS under a validation identifier with a loopback manifest (one Mac); on Windows it has not been observed yet. Builds without the key show manual steps.
+- **UI:** GPUI with gpui-component controls; the design tokens live in `apps/desktop/src/theme.rs`, and Pretendard is embedded in the app. The UI loads no remote assets.
 
 ## Brand Commitments
 

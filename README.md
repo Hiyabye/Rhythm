@@ -37,10 +37,9 @@ macOS(Apple Silicon)와 Windows 11 x64를 지원합니다. [Releases](https://gi
 
 ## 소스에서 빌드
 
-Node.js 22.12+, Rust 1.100+, [Tauri 사전 준비](https://v2.tauri.app/start/prerequisites/)가 필요합니다.
+Node.js 22.12 이상과 Rust 1.100 이상이 필요합니다. Windows에서는 Visual Studio C++ 빌드 도구도 필요합니다. 자세한 준비 방법은 [Windows 빌드 안내](docs/WINDOWS.md)에 있습니다.
 
 ```sh
-npm ci
 npm run desktop          # 개발 모드
 npm run desktop:build    # 릴리스 빌드
 ```
