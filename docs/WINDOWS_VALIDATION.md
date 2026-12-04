@@ -29,6 +29,8 @@ Apart from the GPUI debug build on the school PC (#465), no second PC or VM has 
 | Area | Observed | Not verified |
 | --- | --- | --- |
 | Archive | Bounded live import of one document per supported source (10 documents, 11 resource references, 7 distinct files); offline reopen, integrity and hash checks passed. Two `eng-research` images on `ee.sogang.ac.kr` were blocked by the allowlist as intended | Full history; revisions |
+| Notifications | The WinRT toast sender (the same code that now lives in `crates/core/src/notification/windows.rs`) returned success for one neutral test toast handoff | Visible display, click navigation and one-use tokens in running, hidden and exited states (click tests deferred by the user) |
+| Model folder (0.9.4) | A chosen folder with a Korean path persisted across a restart, and a reset returned to the default `models` folder | Large downloads to a chosen folder in an installed app |
 | Backup and restore | Confirmed restore with app exit and manual relaunch; empty and populated isolated profiles restored with integrity and hash checks; previous profile retained | Model reconciliation and token invalidation in an installed app; power loss |
 
 ## AI on Windows
