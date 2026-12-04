@@ -2467,6 +2467,37 @@ fn purging_all_of_a_huge_trash_stays_below_the_variable_limit() {
     assert!(store.notice_deleted("two", "f33000").unwrap());
 }
 #[test]
+fn notices_in_trash_have_no_resources_to_download() {
+    let (_directory, store) = database();
+    let mut ids = Vec::new();
+    for external in ["1", "2"] {
+        let (id, _) = store
+            .upsert_article(
+                "one",
+                &article(external, "공지", "본문", "2026-11-01"),
+                false,
+            )
+            .unwrap();
+        let revision = store.document(id, None).unwrap().revision_id;
+        store
+            .add_resource_for_test(
+                id,
+                revision,
+                &format!("https://www.sogang.ac.kr/{external}.png"),
+                "x.png",
+                "image",
+            )
+            .unwrap();
+        ids.push(id);
+    }
+    store.trash_documents(&[ids[0]]).unwrap();
+    assert_eq!(store.documents_missing_resources("one").unwrap(), [ids[1]]);
+    store.restore_documents(&[ids[0]]).unwrap();
+    let mut missing = store.documents_missing_resources("one").unwrap();
+    missing.sort_unstable();
+    assert_eq!(missing, ids);
+}
+#[test]
 fn a_committed_purge_still_returns_its_files_when_the_recompute_fails() {
     let (_directory, store) = database();
     let (id, _) = store
