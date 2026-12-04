@@ -27,10 +27,11 @@ const sha256 = (file) => sha256Hex(readFileSync(file));
 
 // GitHub's release CDN intermittently answers CI runners with 5xx; retry those
 // and network errors with backoff, but fail at once on any other status.
+// The NSIS stage (stage-nsis.mjs) downloads from the same CDN.
 const DOWNLOAD_ATTEMPTS = 5;
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-async function fetchWithRetry(url, fetchImpl, wait, log) {
+export async function fetchWithRetry(url, fetchImpl = fetch, wait = sleep, log = console.log) {
   for (let attempt = 1; ; attempt += 1) {
     let failure;
     try {
