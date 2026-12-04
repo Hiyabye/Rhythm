@@ -3,13 +3,8 @@
   "permissions": {
     "allow": [
       "Bash(npm ci)",
-      "Bash(npm run check)",
-      "Bash(npm run build)",
       "Bash(npm run test:desktop)",
       "Bash(npm run test:release)",
-      "Bash(npm run test:ui)",
-      "Bash(npm run test:ui *)",
-      "Bash(npx playwright test *)",
       "Bash(node --test *)",
       "Bash(node scripts/stage-llama.mjs)",
       "Bash(cargo fmt *)",
