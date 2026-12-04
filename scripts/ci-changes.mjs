@@ -11,7 +11,9 @@ const rules = {
     // tests/desktop-windows.test.mjs checks that every license notice is bundled.
     /^assets\/licenses\//,
     // tests/desktop.test.mjs copies the app's license into its bundle fixture.
-    /^LICENSE$/],
+    /^LICENSE$/,
+    // tests/release-workflow.test.mjs runs the release version check on it.
+    /^apps\/desktop\/Cargo\.toml$/],
   rust: [/^crates\//, /^apps\//, /^vendor\//, /^Cargo\.(toml|lock)$/, /^\.cargo\//, /^rust-toolchain/,
     /^(rustfmt|clippy)\.toml$/,
     // Windows CI runs these PowerShell scripts before its Rust tests.

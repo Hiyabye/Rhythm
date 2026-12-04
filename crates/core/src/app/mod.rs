@@ -76,7 +76,7 @@ pub struct Config {
     /// The bundle identifier, which names the data directory.
     pub identifier: String,
     /// `Rhythm/<version>` for the app's own requests. Core cannot name it
-    /// itself: its package version is 0.0.0.
+    /// itself: its package version is 0.0.0, not the app's.
     pub user_agent: &'static str,
     /// A trusted updater key and running version, supplied by keyed builds.
     pub updater: Option<UpdaterConfig>,

@@ -40,7 +40,8 @@ test('each area selects only its own jobs', () => {
   assert.deepEqual(classify(['.impeccable/design.json']), { ...none, rust: true });
   assert.deepEqual(classify(['crates/sources/src/fixtures/main-detail.json']), { ...none, rust: true });
   assert.deepEqual(classify(['crates/sources/Cargo.toml']), { ...none, rust: true, packaging: true });
-  assert.deepEqual(classify(['apps/desktop/Cargo.toml']), { ...none, rust: true, packaging: true });
+  // The release version check test reads the app's manifest.
+  assert.deepEqual(classify(['apps/desktop/Cargo.toml']), { ...none, node: true, rust: true, packaging: true });
   assert.deepEqual(classify(['Cargo.lock']), { ...none, rust: true, packaging: true });
   assert.deepEqual(classify(['scripts/desktop.mjs']), { ...none, node: true, packaging: true });
   assert.deepEqual(classify(['LICENSE']), { ...none, node: true, packaging: true });
