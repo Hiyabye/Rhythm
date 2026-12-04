@@ -4,7 +4,7 @@ import { macosLicenses } from './licenses.mjs';
 import { checksumLine } from './release-common.mjs';
 import { signUpdateFile } from './sign-update.mjs';
 
-export const llamaResources = join('src-tauri', 'binaries', 'llama');
+export const llamaResources = join('apps', 'desktop', 'binaries', 'llama');
 
 function infoPlist({ identifier, productName, version }) {
   const fields = {
@@ -57,7 +57,7 @@ export function bundleMacos(profileDir, identity, { distribution, updaterEnv, ru
   writeFileSync(plist, infoPlist(identity));
   run('plutil', ['-lint', plist]);
   mkdirSync(join(resources, 'licenses'), { recursive: true });
-  copyFileSync(join('src-tauri', 'icons', 'icon.icns'), join(resources, 'icon.icns'));
+  copyFileSync(join('assets', 'icons', 'icon.icns'), join(resources, 'icon.icns'));
   cpSync(llamaResources, join(resources, 'llama'), { recursive: true, verbatimSymlinks: true });
   for (const [name, source] of macosLicenses) {
     copyFileSync(source, join(resources, 'licenses', name));

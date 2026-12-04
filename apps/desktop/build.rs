@@ -6,7 +6,7 @@ fn main() {
         return;
     }
     println!("cargo:rerun-if-changed=windows.rc");
-    println!("cargo:rerun-if-changed=../../src-tauri/icons/icon.ico");
+    println!("cargo:rerun-if-changed=../../assets/icons/icon.ico");
 
     let manifest = include_str!("Cargo.toml");
     // The identifier is checked too, although only the product name reaches

@@ -554,7 +554,7 @@
       {
         "name": "spin",
         "value": "spin .8s linear infinite",
-        "purpose": "Spinner.svelte beside busy buttons and progress lines, only while work runs."
+        "purpose": "Spinner beside busy buttons and progress lines, only while work runs."
       },
       {
         "name": "state-entry",
@@ -578,7 +578,7 @@
       },
       {
         "name": "reduced-motion",
-        "value": "prefers-reduced-motion: reduce disables all animation and transition (CSS rule plus src/lib/motion.ts for Svelte motion)",
+        "value": "The system reduced-motion setting makes animations and transitions draw their end state.",
         "purpose": "Accessibility."
       }
     ],

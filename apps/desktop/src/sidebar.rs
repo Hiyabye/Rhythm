@@ -1,7 +1,6 @@
-//! What the sidebar and the page header show besides the pages, ported from
-//! `App.svelte`: each source extension's boards (`sidebarGroups`), the count
-//! beside each page (`navCount`), the scope a board entry opens 받은 소식 on,
-//! and the sync line's last check (`lastChecked`, `checkedLabel`).
+//! Sidebar and page header details: each source extension's boards, the count
+//! beside each page, the scope a board entry opens 받은 소식 on, and the
+//! sync line's last check.
 
 use crate::{
     archive::{group_scope, organization_label, scope_group},

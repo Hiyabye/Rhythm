@@ -1,4 +1,4 @@
-//! The tray icon and its menu (`tray-icon`, the crate the Tauri app uses).
+//! The tray icon and its menu use the `tray-icon` crate.
 //! It is created on the UI thread once GPUI's loop runs, which pumps the OS
 //! messages it needs; menu clicks arrive on a channel a GPUI task drains.
 //! While Studium is on, the display worker puts the read-only 열람실 현황
@@ -103,11 +103,10 @@ pub(crate) fn show_summary(next: Summary, cx: &mut App) -> Result<(), String> {
 }
 
 fn icon() -> Result<Icon, String> {
-    // The Tauri app's icons, until the cutover moves them (#356).
     #[cfg(target_os = "macos")]
-    let png = include_bytes!("../../../src-tauri/icons/tray-template.png");
+    let png = include_bytes!("../../../assets/icons/tray-template.png");
     #[cfg(not(target_os = "macos"))]
-    let png = include_bytes!("../../../src-tauri/icons/32x32.png");
+    let png = include_bytes!("../../../assets/icons/32x32.png");
     let image = image::load_from_memory_with_format(png, image::ImageFormat::Png)
         .map_err(|error| error.to_string())?
         .into_rgba8();

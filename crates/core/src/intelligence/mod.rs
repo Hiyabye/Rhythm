@@ -428,7 +428,7 @@ pub fn staged_llama() -> Option<PathBuf> {
     let directory = std::env::var_os("RHYTHM_LLAMA_TEST_DIR")
         .map(PathBuf::from)
         .unwrap_or_else(|| {
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../src-tauri/binaries/llama")
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/desktop/binaries/llama")
         });
     directory.is_dir().then_some(directory)
 }

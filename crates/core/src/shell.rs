@@ -5,8 +5,7 @@
 use std::sync::Arc;
 use tokio::sync::broadcast;
 
-/// Something the UI should react to. The Tauri app forwards events with a
-/// noted event name to its frontend.
+/// A change or activation for the shell to handle.
 #[derive(Clone, Debug)]
 pub enum Event {
     /// A notice digest was clicked (`proactive://notification-clicked`).

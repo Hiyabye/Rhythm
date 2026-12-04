@@ -4,10 +4,18 @@ use crate::archive::Client;
 
 use std::sync::atomic::AtomicBool;
 
+fn client() -> Result<Client, String> {
+    Client::new(concat!(
+        "Rhythm/",
+        env!("CARGO_PKG_VERSION"),
+        " (local university notice archive)"
+    ))
+}
+
 #[tokio::test]
 #[ignore = "explicit school-server validation: robots + common + one detail, no retries"]
 async fn live_default_room_uses_production_tls_transport_and_parser() {
-    let client = crate::archive::client().unwrap();
+    let client = client().unwrap();
     let cancel = AtomicBool::new(false);
     let mut session = Session::new(&client, &cancel).await.expect("robots policy");
     let common = session
@@ -68,7 +76,7 @@ async fn live_all_room_layouts_use_the_same_validated_detail_response() {
         }
     }
     let transport = BoundedClient {
-        client: crate::archive::client().unwrap(),
+        client: client().unwrap(),
         requests: AtomicUsize::new(0),
     };
     let cancel = AtomicBool::new(false);

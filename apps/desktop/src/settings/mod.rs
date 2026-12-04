@@ -1,6 +1,5 @@
-//! The 설정 page (#351), ported from `App.svelte`'s settings layout: the pane
-//! list, the pane frame (title, loading line, save notice) and the 확장 기능
-//! (`ExtensionSettings.svelte`) and 일반 panes. 데이터 및 정보 is in
+//! The 설정 page (#351) has the pane list, the pane frame (title, loading
+//! line, save notice) and the 확장 기능 and 일반 panes. 데이터 및 정보 is in
 //! `data.rs`, 알림·백그라운드 in `proactive.rs`, 개인화 in `personalization.rs`
 //! (its picker in `interest_picker.rs`), AI in `ai.rs`, 게시판 and
 //! 사이버캠퍼스 in `feed.rs` (공지 피드) and `boards.rs` (the board manager),
@@ -46,9 +45,9 @@ use widgets::{
 
 pub(crate) use data::TrashSelect;
 
-/// `save` in `App.svelte`.
+/// Feedback after general settings save.
 pub(crate) const SAVED: &str = "설정을 저장했습니다.";
-/// `toggleExtension` in `App.svelte`.
+/// Feedback after extension settings save.
 pub(crate) const EXTENSIONS_SAVED: &str = "확장 기능 설정을 저장했습니다.";
 
 const THEMES: [Segment<&str>; 3] = [
@@ -148,7 +147,7 @@ pub(crate) fn clears_login_item(id: &str, enabled: bool) -> bool {
     !enabled && id == extensions::PROACTIVE
 }
 
-/// Each pane's icon (`settingsPanes` in `src/lib/extensions.ts`).
+/// Each pane's icon.
 fn pane_icon(pane: Pane) -> Name {
     match pane {
         Pane::Extensions => Name::Extensions,
@@ -222,8 +221,7 @@ impl MainWindow {
                             .text_color(palette.accent),
                     )
                     .child(item.label)
-                    // As `settingsPane = id` in `App.svelte`: only the pane
-                    // changes, and the save notice stays.
+                    // Changing panes preserves the save notice.
                     .on_press(cx.listener(move |this, _: &ClickEvent, _, cx| {
                         this.page = target;
                         cx.notify();
@@ -298,8 +296,7 @@ impl MainWindow {
             )
     }
 
-    /// Saves the general settings with `change` applied to the stored ones
-    /// (`{...snapshot.settings, ...patch}` in `App.svelte`).
+    /// Saves the general settings with `change` applied to the stored ones.
     fn save(&mut self, change: impl FnOnce(&mut Settings), cx: &mut Context<Self>) {
         let locked = self.settings_locked(cx);
         let Some(snapshot) = self.snapshot.as_ref().filter(|_| !locked) else {
@@ -427,7 +424,7 @@ impl MainWindow {
                     )),
             )
             .rows(update_preference);
-        // 초기 설정 is a group of its own, as in `App.svelte`.
+        // 초기 설정 is a group of its own.
         div()
             .v_flex()
             .section("general-choices", choices)

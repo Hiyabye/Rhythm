@@ -10,7 +10,6 @@ $rhythmTools = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..\.build-too
 $env:CARGO_HOME = Join-Path $rhythmTools 'cargo'
 $env:RUSTUP_HOME = Join-Path $rhythmTools 'rustup'
 $env:npm_config_cache = Join-Path $rhythmTools 'npm-cache'
-$env:PLAYWRIGHT_BROWSERS_PATH = Join-Path $rhythmTools 'playwright'
 $env:TEMP = Join-Path $rhythmTools 'tmp'
 $env:TMP = $env:TEMP
 New-Item -ItemType Directory -Force $env:TEMP | Out-Null

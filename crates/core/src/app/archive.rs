@@ -268,7 +268,7 @@ impl Archive<'_> {
         LocalImage::check(bytes)
     }
 
-    /// [`Self::local_image`] as a `data:` URI, for the WebView reader.
+    /// [`Self::local_image`] encoded as a `data:` URI.
     pub async fn resource_image(&self, id: i64) -> Result<String, String> {
         Ok(self.local_image(id).await?.data_uri())
     }

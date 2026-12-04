@@ -1,6 +1,4 @@
-//! Pure helpers of the list pages, ported from `ArchiveView.svelte`,
-//! `Highlighted.svelte` and `deadlineLabel`/`groupScope`/`scopeGroup` in
-//! `src/lib/archive-format.ts`.
+//! Formatting, highlighting and group scope helpers for the archive lists.
 
 use crate::{clock, clock::ClockFormat, nav::Page};
 use chrono::NaiveDate;
@@ -48,7 +46,7 @@ pub(crate) fn last_offset(total: u64) -> u32 {
 }
 
 /// The byte ranges of `text` that match a search term, case-insensitively.
-/// As in `Highlighted.svelte`, the leftmost match wins and, at one position,
+/// The leftmost match wins and, at one position,
 /// the longest term, so `컴` never marks only the start of `컴퓨터`.
 pub(crate) fn highlight_ranges(text: &str, query: &str) -> Vec<Range<usize>> {
     let mut terms: Vec<Vec<char>> = query
@@ -228,8 +226,8 @@ pub(crate) fn count(value: u64) -> String {
     out
 }
 
-/// A row's read state as read aloud; the dot only shows it (Svelte's
-/// `sr-only` text). A collapsed row also counts its unread copies.
+/// The accessible label reads the state shown by the row's dot. A
+/// collapsed row also counts its unread copies.
 pub(crate) fn read_state(is_read: bool, hidden_unread: usize) -> String {
     let state = if is_read { "읽음" } else { "읽지 않음" };
     if hidden_unread > 0 {
@@ -327,7 +325,7 @@ mod tests {
         assert!(marked("공지", "없음").is_empty());
         // Matches never overlap: after `aa` the scan continues past it.
         assert_eq!(marked("aaa", "aa"), ["aa"]);
-        // Regex characters are literal, as Svelte escapes them.
+        // Regex metacharacters match literally.
         assert_eq!(marked("C++ (기초)", "c++ (기초)"), ["C++", "(기초)"]);
     }
 

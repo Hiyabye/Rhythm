@@ -1,4 +1,4 @@
-//! The 식단 page, ported from MealsView.svelte: the dormitory menu weeks
+//! The 식단 page shows the dormitory menu weeks
 //! mirrored from the feed (`App::meals().weeks()`, no network).
 //!
 //! GPUI reports an element to assistive technology only when it has an id

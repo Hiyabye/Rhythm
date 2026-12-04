@@ -940,9 +940,8 @@ fn paint_selection(layout: &TextLayout, range: Range<usize>, color: Hsla, window
     }
 }
 
-/// A 2px focus ring just outside `line` (Svelte's `outline: 2px solid
-/// var(--accent); outline-offset: 2px`, drawn closer so it stays clear of
-/// the neighbouring lines).
+/// A 2 px accent focus ring just outside `line`, close enough to stay clear of
+/// the neighbouring lines.
 fn paint_ring(line: Bounds<Pixels>, color: Hsla, window: &mut Window) {
     window.paint_quad(PaintQuad {
         bounds: line.dilate(px(2.)),

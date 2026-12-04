@@ -1,5 +1,4 @@
-//! Lays out a notice's document tree with the WebView reader's look
-//! (`.reader-body` in `src/app.css`): 14 px text on a 28 px line,
+//! Lays out a notice's document tree with 14 px text on a 28 px line,
 //! paragraphs a line apart, tables with collapsed borders and room to
 //! scroll sideways, images at most as wide as the page.
 //!

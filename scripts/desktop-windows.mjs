@@ -152,8 +152,8 @@ export async function desktop({ platform = process.platform, arch = process.arch
   }
   // The llama.cpp DLLs need the VC runtime staged above beside the build.
   run(process.execPath, [join(cwd, 'scripts', 'stage-llama.mjs')]);
-  const llama = join(cwd, 'src-tauri', 'binaries', 'llama');
-  const vc = join(cwd, 'src-tauri', 'binaries', 'vc-runtime');
+  const llama = join(cwd, 'apps', 'desktop', 'binaries', 'llama');
+  const vc = join(cwd, 'apps', 'desktop', 'binaries', 'vc-runtime');
   if (mode === 'dev') {
     const destination = join(profileDir, 'llama');
     rmSync(destination, { recursive: true, force: true });

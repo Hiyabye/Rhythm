@@ -1,5 +1,4 @@
-//! The GPUI desktop app (v3, #339), built on `rhythm-core` beside the shipped
-//! Tauri app until the cutover (#356). This shell (#343) opens the core app,
+//! The GPUI desktop app (#339) is built on `rhythm-core`. The shell opens the core app,
 //! shows the main window with navigation from the extension registry and
 //! stops the core app at quit; the tray, app menu, close-to-background,
 //! single instance and the login item are #344.

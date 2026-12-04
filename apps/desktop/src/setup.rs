@@ -1,5 +1,4 @@
-//! The first-run setup flow (#351), ported from `SetupFlow.svelte` and its
-//! wiring in `App.svelte`. While `Snapshot.onboarding_completed` is false,
+//! The first-run setup flow (#351). While `Snapshot.onboarding_completed` is false,
 //! or after 설정 › 일반 › 초기 설정 [다시 실행], it replaces the whole main
 //! window, sidebar included. Its steps are the core ones framing those of
 //! the enabled extensions; each control saves through the same path as its
@@ -476,7 +475,7 @@ impl MainWindow {
     }
 
     /// Before each frame: makes the shown step's pane (a step entered anew
-    /// drops the last one's, as Svelte remounts it) and starts what a step
+    /// drops the previous pane) and starts what a step
     /// does when it opens (the AI poll, the summary's reads).
     pub(crate) fn sync_setup(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some((_, step)) = self.setup_step() else {
@@ -1238,8 +1237,7 @@ fn step_indicator(steps: &[&'static Step], current: usize, palette: &Palette) ->
                 .h_flex()
                 .items_center()
                 .min_w_0()
-                // `li.current` comes after `li:first-child` in app.css, so
-                // the first step grows too while it is current.
+                // The current step grows even when it is the first step.
                 .map(|item| match (index, here) {
                     (_, true) => item.flex_grow(1.).flex_shrink_0(),
                     (0, _) => item.flex_none(),

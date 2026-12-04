@@ -1,5 +1,4 @@
-//! The Studium mini window's owner, ported from the Tauri app's
-//! `studium/views.rs`: one window, opened only by 미니 창 열기, never at
+//! The Studium mini window's owner. One window opens only by 미니 창 열기, never at
 //! launch. Opening, closing, the always-on-top level and showing the main
 //! window start no seat check, and closing leaves a running check alone.
 //!

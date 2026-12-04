@@ -54,7 +54,7 @@ impl Store {
 
     /// Native close/cleanup captures geometry under admission before calling
     /// this internal method. It must also work just after extension disable.
-    /// No raw geometry write command is exposed to a WebView.
+    /// The mini-window UI has no raw geometry write command.
     pub fn studium_save_mini_geometry(&self, geometry: &MiniGeometry) -> Result<(), String> {
         geometry.validate()?;
         let transaction = self

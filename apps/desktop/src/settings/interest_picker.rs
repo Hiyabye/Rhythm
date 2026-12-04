@@ -1,5 +1,4 @@
-//! 개인화's 추천 주제 picker (#351), ported from `InterestChips.svelte` and
-//! `interest-suggestions.ts`: built-in, offline topics (no network, no AI).
+//! 개인화's 추천 주제 picker (#351) uses built-in offline topics.
 //! A chosen chip saves an explicit positive interest and its narrower chips
 //! open right after it. Openness comes from the interests, so nothing else
 //! is stored.
@@ -275,9 +274,9 @@ pub(crate) fn hover_accent(palette: &theme::Palette, cx: &App) -> ButtonCustomVa
 }
 
 /// The picker (`.suggest-list`): a wrapping list named 추천 관심 주제 of pill
-/// toggles. Chips stay focusable while a write runs (`aria-disabled` in
-/// Svelte, so the pressed chip keeps focus) and a blocked chip only dims,
-/// with its tooltip; GPUI's button has no `aria-disabled`, so neither is
+/// toggles. Chips stay focusable while a write runs so the pressed chip
+/// keeps focus. A blocked chip dims and keeps its tooltip. GPUI's button
+/// has no `aria-disabled`, so neither is
 /// announced as disabled.
 pub(crate) fn picker(
     interests: &[PersonalInterest],

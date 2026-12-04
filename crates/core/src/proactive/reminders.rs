@@ -160,7 +160,7 @@ fn text(reminder: &DueReminder, clock: &str) -> (String, String) {
     };
     ("할 일 알림".into(), format!("{}\n{when}", reminder.title))
 }
-/// Mirrors `wallTime` in `src/lib/archive-format.ts`.
+/// Formats a stored time in the user's Korean 12- or 24-hour clock format.
 fn wall_time(time: &str, clock: &str) -> String {
     if clock == "24h" {
         return time.to_owned();

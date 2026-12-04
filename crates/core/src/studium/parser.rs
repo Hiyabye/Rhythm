@@ -1,5 +1,5 @@
-//! Pure parsing of the library's bounded legacy HTML. No HTML is executed or
-//! returned to the WebView. Tests build synthetic pages, not school captures.
+//! Parses the library's bounded legacy HTML into seat data for the UI.
+//! Tests use synthetic pages.
 use super::{model::SeatData, rooms};
 use chrono::{DateTime, FixedOffset, SecondsFormat, TimeZone, Utc};
 use scraper::{ElementRef, Html, Selector};

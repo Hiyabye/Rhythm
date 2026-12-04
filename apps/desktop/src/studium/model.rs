@@ -1,4 +1,4 @@
-//! Local drafts and display rules from StudiumView.svelte.
+//! Local drafts and display rules for the Studium page.
 
 #[cfg(test)]
 mod tests;

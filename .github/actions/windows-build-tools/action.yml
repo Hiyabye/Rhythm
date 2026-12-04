@@ -1,5 +1,5 @@
 name: Windows build tools
-description: MSVC environment for the Windows Rust and Tauri builds.
+description: MSVC environment for the Windows GPUI desktop build.
 
 runs:
   using: composite

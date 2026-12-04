@@ -1,9 +1,9 @@
-//! The notice reader (#346), the GPUI counterpart of `DocumentReader.svelte`:
+//! The notice reader (#346) shows
 //! one stored revision drawn natively from core's document tree, with its
 //! images from verified local bytes, its attachments listed for the file
 //! manager (never opened) and links handed to the OS browser on a click.
-//! Opening a feed notice fetches its body, then its files, from the school,
-//! as the WebView reader does. Its controls mark it read or saved, move it to
+//! Opening a feed notice fetches its body, then its files, from the school.
+//! Its controls mark it read or saved, move it to
 //! or from 휴지통, delete it for good, record 관심 피드백 and pick a kept
 //! version; while `ai` is on it also shows the classification and similar
 //! notices.
@@ -1603,10 +1603,8 @@ impl NoticeReader {
             .into_any_element()
     }
 
-    /// The body region's keys, as a focused scrolling region takes them in
-    /// the WebView: while the region itself has focus, ArrowLeft and
-    /// ArrowRight scroll the wide tables in view sideways (Svelte scrolls
-    /// the whole body; here each table scrolls on its own); while it or a
+    /// ArrowLeft and ArrowRight scroll each wide table in view sideways
+    /// while the region itself has focus. While it or a
     /// link inside it has focus, the arrow, page, Home, End and Space keys
     /// scroll the page, as a browser scrolls it from a focused link (Enter
     /// stays the link's).

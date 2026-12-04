@@ -1,7 +1,6 @@
-//! The app's own icons, from the paths in `src/lib/Icon.svelte` (24-unit
-//! grid, 1.6 stroke, round caps and joins), added as pages use them. They
-//! are drawn as raw SVG data, so no asset source is needed; the color comes
-//! from the element's text color.
+//! The app draws its icons from raw SVG paths on a 24-unit grid, with a
+//! 1.6-unit stroke and rounded caps and joins. Each icon uses the element's
+//! text color.
 
 use crate::theme::radius;
 use gpui_kit::{
@@ -35,8 +34,7 @@ pub(crate) enum Name {
     Database,
     Refresh,
     Warning,
-    /// Not in `Icon.svelte`: the closed and open marker of a `<details>`
-    /// summary, which the WebView draws itself.
+    /// The disclosure marker for collapsible sections.
     DisclosureClosed,
     DisclosureOpen,
 }

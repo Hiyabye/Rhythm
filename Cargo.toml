@@ -1,11 +1,11 @@
 [workspace]
-members = ["apps/desktop", "src-tauri", "crates/collector", "crates/core", "crates/embed", "crates/feed", "crates/sources"]
-exclude = ["src-tauri/vendor/mac-usernotifications", "vendor/gpui-component"]
+members = ["apps/desktop", "crates/collector", "crates/core", "crates/embed", "crates/feed", "crates/sources"]
+exclude = ["vendor/mac-usernotifications", "vendor/gpui-component"]
 resolver = "2"
 
 [patch.crates-io]
 gpui-component = { path = "vendor/gpui-component" }
-mac-usernotifications = { path = "src-tauri/vendor/mac-usernotifications" }
+mac-usernotifications = { path = "vendor/mac-usernotifications" }
 
 [profile.release]
 strip = true

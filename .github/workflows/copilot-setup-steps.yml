@@ -23,10 +23,10 @@ jobs:
         with:
           node-version: 22
           cache: npm
+          cache-dependency-path: worker/package-lock.json
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           components: clippy, rustfmt
       - run: scripts/agent-setup.sh
       # Warm the build of what Linux can check (see AGENTS.md, cloud agents).
       - run: cargo test --locked --no-run -p rhythm-sources -p rhythm-collector -p rhythm-feed -p rhythm-embed
-      - run: npx playwright install --with-deps chromium webkit

@@ -1,4 +1,4 @@
-//! The settings panes' building blocks, from `app.css` and `Hint.svelte`:
+//! The settings panes share these building blocks:
 //! group titles and groups (`.settings-group-title`, `.settings-group`),
 //! rows (`.settings-row`, `.row-label`, `.row-detail`, `.stacked`), the ⓘ
 //! explanation (`Hint`, a light-dismiss popover named "<title> 설명"), the
@@ -434,7 +434,7 @@ pub(crate) fn footnote(text: impl Into<SharedString>, cx: &App) -> a11y::Node {
     )
 }
 
-/// A row's explanation (`Hint.svelte`): an ⓘ button named "<label> 설명"
+/// A row's explanation opens from an ⓘ button named "<label> 설명"
 /// that opens a 300 px popover (360 px when wide). Escape and an outside
 /// click close it.
 #[derive(IntoElement)]
@@ -518,7 +518,7 @@ impl RenderOnce for Hint {
     }
 }
 
-/// A light-dismiss popover under its button (`Popover.svelte`): 300 px, or
+/// A light-dismiss popover under its button, 300 px, or
 /// 360 px when `wide`, as `Hint` and the board status popovers use it.
 pub(crate) fn popover(id: impl Into<ElementId>, wide: bool, palette: &Palette) -> Popover {
     Popover::new(id)

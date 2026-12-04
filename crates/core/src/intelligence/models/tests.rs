@@ -1137,7 +1137,7 @@ async fn real_curated_model_cancel_resume() {
         std::env::var_os("RHYTHM_MODEL_RESUME_DIR").expect("set RHYTHM_MODEL_RESUME_DIR"),
     );
     assert!(supplied.is_absolute(), "resume directory must be absolute");
-    // The checkout's parent directory, as when this test lived in src-tauri.
+    // The checkout's parent contains the dedicated scratch directory.
     let workspace = Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .unwrap()

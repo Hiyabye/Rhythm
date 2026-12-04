@@ -1,4 +1,4 @@
-//! The progress bar (`Progress.svelte`): a 6 px rounded `line` track with an
+//! The progress bar has a 6 px rounded `line` track with an
 //! `accent-fill` fill that glides to each new value instead of jumping
 //! between status polls, with a slow sheen while it runs. Without a value it
 //! is indeterminate and sweeps a segment; under reduced motion it shows a
@@ -34,7 +34,7 @@ pub(crate) struct Progress {
 }
 
 impl Progress {
-    /// An indeterminate bar named `label` (the Svelte `<label>`'s text).
+    /// An indeterminate bar named `label`.
     pub(crate) fn new(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Self {
         Self {
             id: id.into(),

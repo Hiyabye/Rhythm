@@ -22,7 +22,7 @@ pub struct ProactiveSnapshot {
     pub history: Vec<ProactiveHistoryItem>,
     /// One-shot fallback for a notification click received before the UI subscribed.
     pub pending_activation: Option<NotificationActivation>,
-    /// Tauri's desktop permission API reports a default rather than authorization.
+    /// The snapshot reports an unknown permission state. The shell checks OS authorization separately.
     pub notification_permission: &'static str,
 }
 

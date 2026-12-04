@@ -1,15 +1,13 @@
-//! Pretendard, bundled as four static faces (npm `pretendard` 1.3.9,
-//! `dist/public/static/`; SIL OFL 1.1, `assets/licenses/Pretendard-OFL.txt`).
-//! The Tauri app loads the variable font, which GPUI cannot pick weights
-//! from, so the design's in-between weights round up to a loaded face.
+//! Pretendard 1.3.9, bundled as four static faces from the npm package
+//! (SIL OFL 1.1, `assets/licenses/Pretendard-OFL.txt`). The design's
+//! in-between weights round up to a loaded face.
 
 use gpui_kit::{App, FontWeight};
 use std::borrow::Cow;
 
 pub(crate) const FAMILY: &str = "Pretendard";
 
-/// The code face (`ui-monospace, SFMono-Regular, Consolas` in `app.css`): a
-/// monospace font every macOS or Windows install has.
+/// The code face uses a system monospace font on macOS and Windows.
 pub(crate) const MONO: &str = if cfg!(windows) { "Consolas" } else { "Menlo" };
 
 const FACES: [&[u8]; 4] = [

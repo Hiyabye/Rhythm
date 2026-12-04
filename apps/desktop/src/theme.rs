@@ -41,7 +41,7 @@ pub(crate) struct Palette {
 }
 
 impl Palette {
-    /// The board swatch's color (`.family-*` in `app.css`).
+    /// The board family's swatch color.
     pub(crate) fn family_color(&self, family: &str) -> Rgba {
         match family {
             "main" => self.family_main,
@@ -113,9 +113,8 @@ pub(crate) const DARK: Palette = Palette {
     family_other: hex(0x98989f),
 };
 
-/// The navy an open first-level board category mixes with
-/// (`.chip.group.open[data-depth="1"]`): a literal in `app.css` and
-/// `DESIGN.md`, not a palette token, so the same in both themes.
+/// `DESIGN.md` specifies this navy for open first-level board categories
+/// in both themes.
 pub(crate) const CATEGORY_NAVY: Rgba = hex(0x001433);
 
 /// `color-mix(in srgb, a weight, b)` for opaque colors: each sRGB channel

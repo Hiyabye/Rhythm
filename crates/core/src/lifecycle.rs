@@ -1,6 +1,5 @@
-//! How the desktop shell was launched and the name of its OS login entry,
-//! shared by the Tauri app and the GPUI app (#344). Registering the login
-//! entry, the tray and the windows stay in each shell.
+//! How the desktop shell was launched and how to name its OS login entry.
+//! The desktop shell registers the login entry and owns the tray and windows.
 
 /// Passed only by the operating system's login registration.
 pub const AUTOSTART_ARG: &str = "--autostart";

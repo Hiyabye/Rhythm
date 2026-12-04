@@ -1,4 +1,4 @@
-//! The 과제·마감 page, ported from CybercampusTasks.svelte.
+//! The Cybercampus 과제·마감 page.
 
 use crate::a11y::RevealExt as _;
 use crate::{
@@ -345,8 +345,8 @@ fn split(
 }
 
 /// A row's meta line, shown as separate items. The deadline and time left
-/// are read with the title as the row's name, as Svelte's row reads them
-/// inline; the rest is its description.
+/// are read with the title as the row's name. The remaining items form its
+/// description.
 struct Meta {
     course: String,
     week: Option<String>,

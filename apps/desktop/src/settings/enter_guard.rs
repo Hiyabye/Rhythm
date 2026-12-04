@@ -1,8 +1,7 @@
 use gpui_kit::component::input::InputEvent;
 
 /// Tells the Enter that commits an IME composition (a Hangul syllable)
-/// from one that submits, as the Svelte `isComposing`/keyCode 229 check
-/// does. gpui-base's `InputState` emits no `Change` for marked (composing)
+/// from one that submits. gpui-base's `InputState` emits no `Change` for marked (composing)
 /// text and reports no composition with `PressEnter`. On macOS the
 /// composing Enter goes to the input method, which commits the syllable
 /// (one `Change`) and then sends `insertNewline:`, which GPUI dispatches as

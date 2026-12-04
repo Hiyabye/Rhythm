@@ -1,6 +1,5 @@
-//! Times in the 12/24-hour setting (`settings.clock_format`), ported from
-//! `archiveDate`, `timeOptions` and `wallTime` in `src/lib/archive-format.ts`
-//! (their Korean `Intl` output). Every displayed time goes through these with
+//! Korean time formatting for the 12/24-hour setting (`settings.clock_format`).
+//! Every displayed time goes through these helpers with
 //! the setting from the snapshot, which `Event::ClockFormatChanged` keeps
 //! current.
 

@@ -25,12 +25,11 @@ jobs:
     name: Detect changed areas
     runs-on: ubuntu-24.04
     outputs:
-      frontend: ${{ steps.classify.outputs.frontend }}
+      node: ${{ steps.classify.outputs.node }}
       rust: ${{ steps.classify.outputs.rust }}
       packaging: ${{ steps.classify.outputs.packaging }}
       worker: ${{ steps.classify.outputs.worker }}
       meal_ocr: ${{ steps.classify.outputs.meal_ocr }}
-      playwright: ${{ steps.playwright.outputs.version }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
@@ -42,41 +41,19 @@ jobs:
         env:
           CI_BEFORE: ${{ github.event.before }}
         run: node scripts/ci-changes.mjs
-      # The frontend jobs run in Playwright's image of exactly this version.
-      - id: playwright
-        run: echo "version=$(node -p "require('./package-lock.json').packages['node_modules/@playwright/test'].version")" >> "$GITHUB_OUTPUT"
 
-  # One job per browser, in parallel. Playwright's image already holds the
-  # browsers and their system packages for the locked version, so no install
-  # step (it took 2.5 min, once 20 min on a slow apt mirror).
-  frontend:
-    name: Frontend and scripts (${{ matrix.browser }})
+  node:
+    name: Node script tests
     needs: changes
-    if: needs.changes.outputs.frontend == 'true'
+    if: needs.changes.outputs.node == 'true'
     runs-on: ubuntu-24.04
-    container:
-      image: mcr.microsoft.com/playwright:v${{ needs.changes.outputs.playwright }}-noble
-    strategy:
-      fail-fast: false
-      matrix:
-        browser: [chromium, webkit]
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
           node-version: 22
-          cache: npm
-      - run: npm ci
-      # Browser-independent checks run once, in the Chromium job.
-      - if: matrix.browser == 'chromium'
-        run: npm run check
-      - if: matrix.browser == 'chromium'
-        run: npm run build
-      - if: matrix.browser == 'chromium'
-        run: npm run test:desktop
-      - if: matrix.browser == 'chromium'
-        run: npm run test:release
-      - run: npm run test:ui -- --project=${{ matrix.browser }} --workers=4
+      - run: npm run test:desktop
+      - run: npm run test:release
 
   worker:
     name: Feed Worker
@@ -148,7 +125,6 @@ jobs:
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
           node-version: 22
-          cache: npm
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           components: clippy
@@ -157,10 +133,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - run: npm ci
-      # Tauri embeds the built frontend at compile time.
-      - run: npm run build
-      # Tauri checks need the bundled resources; the real-server test runs them.
+      # The real-server test uses the staged resources.
       - name: Stage the pinned llama.cpp build
         run: node scripts/stage-llama.mjs
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings
@@ -196,7 +169,6 @@ jobs:
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
           node-version: 22
-          cache: npm
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           components: clippy
@@ -204,8 +176,6 @@ jobs:
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - uses: ./.github/actions/windows-build-tools
-      - run: npm ci
-      - run: npm run build
       - name: Stage verified app-local Microsoft runtime files
         run: ./scripts/stage-vc-runtime.ps1
       # The llama.cpp DLLs need the VC runtime staged above beside each build.
@@ -228,7 +198,7 @@ jobs:
   ci-ok:
     name: CI passed
     if: always()
-    needs: [changes, frontend, worker, meal-ocr, rust-fmt, desktop, windows]
+    needs: [changes, node, worker, meal-ocr, rust-fmt, desktop, windows]
     runs-on: ubuntu-24.04
     steps:
       - if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')

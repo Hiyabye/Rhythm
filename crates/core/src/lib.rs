@@ -1,5 +1,4 @@
-//! Rhythm's app logic that does not depend on the desktop shell (#341).
-//! The Tauri app uses it today; the GPUI app (#339) will use it too.
+//! Rhythm's app logic is independent of the GPUI desktop shell.
 
 pub mod app;
 pub mod archive;

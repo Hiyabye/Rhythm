@@ -1,5 +1,4 @@
-//! The tray's 열람실 현황 rows and tooltip, ported from the Tauri app's
-//! `studium/views.rs` (`summary_rows`, `tray_tooltip`) with its texts.
+//! The tray's 열람실 현황 rows and tooltip.
 
 use crate::clock::ClockFormat;
 use chrono::{DateTime, FixedOffset, Timelike as _};

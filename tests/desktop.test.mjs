@@ -28,8 +28,8 @@ function build(t, {
   t.after(() => rmSync(root, { recursive: true, force: true }));
   mkdirSync(join(root, 'bin'));
   mkdirSync(join(root, 'scripts'));
-  mkdirSync(join(root, 'src-tauri', 'icons'), { recursive: true });
-  writeFileSync(join(root, 'src-tauri', 'icons', 'icon.icns'), 'app-icon');
+  mkdirSync(join(root, 'assets', 'icons'), { recursive: true });
+  writeFileSync(join(root, 'assets', 'icons', 'icon.icns'), 'app-icon');
   cpSync(repoFile('LICENSE'), join(root, 'LICENSE'));
   cpSync(repoFile('assets/licenses'), join(root, 'assets', 'licenses'), { recursive: true });
   setup?.(root);
@@ -40,7 +40,7 @@ const staleDistribution = existsSync('target/release/distribution');
 const hasPrivateEnv = Object.keys(process.env).some((name) => /^TAURI_SIGNING_PRIVATE_KEY(_PASSWORD)?$/i.test(name));
 appendFileSync(process.env.TEST_LOG, JSON.stringify({ command: 'stage-llama', staleDistribution, hasPrivateEnv }) + '\n');
 if (process.env.TEST_STAGE_STATUS !== '0') process.exit(Number(process.env.TEST_STAGE_STATUS));
-const metal = 'src-tauri/binaries/llama/metal';
+const metal = 'apps/desktop/binaries/llama/metal';
 mkdirSync(metal, { recursive: true });
 writeFileSync(metal + '/llama-server', 'staged-llama', { mode: 0o755 });
 writeFileSync(metal + '/libllama.1.dylib', 'staged-library');
@@ -314,11 +314,11 @@ test('app contains the executable, plist, icon, llama.cpp and all notices', opti
   assert.ok(statSync(join(llama, 'llama-server')).mode & 0o100);
   assert.equal(readlinkSync(join(llama, 'libllama.dylib')), 'libllama.1.dylib');
 
-  const tauri = JSON.parse(readFileSync(repoFile('src-tauri/tauri.conf.json'), 'utf8'));
-  const expected = new Map(Object.entries(tauri.bundle.resources)
-    .filter(([, dest]) => dest.startsWith('licenses/'))
-    .map(([source, dest]) => [dest.split('/').at(-1), source.replace(/^\.\.\//, '')]));
-  for (const name of ['gpui-pre-Apache-2.0.txt', 'gpui-component-Apache-2.0.txt', 'Lucide-ISC.txt',
+  const expected = new Map([['Rhythm-GPL-3.0.txt', 'LICENSE']]);
+  for (const name of ['Pretendard-OFL.txt', 'eclass-cli-MIT.txt', 'chrono-LICENSE.txt',
+    'encoding_rs-NOTICE.txt', 'native-tls-MIT.txt', 'hyper-tls-MIT.txt', 'tokio-native-tls-MIT.txt',
+    'mac-usernotifications-MIT.txt', 'mac-usernotifications-Apache-2.0.txt', 'llama.cpp-MIT.txt',
+    'gpui-pre-Apache-2.0.txt', 'gpui-component-Apache-2.0.txt', 'Lucide-ISC.txt',
     'Tauri-template-MIT.txt', 'minisign-verify-MIT.txt', 'semver-MIT.txt']) {
     expected.set(name, 'assets/licenses/' + name);
   }

@@ -60,11 +60,9 @@ jobs:
           const tag = process.env.RELEASE_TAG;
           const pkg = JSON.parse(fs.readFileSync('package.json', 'utf8')).version;
           const packageLock = JSON.parse(fs.readFileSync('package-lock.json', 'utf8')).version;
-          const tauri = JSON.parse(fs.readFileSync('src-tauri/tauri.conf.json', 'utf8')).version;
-          const cargo = fs.readFileSync('src-tauri/Cargo.toml', 'utf8').match(/^version\s*=\s*"([^"]+)"/m)?.[1];
           const desktop = fs.readFileSync('apps/desktop/Cargo.toml', 'utf8').match(/^version\s*=\s*"([^"]+)"/m)?.[1];
-          if (packageLock !== pkg || tauri !== pkg || cargo !== pkg || desktop !== pkg || tag !== `v${pkg}`) {
-            throw new Error(`Tag/version mismatch: tag=${tag}, package=${pkg}, lock=${packageLock}, tauri=${tauri}, rhythm=${cargo}, rhythm-desktop=${desktop}`);
+          if (packageLock !== pkg || desktop !== pkg || tag !== `v${pkg}`) {
+            throw new Error(`Tag/version mismatch: tag=${tag}, package=${pkg}, lock=${packageLock}, rhythm-desktop=${desktop}`);
           }
           fs.appendFileSync(process.env.GITHUB_OUTPUT, `version=${pkg}\n`);
           console.log(`Validated ${tag}`);
@@ -102,14 +100,12 @@ jobs:
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
           node-version: 22
-          cache: npm
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           save-if: false
-      - run: npm ci
       # Stages the pinned llama.cpp build (Metal) and bundles it with the app.
-      # Secrets reach only this step, never npm ci or other steps.
+      # Secrets reach only this build step.
       - name: Build DMG and signed updater archive
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
@@ -155,13 +151,11 @@ jobs:
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
           node-version: 22
-          cache: npm
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           save-if: false
       - uses: ./.github/actions/windows-build-tools
-      - run: npm ci
       # The installer has no Authenticode signature; only its updater
       # signature is created here.
       - name: Build NSIS installer and its updater signature

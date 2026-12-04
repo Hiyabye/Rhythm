@@ -9,7 +9,7 @@ const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf
 test('the release version check also requires the GPUI Cargo version to match', () => {
   const workflow = read('.github/workflows/release.yml');
   const [, script] = workflow.match(/name: Verify tag and version metadata\n[\s\S]*?node <<'NODE'\n([\s\S]*?)\n\s+NODE/);
-  function validate(desktopVersion) {
+  function validate(desktopVersion, lockVersion = '3.0.0') {
     const output = [];
     const version = '3.0.0';
     runInNewContext(script, {
@@ -19,8 +19,10 @@ test('the release version check also requires the GPUI Cargo version to match', 
         assert.equal(name, 'node:fs');
         return {
           readFileSync(path) {
-            if (path.endsWith('.json')) return JSON.stringify({ version });
-            return '[package]\nversion = "' + (path === 'apps/desktop/Cargo.toml' ? desktopVersion : version) + '"\n';
+            if (path === 'package.json') return JSON.stringify({ version });
+            if (path === 'package-lock.json') return JSON.stringify({ version: lockVersion });
+            assert.equal(path, 'apps/desktop/Cargo.toml');
+            return '[package]\nversion = "' + desktopVersion + '"\n';
           },
           appendFileSync(path, value) {
             assert.equal(path, 'output');
@@ -32,7 +34,16 @@ test('the release version check also requires the GPUI Cargo version to match', 
     return output;
   }
   assert.throws(() => validate('0.0.0'), /Tag\/version mismatch: .*rhythm-desktop=0\.0\.0/);
+  assert.throws(() => validate('3.0.0', '2.4.1'), /Tag\/version mismatch: .*lock=2\.4\.1/);
   assert.deepEqual(validate('3.0.0'), ['version=3.0.0\n']);
+});
+
+test('the Node CI job runs both script suites', () => {
+  const workflow = read('.github/workflows/ci.yml');
+  const job = workflow.split('\n  node:\n')[1].split('\n  worker:\n')[0];
+  assert.match(job, /needs\.changes\.outputs\.node == 'true'/);
+  assert.match(job, /run: npm run test:desktop/);
+  assert.match(job, /run: npm run test:release/);
 });
 
 test('macOS CI exercises the full DMG build when packaging inputs changed', () => {

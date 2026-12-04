@@ -1,7 +1,7 @@
 //! The app as one value (#342): [`App::open`] runs the startup sequence and
 //! owns every core handle; area handles such as [`App::settings`] hold the
-//! methods the UI calls. A desktop shell (the Tauri app today, the GPUI app
-//! later) keeps only windows, tray, menus and OS integration, and forwards
+//! methods the UI calls. The GPUI desktop shell owns windows, tray, menus
+//! and OS integration and forwards
 //! [`Event`]s from [`App::events`] to its UI.
 //!
 //! Every domain command area has its handle; the fields are private, and the
@@ -120,7 +120,7 @@ pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 /// under the Store lock so the close that follows affects only that window.
 pub struct CloseTicket(pub Box<dyn Any + Send>);
 
-/// Shell windows that show Studium seats (the Tauri mini window and tray).
+/// Shell surfaces that show Studium seats (the mini window and tray).
 /// Maintenance pauses them with the other background work, and turning
 /// Studium off closes them.
 pub trait StudiumViews: Send + Sync + 'static {

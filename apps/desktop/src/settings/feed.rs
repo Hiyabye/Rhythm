@@ -1,4 +1,4 @@
-//! 공지 피드 (#351), ported from `FeedSettings.svelte`: the signed notice
+//! 공지 피드 (#351) shows the signed notice
 //! feed's age, how its last sync ended, the boards the server keeps failing
 //! on and 지금 받기, at the top of the 게시판 pane.
 //!

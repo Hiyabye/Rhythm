@@ -1,6 +1,4 @@
-//! The reader's counterparts of `archiveError`, `archiveSize`,
-//! `resourceStatus`, `noticeDateMark` and `noticeDateSpan` in
-//! `src/lib/archive-format.ts`.
+//! Reader messages, attachment sizes and states, and notice date formatting.
 
 use crate::clock::{self, ClockFormat};
 use rhythm_core::storage::notice_dates::NoticeDate;

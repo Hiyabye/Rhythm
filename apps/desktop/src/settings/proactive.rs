@@ -1,6 +1,5 @@
-//! 알림·백그라운드 (#351), ported from `ProactiveSettings.svelte`: its two
-//! parts, each a [`ProactivePane`] that loads on its own as the Svelte
-//! component does. The background part holds 시작과 종료 (the lifecycle
+//! 알림·백그라운드 (#351) has two parts. Each [`ProactivePane`] loads on its
+//! own. The background part holds 시작과 종료 (the lifecycle
 //! switches) and 자동 동기화; the notifications part the 알림 switch, the OS
 //! authorization, sensitivity, quiet hours and 알림 기록. `compact` (the
 //! setup flow's) leaves out 일시 중지, 상태 and 알림 기록.
@@ -114,8 +113,7 @@ enum Status {
     Unavailable,
 }
 
-/// `authorizationStatus`; a failed read (`None`) is `Unavailable`, as the
-/// Svelte `catch` makes it.
+/// A failed authorization read (`None`) maps to `Unavailable`.
 fn status(authorization: Option<Authorization>) -> Status {
     match authorization {
         Some(Authorization::Authorized | Authorization::Provisional | Authorization::Ephemeral) => {
@@ -369,7 +367,7 @@ pub(crate) struct ProactivePane {
     /// read.
     authorization: Option<Authorization>,
     /// Availability as of the last read (`capabilities`), which a
-    /// permission request leaves as it is, as in Svelte.
+    /// permission request leaves as it is.
     delivers: Option<bool>,
     interval: Option<(ChoiceSelect<u32>, Subscription)>,
     sensitivity: Option<(ChoiceSelect<NotificationSensitivity>, Subscription)>,

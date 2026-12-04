@@ -1,7 +1,6 @@
 //! The `proactive` extension's 알림·백그라운드 pane: scheduler and notification
 //! settings, notification history, and the operating system's notification
-//! authorization. The lifecycle switches it also shows are the shell's
-//! (`core::lifecycle` in the Tauri app).
+//! authorization. The desktop shell manages the pane's lifecycle switches.
 
 use super::App;
 use crate::{
