@@ -42,10 +42,10 @@ async fn loopback_transport_keeps_origin_redirects_and_sizes_bounded() {
     let transport = LoopbackTransport::new("validation", endpoint, "Rhythm/test").unwrap();
     let url = transport.endpoint().unwrap();
     assert_eq!(url.as_str(), endpoint);
-    let file = "http://127.0.0.1:4117/packages/Rhythm%20GPUI.app.tar.gz";
+    let file = "http://127.0.0.1:4117/packages/Rhythm%20Validation.app.tar.gz";
     assert_eq!(
         loopback_package_url(file, url).unwrap().1,
-        "Rhythm GPUI.app.tar.gz"
+        "Rhythm Validation.app.tar.gz"
     );
     for bad in [
         "http://127.0.0.1:4118/file",
@@ -362,7 +362,7 @@ fn package_names_follow_the_release_filenames() {
         ),
         (
             PackageKind::WindowsNsis,
-            "Rhythm GPUI_9.9.9-rc.1+build_x64-setup.exe",
+            "Rhythm Validation_9.9.9-rc.1+build_x64-setup.exe",
             true,
         ),
         (
