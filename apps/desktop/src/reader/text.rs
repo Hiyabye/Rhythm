@@ -12,7 +12,7 @@
 //! `Link` node and a tab stop in reading order that Enter or a VoiceOver
 //! press opens through the same `OnLink` as a click. The mouse never hits
 //! it (it is drawn under an empty content mask), so a click lands on the
-//! run as before and leaves focus where the WebView leaves it. The run
+//! run as before and leaves focus where it was. The run
 //! draws the link's focus ring around its text line by line; the child's
 //! bounds are a `reveal` unit, so a link inside a paragraph taller than the
 //! view still scrolls into view, and [`side_reveal`] scrolls a table
@@ -42,7 +42,7 @@ use std::{
     time::Duration,
 };
 
-/// Follows each link, as the WebView reader marks one.
+/// Follows each link.
 const ARROW: &str = " ↗";
 
 /// How a range looks; `link` adds the link color and underline.
@@ -499,7 +499,7 @@ impl Element for RichText {
         // first line (every point of it is link text), and the empty
         // content mask keeps its hitbox from ever being hovered: a click
         // goes to the run (which opens the link) and focuses what it
-        // focused before, the body region, as WebKit leaves a clicked link
+        // focused before, the body region, so a clicked link stays
         // unfocused; keyboard focus, keys and accessibility actions do not
         // depend on the mask.
         let mut targets = Vec::with_capacity(self.links.len());
@@ -786,8 +786,7 @@ impl Global for FocusedLinks {}
 
 /// Wraps a div that scrolls sideways with `scroll` (a table) so that when
 /// focus reaches a link inside it, it scrolls just enough for the link's
-/// first line to show, as WebKit scrolls every container to a focused
-/// element. `a11y::reveal_scope` scrolls only vertically. The mouse cannot
+/// first line to show. `a11y::reveal_scope` scrolls only vertically. The mouse cannot
 /// focus a link, so the user scrolling the table while a link keeps focus
 /// is never undone.
 pub(crate) fn side_reveal(
@@ -1112,7 +1111,7 @@ mod tests {
     }
 
     #[test]
-    fn parity_link_title_uses_the_hostname_without_the_port_or_path() {
+    fn link_title_uses_the_hostname_without_the_port_or_path() {
         let rich = rich(
             "공지",
             vec![run(
@@ -1127,7 +1126,7 @@ mod tests {
     }
 
     #[test]
-    fn parity_link_title_serializes_an_international_hostname_like_a_browser() {
+    fn link_title_serializes_an_international_hostname_like_a_browser() {
         let rich = rich(
             "공지",
             vec![run(0.."공지".len(), link("https://bücher.example/"))],

@@ -198,7 +198,7 @@ fn chips<'n, 'a>(
     items
 }
 
-/// What pressing a category chip does (`toggleCategory`).
+/// What pressing a category chip does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Press {
     /// Opens an enabled group, with no save.
@@ -245,7 +245,7 @@ fn mode_label(mode: SyncMode) -> &'static str {
     }
 }
 
-/// The collect bar's line while a job runs (`runningLabel`).
+/// The collect bar's line while a job runs.
 fn running_label(status: &SyncStatus, sources: &[&SourceInfo]) -> String {
     let boards: Vec<_> = status
         .active
@@ -281,7 +281,7 @@ fn running_label(status: &SyncStatus, sources: &[&SourceInfo]) -> String {
     parts.join(" · ")
 }
 
-/// A feed board's health (`feedLabel`).
+/// A feed board's health.
 fn feed_label(feed: &FeedBoardHealth) -> String {
     let health = if feed.failing {
         format!("서버가 연속 {}회 가져오지 못함", feed.consecutive_failures)
@@ -298,7 +298,7 @@ fn feed_label(feed: &FeedBoardHealth) -> String {
     format!("{health} · {history}")
 }
 
-/// How far a collected board's history reaches (`historyLabel`).
+/// How far a collected board's history reaches.
 fn history_label(source: &SourceInfo) -> String {
     if source.history_complete {
         "공개된 이전 공지 모두 가져옴".to_owned()
@@ -309,7 +309,7 @@ fn history_label(source: &SourceInfo) -> String {
     }
 }
 
-/// `sourceStatus` in `archive-format.ts`.
+/// A board's sync state.
 fn source_status(status: SourceStatus) -> &'static str {
     match status {
         SourceStatus::Idle => "대기",
@@ -445,7 +445,7 @@ fn category_colors(depth: usize, palette: &Palette) -> Category {
 }
 
 /// Counts reads and changes, so a read that a newer read or a change
-/// overtook is dropped (`refreshGeneration`).
+/// overtook is dropped.
 #[derive(Default)]
 struct Generation(u64);
 
@@ -492,7 +492,7 @@ fn polled(
     }
 }
 
-/// The chips that fade in (`in:pop`): only those inserted into a card
+/// The chips that fade in: only those inserted into a card
 /// already shown. A card's chips appear at once the first time it shows,
 /// when the pane opens or its group is switched on. Animate only items
 /// added to an existing list.
@@ -553,7 +553,7 @@ impl EventEmitter<BoardsEvent> for SourcesPane {}
 struct Look {
     palette: Palette,
     clock: ClockFormat,
-    /// `switchesLocked`: subscriptions wait.
+    /// Subscriptions wait.
     switches_locked: bool,
     /// `locked`: starting a job waits too, also while one runs.
     locked: bool,
@@ -822,7 +822,7 @@ impl SourcesPane {
         .detach();
     }
 
-    /// `toggleCategory`, with the category's state read at the click.
+    /// A category chip's press, with the category's state read at the click.
     fn press_category(&mut self, id: &str, cx: &mut Context<Self>) {
         if self.switches_locked() {
             return;
@@ -2207,7 +2207,7 @@ mod tests {
     }
 
     #[test]
-    fn modes_read_as_in_svelte() {
+    fn modes_read_in_korean() {
         assert_eq!(mode_label(SyncMode::Resource), "첨부 자료 내려받는 중");
         assert_eq!(mode_label(SyncMode::Incremental), "새 소식 확인 중");
     }
@@ -2246,7 +2246,7 @@ mod tests {
     }
 
     #[test]
-    fn source_statuses_read_as_in_svelte() {
+    fn source_statuses_read_in_korean() {
         for (status, label) in [
             (SourceStatus::Idle, "대기"),
             (SourceStatus::Running, "수집 중"),
@@ -2272,7 +2272,7 @@ mod tests {
     }
 
     #[test]
-    fn feedback_texts_match_svelte() {
+    fn feedback_texts_name_the_board() {
         let public = board("cse", None);
         assert_eq!(
             subscribe_feedback(&public, true, true),

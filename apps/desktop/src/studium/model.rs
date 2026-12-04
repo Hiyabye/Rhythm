@@ -7,7 +7,7 @@ use crate::clock::{self, ClockFormat};
 use chrono::{DateTime, FixedOffset, Utc};
 use rhythm_core::{
     notification::permission::Authorization,
-    studium::model::{AlertRule, AlertRuleInput, RoomState, RoomStatus, SeatData, Snapshot},
+    studium::model::{AlertRule, AlertRuleInput, Room, RoomState, RoomStatus, SeatData, Snapshot},
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -167,6 +167,14 @@ impl AlertDraft {
     }
 }
 
+/// The rooms chosen as targets, in the catalog's order.
+pub(super) fn selected(value: &Snapshot) -> impl Iterator<Item = &Room> {
+    value
+        .rooms
+        .iter()
+        .filter(|room| value.preferences.room_ids.iter().any(|id| id == room.id))
+}
+
 pub(super) fn saved_favorites(value: &Snapshot) -> &[u32] {
     value
         .favorites
@@ -203,8 +211,8 @@ pub(super) fn parse_favorites(value: &str, capacity: u32) -> Result<Vec<u32>, St
     if value.is_empty() {
         return Ok(Vec::new());
     }
-    // JS split(/[,\s]+/) ignores repeated separators inside the string,
-    // but a leading or trailing comma produces an invalid empty part.
+    // Repeated separators inside the string count as one, but a leading or
+    // trailing comma makes an invalid empty part.
     let invalid =
         || format!("1부터 {capacity} 사이의 좌석 번호를 쉼표나 공백으로 구분해 입력해 주세요.");
     if value.starts_with(',') || value.ends_with(',') {

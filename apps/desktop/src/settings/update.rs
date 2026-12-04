@@ -110,12 +110,46 @@ fn auto_check_row(
     )
 }
 
+/// A failed action's alert with 다시 시도.
+fn error_box(
+    message: &str,
+    busy: bool,
+    on_retry: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    cx: &App,
+) -> Div {
+    let palette = theme::palette(cx);
+    div()
+        .mt(px(8.))
+        .p(px(10.))
+        .border_1()
+        .border_color(palette.danger)
+        .rounded(px(6.))
+        .child(
+            a11y::alert(
+                "update-error",
+                format!("업데이트를 완료하지 못했습니다\n{message}"),
+            )
+            .text_size(px(12.))
+            .text_color(palette.danger),
+        )
+        .child(
+            Button::new("update-retry")
+                .ghost()
+                .small()
+                .label("다시 시도")
+                .disabled(busy)
+                .on_click(on_retry),
+        )
+}
+
 /// The setup row saves through the same preference as Settings. Errors keep
-/// the last displayed value so the user can try the switch again.
+/// the last displayed value so the user can try the switch again, and show
+/// with 다시 시도 as in Settings.
 #[derive(Default)]
 pub(crate) struct SetupUpdatePreference {
     enabled: Option<bool>,
     busy: bool,
+    error: Option<UpdateError>,
 }
 
 impl SetupUpdatePreference {
@@ -127,7 +161,7 @@ impl SetupUpdatePreference {
         let read = run(cx, UpdateAction::Load, |app| async move {
             app.updater().auto_check().map(|state| state.enabled)
         });
-        self.apply(read, cx);
+        self.apply(UpdateAction::Load, read, cx);
     }
 
     fn save(&mut self, enabled: bool, cx: &mut Context<Self>) {
@@ -139,20 +173,31 @@ impl SetupUpdatePreference {
             UpdateAction::SavePreference(enabled),
             move |app| async move { app.settings().set_update_check(enabled) },
         );
-        self.apply(save, cx);
+        self.apply(UpdateAction::SavePreference(enabled), save, cx);
+    }
+
+    fn retry(&mut self, cx: &mut Context<Self>) {
+        match self.error.as_ref().map(|error| error.action) {
+            Some(UpdateAction::SavePreference(enabled)) => self.save(enabled, cx),
+            Some(_) => self.load(cx),
+            None => {}
+        }
     }
 
     fn apply(
         &mut self,
+        action: UpdateAction,
         change: impl Future<Output = Result<bool, String>> + 'static,
         cx: &mut Context<Self>,
     ) {
         self.busy = true;
+        self.error = None;
         cx.spawn(async move |this, cx| {
             let result = change.await;
             let _ = this.update(cx, |this, cx| {
-                if let Ok(enabled) = result {
-                    this.enabled = Some(enabled);
+                match result {
+                    Ok(enabled) => this.enabled = Some(enabled),
+                    Err(message) => this.error = Some(UpdateError { action, message }),
                 }
                 this.busy = false;
                 cx.notify();
@@ -165,11 +210,24 @@ impl SetupUpdatePreference {
 
 impl Render for SetupUpdatePreference {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        auto_check_row(
-            self.enabled,
-            self.busy,
-            cx.listener(|this, checked: &bool, _, cx| this.save(*checked, cx)),
-        )
+        let error = self.error.as_ref().map(|error| {
+            error_box(
+                &error.message,
+                self.busy,
+                cx.listener(|this, _: &ClickEvent, _, cx| this.retry(cx)),
+                cx,
+            )
+            // Inside the settings group, clear of its bottom border.
+            .mb(px(8.))
+        });
+        div()
+            .v_flex()
+            .child(auto_check_row(
+                self.enabled,
+                self.busy,
+                cx.listener(|this, checked: &bool, _, cx| this.save(*checked, cx)),
+            ))
+            .children(error)
     }
 }
 
@@ -565,31 +623,12 @@ impl Render for UpdatePane {
             .as_ref()
             .map(|info| self.update_row(info, cx));
         let error = self.error.as_ref().map(|error| {
-            let palette = theme::palette(cx);
-            div()
-                .mt(px(8.))
-                .p(px(10.))
-                .border_1()
-                .border_color(palette.danger)
-                .rounded(px(6.))
-                .child(
-                    a11y::alert(
-                        "update-error",
-                        format!("업데이트를 완료하지 못했습니다\n{}", error.message),
-                    )
-                    .text_size(px(12.))
-                    .text_color(palette.danger),
-                )
-                .child(
-                    Button::new("update-retry")
-                        .ghost()
-                        .small()
-                        .label("다시 시도")
-                        .disabled(busy)
-                        .on_click(
-                            cx.listener(|this, _: &ClickEvent, window, cx| this.retry(window, cx)),
-                        ),
-                )
+            error_box(
+                &error.message,
+                busy,
+                cx.listener(|this, _: &ClickEvent, window, cx| this.retry(window, cx)),
+                cx,
+            )
         });
         div()
             .v_flex()

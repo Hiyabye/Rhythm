@@ -68,7 +68,7 @@ actions!(reader, [CloseReader]);
 /// open, so Escape closes the reader wherever focus is in the window.
 pub(crate) const CONTEXT: &str = "NoticeReader";
 
-/// Escape leaves the reader, as in the WebView.
+/// Escape leaves the reader.
 pub(crate) fn init(cx: &mut App) {
     cx.bind_keys([KeyBinding::new("escape", CloseReader, Some(CONTEXT))]);
 }
@@ -106,7 +106,7 @@ pub(crate) struct ImageReadGate {
 impl Global for ImageReadGate {}
 
 /// A decoded image and its size in image pixels, drawn at that size in
-/// points (as the WebView draws CSS pixels) unless the page is narrower.
+/// points unless the page is narrower.
 struct Picture {
     image: Arc<RenderImage>,
     width: f32,
@@ -190,15 +190,17 @@ pub(crate) struct NoticeReader {
     revision_select: Option<RevisionSelect>,
     /// Drops the answers of loads that a newer one replaced.
     generation: u64,
+    /// The revision the latest load asked for (`None`: the latest), so a
+    /// reload that starts before its answer keeps that choice.
+    requested: Option<i64>,
     /// Set once the latest load's answer can no longer be shown (a newer
     /// load replaced it or the reader closed), so its images stop reading.
     stale: Arc<AtomicBool>,
     focus: FocusHandle,
     /// Takes focus on its first frame, so Escape reaches it.
     focused: bool,
-    /// The notice's title (`h2 tabindex="-1"` in the WebView), which takes
-    /// focus once a version has loaded, and keeps it while a refresh
-    /// rereads the open one.
+    /// The notice's title, which takes focus once a version has loaded, and
+    /// keeps it while a refresh rereads the open one.
     title_focus: FocusHandle,
     focus_title: bool,
     /// 휴지통으로 이동 and the 복원 that replaces it: each hands focus to
@@ -207,7 +209,7 @@ pub(crate) struct NoticeReader {
     trash_focus: FocusHandle,
     restore_focus: FocusHandle,
     trash_moved: Option<(a11y::Opener, bool)>,
-    /// The body region (`.reader-body`, `role="region" tabindex="0"`): a
+    /// The body region: a
     /// tab stop whose arrow and page keys scroll the body.
     body_focus: FocusHandle,
     /// The page column's scroll, which the body region's vertical keys move.
@@ -258,6 +260,7 @@ impl NoticeReader {
             similar: Vec::new(),
             revision_select: None,
             generation: 0,
+            requested: revision,
             stale: Arc::default(),
             focus,
             focused: false,
@@ -337,6 +340,7 @@ impl NoticeReader {
     ) {
         self.generation += 1;
         let generation = self.generation;
+        self.requested = revision;
         self.stale.store(true, Ordering::Relaxed);
         self.stale = Arc::default();
         let stale = self.stale.clone();
@@ -371,8 +375,8 @@ impl NoticeReader {
                         .expect("the gate stays open")
                         .forget();
                 }
-                // Nobody will see the rest, as the WebView admitted no image
-                // read after its reader closed.
+                // Nobody will see the rest: no image reads after the reader
+                // closed or a newer load replaced this one.
                 if stale.load(Ordering::Relaxed) {
                     break;
                 }
@@ -539,8 +543,18 @@ impl NoticeReader {
         }
     }
 
+    /// Opens `revision` as a choice in 보관 이력 does.
+    #[cfg(test)]
+    pub(crate) fn open_revision_for_test(&mut self, revision: i64, cx: &mut Context<Self>) {
+        self.load(Some(revision), false, false, cx);
+    }
+
+    /// The open revision, or while one loads, the one it asked for.
     fn revision(&self) -> Option<i64> {
-        self.detail.as_ref().map(|detail| detail.revision_id)
+        self.detail
+            .as_ref()
+            .map(|detail| detail.revision_id)
+            .or(self.requested)
     }
 
     fn fetch_body(&mut self, cx: &mut Context<Self>) {
@@ -607,6 +621,9 @@ impl NoticeReader {
             return;
         }
         self.error = None;
+        // Set now, so a second click before the reply starts no second job.
+        self.retrying = true;
+        cx.notify();
         let task = cx
             .global::<Backend>()
             .run(move |app| async move { app.archive().retry_resource(resource).await });
@@ -617,7 +634,7 @@ impl NoticeReader {
             let finished = started.is_ok() && !running;
             let _ = this.update(cx, |this, cx| {
                 match started {
-                    Ok(status) => this.feedback = Some(status.message),
+                    Ok(status) => this.feedback = Some(archive_error(&status.message)),
                     Err(error) => this.error = Some(archive_error(&error)),
                 }
                 this.retrying = running;
@@ -1566,7 +1583,7 @@ impl NoticeReader {
                 .into_any_element();
         }
         if detail.body_html.is_empty() && detail.body_text.is_empty() {
-            // `role="status"`, as in the WebView, in the body's own size.
+            // A status line in the body's own size.
             return a11y::live_status(
                 "reader-unsupported",
                 "본문 미지원 · 이 공지의 본문은 로컬에 보관되지 않았습니다. 학교 원문을 열어 확인해 주세요.",
@@ -1790,7 +1807,7 @@ impl NoticeReader {
                                     .child(error),
                             )
                         })
-                        // Folded like the WebView's `<details>`.
+                        // Folded until asked for.
                         .when_some(resource.sha256.clone(), |this, sha| {
                             let shown = self.hashes_shown.contains(&id);
                             this.child(
@@ -1927,7 +1944,7 @@ fn colors(palette: &Palette) -> Colors {
     }
 }
 
-/// The body region's name, as the WebView's `aria-label`.
+/// The body region's accessible name.
 const BODY_LABEL: &str = "공지 본문 · 넓은 표는 좌우로 이동할 수 있습니다";
 
 /// Where a vertical scroll key moves the page from `offset` (0 at the top,
@@ -2118,7 +2135,7 @@ mod tests {
     use gpui_kit::{accesskit, Element, Role};
 
     #[test]
-    fn parity_inline_image_uses_its_alt_as_its_name() {
+    fn inline_image_uses_its_alt_as_its_name() {
         let image = inline_image_node(0, "행사 포스터");
         assert_eq!(image.a11y_role(), Some(Role::Image));
         let mut node = accesskit::Node::new(Role::Image);
@@ -2127,7 +2144,7 @@ mod tests {
     }
 
     #[test]
-    fn parity_inline_image_with_empty_alt_is_decorative() {
+    fn inline_image_with_empty_alt_is_decorative() {
         let image = inline_image_node(0, "");
         assert_eq!(image.a11y_role(), None);
     }

@@ -781,6 +781,52 @@ async fn mini_drains_the_display_workers_room_change_after_its_first_read(cx: &m
 }
 
 #[gpui_kit::test]
+async fn mini_keeps_a_read_that_ends_while_always_on_top_changes(cx: &mut TestAppContext) {
+    let (network, requests) = script([]);
+    let harness = open(cx, &["5", "6"], network).await;
+    display_views(&harness, cx);
+    let mini = open_owned_mini(&harness, cx).await;
+    settle(cx, "mini showed the first room", |cx| {
+        read_mini(cx, mini, |window, _| {
+            window
+                .try_find("mini-room")
+                .is_some_and(|node| node.value() == Some("로욜라 인벤툼 II"))
+                && enabled(window, "항상 위에 표시")
+        })
+    })
+    .await;
+
+    let (captured, mut read) = tokio::sync::oneshot::channel();
+    let (resume, release) = tokio::sync::oneshot::channel();
+    cx.update(|cx| cx.set_global(MiniReadPause { captured, release }));
+    harness.core(async |app| app.studium().set_view_room("6").await);
+    cx.update(mini::refresh);
+    settle(cx, "mini read the room change", |_| read.try_recv().is_ok()).await;
+    // The checkbox only sets the window level; it must not void the read.
+    read_mini(cx, mini, |window, cx| click(window, "항상 위에 표시", cx));
+    settle(cx, "the always-on-top change ended", |cx| {
+        read_mini(cx, mini, |window, _| enabled(window, "항상 위에 표시"))
+    })
+    .await;
+    resume.send(()).unwrap();
+    settle(cx, "mini shows the room the read brought", |cx| {
+        read_mini(cx, mini, |window, _| {
+            window
+                .try_find("mini-room")
+                .is_some_and(|node| node.value() == Some("K관 열람실"))
+        })
+    })
+    .await;
+    assert!(requests.lock().unwrap().is_empty());
+    cx.update(mini::close_current);
+    settle(cx, "the mini was closed", |cx| {
+        cx.update(|cx| !cx.windows().contains(&mini))
+    })
+    .await;
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
 async fn mini_keeps_a_clock_event_that_arrives_during_its_first_read(cx: &mut TestAppContext) {
     let time = source_clock();
     let (network, requests) = script([

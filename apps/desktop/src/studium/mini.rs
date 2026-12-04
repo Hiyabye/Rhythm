@@ -190,8 +190,8 @@ fn owner(cx: &App) -> Option<Arc<Views>> {
     cx.try_global::<Owner>().map(|owner| owner.0.clone())
 }
 
-/// Checks on the runtime that the gate is open and Studium is on, as each
-/// Tauri mini command does before touching the window.
+/// Checks on the runtime that the gate is open and Studium is on, before
+/// a mini-window action touches the window.
 pub(crate) fn check_enabled(cx: &App) -> impl std::future::Future<Output = Result<(), String>> {
     let views = owner(cx);
     cx.global::<Backend>().run(move |_| async move {
@@ -395,8 +395,8 @@ pub(crate) fn save_on_exit(cx: &mut App) {
 }
 
 /// Stores the window's geometry while `ticket` is still the current
-/// generation. A short Store write on the UI thread, as the Tauri app does on
-/// its main thread; skipped while the operation gate is closed.
+/// generation. A short Store write on the UI thread; skipped while the
+/// operation gate is closed.
 fn save_geometry(views: &Views, ticket: Ticket, window: &Window) {
     let bounds = content_bounds(window.window_bounds(), window.viewport_size());
     let Some(geometry) = geometry(

@@ -12,9 +12,6 @@ use gpui_kit::{
 };
 
 /// The color tokens. `hover` is translucent, laid over whatever is below.
-// Until #346–#351 port the pages, only the shell reads them; so for every
-// `allow(dead_code)` below.
-#[allow(dead_code)]
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Palette {
     pub bg: Rgba,
@@ -132,7 +129,6 @@ pub(crate) fn mix(a: Rgba, b: Rgba, weight: f32) -> Rgba {
 /// Text styles (`typography`). Letter spacing (display, pane title) and
 /// tabular numerals (meta) are not applied yet.
 pub(crate) mod text {
-    #![allow(dead_code)]
     use crate::fonts;
     use gpui_kit::{px, relative, FontWeight, Pixels, Styled};
 
@@ -172,7 +168,6 @@ pub(crate) mod text {
 
 /// Corner radii (`rounded`).
 pub(crate) mod radius {
-    #![allow(dead_code)]
     use gpui_kit::{px, Pixels};
 
     pub(crate) const BAR: Pixels = px(2.);
@@ -185,7 +180,6 @@ pub(crate) mod radius {
 /// Fixed widths and gaps (`spacing`). The week pane's `clamp()` width comes
 /// with the week pane.
 pub(crate) mod spacing {
-    #![allow(dead_code)]
     use gpui_kit::{px, Pixels};
 
     pub(crate) const COMPACT_WIDTH: Pixels = px(1100.);
@@ -263,8 +257,7 @@ pub(crate) fn refresh(cx: &mut App) {
         theme.secondary = palette.surface.into();
         theme.secondary_foreground = palette.text.into();
         theme.secondary_hover = palette.hover.into();
-        // The Tauri switch: a `line` track, an `accent-text` knob (one knob
-        // color here; the Tauri app uses `surface` for the off knob).
+        // The switch: a `line` track and an `accent-text` knob, on or off.
         theme.switch = palette.line.into();
         theme.switch_thumb = palette.accent_text.into();
         theme.ring = palette.accent.into();

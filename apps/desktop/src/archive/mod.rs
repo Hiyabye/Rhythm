@@ -157,7 +157,7 @@ pub(crate) struct ArchiveList {
     generation: u64,
     context_generation: u64,
     search: Entity<InputState>,
-    /// The list's heading (`h2 tabindex="-1"`): focus lands on it when the
+    /// The list's heading: focus lands on it when the
     /// rows change under it (a page change, a row gone).
     heading_focus: FocusHandle,
     /// The rows' open buttons, kept while the reader covers the list so

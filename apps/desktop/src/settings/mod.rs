@@ -141,8 +141,7 @@ fn extension_detail(extension: &ExtensionInfo) -> String {
 }
 
 /// Whether a switch change must first remove the OS login item: turning
-/// `proactive` off, as the Tauri `set_extension` command does, since a login
-/// item is OS state the flag cannot gate.
+/// `proactive` off, since a login item is OS state the flag cannot gate.
 pub(crate) fn clears_login_item(id: &str, enabled: bool) -> bool {
     !enabled && id == extensions::PROACTIVE
 }
@@ -582,7 +581,7 @@ mod tests {
     }
 
     #[test]
-    fn panes_carry_the_webview_icons() {
+    fn panes_carry_their_icons() {
         assert_eq!(pane_icon(Pane::General), Name::Settings);
         assert_eq!(pane_icon(Pane::Cybercampus), Name::Tasks);
         assert_eq!(pane_icon(Pane::Personalization), Name::Person);

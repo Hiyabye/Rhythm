@@ -1,6 +1,6 @@
 //! The OS login item (#344), named by `rhythm_core::lifecycle::autostart_name`
 //! so this validation build never reads or replaces the installed app's entry.
-//! macOS writes the same LaunchAgent the Tauri app's plugin writes, so an
+//! macOS writes the same LaunchAgent the v2.x releases write, so an
 //! existing registration keeps working after the update; Windows reuses
 //! `rhythm_core::windows_autostart`. It changes only on the user's switch and
 //! is read back from the OS, never inferred from the stored preference.
@@ -45,7 +45,7 @@ fn set(enabled: bool) -> Result<(), String> {
 static CHANGING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 /// Changes the login item and the stored preference together, putting the OS
-/// state back when the preference cannot be saved (as the Tauri app does).
+/// state back when the preference cannot be saved.
 pub(crate) async fn change(app: &Rhythm, enabled: bool) -> Result<(), String> {
     let _changing = CHANGING.lock().await;
     let previous = status()?;
@@ -176,7 +176,7 @@ mod platform {
 mod tests {
     use super::platform::{path, plist, write};
 
-    /// Byte for byte the file the Tauri app's plugin wrote for an installed
+    /// Byte for byte the file the v2.x releases wrote for an installed
     /// Rhythm, so the update finds the user's registration as it is.
     #[test]
     fn the_plist_matches_the_one_released_builds_wrote() {

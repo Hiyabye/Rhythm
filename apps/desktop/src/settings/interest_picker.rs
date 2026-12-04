@@ -223,7 +223,7 @@ pub(crate) fn toggle(picks: &Picks, label: &'static str, busy: bool) -> Option<T
     })
 }
 
-/// The chips that fade in (`in:pop`): only those inserted after the
+/// The chips that fade in: only those inserted after the
 /// picker first showed, such as the children of a chip just picked, not
 /// every chip each time the pane opens. The board chips of 게시판 key
 /// theirs by `String`.
@@ -383,8 +383,7 @@ mod tests {
             .collect()
     }
 
-    /// The markers core will not learn, read from its source as
-    /// `tests/ui/interest-picker.spec.ts` does.
+    /// The markers core will not learn, read from its source.
     fn sensitive_markers() -> Vec<String> {
         let source = include_str!("../../../../crates/core/src/storage/personalization/topics.rs");
         let start = source
@@ -424,7 +423,7 @@ mod tests {
     }
 
     #[test]
-    fn suggestions_keep_the_webview_labels() {
+    fn suggestions_keep_their_labels() {
         let roots: Vec<_> = SUGGESTIONS.iter().map(|node| node.label).collect();
         assert_eq!(
             roots,

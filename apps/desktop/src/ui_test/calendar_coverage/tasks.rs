@@ -220,3 +220,76 @@ async fn task_countdowns_roll_over_at_korean_midnight_without_reload(cx: &mut Te
         .await;
     harness.finish(cx).await;
 }
+
+#[gpui_kit::test]
+async fn tasks_reload_when_a_sync_finishes(cx: &mut TestAppContext) {
+    use crate::window::TestArchiveContextRead;
+    use rhythm_core::archive::model::SyncMode;
+
+    let held = hold_today();
+    let due = format!("{}T23:59", held.date + Days::new(2));
+    let harness = Harness::open(
+        cx,
+        Start {
+            page: Page::Tasks,
+            extensions: &[extensions::CYBERCAMPUS],
+            seed: Some(&|store, _| seed_tasks(store, &[])),
+            ..Start::default()
+        },
+    )
+    .await;
+    harness
+        .until(cx, |window, _| {
+            window.try_find("tasks-empty-title").is_some()
+        })
+        .await;
+    // The sync stores a task while the page stays open.
+    harness.core(async |app| {
+        with_store(app.store_for_test(), |store| {
+            seed_tasks(store, &[task("1", "새 과제", due.clone())])
+        })
+    });
+    let mut running = harness.core(async |app| app.archive().status().await);
+    running.running = true;
+    running.mode = Some(SyncMode::Refresh);
+    let (release, held_read) = tokio::sync::oneshot::channel();
+    cx.update(|cx| {
+        cx.set_global(TestArchiveContextRead {
+            running,
+            release: held_read,
+        });
+        harness.view.upgrade().unwrap().update(cx, |view, cx| {
+            view.refresh_after_reader_write(cx);
+        });
+    });
+    release.send(()).unwrap();
+    harness
+        .until(cx, |window, _| {
+            window.try_find(UPCOMING).is_some() && window.try_find("tasks-empty-title").is_none()
+        })
+        .await;
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
+async fn a_failed_task_read_is_not_an_empty_list(cx: &mut TestAppContext) {
+    let harness = Harness::open(
+        cx,
+        Start {
+            extensions: &[extensions::CYBERCAMPUS],
+            seed: Some(&|store, _| seed_tasks(store, &[])),
+            ..Start::default()
+        },
+    )
+    .await;
+    let maintenance = harness.core(async |app| app.exclusive_maintenance().await);
+    harness.read(cx, |window, cx| open_page(window, "과제·마감", cx));
+    harness
+        .until(cx, |window, _| window.try_find("tasks-error").is_some())
+        .await;
+    harness.read(cx, |window, _| {
+        assert!(window.try_find("tasks-empty-title").is_none());
+    });
+    drop(maintenance);
+    harness.finish(cx).await;
+}

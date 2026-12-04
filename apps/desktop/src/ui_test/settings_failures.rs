@@ -1,8 +1,5 @@
-//! Failure paths and edge cases of the settings panes and setup (#356),
-//! after `tests/ui/personalization.spec.ts`, `interest-picker.spec.ts`,
-//! `board-picker.spec.ts`, `proactive.spec.ts`, `ai.spec.ts`,
-//! `backup-updater.spec.ts` and `setup.spec.ts`. Failures and call counts
-//! come from core's test seam (`App::fail_for_test`).
+//! Failure paths and edge cases of the settings panes and setup (#356).
+//! Failures and call counts come from core's test seam (`App::fail_for_test`).
 
 use super::*;
 use crate::nav::Pane;
@@ -589,7 +586,7 @@ fn seed_history(store: &Store, board: &str) -> Result<(), String> {
         .map(drop)
 }
 
-/// The lifecycle half of the WebView test (창을 닫아도 백그라운드에서 실행)
+/// The lifecycle switch (창을 닫아도 계속 실행)
 /// is not here: its switch needs a tray, which the test platform lacks, so
 /// it stays disabled. Its failure goes through the same `fail` as a save.
 #[gpui_kit::test]
@@ -863,5 +860,30 @@ async fn a_fresh_setup_walkthrough_starts_no_network_work(cx: &mut TestAppContex
         .await;
     quiet(&harness);
     assert_eq!(harness.app.calls_for_test(TestCall::CompleteOnboarding), 1);
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
+async fn a_failed_setup_finish_reads_in_korean(cx: &mut TestAppContext) {
+    let harness = Harness::open_first_run(cx).await;
+    harness.app.fail_for_test(
+        TestCall::CompleteOnboarding,
+        Some("database or disk is full"),
+    );
+    harness
+        .until(cx, |window, _| enabled(window, "건너뛰기"))
+        .await;
+    harness.read(cx, |window, cx| {
+        click_in(window, "setup-flow", "건너뛰기", cx)
+    });
+    harness
+        .until(cx, |window, _| window.try_find("setup-error").is_some())
+        .await;
+    harness.read(cx, |window, _| {
+        assert_eq!(
+            window.find("setup-error").label(),
+            Some("저장 공간이 부족합니다. 공간을 확보한 뒤 다시 시도해 주세요.")
+        );
+    });
     harness.finish(cx).await;
 }

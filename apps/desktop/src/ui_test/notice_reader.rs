@@ -1,6 +1,5 @@
 //! The notice reader over a list (#353): opening, closing, its read, save
-//! and trash controls, and fetching the body and files of a feed notice,
-//! after `tests/ui/archive.spec.ts` and `tests/ui/feed-reader.spec.ts`.
+//! and trash controls, and fetching the body and files of a feed notice.
 
 use super::*;
 use gpui_kit::{point, px, ScrollDelta};
@@ -737,5 +736,116 @@ async fn failed_feed_files_show_the_error_and_leave_retry_available(cx: &mut Tes
         assert!(enabled(window, IMAGE_RETRY));
     });
     school.assert_requests(&[ROBOTS, BODY, PDF, IMAGE]);
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
+async fn a_double_clicked_retry_starts_one_download(cx: &mut TestAppContext) {
+    let school = School {
+        files: true,
+        fail_files: true,
+        ..School::default()
+    };
+    let harness = open_feed_notice(cx, &school).await;
+    expect_full_body(&harness, cx).await;
+    harness
+        .until(cx, |window, _| {
+            resource_has_status(window, "reader-test.pdf", "다운로드 실패")
+                && enabled(window, PDF_RETRY)
+        })
+        .await;
+    // Both clicks land before the window draws again.
+    harness.read(cx, |window, cx| {
+        let retry = window.find_by_label(PDF_RETRY);
+        click_on(window, &retry, cx);
+        click_on(window, &retry, cx);
+    });
+    harness
+        .until(cx, |window, _| {
+            school.requests.lock().unwrap().len() >= 6 && enabled(window, PDF_RETRY)
+        })
+        .await;
+    // Room for a second job to show up, had one started.
+    std::thread::sleep(Duration::from_millis(300));
+    harness.read(cx, |window, _| {
+        assert!(window.try_find("reader-error").is_none());
+    });
+    school.assert_requests(&[ROBOTS, BODY, PDF, IMAGE, ROBOTS, PDF]);
+    harness.finish(cx).await;
+}
+
+// The file fetch rereads the open version when it ends; an earlier version
+// picked in 보관 이력 while that reread's answer is on its way stays open.
+#[gpui_kit::test]
+async fn a_version_picked_while_the_files_download_stays_open(cx: &mut TestAppContext) {
+    let gate = Arc::new(Notify::new());
+    let school = School {
+        image_gate: Some(gate.clone()),
+        files: true,
+        ..School::default()
+    };
+    // Two summaries of the notice make two versions; the body fills the
+    // latest in place.
+    let harness = Harness::open(
+        cx,
+        Start {
+            page: Page::Inbox,
+            extensions: &[extensions::NOTICES],
+            seed: Some(&|store, board| {
+                let config = main_board(board).expect("a main-site board").config;
+                school.board_config.set(config).expect("one feed notice");
+                store.feed_notice_for_test(board, "551637", FEED_TITLE, "기숙사 안내", false)?;
+                store
+                    .feed_notice_for_test(board, "551637", FEED_TITLE, FEED_EXCERPT, false)
+                    .map(drop)
+            }),
+            network: Some(school.network()),
+            ..Start::default()
+        },
+    )
+    .await;
+    harness
+        .until(cx, |window, _| row_titles(window) == [FEED_TITLE])
+        .await;
+    open_row(&harness, cx, FEED_TITLE).await;
+    expect_full_body(&harness, cx).await;
+    harness
+        .until(cx, |window, _| {
+            window.try_find("reader-files-loading").is_some() && school.requested(IMAGE)
+        })
+        .await;
+    let id = harness
+        .core(async |app| Ok(app.archive().query(ArchiveQuery::default()).await?.items[0].id));
+    let latest = harness.core(async |app| app.archive().document(id, None).await);
+    assert_eq!(latest.revisions.len(), 2);
+    let earlier = latest.revisions[1].id;
+    // Let the fetch end in core before the window sees its answer, so that
+    // answer arrives while the earlier version is still loading.
+    gate.notify_one();
+    let deadline = Instant::now() + WAIT;
+    while harness
+        .core(async |app| app.archive().document(id, None).await)
+        .resources
+        .iter()
+        .any(|resource| resource.status == "pending")
+    {
+        assert!(Instant::now() < deadline, "the files were not stored");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    std::thread::sleep(Duration::from_millis(200));
+    let view = harness.view.upgrade().expect("the main window is open");
+    cx.update(|cx| {
+        let reader = view.read(cx).reader_for_test().expect("the reader is open");
+        reader.update(cx, |reader, cx| reader.open_revision_for_test(earlier, cx));
+    });
+    drop(view);
+    harness
+        .until(cx, |window, _| {
+            window.try_find("reader-loading").is_none()
+                && window.try_find("reader-files-loading").is_none()
+                && window.try_find("reader-title").is_some()
+        })
+        .await;
+    harness.read(cx, |window, _| assert_summary(window));
     harness.finish(cx).await;
 }
