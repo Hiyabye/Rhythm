@@ -3,6 +3,32 @@ use gpui_kit::{px, size, VisualTestContext};
 use rhythm_core::storage::cybercampus::CourseInput;
 
 #[gpui_kit::test]
+async fn the_brand_word_is_wide_only_and_the_compact_sidebar_still_fits(cx: &mut TestAppContext) {
+    let harness = Harness::open(cx, Start::default()).await;
+    harness.read(cx, |window, _| {
+        let brand = window.within("sidebar").try_find("sidebar-brand");
+        assert_eq!(
+            brand.as_ref().and_then(ElementSnapshot::value),
+            Some("Rhythm")
+        );
+        assert_eq!(
+            brand.as_ref().and_then(ElementSnapshot::role),
+            Some(Role::Label)
+        );
+    });
+
+    cx.simulate_window_resize(harness.window, size(px(640.), px(800.)));
+    harness.read(cx, |window, _| {
+        assert!(window.within("sidebar").try_find("sidebar-brand").is_none());
+        let sidebar = window.find("sidebar").bounds();
+        let today = entry(window, "오늘").bounds();
+        assert!(today.left() >= sidebar.left());
+        assert!(today.right() <= sidebar.right());
+    });
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
 async fn sidebar_width_and_page_padding_follow_the_window(cx: &mut TestAppContext) {
     let harness = Harness::open(
         cx,
@@ -117,7 +143,7 @@ async fn icon_sidebar_preserves_entry_semantics_and_keyboard_navigation(cx: &mut
         let sidebar = window.find("sidebar").bounds();
         let today = entry(window, "오늘").bounds();
         let settings = entry(window, "설정").bounds();
-        assert_eq!(today.top() - sidebar.top(), px(16.));
+        assert_eq!(today.top() - sidebar.top(), px(48.));
         assert_eq!(today.left() - sidebar.left(), px(8.));
         assert_eq!(sidebar.bottom() - settings.bottom(), px(12.));
         assert_eq!(

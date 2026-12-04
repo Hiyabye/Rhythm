@@ -12,7 +12,7 @@ use crate::{
     backup::BackupPane,
     calendar::{Calendar, CalendarEvent, TodoPrefill},
     clock::ClockFormat,
-    icon::{icon, Name},
+    icon::{beat, icon, Name},
     meals::{MealsEvent, MealsPage},
     motion,
     nav::{self, Arrival, Deferred, Page, Pane, Replay, Route, RoutedClicks},
@@ -1709,6 +1709,25 @@ impl MainWindow {
             .border_r_1()
             .border_color(palette.line)
             .bg(palette.sidebar)
+            .child(
+                // `.brand`; the Beat mark is decorative and the icon column
+                // hides the word, as the WebView's compact sidebar does.
+                div()
+                    .h_flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .flex_shrink_0()
+                    .pt(px(2.))
+                    .when(icon_column, |brand| brand.justify_center().pb(px(14.)))
+                    .when(!icon_column, |brand| brand.px(px(10.)).pb(px(16.)))
+                    .text_size(px(14.))
+                    .font_weight(crate::fonts::weight(650))
+                    .text_color(palette.text_2)
+                    .child(beat(palette.accent))
+                    .when(!icon_column, |brand| {
+                        brand.child(a11y::label("sidebar-brand", "Rhythm"))
+                    }),
+            )
             .child(a11y::reveal_scope(
                 "sidebar-scope",
                 &self.sidebar_scroll,
