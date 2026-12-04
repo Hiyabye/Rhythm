@@ -621,6 +621,9 @@ impl NoticeReader {
             return;
         }
         self.error = None;
+        // Set now, so a second click before the reply starts no second job.
+        self.retrying = true;
+        cx.notify();
         let task = cx
             .global::<Backend>()
             .run(move |app| async move { app.archive().retry_resource(resource).await });

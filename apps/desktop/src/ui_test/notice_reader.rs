@@ -739,6 +739,41 @@ async fn failed_feed_files_show_the_error_and_leave_retry_available(cx: &mut Tes
     harness.finish(cx).await;
 }
 
+#[gpui_kit::test]
+async fn a_double_clicked_retry_starts_one_download(cx: &mut TestAppContext) {
+    let school = School {
+        files: true,
+        fail_files: true,
+        ..School::default()
+    };
+    let harness = open_feed_notice(cx, &school).await;
+    expect_full_body(&harness, cx).await;
+    harness
+        .until(cx, |window, _| {
+            resource_has_status(window, "reader-test.pdf", "다운로드 실패")
+                && enabled(window, PDF_RETRY)
+        })
+        .await;
+    // Both clicks land before the window draws again.
+    harness.read(cx, |window, cx| {
+        let retry = window.find_by_label(PDF_RETRY);
+        click_on(window, &retry, cx);
+        click_on(window, &retry, cx);
+    });
+    harness
+        .until(cx, |window, _| {
+            school.requests.lock().unwrap().len() >= 6 && enabled(window, PDF_RETRY)
+        })
+        .await;
+    // Room for a second job to show up, had one started.
+    std::thread::sleep(Duration::from_millis(300));
+    harness.read(cx, |window, _| {
+        assert!(window.try_find("reader-error").is_none());
+    });
+    school.assert_requests(&[ROBOTS, BODY, PDF, IMAGE, ROBOTS, PDF]);
+    harness.finish(cx).await;
+}
+
 // The file fetch rereads the open version when it ends; an earlier version
 // picked in 보관 이력 while that reread's answer is on its way stays open.
 #[gpui_kit::test]
