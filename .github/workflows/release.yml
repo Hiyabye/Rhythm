@@ -112,6 +112,8 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
           RHYTHM_UPDATER_PUBKEY: ${{ vars.RHYTHM_UPDATER_PUBKEY }}
         run: |
+          # Releases are production builds; the switch makes a validation app.
+          if [ -n "${RHYTHM_VALIDATION_BUILD+set}" ]; then echo 'RHYTHM_VALIDATION_BUILD is set; a release must be a production build.'; exit 1; fi
           # A release without updater files would strand installed apps.
           test -n "$TAURI_SIGNING_PRIVATE_KEY" || { echo 'TAURI_SIGNING_PRIVATE_KEY is not configured.'; exit 1; }
           test -n "$RHYTHM_UPDATER_PUBKEY" || { echo 'RHYTHM_UPDATER_PUBKEY is not configured.'; exit 1; }
@@ -124,6 +126,21 @@ jobs:
           set -euo pipefail
           node scripts/verify-update.mjs artifact --artifact target/release/distribution/Rhythm.app.tar.gz --version "$RELEASE_VERSION"
           node scripts/verify-update.mjs bundle --archive target/release/distribution/Rhythm.app.tar.gz --version "$RELEASE_VERSION"
+      # The updater archive was checked above; the DMG must hold the same
+      # production app, never a validation build.
+      - name: Check the DMG holds the production app
+        env:
+          RELEASE_VERSION: ${{ needs.validate.outputs.version }}
+        run: |
+          set -euo pipefail
+          mount="$(mktemp -d)"
+          hdiutil attach -nobrowse -readonly -noautoopen -mountpoint "$mount" "target/release/distribution/Rhythm_${RELEASE_VERSION}_aarch64.dmg"
+          trap 'hdiutil detach "$mount" >/dev/null' EXIT
+          identifier="$(plutil -extract CFBundleIdentifier raw "$mount/Rhythm.app/Contents/Info.plist")"
+          if [[ "$identifier" != 'io.github.hiyabye.rhythm' ]]; then
+            echo "Rhythm.app in the DMG is $identifier, not the production app."
+            exit 1
+          fi
       # Publish only the distribution folder.
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
@@ -164,6 +181,8 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
           RHYTHM_UPDATER_PUBKEY: ${{ vars.RHYTHM_UPDATER_PUBKEY }}
         run: |
+          # Releases are production builds; the switch makes a validation app.
+          if (Test-Path Env:RHYTHM_VALIDATION_BUILD) { throw 'RHYTHM_VALIDATION_BUILD is set; a release must be a production build.' }
           # A release without updater files would strand installed apps.
           if (-not $env:TAURI_SIGNING_PRIVATE_KEY) { throw 'TAURI_SIGNING_PRIVATE_KEY is not configured.' }
           if (-not $env:RHYTHM_UPDATER_PUBKEY) { throw 'RHYTHM_UPDATER_PUBKEY is not configured.' }
@@ -178,6 +197,16 @@ jobs:
           $PSNativeCommandUseErrorActionPreference = $true
           node scripts/verify-update.mjs artifact --artifact "target/release/distribution/Rhythm_$($env:RELEASE_VERSION)_x64-setup.exe" --version $env:RELEASE_VERSION
           node scripts/verify-update.mjs binary --file target/release/rhythm.exe
+      # The installer's and the app's version info name the production app,
+      # never a validation build.
+      - name: Check the installer holds the production app
+        env:
+          RELEASE_VERSION: ${{ needs.validate.outputs.version }}
+        run: |
+          foreach ($file in @("target/release/distribution/Rhythm_$($env:RELEASE_VERSION)_x64-setup.exe", 'target/release/rhythm.exe')) {
+            $product = (Get-Item -LiteralPath $file).VersionInfo.ProductName
+            if ($product -cne 'Rhythm') { throw "$file names $product, not the production app." }
+          }
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: rhythm-windows-x64

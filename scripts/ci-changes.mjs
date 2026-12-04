@@ -26,7 +26,8 @@ const rules = {
   // Release builds run on main only; a pull request never builds packages.
   packaging: [/^scripts\//,
     /^crates\/[^/]+\/Cargo\.toml$/,
-    /^apps\/desktop\/(Cargo\.toml|build\.rs|[^/]+\.rc)$/,
+    // build.rs picks the app identity with src/identity.rs.
+    /^apps\/desktop\/(Cargo\.toml|build\.rs|src\/identity\.rs|[^/]+\.rc)$/,
     /^assets\/icons\//, /^Cargo\.(toml|lock)$/,
     /^package(-lock)?\.json$/,
     // Bundled as app resources.
