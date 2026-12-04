@@ -91,6 +91,22 @@ fn unfolds_lines_and_reads_times() {
 }
 
 #[test]
+fn a_fold_may_split_a_korean_character() {
+    let mut bytes = with_filler(&["UID:split\nSUMMARY:기말고사\nDTSTART;VALUE=DATE:20260615"]);
+    // RFC 5545 folds at 75 octets, which can fall inside a UTF-8 sequence:
+    // split `말` (EB A7 90) after its first byte.
+    let at = bytes
+        .windows("말".len())
+        .position(|w| w == "말".as_bytes())
+        .unwrap()
+        + 1;
+    bytes.splice(at..at, *b"\r\n ");
+    let parsed = parse(&bytes).unwrap();
+    let split = parsed.events.iter().find(|e| e.uid == "split").unwrap();
+    assert_eq!(split.title, "기말고사");
+}
+
+#[test]
 fn skips_events_it_cannot_represent() {
     let parsed = parse(&with_filler(&[
         "UID:weekly\nSUMMARY:매주\nDTSTART;VALUE=DATE:20260302\nRRULE:FREQ=WEEKLY",
