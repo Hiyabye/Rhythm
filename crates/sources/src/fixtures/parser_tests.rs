@@ -79,7 +79,14 @@ fn catalog_has_exact_stable_source_identities_and_honest_support() {
         if s.family == "cybercampus" {
             assert!(list_url(&s, 1).is_err());
         } else {
-            assert!(list_url(&s, 1).is_ok());
+            // Every list page the parser builds passes the automatic-fetch
+            // policy, which binds each query key to the parser's value. A
+            // sitemap-backed board has only page 1.
+            let pages = if s.family == "mechanical" { 1 } else { 3 };
+            for page in 1..=pages {
+                let url = list_url(&s, page).unwrap();
+                assert!(crate::policy::validate_url(&url).is_ok(), "{}: {url}", s.id);
+            }
         }
     }
 }
