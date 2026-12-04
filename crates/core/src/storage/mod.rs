@@ -240,7 +240,7 @@ pub struct Store {
     connection: Connection,
     path: PathBuf,
 }
-/// The one store the app's jobs and commands share.
+/// The one store the app's jobs and `App` handles share.
 pub type SharedStore = Arc<Mutex<Store>>;
 /// Runs `operation` under the store lock; the closure keeps the guard from
 /// living across an await.

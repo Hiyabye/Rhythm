@@ -284,10 +284,6 @@ impl Store {
         if settings.quiet_hours.enabled && start == end {
             return Err("조용한 시간의 시작과 종료가 같을 수 없습니다.".into());
         }
-        let start = settings.quiet_hours.start.trim();
-        let end = settings.quiet_hours.end.trim();
-        let start = parse_clock(start).unwrap_or(DEFAULT_QUIET_START as u16);
-        let end = parse_clock(end).unwrap_or(DEFAULT_QUIET_END as u16);
         let transaction = self
             .connection
             .unchecked_transaction()
