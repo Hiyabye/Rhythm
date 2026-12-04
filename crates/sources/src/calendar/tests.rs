@@ -121,6 +121,12 @@ fn refuses_the_wrong_or_a_broken_calendar() {
     let truncated = String::from_utf8(calendar(&events)).unwrap();
     let truncated = &truncated[..truncated.rfind("END:VEVENT").unwrap()];
     assert!(parse(truncated.as_bytes()).is_err());
+    // Cut between two events, with enough whole events left.
+    let mut more = events.clone();
+    more.push("UID:one-more\nSUMMARY:하나 더\nDTSTART;VALUE=DATE:20260401");
+    let between = String::from_utf8(calendar(&more)).unwrap();
+    let between = &between[..between.rfind("BEGIN:VEVENT").unwrap()];
+    assert!(parse(between.as_bytes()).is_err());
     assert!(parse(b"<html>login</html>").is_err());
     assert!(parse(&vec![b' '; MAX_BYTES + 1]).is_err());
 }

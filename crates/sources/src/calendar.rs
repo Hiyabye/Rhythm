@@ -94,6 +94,11 @@ pub fn parse(bytes: &[u8]) -> Result<Parsed, String> {
     if current.is_some() {
         return Err("the calendar ends inside an event".into());
     }
+    // A file cut off between two events would otherwise parse, and the events
+    // after the cut would start to count as gone from the calendar.
+    if lines.last().map(String::as_str) != Some("END:VCALENDAR") {
+        return Err("the calendar ends early".into());
+    }
     if name.as_deref() != Some(CALENDAR_NAME) {
         return Err(format!("unexpected calendar name {name:?}"));
     }
