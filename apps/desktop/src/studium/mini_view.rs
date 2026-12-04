@@ -415,7 +415,8 @@ impl MiniView {
         if self.busy {
             return;
         }
-        self.generation = self.generation.wrapping_add(1);
+        // No new generation: this changes no seat state, so a read in
+        // flight still answers.
         self.busy = true;
         self.error = None;
         let check = mini::check_enabled(cx);
