@@ -765,15 +765,23 @@ pub fn article(
 // One URL needs only one download. When also referenced by <img>, preserve its
 // image role so the reader hydrates it rather than treating it as attachment-only.
 fn merge_inline_resources(resources: &mut Vec<ResourceInput>, inline: Vec<ResourceInput>) {
-    for image in inline {
-        if let Some(existing) = resources.iter_mut().find(|r| r.url == image.url) {
-            existing.kind = "image".into();
-        } else {
-            resources.push(image);
-        }
-    }
     let mut seen = HashSet::new();
     resources.retain(|r| seen.insert(r.url.clone()));
+    // A long notice can hold thousands of images: look URLs up, never scan.
+    let mut index: HashMap<String, usize> = resources
+        .iter()
+        .enumerate()
+        .map(|(at, r)| (r.url.clone(), at))
+        .collect();
+    for image in inline {
+        match index.get(&image.url) {
+            Some(&at) => resources[at].kind = "image".into(),
+            None => {
+                index.insert(image.url.clone(), resources.len());
+                resources.push(image);
+            }
+        }
+    }
 }
 fn filename(url: &Url) -> String {
     url.query_pairs()

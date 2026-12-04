@@ -45,7 +45,7 @@ impl ClockFormat {
     }
 }
 
-/// `오후 9:30` or `21:30`, with seconds when asked (`timeOptions`).
+/// `오후 9:30` or `21:30`, with seconds when asked.
 pub(crate) fn time(value: NaiveTime, seconds: bool, format: ClockFormat) -> String {
     let rest = if seconds {
         format!("{:02}:{:02}", value.minute(), value.second())
@@ -61,8 +61,8 @@ pub(crate) fn time(value: NaiveTime, seconds: bool, format: ClockFormat) -> Stri
     }
 }
 
-/// A stored local wall-clock `HH:MM` (`wallTime`). As there, `24:00` reads
-/// as `오후 12:00` in 12-hour form; callers show the end of a day themselves.
+/// A stored local wall-clock `HH:MM`. `24:00` reads as `오후 12:00` in
+/// 12-hour form; callers show the end of a day themselves.
 pub(crate) fn wall_time(value: &str, format: ClockFormat) -> String {
     let Some((hours, minutes)) = value.get(..2).zip(value.get(3..5)) else {
         return value.into();
@@ -83,10 +83,9 @@ pub(crate) fn wall_time(value: &str, format: ClockFormat) -> String {
     }
 }
 
-/// `2026년 1월 1일`, with the time in `time`'s format when given
-/// (`archiveDate`). Reads `YYYY-MM-DD HH:MM:SS` as UTC (collection times),
-/// `YYYY-MM-DD` as a local day and RFC 3339 with its offset; anything else
-/// is returned as it is.
+/// `2026년 1월 1일`, with the time in `time`'s format when given. Reads
+/// `YYYY-MM-DD HH:MM:SS` as UTC (collection times), `YYYY-MM-DD` as a local day
+/// and RFC 3339 with its offset; anything else is returned as it is.
 pub(crate) fn archive_date(value: Option<&str>, time: Option<ClockFormat>) -> String {
     archive_date_in(value, time, &Local)
 }
@@ -140,7 +139,6 @@ mod tests {
     const TWELVE: ClockFormat = ClockFormat::Twelve;
     const TWENTY_FOUR: ClockFormat = ClockFormat::TwentyFour;
 
-    // The expected strings are those of tests/ui/format.spec.ts.
     #[test]
     fn wall_times_follow_the_setting_at_midnight_noon_and_evening() {
         let times = ["00:05", "12:00", "21:30"];

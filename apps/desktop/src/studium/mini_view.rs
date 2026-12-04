@@ -4,7 +4,7 @@
 
 use super::{
     mini,
-    model::{stale, studium_state_label},
+    model::{selected, stale, studium_state_label},
     view::{actions, button, help, status},
 };
 use crate::a11y::RevealExt as _;
@@ -273,7 +273,7 @@ impl MiniView {
         this
     }
 
-    /// The display worker's signal (`studium://state-changed`).
+    /// The display worker's signal that the seat state changed.
     pub(crate) fn request_refresh(&mut self, cx: &mut Context<Self>) {
         self.reads.pending = true;
         self.refresh(false, false, cx);
@@ -415,7 +415,8 @@ impl MiniView {
         if self.busy {
             return;
         }
-        self.generation = self.generation.wrapping_add(1);
+        // No new generation: this changes no seat state, so a read in
+        // flight still answers.
         self.busy = true;
         self.error = None;
         let check = mini::check_enabled(cx);
@@ -770,13 +771,6 @@ impl Render for MiniView {
     }
 }
 
-fn selected(value: &Snapshot) -> impl Iterator<Item = &rhythm_core::studium::model::Room> {
-    value
-        .rooms
-        .iter()
-        .filter(|room| value.preferences.room_ids.iter().any(|id| id == room.id))
-}
-
 fn danger(id: &'static str, line: impl Into<SharedString>, palette: &Palette) -> a11y::Node {
     status(id, line, palette).text_color(palette.danger)
 }
@@ -887,8 +881,7 @@ mod tests {
     }
 
     #[test]
-    fn times_read_as_the_svelte_intl_output_in_both_clock_formats() {
-        // Node's `Intl.DateTimeFormat('ko-KR', …)` with the mini view's options.
+    fn times_read_in_korean_time_in_both_clock_formats() {
         let cases = [
             (
                 "2026-11-09T15:00:00Z",

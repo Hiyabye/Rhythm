@@ -61,7 +61,7 @@ pub struct SeatData {
     pub layout_error: Option<String>,
 }
 
-/// Where one room's check stands. The UI reads these as snake_case strings.
+/// Where one room's check stands.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RoomStatus {

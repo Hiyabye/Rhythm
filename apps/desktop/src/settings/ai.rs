@@ -59,7 +59,7 @@ const CLASSIFICATION_RETRIED: &str = "분류를 다시 준비했습니다.";
 
 const POLL: Duration = Duration::from_secs(1);
 
-/// `modelStatus`; an unknown status shows as it is.
+/// A model's status; an unknown status shows as it is.
 fn model_status(status: &str) -> &str {
     match status {
         "pending" => "다운로드 대기",
@@ -73,7 +73,7 @@ fn model_status(status: &str) -> &str {
     }
 }
 
-/// `classificationLabel`; an unknown state shows as it is.
+/// The classification job's state; an unknown state shows as it is.
 fn classification_label(state: &str) -> &str {
     match state {
         "idle" => "대기 중",
@@ -85,12 +85,12 @@ fn classification_label(state: &str) -> &str {
     }
 }
 
-/// The offered classification model (`embeddingEntry`).
+/// The offered classification model.
 fn embedding_entry(catalog: &[CatalogEntry]) -> Option<&CatalogEntry> {
     catalog.iter().find(|entry| entry.kind == "embedding")
 }
 
-/// The installed or installing classification model (`embeddingModel`):
+/// The installed or installing classification model:
 /// the chosen one, else any embedding model.
 fn embedding_model<'a>(models: &'a [AiModel], preferred: Option<&str>) -> Option<&'a AiModel> {
     let embedding = |model: &&AiModel| model.kind == "embedding";
@@ -375,7 +375,7 @@ impl AiPane {
         this
     }
 
-    /// `controlsBusy`: a change here, or a model install anywhere.
+    /// A change here, or a model install anywhere.
     fn controls_busy(&self) -> bool {
         self.busy || self.data.as_ref().is_some_and(|data| data.busy)
     }
@@ -513,9 +513,8 @@ impl AiPane {
         .detach();
     }
 
-    /// 설치 폴더 선택, as the Tauri `ai_choose_model_directory` command:
-    /// core first checks that the folder may change now, then the native
-    /// panel, then the change. A cancelled panel changes nothing.
+    /// 설치 폴더 선택: core first checks that the folder may change now,
+    /// then the native panel, then the change. A cancelled panel changes nothing.
     fn choose_folder(&mut self, cx: &mut Context<Self>) {
         if !self.begin(cx) {
             return;
@@ -530,8 +529,7 @@ impl AiPane {
                 let Some(path) = panel.await? else {
                     return Ok(false);
                 };
-                // Runs on even if the pane closes meanwhile, as the Tauri
-                // command does.
+                // Runs on even if the pane closes meanwhile.
                 cx.update(|cx| {
                     cx.global::<Backend>()
                         .run(move |app| async move { app.ai().set_model_directory(path).await })
@@ -1095,7 +1093,7 @@ mod tests {
         harness.finish(cx).await;
     }
 
-    /// 설치 폴더 선택 (#356, after `tests/ui/ai.spec.ts`): the folder chosen
+    /// 설치 폴더 선택 (#356): the folder chosen
     /// in the panel becomes the one new downloads go to.
     #[gpui_kit::test]
     async fn a_chosen_model_folder_becomes_the_download_folder(cx: &mut gpui_kit::TestAppContext) {
@@ -1200,7 +1198,7 @@ mod tests {
     }
 
     #[test]
-    fn model_states_read_as_in_the_webview() {
+    fn model_states_read_in_korean() {
         let cases = [
             ("pending", "다운로드 대기"),
             ("downloading", "내려받는 중"),

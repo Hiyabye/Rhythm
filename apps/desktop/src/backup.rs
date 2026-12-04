@@ -37,7 +37,7 @@ const HINT: &str = "설정, 공지, 첨부 자료를 파일 하나에 담습니�
 const PREVIEW_NOTE: &str =
     "모델 파일은 포함되지 않습니다. 복원하면 Rhythm이 종료되며, 직접 다시 열어야 복원이 끝납니다.";
 
-/// When a backup was made (`createdAt`): its Unix seconds as the Korean
+/// When a backup was made: its Unix seconds as the Korean
 /// numeric date with the time and seconds in the clock format; anything else
 /// as it is.
 fn created_at<Z: TimeZone>(value: &str, format: ClockFormat, zone: &Z) -> String {

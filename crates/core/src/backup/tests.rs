@@ -136,17 +136,84 @@ fn cancellation_before_create_or_restore_commit_leaves_no_published_files() {
     database(&db, 0, None);
     let archive = directory.path().join("cancelled.rhythm-backup");
     let cancelled = BackupCancellation(AtomicU8::new(CANCEL_REQUESTED));
-    assert!(
-        create_cancellable(&archive, &db, &resources, "test".into(), 6, 0, &cancelled).is_err()
+    assert_eq!(
+        create_cancellable(&archive, &db, &resources, "test".into(), 6, 0, &cancelled).unwrap_err(),
+        CANCELLED
     );
     assert!(!archive.exists());
 
     let valid_archive = directory.path().join("valid.rhythm-backup");
     create(&valid_archive, &db, &resources, "test".into(), 6, 0).unwrap();
     let staging = directory.path().join("cancelled-stage");
-    assert!(extract_verified_cancellable(&valid_archive, &staging, &cancelled).is_err());
+    assert_eq!(
+        extract_verified_cancellable(&valid_archive, &staging, &cancelled).unwrap_err(),
+        CANCELLED
+    );
     assert!(!staging.exists());
     assert!(!directory.path().join(JOURNAL).exists());
+}
+
+/// A cancel that arrives while a staged resource is hashed is reported as a
+/// cancel, not as a missing resource. The resource is a FIFO whose writer
+/// requests the cancel only after the hash has opened it, so the row check
+/// before the hash has passed by then.
+#[cfg(unix)]
+#[test]
+fn a_cancel_while_a_staged_resource_is_hashed_reports_cancelled() {
+    let staging = tempfile::tempdir().unwrap();
+    database(
+        &staging.path().join("rhythm.sqlite3"),
+        0,
+        Some(("resources/a.bin", b"payload")),
+    );
+    fs::create_dir(staging.path().join("resources")).unwrap();
+    let fifo = staging.path().join("resources/a.bin");
+    assert!(std::process::Command::new("mkfifo")
+        .arg(&fifo)
+        .status()
+        .unwrap()
+        .success());
+    let cancellation = std::sync::Arc::new(BackupCancellation(AtomicU8::new(CANCELLABLE)));
+    let writer = {
+        let cancellation = cancellation.clone();
+        // Not joined: if validation never opened the FIFO this thread stays
+        // blocked in `open` and the assertion below reports the failure.
+        std::thread::spawn(move || {
+            let mut file = fs::OpenOptions::new().write(true).open(fifo).unwrap();
+            assert!(cancellation.request());
+            let _ = file.write_all(b"payload");
+        })
+    };
+    assert_eq!(
+        validate_staged_database_cancellable(staging.path(), 6, 0, 1, Some(&cancellation))
+            .unwrap_err(),
+        CANCELLED
+    );
+    writer.join().unwrap();
+}
+
+#[test]
+fn a_cancel_while_a_kept_model_is_hashed_reports_cancelled() {
+    let root = tempfile::tempdir().unwrap();
+    fs::write(root.path().join("model.gguf"), b"weights").unwrap();
+    let hash = format!("{:x}", Sha256::digest(b"weights"));
+    let check = |cancellation: &BackupCancellation| {
+        managed_model_matches(
+            root.path(),
+            "models/model.gguf",
+            Some(&hash),
+            Some(b"weights".len() as i64),
+            cancellation,
+        )
+    };
+    assert_eq!(
+        check(&BackupCancellation(AtomicU8::new(CANCELLABLE))),
+        Ok(true)
+    );
+    assert_eq!(
+        check(&BackupCancellation(AtomicU8::new(CANCEL_REQUESTED))).unwrap_err(),
+        CANCELLED
+    );
 }
 #[test]
 fn archive_round_trip_verifies_manifest_and_hashes() {
@@ -183,7 +250,7 @@ fn archive_round_trip_verifies_manifest_and_hashes() {
 }
 
 #[test]
-fn rejects_corrupt_or_incomplete_archive_and_unsafe_manifest_paths() {
+fn rejects_an_archive_whose_entry_data_is_corrupt() {
     let directory = tempfile::tempdir().unwrap();
     let db = directory.path().join("snapshot.db");
     let resources = directory.path().join("resources");
@@ -191,14 +258,26 @@ fn rejects_corrupt_or_incomplete_archive_and_unsafe_manifest_paths() {
     database(&db, 0, None);
     let archive = directory.path().join("backup.zip");
     create(&archive, &db, &resources, "now".into(), 6, 0).unwrap();
+    // Flip a byte inside the database entry's compressed data, so the ZIP
+    // directory and the manifest stay readable and only the entry's content
+    // check can catch it.
     let mut bytes = fs::read(&archive).unwrap();
-    let last = bytes.len() - 1;
-    bytes[last] ^= 1;
+    assert_eq!(&bytes[..4], b"PK\x03\x04");
+    let name = u16::from_le_bytes([bytes[26], bytes[27]]) as usize;
+    let extra = u16::from_le_bytes([bytes[28], bytes[29]]) as usize;
+    assert_eq!(&bytes[30..30 + name], b"rhythm.sqlite3");
+    bytes[30 + name + extra + 4] ^= 0xff;
     fs::write(&archive, bytes).unwrap();
+    let mut zip = ZipArchive::new(File::open(&archive).unwrap()).unwrap();
+    read_manifest(&mut zip).unwrap();
+    let stage = directory.path().join("stage");
+    let error = extract_verified(&archive, &stage).unwrap_err();
+    assert!(
+        error.contains("압축을 풀거나 읽지 못했습니다") || error.contains("무결성 확인 실패"),
+        "{error}"
+    );
+    assert!(!stage.exists());
     assert!(inspect(&archive).is_err());
-    assert!(!valid_path("../models/weight.gguf"));
-    assert!(!valid_path("resources/../../outside"));
-    assert!(valid_path("resources/a/b.png"));
 }
 #[test]
 fn portable_path_check_rejects_windows_aliases_and_reserved_names() {
@@ -222,6 +301,7 @@ fn portable_path_check_rejects_windows_aliases_and_reserved_names() {
     ] {
         assert!(!valid_path(name), "accepted unsafe archive name: {name}");
     }
+    assert!(valid_path("resources/a/b.png"));
 }
 #[test]
 fn restore_space_check_rejects_insufficient_or_overflowing_capacity() {
@@ -440,17 +520,38 @@ fn backup_refuses_resource_symlinks() {
     let db = directory.path().join("snapshot.db");
     let resources = directory.path().join("resources");
     fs::create_dir(&resources).unwrap();
-    fs::write(&db, b"db").unwrap();
-    symlink(&db, resources.join("linked")).unwrap();
-    assert!(create(
-        &directory.path().join("backup.zip"),
-        &db,
-        &resources,
-        "now".into(),
-        6,
-        0
-    )
-    .is_err());
+    let target = directory.path().join("outside.png");
+    fs::write(&target, b"resource bytes").unwrap();
+    database(&db, 0, Some(("resources/linked.png", b"resource bytes")));
+    symlink(&target, resources.join("linked.png")).unwrap();
+    let archive = directory.path().join("backup.zip");
+    assert_eq!(
+        create(&archive, &db, &resources, "now".into(), 6, 0).unwrap_err(),
+        "첨부 자료 경로에 안전하지 않은 링크가 있습니다: resources/linked.png"
+    );
+    assert!(!archive.exists());
+}
+
+#[test]
+fn a_missing_resource_file_is_named_when_it_blocks_a_backup() {
+    let directory = tempfile::tempdir().unwrap();
+    let db = directory.path().join("snapshot.db");
+    let resources = directory.path().join("resources");
+    fs::create_dir(&resources).unwrap();
+    database(&db, 0, Some(("resources/ab/gone.png", b"resource bytes")));
+    let archive = directory.path().join("backup.zip");
+    assert_eq!(
+        create(&archive, &db, &resources, "now".into(), 6, 0).unwrap_err(),
+        "데이터베이스가 참조하는 첨부 자료가 없습니다: resources/ab/gone.png"
+    );
+    // A file whose bytes changed is named too.
+    fs::create_dir(resources.join("ab")).unwrap();
+    fs::write(resources.join("ab/gone.png"), b"other bytes").unwrap();
+    assert_eq!(
+        create(&archive, &db, &resources, "now".into(), 6, 0).unwrap_err(),
+        "보관된 첨부 자료가 데이터베이스와 일치하지 않습니다: resources/ab/gone.png"
+    );
+    assert!(!archive.exists());
 }
 
 #[cfg(any(unix, windows))]

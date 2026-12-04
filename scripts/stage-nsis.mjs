@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { sha256Hex } from './release-common.mjs';
+import { fetchWithRetry } from './stage-llama.mjs';
 
 export const nsisPin = {
   version: '3.13',
@@ -9,15 +10,14 @@ export const nsisPin = {
   sha256: 'ba63dffc4410ee89193e1cb5a41989991bd77c61068da17e3156d136b7b0b3d8',
 };
 
-export async function stageNsis({ cwd, extractDir, env, run, pin = nsisPin, fetchImpl = fetch }) {
+export async function stageNsis({ cwd, extractDir, env, run, pin = nsisPin, fetchImpl = fetch, wait, log }) {
   const name = 'nsis-' + pin.version;
   const cache = join(cwd, 'target', 'nsis-cache');
   const archive = join(cache, name + '.zip');
   const matchesPin = (bytes) => bytes.length === pin.bytes && sha256Hex(bytes) === pin.sha256;
   mkdirSync(cache, { recursive: true });
   if (!existsSync(archive) || !matchesPin(readFileSync(archive))) {
-    const response = await fetchImpl(pin.url);
-    if (!response.ok) throw new Error('NSIS download failed (' + response.status + ').');
+    const response = await fetchWithRetry(pin.url, fetchImpl, wait, log);
     const chunks = [];
     let received = 0;
     for await (const chunk of response.body) {

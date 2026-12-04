@@ -1116,7 +1116,8 @@ impl Store {
         Ok(results)
     }
     /// A document's latest-revision vector, chosen as `ai_similar_notices`
-    /// chooses it.
+    /// chooses it. A damaged vector counts as none, as in its window: one
+    /// notice must not fail the lookup for every other.
     fn current_vector(
         &self,
         document_id: i64,
@@ -1134,7 +1135,10 @@ impl Store {
             )
             .optional()
             .map_err(|e| e.to_string())?;
-        row.map(|(revision, dim, bytes)| Ok((revision, decode_vector(dim, &bytes)?)))
-            .transpose()
+        Ok(row.and_then(|(revision, dim, bytes)| {
+            decode_vector(dim, &bytes)
+                .ok()
+                .map(|vector| (revision, vector))
+        }))
     }
 }

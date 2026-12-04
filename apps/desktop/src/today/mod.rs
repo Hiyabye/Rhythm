@@ -54,7 +54,7 @@ pub(crate) struct Today {
     generation: u64,
     pending: HashSet<i64>,
     /// 나를 위한 소식 (or the blank page's heading), where focus falls back
-    /// to on this page (`listHeading`).
+    /// to on this page.
     heading_focus: FocusHandle,
     /// The picks' and the week entries' buttons, kept while the reader
     /// covers the page so focus returns to the one that opened it.

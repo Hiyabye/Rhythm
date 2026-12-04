@@ -6,6 +6,8 @@ use std::sync::{
 use tokio::sync::{OwnedRwLockReadGuard, OwnedRwLockWriteGuard, RwLock};
 
 const CLOSED: &str = "백업, 복원 또는 업데이트를 진행 중입니다. 완료 후 다시 시도해 주세요.";
+/// The refusal of work that arrives after exit began (`App::shutdown`).
+pub const EXITING: &str = "앱을 종료하고 있습니다.";
 
 /// App-wide gate for work that can observe or mutate the live data directory.
 /// Every accepted operation holds a shared lease for its complete lifetime.

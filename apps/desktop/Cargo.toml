@@ -5,7 +5,7 @@ edition = "2021"
 rust-version = "1.100"
 publish = false
 license = "GPL-3.0-or-later"
-description = "The GPUI desktop app for Rhythm (v3, not shipped yet)"
+description = "The Rhythm desktop app (GPUI)"
 
 # The app's two identities (src/identity.rs). Only a release-profile build
 # without debug assertions and without RHYTHM_VALIDATION_BUILD is the
@@ -30,7 +30,7 @@ gpui-kit = { version = "=0.12.0", default-features = false, features = ["gpui-pr
 image = { version = "0.25", default-features = false, features = ["png"] }
 rhythm-core = { path = "../../crates/core" }
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "signal", "macros", "net", "io-util", "time"] }
-# The crate (and version) the Tauri app's tray used, so no new crates (#344).
+# The crate (and version) the v2.x releases' tray used, so no new crates (#344).
 tray-icon = { version = "0.25", default-features = false }
 
 [target.'cfg(any(target_os = "macos", windows))'.dependencies]

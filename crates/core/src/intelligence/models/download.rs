@@ -130,7 +130,7 @@ pub(super) async fn install(
         let file = full.clone();
         let expected = entry.clone();
         let cancelled = cancel.clone();
-        tokio::task::spawn_blocking(move || {
+        let verified = tokio::task::spawn_blocking(move || {
             verify_file(
                 &file,
                 Some((&expected.sha256, expected.bytes)),
@@ -138,13 +138,28 @@ pub(super) async fn install(
             )
         })
         .await
-        .map_err(|_| "모델 검증 작업이 중단되었습니다.")??;
+        .map_err(|_| "모델 검증 작업이 중단되었습니다.")?;
         check_cancel(cancel.flag())?;
-        model.status = "installed".into();
-        model.sha256 = Some(entry.sha256.clone());
-        model.bytes = entry.bytes;
-        model.downloaded_bytes = entry.bytes;
-        return with_store(store, |s| s.ai_upsert_model(model));
+        match verified {
+            Ok(_) => {
+                model.status = "installed".into();
+                model.sha256 = Some(entry.sha256.clone());
+                model.bytes = entry.bytes;
+                model.downloaded_bytes = entry.bytes;
+                return with_store(store, |s| s.ai_upsert_model(model));
+            }
+            // Only Rhythm writes the default `models/` folder, so a final file
+            // there that fails verification is its own damaged download:
+            // replace it. A chosen folder's file is never deleted.
+            Err(_) if model.storage_directory.is_none() => {
+                tokio::fs::remove_file(&full)
+                    .await
+                    .map_err(|_| "손상된 모델 파일을 정리하지 못했습니다.")?;
+                model.downloaded_bytes = 0;
+                model.resume_etag = None;
+            }
+            Err(error) => return Err(error),
+        }
     }
     let part = full.with_extension("part");
     let url = download_url(entry)?;

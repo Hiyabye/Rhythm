@@ -410,12 +410,15 @@ async fn notices<H: Http>(
                 continue;
             }
         }
-        // A notice that could not be read is not fetched again until its row changes.
-        if existing.is_none()
-            && with_store(store, |s| {
-                s.skipped_unchanged(SOURCE_ID, &external_id, &skipped_marker(&marker))
-            })?
-        {
+        // A notice that could not be read is not fetched again until its row
+        // changes, also an archived one whose edited page stopped parsing:
+        // its document keeps the old fingerprint.
+        if with_store(store, |s| {
+            s.skipped_unchanged(SOURCE_ID, &external_id, &skipped_marker(&marker))
+        })? {
+            if let Some(id) = existing {
+                pending(connector, http, store, root, cancel, id, resource_bytes).await?;
+            }
             continue;
         }
         match notice(

@@ -988,7 +988,7 @@ mod update_banner {
 mod setup_update {
     use super::{click_in, enabled, shown, Harness, Role, Start, TestAppContext};
     use crate::settings::{TestUpdateActions, UpdateAction};
-    use gpui_kit::test::TestQueryExt as _;
+    use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
 
     const AUTO: &str = "자동으로 업데이트 확인";
 
@@ -1054,6 +1054,62 @@ mod setup_update {
             assert_eq!(window.find_by_label(AUTO).checked(), Some(false));
         });
         assert!(!harness.core(async |app| app.settings().update_check()));
+        harness.finish(cx).await;
+    }
+
+    async fn retry(harness: &Harness, cx: &mut TestAppContext, expected: &[UpdateAction]) {
+        harness
+            .until(cx, |window, _| {
+                window
+                    .try_find("update-error")
+                    .is_some_and(|alert| alert.role() == Some(Role::Alert))
+                    && enabled(window, "다시 시도")
+            })
+            .await;
+        harness.read(cx, |window, cx| {
+            click_in(window, "setup-flow", "다시 시도", cx);
+            assert_eq!(cx.global::<TestUpdateActions>().attempts, expected);
+        });
+    }
+
+    #[gpui_kit::test]
+    async fn setup_update_switch_says_why_a_read_failed_and_retries(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            cx.set_global(TestUpdateActions {
+                attempts: Vec::new(),
+                fail: vec![UpdateAction::Load],
+            })
+        });
+        let harness = open(cx).await;
+        retry(&harness, cx, &[UpdateAction::Load, UpdateAction::Load]).await;
+        harness.until(cx, |window, _| enabled(window, AUTO)).await;
+        harness.read(cx, |window, _| {
+            assert_eq!(window.find_by_label(AUTO).checked(), Some(false));
+            assert!(window.try_find("update-error").is_none());
+        });
+        harness.finish(cx).await;
+    }
+
+    #[gpui_kit::test]
+    async fn setup_update_switch_says_why_a_save_failed_and_retries(cx: &mut TestAppContext) {
+        let save = UpdateAction::SavePreference(true);
+        let harness = open(cx).await;
+        harness.read(cx, |_, cx| {
+            cx.set_global(TestUpdateActions {
+                attempts: Vec::new(),
+                fail: vec![save],
+            })
+        });
+        harness.until(cx, |window, _| enabled(window, AUTO)).await;
+        harness.read(cx, |window, cx| click_in(window, "setup-flow", AUTO, cx));
+        retry(&harness, cx, &[save, save]).await;
+        harness
+            .until(cx, |window, _| {
+                window.find_by_label(AUTO).checked() == Some(true)
+                    && window.try_find("update-error").is_none()
+            })
+            .await;
+        assert!(harness.core(async |app| app.settings().update_check()));
         harness.finish(cx).await;
     }
 }

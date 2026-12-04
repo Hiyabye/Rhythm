@@ -122,7 +122,7 @@ mod tests {
         parser, rooms,
     };
 
-    /// Every catalog room selected, one per state (the Tauri test's fixture).
+    /// Every catalog room selected, one per state.
     fn fixture() -> Snapshot {
         let catalog = rooms::all();
         let statuses = [

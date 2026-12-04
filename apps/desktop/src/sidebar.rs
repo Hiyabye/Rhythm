@@ -138,7 +138,7 @@ pub(crate) fn nav_count(
     (count > 0).then_some(count)
 }
 
-/// What a page's count counts, read with it (`navCount`'s labels).
+/// What a page's count counts, read with it.
 pub(crate) fn count_label(page: Page) -> &'static str {
     match page {
         Page::Today => "최근 동기화로 새 공지",
@@ -159,8 +159,7 @@ pub(crate) fn count_description(label: &str, count: u64) -> String {
 }
 
 /// eClass shows Korean local time without an offset (`YYYY-MM-DDTHH:MM` or
-/// `YYYY-MM-DD`, the end of that day); read it as KST on any device
-/// (`kstInstant`).
+/// `YYYY-MM-DD`, the end of that day); read it as KST on any device.
 pub(crate) fn kst_instant(value: &str) -> Option<DateTime<Utc>> {
     let text = if value.len() == 10 {
         format!("{value}T23:59:59+09:00")
@@ -172,8 +171,8 @@ pub(crate) fn kst_instant(value: &str) -> Option<DateTime<Utc>> {
         .map(|at| at.with_timezone(&Utc))
 }
 
-/// Still to do: unsubmitted, and pending or not past its (late) deadline
-/// (`openTask`). The 과제·마감 count uses it.
+/// Still to do: unsubmitted, and pending or not past its (late) deadline.
+/// The 과제·마감 count uses it.
 pub(crate) fn open_task(task: &CybercampusTask, now: DateTime<Utc>) -> bool {
     task.submitted_at.is_none()
         && (task.pending
@@ -202,7 +201,7 @@ pub(crate) fn last_checked<'a>(
         .map(|(_, value)| value)
 }
 
-/// `11월 29일`, or `오늘 오후 3:05` for today (`checkedLabel`).
+/// `11월 29일`, or `오늘 오후 3:05` for today.
 pub(crate) fn checked_label<Z: TimeZone>(
     value: &str,
     now: &DateTime<Z>,

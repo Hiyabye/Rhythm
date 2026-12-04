@@ -125,8 +125,8 @@ impl Settings<'_> {
         }
     }
 
-    /// Whether the automatic update check is on. The check itself is the
-    /// shell's (the updater).
+    /// Whether the automatic update check is on. Core runs the check
+    /// (`app/updater.rs`).
     pub fn update_check(&self) -> Result<bool, String> {
         self.0
             .store
@@ -147,6 +147,7 @@ impl Settings<'_> {
 
     /// Whether an automatic update check is due; false when it is off or the
     /// store cannot be read.
+    #[cfg(test)]
     pub fn update_check_due(&self) -> bool {
         self.0
             .store
@@ -157,6 +158,7 @@ impl Settings<'_> {
     }
 
     /// Records a finished automatic check, so the next one waits a day.
+    #[cfg(test)]
     pub fn record_update_check(&self) {
         if let Ok(store) = self.0.store.lock() {
             let _ = store.record_update_check();

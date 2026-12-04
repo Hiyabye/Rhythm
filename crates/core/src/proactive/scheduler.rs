@@ -1,6 +1,7 @@
 use super::notification::{self, DeliveryItem};
 use crate::notification::permission::Authorization;
 use crate::shell::{Event, Ui};
+use crate::storage::proactive::QUIET_HOURS_REASON;
 use crate::{
     archive::{
         self,
@@ -258,12 +259,21 @@ impl Scheduler {
     pub async fn resume_after_quiesce(&self) {
         loop {
             let stopped = match self.control.lock() {
-                Ok(mut control) => match control.task_done.as_mut() {
-                    Some(done) => {
-                        !matches!(done.try_recv(), Err(oneshot::error::TryRecvError::Empty))
+                Ok(mut control) => {
+                    let stopping = *control.sender.borrow();
+                    let stopped = match control.task_done.as_mut() {
+                        Some(done) => {
+                            !matches!(done.try_recv(), Err(oneshot::error::TryRecvError::Empty))
+                        }
+                        None => true,
+                    };
+                    // A maintenance call dropped before it quiesced: the loop
+                    // was never asked to stop, so there is nothing to resume.
+                    if !stopped && !stopping {
+                        return;
                     }
-                    None => true,
-                },
+                    stopped
+                }
                 Err(_) => {
                     eprintln!("Proactive: 유지보수 취소 후 스케줄러 상태를 복구하지 못했습니다.");
                     return;
@@ -795,7 +805,7 @@ pub(super) fn revalidate_delivery_batch(
                 item.attempt_count,
                 minutes,
                 Some(if prefs.notifications_enabled {
-                    "조용한 시간에는 알림을 보내지 않습니다."
+                    QUIET_HOURS_REASON
                 } else {
                     "알림이 꺼져 있어 나중에 다시 확인합니다."
                 }),
@@ -1005,14 +1015,14 @@ pub(super) fn claim_delivery_items(
                             event.id,
                             event.attempt_count,
                             minutes,
-                            Some("조용한 시간에는 알림을 보내지 않습니다."),
+                            Some(QUIET_HOURS_REASON),
                         )?;
                     } else {
                         store.proactive_defer_pending_event(
                             event.id,
                             event.attempt_count,
                             minutes,
-                            Some("조용한 시간에는 알림을 보내지 않습니다."),
+                            Some(QUIET_HOURS_REASON),
                         )?;
                     }
                     None
@@ -1053,7 +1063,7 @@ pub(super) fn claim_delivery_items(
                             event_id,
                             0,
                             minutes,
-                            Some("조용한 시간에는 알림을 보내지 않습니다."),
+                            Some(QUIET_HOURS_REASON),
                         )?;
                     } else {
                         let claimed = store.proactive_claim_due_event(event_id)?;
@@ -1148,12 +1158,29 @@ async fn discover_and_deliver(
         return Ok(());
     }
     #[cfg(target_os = "macos")]
-    match notification::show_digest(&deliver).await {
+    let attempts = deliver
+        .iter()
+        .map(|item| (item.event_id, item.attempt_count))
+        .collect::<Vec<_>>();
+    // A clone: waiting on the loop's own receiver would mark the stop seen,
+    // and the loop's `stop.changed()` would then miss it.
+    #[cfg(target_os = "macos")]
+    let mut stopping = stop.clone();
+    #[cfg(target_os = "macos")]
+    let sent = match crate::notification::bounded(notification::show_digest(&deliver), async {
+        let _ = stopping.wait_for(|stopped| *stopped).await;
+    })
+    .await
+    {
+        crate::notification::Handoff::Sent(sent) => sent,
+        // The OS may still show it: record the attempt and never replay it.
+        crate::notification::Handoff::Stopped | crate::notification::Handoff::TimedOut => {
+            return with_store(store, |store| mark_attempted(store, &attempts));
+        }
+    };
+    #[cfg(target_os = "macos")]
+    match sent {
         Ok(Some(handle)) => {
-            let attempts = deliver
-                .iter()
-                .map(|item| (item.event_id, item.attempt_count))
-                .collect::<Vec<_>>();
             with_store(store, |store| mark_attempted(store, &attempts))?;
             let store = store.clone();
             let shell = shell.clone();

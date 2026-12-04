@@ -207,7 +207,7 @@ impl Notifications {
 
     pub fn take_activation(&self) -> Result<Option<String>, String> {
         // Store is always acquired before runtime memory, as in publication
-        // and OS activation. A click can precede the frontend subscription by
+        // and OS activation. A click can precede the window's subscription by
         // enough time for the room, settings or worker generation to change.
         let store = self
             .store
@@ -436,7 +436,7 @@ impl Notifications {
                 Poll::Pending => tokio::select! {
                     biased;
                     _ = super::cancelled(&run.cancel) => return Ok(()),
-                    result = tokio::time::timeout(Duration::from_secs(20), sending) => result,
+                    result = tokio::time::timeout(crate::notification::HANDOFF_TIMEOUT, sending) => result,
                 },
             };
             let handle = sent

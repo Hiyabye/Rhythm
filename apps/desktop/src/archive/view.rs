@@ -3,8 +3,8 @@
 
 use super::{
     format::{
-        self, count, deadline_label, fold_rows, group_scope, highlight_ranges, read_state,
-        scope_group, PAGE_SIZE,
+        self, count, deadline_closed, deadline_label, fold_rows, group_scope, highlight_ranges,
+        read_state, scope_group, PAGE_SIZE,
     },
     ArchiveList, ListEvent, Sort,
 };
@@ -807,15 +807,12 @@ impl ArchiveList {
                     .when_some(item.category.clone(), |this, category| this.child(category))
                     .when_some(deadline, |this, deadline| {
                         let label = deadline_label(deadline, today, self.clock);
-                        let near = !deadline.closed && deadline.day <= soon;
+                        let closed = deadline_closed(deadline, today);
+                        let near = !closed && deadline.day <= soon;
                         this.child(
                             div()
-                                .font_weight(crate::fonts::weight(if deadline.closed {
-                                    400
-                                } else {
-                                    600
-                                }))
-                                .text_color(if deadline.closed {
+                                .font_weight(crate::fonts::weight(if closed { 400 } else { 600 }))
+                                .text_color(if closed {
                                     palette.muted
                                 } else if near {
                                     palette.danger
@@ -1179,7 +1176,7 @@ fn chip(
         .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| choose(this, value.clone(), cx)))
 }
 
-/// `text` with the search terms marked (`mark` in the WebView).
+/// `text` with the search terms marked.
 fn highlighted(text: &str, query: &str, palette: &Palette) -> StyledText {
     let style = HighlightStyle {
         color: Some(palette.text.into()),
@@ -1223,8 +1220,7 @@ mod tests {
     const NOTE: &str = "검색어는 없지만 뜻이 비슷한 공지";
     const FOOTNOTE: &str = "관련도순에서는 이 기기의 분류 모델로 뜻이 비슷한 공지도 함께 찾습니다.";
 
-    /// A notice found only by meaning (#356, after `tests/ui/archive.spec.ts`
-    /// "relevance search marks notices found only by meaning"): no model
+    /// A notice found only by meaning (#356): no model
     /// runs here, so the list is handed the page a semantic search returns.
     #[gpui_kit::test]
     async fn meaning_only_results_are_marked_while_relevance_order_shows_them(

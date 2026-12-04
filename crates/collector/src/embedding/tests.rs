@@ -1,5 +1,5 @@
 use super::*;
-use crate::workers_ai::Embedded;
+use crate::workers_ai::{Embedded, Failed};
 use rhythm_sources::model::ArticleInput;
 use std::{collections::HashMap, sync::Mutex};
 
@@ -13,6 +13,8 @@ struct Fake {
     neurons_per_text: Mutex<f64>,
     /// The call (counted from 0) that fails, if any.
     fail_at: Mutex<Option<usize>>,
+    /// How many leading texts the failing call answered before its error.
+    answered_before_failure: Mutex<usize>,
     /// Texts that get another text's vector.
     same_as: Mutex<HashMap<String, String>>,
 }
@@ -23,6 +25,7 @@ impl Fake {
             cosine: Mutex::new(1.0),
             neurons_per_text: Mutex::new(0.5),
             fail_at: Mutex::default(),
+            answered_before_failure: Mutex::default(),
             same_as: Mutex::default(),
         }
     }
@@ -49,15 +52,24 @@ fn direction(seed: &str) -> Vec<f64> {
     values.iter().map(|x| x / norm).collect()
 }
 impl Embedder for Fake {
-    async fn embed(&self, texts: &[String]) -> Result<Embedded, String> {
+    async fn embed(&self, texts: &[String]) -> Result<Embedded, Failed> {
         let call = {
             let mut calls = self.calls.lock().unwrap();
             calls.push(texts.to_vec());
             calls.len() - 1
         };
         if *self.fail_at.lock().unwrap() == Some(call) {
-            return Err("Workers AI HTTP 429 Too Many Requests".into());
+            let answered = *self.answered_before_failure.lock().unwrap();
+            return Err(Failed {
+                done: self.vectors(&texts[..answered]),
+                error: "Workers AI HTTP 429 Too Many Requests".into(),
+            });
         }
+        Ok(self.vectors(texts))
+    }
+}
+impl Fake {
+    fn vectors(&self, texts: &[String]) -> Embedded {
         let cosine = *self.cosine.lock().unwrap();
         let same_as = self.same_as.lock().unwrap();
         let vectors = texts
@@ -76,10 +88,10 @@ impl Embedder for Fake {
                     .collect()
             })
             .collect();
-        Ok(Embedded {
+        Embedded {
             vectors,
             neurons: *self.neurons_per_text.lock().unwrap() * texts.len() as f64,
-        })
+        }
     }
 }
 
@@ -302,6 +314,27 @@ async fn a_workers_ai_error_stops_embedding_for_the_run_and_keeps_stored_batches
     let report = run_day(&state, &fake, "2026-11-18", Limits::default()).await;
     assert_eq!(report.fresh, 15);
     assert_eq!(embedded(&state).len(), 25);
+}
+
+#[tokio::test]
+async fn vectors_answered_before_an_error_are_kept_and_counted() {
+    let state = State::open_in_memory().unwrap();
+    let fake = Fake::new();
+    run_day(&state, &fake, "2026-11-18", Limits::default()).await;
+    let before = state.neurons("2026-11-18").unwrap();
+    for id in 1..=10 {
+        add_notice(&state, id, false, "2026-11-01");
+    }
+    // The batch is split; its first four notices are answered, then the rest fails.
+    *fake.fail_at.lock().unwrap() = Some(fake.calls());
+    *fake.answered_before_failure.lock().unwrap() = 4;
+    let report = run_day(&state, &fake, "2026-11-18", Limits::default()).await;
+    assert!(report.stopped.unwrap().contains("429"));
+    assert_eq!(report.fresh, 4);
+    assert_eq!(embedded(&state), ["1", "2", "3", "4"]);
+    // 0.5 Neurons per text: the four answered texts were billed.
+    assert_eq!(report.neurons, 2.0);
+    assert_eq!(state.neurons("2026-11-18").unwrap(), before + 2.0);
 }
 
 /// Each classified notice's external ID, category and low-confidence marker.

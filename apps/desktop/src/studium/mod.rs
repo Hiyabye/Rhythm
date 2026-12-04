@@ -490,7 +490,6 @@ impl StudiumPage {
         if !matches!(kind, Read::Load { .. }) {
             self.polling = true;
         }
-        // Both of Tauri's snapshot/status commands call this same core read.
         let read = cx
             .global::<Backend>()
             .run(|app| async move { app.studium().snapshot().await });

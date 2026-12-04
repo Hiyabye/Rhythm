@@ -1,5 +1,5 @@
 //! The list pages (#353): paging, search, the empty states and the feed
-//! banner, after `tests/ui/archive.spec.ts` and `tests/ui/feed.spec.ts`.
+//! banner.
 
 use super::*;
 use gpui_kit::{point, px, ScrollDelta};

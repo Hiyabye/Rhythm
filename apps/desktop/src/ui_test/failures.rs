@@ -1,6 +1,5 @@
 //! Failure paths and list edge cases of the list pages and the reader
-//! (#356), after `tests/ui/archive.spec.ts`, `feed.spec.ts` and
-//! `trash.spec.ts`. Failures come from core's test seam
+//! (#356). Failures come from core's test seam
 //! (`App::fail_for_test`), which also counts the calls a screen made.
 
 use super::*;

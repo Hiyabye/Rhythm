@@ -73,9 +73,6 @@ pub(crate) const SETTINGS_PANES: [Item<Pane>; 8] = [
     item(Pane::Data, "데이터 및 정보", None),
 ];
 
-/// Extensions that own archive sources; 휴지통 belongs to them.
-const SOURCE_EXTENSIONS: [&str; 2] = ["sogang_notices", "cybercampus"];
-
 fn contributed<T>(items: &'static [Item<T>], enabled: &[&str]) -> Vec<&'static Item<T>> {
     items
         .iter()
@@ -83,9 +80,12 @@ fn contributed<T>(items: &'static [Item<T>], enabled: &[&str]) -> Vec<&'static I
         .collect()
 }
 
-/// The sidebar's pages. 휴지통 stays reachable while it still holds notices.
+/// The sidebar's pages. 휴지통 belongs to the source extensions and stays
+/// reachable while it still holds notices.
 pub(crate) fn primary(enabled: &[&str], trashed: u64) -> Vec<&'static Item<Page>> {
-    let sources_on = SOURCE_EXTENSIONS.iter().any(|id| enabled.contains(id));
+    let sources_on = crate::sidebar::SOURCE_EXTENSIONS
+        .iter()
+        .any(|(id, _)| enabled.contains(id));
     let mut items = contributed(&NAVIGATION, enabled);
     items.retain(|item| item.id != Page::Trash || sources_on || trashed > 0);
     items
@@ -107,10 +107,6 @@ pub(crate) fn shown(page: Page, enabled: &[&str], trashed: u64) -> bool {
 /// Where a clicked notification leads (#345). The page opens now, and the
 /// notice, day or room waits for the page that shows it (#346–#349).
 #[derive(Clone, Debug)]
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the pages (#346–#349) read the targets")
-)]
 pub(crate) enum Route {
     /// One notice, opened in 받은 소식.
     Notice(NotificationActivation),
@@ -118,13 +114,20 @@ pub(crate) enum Route {
     History,
     /// A todo reminder: the todo's day.
     Day(String),
-    /// A seat alert: the room, which core already saved as the one shown.
-    Room(String),
+    /// A seat alert: the room, which core already saved as the one shown,
+    /// so the page reads it from core.
+    Room(
+        #[cfg_attr(
+            not(test),
+            expect(dead_code, reason = "the 열람실 page reads the room from core")
+        )]
+        String,
+    ),
 }
 
 impl Route {
     /// The route of a click event; `None` for other events and for a day or
-    /// room that is not one, which the Tauri app ignores too.
+    /// room that is not one.
     pub(crate) fn of(event: &Event) -> Option<Self> {
         match event {
             Event::NoticeClicked(activation) if activation.event_ids.len() > 1 => {
@@ -166,9 +169,8 @@ pub(crate) enum Arrival {
 }
 
 /// Before the snapshot loads every click waits for it. While the setup
-/// flow shows, a reminder or seat click waits for it to end
-/// (`pendingReminderDay`, `pendingStudiumRoom`), and so does a notice: the
-/// Tauri app opens it in the reader once the flow ends and 오늘 shows. A
+/// flow shows, a reminder or seat click waits for it to end, and so does a
+/// notice, which opens in the reader once the flow ends and 오늘 shows. A
 /// digest's page change is undone by that move to 오늘, so it is dropped.
 pub(crate) fn arrival(route: &Route, loaded: bool, setup: bool) -> Arrival {
     match (loaded, setup, route) {
@@ -208,9 +210,8 @@ impl Deferred {
     }
 
     /// The clicks kept while the setup flow showed, once it has ended on
-    /// 오늘 (`finishSetup`), each once: a notice opens in the reader over
-    /// 오늘, where the Tauri app's list opens it, then a seat alert or
-    /// reminder opens its page. A digest is never kept then.
+    /// 오늘, each once: a notice opens in the reader over 오늘, then a seat
+    /// alert or reminder opens its page. A digest is never kept then.
     pub(crate) fn after_setup(&mut self) -> Vec<Replay> {
         self.take()
             .into_iter()
@@ -255,7 +256,7 @@ impl RoutedClicks {
     }
 }
 
-/// `YYYY-MM-DD`, as the Tauri app checks a reminder's day.
+/// A reminder's day: `YYYY-MM-DD`.
 fn is_day(value: &str) -> bool {
     let bytes = value.as_bytes();
     bytes.len() == 10
@@ -367,7 +368,7 @@ mod tests {
     }
 
     #[test]
-    fn clicks_route_like_the_tauri_app() {
+    fn each_click_routes_to_its_page() {
         let notice = Route::of(&Event::NoticeClicked(activation(vec![3]))).unwrap();
         assert!(matches!(&notice, Route::Notice(a) if a.document_id == 7));
         assert_eq!(notice.page(), Page::Inbox);

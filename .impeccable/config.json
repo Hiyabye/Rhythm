@@ -5,9 +5,39 @@
     "ignoreValues": [
       {
         "rule": "design-system-font",
-        "value": "sfmono-regular",
-        "createdAt": "2026-11-02T10:36:49.112Z",
-        "reason": "agent triage: monospace stack on .storage-path code shows a filesystem path (code context), pre-existing, not a brand font"
+        "value": "맑은 고딕",
+        "files": [
+          "crates/sources/src/fixtures/k2web-liberalarts-detail-425315.html"
+        ],
+        "createdAt": "2026-12-04T16:37:17.377Z",
+        "reason": "Claude: archived Sogang k2web page used as parser test data, not Rhythm UI"
+      },
+      {
+        "rule": "design-system-font",
+        "value": "맑은 고딕",
+        "files": [
+          "crates/sources/src/fixtures/k2web-gsot-detail-420698.html"
+        ],
+        "createdAt": "2026-12-04T16:37:17.401Z",
+        "reason": "Claude: archived Sogang k2web page used as parser test data, not Rhythm UI"
+      },
+      {
+        "rule": "design-system-font",
+        "value": "맑은 고딕",
+        "files": [
+          "crates/sources/src/fixtures/k2web-gsinfo-detail-374796.html"
+        ],
+        "createdAt": "2026-12-04T16:37:17.431Z",
+        "reason": "Claude: archived Sogang k2web page used as parser test data, not Rhythm UI"
+      },
+      {
+        "rule": "design-system-font",
+        "value": "돋움체",
+        "files": [
+          "crates/sources/src/fixtures/k2web-liberalarts-detail-425315.html"
+        ],
+        "createdAt": "2026-12-04T16:37:17.460Z",
+        "reason": "Claude: archived Sogang k2web page used as parser test data, not Rhythm UI"
       }
     ]
   }

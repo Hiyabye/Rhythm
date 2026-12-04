@@ -254,6 +254,20 @@ impl State {
         })
         .map(|stored| stored.flatten().is_some_and(|value| value == modified_at))
     }
+    /// True when the stored notice was reported missing or removed: listed
+    /// again, it is fetched wherever it appears, which restores it.
+    pub fn reported_gone(&self, source_id: &str, external_id: &str) -> Result<bool, String> {
+        self.with(|c| {
+            c.query_row(
+                "SELECT missing_since IS NOT NULL OR removed_at IS NOT NULL FROM notices
+                 WHERE source_id=?1 AND external_id=?2",
+                params![source_id, external_id],
+                |row| row.get(0),
+            )
+            .optional()
+        })
+        .map(|gone| gone.unwrap_or(false))
+    }
     /// True when the stored notice already carries the title its list row
     /// shows (k2web, whose articles have no change marker; #80 step 3). A
     /// notice reported missing or removed is fetched again instead.

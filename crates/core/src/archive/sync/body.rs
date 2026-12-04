@@ -18,6 +18,8 @@ const ROBOTS_TTL: Duration = Duration::from_secs(60 * 60);
 #[derive(Default)]
 pub struct Bodies {
     active: Mutex<Vec<CancelToken>>,
+    /// Set by [`Self::close`] at exit, under the `active` lock.
+    closed: AtomicBool,
     robots: Mutex<HashMap<String, (Instant, Arc<Robots>)>>,
     downloading: Mutex<HashSet<i64>>,
 }
@@ -51,6 +53,28 @@ impl Drop for Downloading<'_> {
 }
 
 impl Bodies {
+    /// Registers a fetch's cancel token, unless exit has begun.
+    fn begin(&self, message: &'static str) -> Result<Active<'_>, String> {
+        let mut active = self.active.lock().map_err(|_| message)?;
+        if self.closed.load(Ordering::Acquire) {
+            return Err(crate::operation_gate::EXITING.into());
+        }
+        let cancel = CancelToken::new();
+        active.push(cancel.clone());
+        Ok(Active(self, cancel))
+    }
+
+    /// Cancels every fetch and refuses later ones, for exit. Under the same
+    /// lock as registration, so a fetch is either refused or cancelled.
+    pub fn close(&self) {
+        if let Ok(active) = self.active.lock() {
+            self.closed.store(true, Ordering::Release);
+            for cancel in active.iter() {
+                cancel.cancel();
+            }
+        }
+    }
+
     pub fn cancel(&self) {
         if let Ok(active) = self.active.lock() {
             for cancel in active.iter() {
@@ -75,12 +99,8 @@ impl Bodies {
         transport: &T,
         id: i64,
     ) -> Result<bool, String> {
-        let cancel = CancelToken::new();
-        self.active
-            .lock()
-            .map_err(|_| "공지 본문을 가져오지 못했습니다.")?
-            .push(cancel.clone());
-        let _active = Active(self, cancel.clone());
+        let registered = self.begin("공지 본문을 가져오지 못했습니다.")?;
+        let cancel = registered.1.clone();
         let Some((definition, entry)) = with_store(store, |s| {
             let Some((source, entry)) = s.pending_body(id)? else {
                 return Ok(None);
@@ -149,12 +169,8 @@ impl Bodies {
         transport: &T,
         id: i64,
     ) -> Result<(), String> {
-        let cancel = CancelToken::new();
-        self.active
-            .lock()
-            .map_err(|_| "첨부 자료를 내려받지 못했습니다.")?
-            .push(cancel.clone());
-        let _active = Active(self, cancel.clone());
+        let registered = self.begin("첨부 자료를 내려받지 못했습니다.")?;
+        let cancel = registered.1.clone();
         let _downloading = loop {
             if let Some(guard) = Downloading::claim(self, id)? {
                 break guard;

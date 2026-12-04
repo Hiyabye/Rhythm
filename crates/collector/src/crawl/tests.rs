@@ -601,14 +601,32 @@ async fn a_failed_page_one_probe_leaves_the_cursor_and_the_failure() {
     // A block page instead of the first listing proves nothing about the end.
     let first = parser::list_url(&definition(MAIN), 1).unwrap().to_string();
     fake.extra.lock().unwrap().insert(
-        first,
+        first.clone(),
         ("<html>blocked</html>".into(), "application/json".into()),
     );
-    let result = run(&state, &fake, MAIN, Budget::default()).await;
+    // The history pass itself, not `run`: there the incremental pass would
+    // fail on the same page 1 before the history probe is ever reached.
+    let crawl = Crawl {
+        state: &state,
+        transport: &fake,
+        cancel: &AtomicBool::new(false),
+        budget: Budget::default(),
+        policies: &Policies::default(),
+    };
+    let mut board = state.board(MAIN).unwrap();
+    let result = crawl
+        .pass(&definition(MAIN), &mut board, Pass::Historical)
+        .await;
     assert!(result.is_err());
+    let paths = fake.paths();
+    let fifth = parser::list_url(&definition(MAIN), 5).unwrap().to_string();
+    assert!(
+        paths.contains(&fifth) && paths.contains(&first),
+        "{paths:?}"
+    );
     let board = state.board(MAIN).unwrap();
     assert!(!board.history_complete);
-    assert_eq!((board.status.as_str(), board.next_page), ("failed", 5));
+    assert_eq!(board.next_page, 5);
     assert!(notices(&state).is_empty());
 }
 
@@ -716,6 +734,33 @@ async fn known_notices_are_rechecked_only_within_thirty_regular_rows() {
 }
 
 #[tokio::test]
+async fn a_notice_reported_gone_is_refetched_past_the_window_and_restored() {
+    let state = State::open_in_memory().unwrap();
+    let fake = Fake::new(vec![
+        (1..=50).collect(),
+        (51..=100).collect(),
+        (101..=150).collect(),
+    ]);
+    historical(&state, &fake, Budget::default()).await;
+    // Both are listed far below the 30-row edit window: 40 was removed, 45
+    // was reported missing just now (so the audit does not ask again yet).
+    exec(
+        &state,
+        &format!(
+            "UPDATE notices SET missing_since={DAY_AGO},removed_at={DAY_AGO} WHERE external_id='40';
+             UPDATE notices SET missing_since=strftime('%Y-%m-%dT%H:%M:%fZ','now')
+              WHERE external_id='45';"
+        ),
+    );
+    fake.calls.lock().unwrap().clear();
+    run(&state, &fake, MAIN, Budget::default()).await.unwrap();
+    let fetched: HashSet<u64> = details(&fake).into_iter().map(|(_, id)| id).collect();
+    assert_eq!(fetched, (1..=31).chain([40, 45]).collect());
+    assert_eq!(deletion(&state, "40"), (None, None));
+    assert_eq!(deletion(&state, "45"), (None, None));
+}
+
+#[tokio::test]
 async fn a_main_notice_over_four_mib_is_archived() {
     let state = State::open_in_memory().unwrap();
     let fake = Fake::new(vec![vec![2, 3]]);
@@ -759,6 +804,40 @@ async fn the_first_incremental_pass_seeds_three_pages_as_history() {
     assert!(!board.history_complete);
     assert_eq!(board.next_page, 1);
     assert!(!fake.paths().iter().any(|url| url.contains("pageNum=4")));
+}
+
+#[tokio::test]
+async fn a_seed_larger_than_the_article_budget_completes_over_runs() {
+    let state = State::open_in_memory().unwrap();
+    let fake = Fake::new(vec![vec![1, 2], vec![1, 3], vec![1, 4], vec![1, 5]]);
+    let budget = Budget {
+        articles: Some(2),
+        ..Budget::default()
+    };
+    let mut runs = 0;
+    while !state.seed_complete(MAIN).unwrap() {
+        runs += 1;
+        assert!(runs <= 3, "the seed restarts from page 1 on every run");
+        let crawl = Crawl {
+            state: &state,
+            transport: &fake,
+            cancel: &AtomicBool::new(false),
+            budget,
+            policies: &Policies::default(),
+        };
+        let mut board = state.board(MAIN).unwrap();
+        crawl
+            .pass(&definition(MAIN), &mut board, Pass::Incremental)
+            .await
+            .unwrap();
+    }
+    assert_eq!(runs, 2);
+    assert_eq!(notices(&state).len(), 4);
+    assert!(notices(&state).iter().all(|n| n.historical));
+    // Every notice of the three seed pages was fetched once.
+    let mut fetched: Vec<u64> = details(&fake).into_iter().map(|(_, id)| id).collect();
+    fetched.sort();
+    assert_eq!(fetched, [1, 2, 3, 4]);
 }
 
 #[tokio::test]
@@ -1337,6 +1416,55 @@ async fn without_a_deadline_each_board_gets_one_history_turn() {
         .filter(|(_, id)| *id < 10)
         .collect();
     assert_eq!(history, [(2, 9), (1, 9)]);
+}
+
+#[tokio::test]
+async fn a_board_whose_incremental_pass_failed_gets_no_history_turn() {
+    let (state, fake, boards) = owing_history();
+    let once = Budget {
+        articles: Some(1),
+        ..Budget::default()
+    };
+    run_boards(&state, &fake, &boards, once, &AtomicBool::new(false)).await;
+    let main = state.board(MAIN).unwrap();
+    assert!(!main.history_complete);
+    // A block page in place of MAIN's first listing fails its next
+    // incremental pass; GENERAL's still succeeds.
+    let first = parser::list_url(&definition(MAIN), 1).unwrap().to_string();
+    fake.extra.lock().unwrap().insert(
+        first.clone(),
+        ("<html>blocked</html>".into(), "application/json".into()),
+    );
+    fake.calls.lock().unwrap().clear();
+    let report = run_boards(&state, &fake, &boards, once, &AtomicBool::new(false)).await;
+    let outcome = |id: &str| {
+        report
+            .outcomes
+            .iter()
+            .find(|(board, _)| board == id)
+            .unwrap()
+            .1
+            .clone()
+    };
+    assert!(outcome(MAIN).is_err());
+    assert!(outcome(GENERAL).is_ok());
+    let main_pages: Vec<_> = (1..=10)
+        .map(|page| {
+            parser::list_url(&definition(MAIN), page)
+                .unwrap()
+                .to_string()
+        })
+        .collect();
+    let listed: Vec<_> = fake
+        .paths()
+        .into_iter()
+        .filter(|url| main_pages.contains(url))
+        .collect();
+    assert_eq!(listed, [first], "MAIN got a history turn");
+    let fetched = details(&fake);
+    assert!(fetched.iter().all(|(board, _)| *board == 1), "{fetched:?}");
+    let after = state.board(MAIN).unwrap();
+    assert_eq!(after.next_page, main.next_page);
 }
 
 fn main_detail(id: u64) -> String {

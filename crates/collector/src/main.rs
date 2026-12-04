@@ -287,8 +287,8 @@ async fn crawl(
     // The dormitory menu images for the OCR step (#318): a failure is
     // reported, never fatal.
     if let Some(folder) = meal_images {
-        std::fs::create_dir_all(folder).map_err(|e| e.to_string())?;
-        let today = meals::korean_day(&now).ok_or("invalid clock")?;
+        // An unreadable clock fails only the offer ("invalid date").
+        let today = meals::korean_day(&now).unwrap_or_default();
         let offers = meals::offer(state, &client, folder, &today, &now, &cancel).await;
         println!("{}", meals::offers_summary(&offers));
     }

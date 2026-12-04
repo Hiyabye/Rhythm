@@ -151,7 +151,12 @@ pub(super) fn listing(
         let Some(rest) = url.path().strip_prefix(&prefix) else {
             continue;
         };
-        if rest.contains('/') || !positive(rest) || !seen.insert(rest.to_string()) {
+        // All seven boards share this sitemap, so an entry that is not an
+        // article route is left out instead of failing every board.
+        if rest.contains('/') || !positive(rest) {
+            continue;
+        }
+        if !seen.insert(rest.to_string()) {
             return invalid();
         }
         entries.push(ListingEntry {

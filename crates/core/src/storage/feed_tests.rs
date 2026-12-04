@@ -298,6 +298,37 @@ fn a_snapshot_then_segments_mirror_the_feed() {
 }
 
 #[test]
+fn a_committed_removal_still_returns_its_files_when_the_recompute_fails() {
+    let (_directory, store) = database();
+    let gone = feed_notice("gone", "사라질 공지");
+    store
+        .feed_apply_snapshot(1, &[upsert(1, &gone)], &[])
+        .unwrap();
+    store
+        .connection
+        .execute(
+            "UPDATE resources SET status='downloaded',local_path='resources/ab/cd',bytes=1,sha256=?2
+             WHERE document_id=?1",
+            params![document(&store, "gone"), "0".repeat(64)],
+        )
+        .unwrap();
+    // Make the recompute fail after the file's own transaction.
+    store
+        .connection
+        .execute_batch(
+            "ALTER TABLE personalization_activity RENAME TO personalization_activity_gone;",
+        )
+        .unwrap();
+    assert!(store.recompute_learned().is_err());
+
+    let applied = store.feed_apply_snapshot(2, &[], &[]).unwrap();
+    assert_eq!(applied.removed, 1);
+    assert_eq!(applied.orphaned, vec!["resources/ab/cd".to_string()]);
+    assert!(row(&store, "gone").is_none());
+    assert_eq!(store.feed_cursor().unwrap(), Some(2));
+}
+
+#[test]
 fn a_snapshot_removes_only_notices_that_came_from_the_feed() {
     let (_directory, store) = database();
     // A v1 notice the feed never described, and two feed notices.
@@ -1484,24 +1515,29 @@ fn a_schema_40_profile_starts_counting_at_the_next_manifest() {
     assert_eq!(new_since_sync(&store), 1);
     drop(store);
 
-    // The column left in place makes 041 fail; the open changes nothing.
+    // 041's UPDATE fails after its ALTER succeeded: the whole step rolls
+    // back, so the added column does not stay behind.
     rusqlite::Connection::open(&path)
         .unwrap()
-        .execute_batch("PRAGMA user_version=40;")
+        .execute_batch(&format!(
+            "{UNDO_LOGIN_GUARD}{UNDO_MEALS}{UNDO_CALENDAR_EVENTS}{UNDO_KNOWN_BOARDS}{UNDO_PREVIOUS_MANIFEST}
+             CREATE TRIGGER fail_previous BEFORE UPDATE ON feed_state
+             BEGIN SELECT RAISE(ABORT,'test'); END;
+             PRAGMA user_version=40;"
+        ))
         .unwrap();
     assert!(Store::open(&path).is_err());
     let connection = rusqlite::Connection::open(&path).unwrap();
-    let (version, previous): (i64, Option<String>) = connection
+    let (version, column): (i64, i64) = connection
         .query_row(
-            "SELECT (SELECT user_version FROM pragma_user_version),previous_generated_at FROM feed_state",
+            "SELECT (SELECT user_version FROM pragma_user_version),
+                    (SELECT COUNT(*) FROM pragma_table_info('feed_state')
+                     WHERE name='previous_generated_at')",
             [],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .unwrap();
-    assert_eq!(
-        (version, previous.as_deref()),
-        (40, Some("2026-11-18T12:30:00.000Z"))
-    );
+    assert_eq!((version, column), (40, 0));
 }
 fn segment(store: &Store, from: u64, notices: &[Notice]) {
     let entries: Vec<Entry> = notices
@@ -1650,9 +1686,21 @@ fn a_feed_revision_of_a_crawled_notice_compares_with_the_crawled_body() {
 
 #[test]
 fn opportunities_list_open_deadlines_first_within_their_categories() {
+    // The store reads its own local today, so the run must not cross local
+    // midnight: close to it, start just after it instead.
+    let now = chrono::Local::now().naive_local();
+    let midnight = (now.date() + chrono::Duration::days(1))
+        .and_hms_opt(0, 0, 0)
+        .unwrap();
+    if let Ok(left) = (midnight - now).to_std() {
+        if left < std::time::Duration::from_secs(30) {
+            std::thread::sleep(left + std::time::Duration::from_secs(1));
+        }
+    }
+    let today = chrono::Local::now().date_naive();
     let (_directory, store) = database();
     let day = |offset: i64| {
-        (chrono::Local::now().date_naive() + chrono::Duration::days(offset))
+        (today + chrono::Duration::days(offset))
             .format("%Y-%m-%d")
             .to_string()
     };

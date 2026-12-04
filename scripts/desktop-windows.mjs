@@ -1,8 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import {
-  copyFileSync, cpSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync,
-  rmSync, statSync, writeFileSync,
-} from 'node:fs';
+import { copyFileSync, cpSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import {
@@ -10,11 +7,11 @@ import {
   withoutUpdaterSecrets,
 } from './desktop-package.mjs';
 import { windowsLicenses } from './licenses.mjs';
-import { checksumLine, remapFlags } from './release-common.mjs';
+import { publishDistribution, remapFlags } from './release-common.mjs';
 import { signUpdateFile } from './sign-update.mjs';
+import { vcRuntime } from './stage-llama.mjs';
 import { stageNsis } from './stage-nsis.mjs';
 
-const vcRuntime = ['msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll'];
 const msvcHost = 'x86_64-pc-windows-msvc';
 
 function installerResources(cwd, profileDir, llama, vc) {
@@ -73,25 +70,6 @@ function installerInclude(cwd, resources) {
     '!macroend',
     '',
   ].join('\n');
-}
-
-function publishInstaller(installer, name, version, distribution, updaterEnv) {
-  const pending = mkdtempSync(distribution + '-');
-  try {
-    const finalInstaller = join(pending, name);
-    copyFileSync(installer, finalInstaller);
-    const { digest, text } = checksumLine(name, readFileSync(finalInstaller));
-    writeFileSync(join(pending, name + '.sha256'), text);
-    const files = [name, name + '.sha256 (' + digest + ')'];
-    if (updaterEnv) {
-      signUpdateFile(finalInstaller, version, updaterEnv);
-      files.push(name + '.sig');
-    }
-    renameSync(pending, distribution);
-    console.log('Distribution files in ' + distribution + ':\n  ' + files.join('\n  '));
-  } finally {
-    rmSync(pending, { recursive: true, force: true });
-  }
 }
 
 export async function desktop({ platform = process.platform, arch = process.arch, env = process.env,
@@ -199,7 +177,12 @@ export async function desktop({ platform = process.platform, arch = process.arch
       ...Object.entries(defines).map(([key, value]) => '/D' + key + '=' + value),
       join(cwd, 'scripts', 'installer-template.nsi')]);
     if (distribution) {
-      publishInstaller(output, name, version, distribution, updaterEnv);
+      // The updater package is the setup executable itself.
+      publishDistribution(distribution, output, name, (pending, installer) => {
+        if (!updaterEnv) return [];
+        signUpdateFile(installer, version, updaterEnv);
+        return [name + '.sig'];
+      });
     } else {
       const installerDir = join(profileDir, 'bundle', 'nsis');
       mkdirSync(installerDir, { recursive: true });

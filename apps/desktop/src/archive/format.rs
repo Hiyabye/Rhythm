@@ -8,7 +8,7 @@ use std::{
     ops::Range,
 };
 
-/// Rows per page, as in the Tauri app.
+/// Rows per page.
 pub(crate) const PAGE_SIZE: u32 = 30;
 
 // A list scope is "" (every source), one board ID, or `group:<id>` for the
@@ -23,8 +23,7 @@ pub(crate) fn scope_group(scope: &str) -> Option<&str> {
     scope.strip_prefix(GROUP_PREFIX)
 }
 
-/// An organization without the university's own prefix
-/// (`organizationLabel`): `서강대학교 · 컴퓨터공학과` reads `컴퓨터공학과`.
+/// An organization without the university's own prefix: `서강대학교 · 컴퓨터공학과` reads `컴퓨터공학과`.
 pub(crate) fn organization_label(organization: &str) -> &str {
     let rest = organization.strip_prefix("서강대학교").map(|rest| {
         rest.trim_start()
@@ -130,8 +129,14 @@ pub(crate) fn fold_rows(
     rows
 }
 
-/// `마감 12월 1일 오후 6:00 · D-9`, `오늘 마감`, `마감 지남 · 11월 20일`
-/// (`deadlineLabel`).
+/// Whether the deadline has passed. `closed` is as of the page's read; a
+/// day before today has passed since, on a page left open past midnight.
+pub(crate) fn deadline_closed(deadline: &ItemDeadline, today: NaiveDate) -> bool {
+    deadline.closed
+        || NaiveDate::parse_from_str(&deadline.day, "%Y-%m-%d").is_ok_and(|day| day < today)
+}
+
+/// `마감 12월 1일 오후 6:00 · D-9`, `오늘 마감`, `마감 지남 · 11월 20일`.
 pub(crate) fn deadline_label(
     deadline: &ItemDeadline,
     today: NaiveDate,
@@ -150,7 +155,7 @@ pub(crate) fn deadline_label(
             day.format("%-d")
         )
     };
-    if deadline.closed {
+    if deadline_closed(deadline, today) {
         return format!("마감 지남 · {written}");
     }
     let time = match deadline.time.as_deref() {
@@ -213,7 +218,7 @@ pub(crate) fn empty_text(
     }
 }
 
-/// `1,234` (`toLocaleString('ko-KR')`).
+/// `1,234`, with thousands separators.
 pub(crate) fn count(value: u64) -> String {
     let digits = value.to_string();
     let mut out = String::new();
@@ -261,9 +266,8 @@ mod tests {
         NaiveDate::parse_from_str(value, "%Y-%m-%d").unwrap()
     }
 
-    // The cases of `format.spec.ts`.
     #[test]
-    fn deadline_labels_match_the_tauri_app() {
+    fn deadline_labels_count_days_and_follow_the_clock_format() {
         let twelve = ClockFormat::Twelve;
         let label = |deadline, today| deadline_label(&deadline, day(today), twelve);
         assert_eq!(
@@ -297,6 +301,32 @@ mod tests {
         assert_eq!(
             label(at("2026-11-20", Some("18:00"), true), "2026-11-22"),
             "마감 지남 · 11월 20일"
+        );
+    }
+
+    #[test]
+    fn a_deadline_closes_with_core_or_once_its_day_is_past() {
+        let today = day("2026-11-22");
+        assert!(deadline_closed(&at("2026-11-21", None, false), today));
+        assert!(deadline_closed(&at("2026-11-25", None, true), today));
+        assert!(!deadline_closed(
+            &at("2026-11-22", Some("18:00"), false),
+            today
+        ));
+        assert!(!deadline_closed(&at("2026-11-23", None, false), today));
+    }
+
+    // Core decides `closed` when it reads the page; a page left open past
+    // midnight then relabels yesterday's deadline with no new read.
+    #[test]
+    fn a_deadline_before_today_reads_as_closed() {
+        assert_eq!(
+            deadline_label(
+                &at("2026-11-21", Some("18:00"), false),
+                day("2026-11-22"),
+                ClockFormat::Twelve
+            ),
+            "마감 지남 · 11월 21일"
         );
     }
 

@@ -49,16 +49,7 @@ pub(crate) struct TasksPage {
 
 impl TasksPage {
     pub(crate) fn new(calendar: bool, clock: ClockFormat, cx: &mut Context<Self>) -> Self {
-        let read = cx
-            .global::<Backend>()
-            .run(|app| async move { app.cybercampus().tasks().await });
-        let load = cx.spawn(async move |this, cx| {
-            let result = read.await.map_err(|error| archive_error(&error));
-            let _ = this.update(cx, |this, cx| {
-                this.result = Some(result);
-                cx.notify();
-            });
-        });
+        let load = Self::load(cx);
         let timer = cx.spawn(async move |this, cx| loop {
             cx.background_executor()
                 .timer(Duration::from_secs(60))
@@ -76,6 +67,26 @@ impl TasksPage {
             _load: load,
             _clock: timer,
         }
+    }
+
+    /// Reads the stored tasks; the answer replaces what the page shows.
+    fn load(cx: &mut Context<Self>) -> Task<()> {
+        let read = cx
+            .global::<Backend>()
+            .run(|app| async move { app.cybercampus().tasks().await });
+        cx.spawn(async move |this, cx| {
+            let result = read.await.map_err(|error| archive_error(&error));
+            let _ = this.update(cx, |this, cx| {
+                this.result = Some(result);
+                cx.notify();
+            });
+        })
+    }
+
+    /// Reads the tasks again after a finished sync, keeping the shown ones
+    /// until the answer arrives. A read still running is dropped.
+    pub(crate) fn reload(&mut self, cx: &mut Context<Self>) {
+        self._load = Self::load(cx);
     }
 
     pub(crate) fn tick(&mut self, cx: &mut Context<Self>) {
@@ -245,13 +256,12 @@ impl Render for TasksPage {
                         .text_color(palette.secondary),
                 )
             }
+            // A failed read is not an empty list.
             Some(Err(error)) => {
-                return page
-                    .section(
-                        "tasks-error",
-                        error_line("tasks-error", error.clone(), palette),
-                    )
-                    .section("tasks-empty", empty(palette, cx))
+                return page.section(
+                    "tasks-error",
+                    error_line("tasks-error", error.clone(), palette),
+                )
             }
             Some(Ok(tasks)) if tasks.is_empty() => {
                 return page.section("tasks-empty", empty(palette, cx))

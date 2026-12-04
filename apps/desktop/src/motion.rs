@@ -8,13 +8,13 @@
 use gpui_kit::{Animation, App};
 use std::time::Duration;
 
-/// Views, panes and page swaps fading in (`fade` in `motion.ts`).
+/// Views, panes and page swaps fading in.
 pub(crate) const ENTRY_FADE: u64 = 140;
 
-/// The save notice rising into place (`fly` in `motion.ts`).
+/// The save notice rising into place.
 pub(crate) const FLY: u64 = 180;
 
-/// An inserted picker chip growing in (`pop` in `motion.ts`); GPUI has no
+/// An inserted picker chip growing in; GPUI has no
 /// element scale, so it only fades.
 pub(crate) const POP: u64 = 160;
 

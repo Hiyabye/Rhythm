@@ -1,5 +1,5 @@
 //! The app's actions that are not tied to a page, and the macOS app menu that
-//! shows them, matching the Tauri app's (Windows has no app menu there either).
+//! shows them (Windows has no app menu).
 
 use gpui_kit::*;
 

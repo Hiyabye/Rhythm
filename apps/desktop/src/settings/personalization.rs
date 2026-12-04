@@ -113,7 +113,7 @@ const POLARITIES: [Segment<&str>; 2] = [
     },
 ];
 
-/// `parsedAliases`: split on commas, semicolons (ASCII and full-width) and
+/// Split on commas, semicolons (ASCII and full-width) and
 /// line breaks, trimmed, empty ones dropped.
 fn parse_aliases(text: &str) -> Vec<String> {
     text.split([',', '，', ';', '；', '\n'])
@@ -123,7 +123,7 @@ fn parse_aliases(text: &str) -> Vec<String> {
         .collect()
 }
 
-/// `invalidAliases`: more than 12, or one longer than 80 characters.
+/// Whether there are more than 12, or one longer than 80 characters.
 fn aliases_invalid(aliases: &[String]) -> bool {
     aliases.len() > MAX_ALIASES || aliases.iter().any(|alias| alias.chars().count() > MAX_TERM)
 }
@@ -133,7 +133,7 @@ fn within(text: &str, max: usize) -> bool {
     text.encode_utf16().count() <= max
 }
 
-/// `removeInterest`'s question.
+/// The question before an interest is deleted.
 fn delete_warning(interest: &PersonalInterest) -> String {
     if interest.origin == LEARNED {
         format!(
@@ -174,7 +174,7 @@ fn clears_quick_add(current: &str, submitted: &str) -> bool {
 }
 
 /// After a save, the editor closes only if nothing in it changed while the
-/// save ran (`interestDraftRevision`).
+/// save ran.
 fn closes_editor(revision_at_save: u64, revision_now: u64) -> bool {
     revision_at_save == revision_now
 }
@@ -489,7 +489,7 @@ impl PersonalizationPane {
         );
     }
 
-    /// `addInterest`: Enter in a "+ 추가" field.
+    /// Enter in a "+ 추가" field.
     fn add_interest(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
         let value = self.quick[index].input.read(cx).value().trim().to_owned();
         if value.is_empty() {
@@ -599,7 +599,7 @@ impl PersonalizationPane {
         }
     }
 
-    /// `saveInterest`: the editor's 저장.
+    /// The editor's 저장.
     fn save_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(editor) = &self.editor else {
             return;
@@ -619,8 +619,8 @@ impl PersonalizationPane {
             move |this, saved, window, cx| {
                 if saved && closes_editor(revision, this.revision) {
                     this.close_editor(id);
-                    // As the WebView's popover hands focus back to its chip,
-                    // unless the user has moved on.
+                    // Focus goes back to its chip, unless the user has moved
+                    // on.
                     if this.may_refocus(&from, window, cx) {
                         let chip = this.chip_focus.get(id, cx);
                         a11y::focus(&chip, window, cx);
@@ -630,7 +630,7 @@ impl PersonalizationPane {
         );
     }
 
-    /// `removeInterest`: the editor's 삭제, after the confirmation.
+    /// The editor's 삭제, after the confirmation.
     fn remove(&mut self, id: i64, window: &mut Window, cx: &mut Context<Self>) {
         let Some(interest) = self.interest(id) else {
             return;
@@ -676,7 +676,7 @@ impl PersonalizationPane {
         .detach();
     }
 
-    /// `resetPersonalization`: after the confirmation, the reset; then the
+    /// After the confirmation, the reset; then the
     /// drafts clear, the editor closes and the profile fields refill.
     fn reset(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let answer = dialog::confirm_with_error(RESET_WARNING, "초기화", window, cx);
@@ -1279,7 +1279,7 @@ mod tests {
     }
 
     #[test]
-    fn delete_and_reset_ask_with_the_webview_texts() {
+    fn delete_and_reset_ask_with_their_warnings() {
         assert_eq!(
             delete_warning(&interest("장학금", "explicit")),
             "관심사 '장학금'을(를) 삭제할까요? 추천에 더 이상 쓰지 않습니다. 보관한 공지는 남습니다."

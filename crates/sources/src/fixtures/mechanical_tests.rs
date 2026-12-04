@@ -278,7 +278,8 @@ fn sitemap_shape_violations_fail_closed() {
         format!("{valid}{valid}"),
         // Query strings are disallowed by robots.txt; no board route has one.
         "<url><loc>https://me.sogang.ac.kr/ko/board/notice/1?page=2</loc></url>".into(),
-        // Other hosts, nested paths and non-positive identities are not this board.
+        // Other hosts are refused; nested paths and non-positive identities
+        // are left out, which leaves this board without an article.
         "<url><loc>https://evil.example/ko/board/notice/1</loc></url>".into(),
         "<url><loc>https://me.sogang.ac.kr/ko/board/notice/1/extra</loc></url>".into(),
         "<url><loc>https://me.sogang.ac.kr/ko/board/notice/0</loc></url>".into(),
@@ -292,6 +293,22 @@ fn sitemap_shape_violations_fail_closed() {
     ] {
         assert!(listing(&general, 1, &xml(&broken)).is_err(), "{broken}");
     }
+    // The one sitemap serves all seven boards: an odd entry under the board
+    // prefix is left out, not a failure of the whole board.
+    let odd = format!(
+        "{valid}<url><loc>https://me.sogang.ac.kr/ko/board/notice/1/extra</loc></url>\
+         <url><loc>https://me.sogang.ac.kr/ko/board/notice/0</loc></url>\
+         <url><loc>https://me.sogang.ac.kr/ko/board/notice/draft</loc></url>"
+    );
+    let parsed = listing(&general, 1, &xml(&odd)).unwrap();
+    assert_eq!(
+        parsed
+            .entries
+            .iter()
+            .map(|entry| entry.external_id.as_str())
+            .collect::<Vec<_>>(),
+        ["1"]
+    );
     // A non-UTC or malformed change time is ignored, so the article is fetched.
     let parsed = listing(
         &general,

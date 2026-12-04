@@ -254,10 +254,20 @@ pub(super) const SENSITIVE_TOPIC_MARKERS: &[&str] = &[
     "male",
 ];
 
+/// Markers that end many unrelated English words (`environmental`,
+/// `experimental`, `grace`, `trace`), so they match only at the start of a
+/// token. Every other marker matches anywhere: its compounds stay sensitive
+/// (`transgender`, `homosexual`, `장애학생`).
+const TOKEN_START_MARKERS: &[&str] = &["mental", "race"];
+
 pub(super) fn is_sensitive_topic(topic: &str) -> bool {
-    SENSITIVE_TOPIC_MARKERS
-        .iter()
-        .any(|marker| topic.contains(marker))
+    SENSITIVE_TOPIC_MARKERS.iter().any(|marker| {
+        if TOKEN_START_MARKERS.contains(marker) {
+            topic.starts_with(marker)
+        } else {
+            topic.contains(marker)
+        }
+    })
 }
 
 pub fn topics(title: &str, category: Option<&str>) -> BTreeSet<String> {

@@ -969,6 +969,22 @@ fn quiet_hours_changes_release_only_quiet_deferred_events_across_reopen() {
 }
 
 #[test]
+fn history_leaves_out_notices_in_trash_until_they_are_restored() {
+    let (_directory, store) = store();
+    add_source(&store, "one");
+    let revision = add_document(&store, 1, "one", false);
+    let event = claimed_event(&store, &key(1, revision, ProactiveEventKind::New));
+    store
+        .proactive_suppress_event(event.id, Some(1), Some("민감도 기준 미달"))
+        .unwrap();
+    assert_eq!(store.proactive_history(10).unwrap().len(), 1);
+    store.trash_documents(&[1]).unwrap();
+    assert!(store.proactive_history(10).unwrap().is_empty());
+    store.restore_documents(&[1]).unwrap();
+    assert_eq!(store.proactive_history(10).unwrap()[0].title, "공지 1 v0");
+}
+
+#[test]
 fn suppression_requires_the_current_attempt_and_keeps_identity() {
     let (_directory, store) = store();
     add_source(&store, "one");

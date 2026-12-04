@@ -260,7 +260,7 @@ impl Body<'_> {
                             .grid()
                             .grid_cols(tracks)
                             .w_full()
-                            // `min-width: 75px` per cell in the WebView.
+                            // At least 75 px a column; narrower scrolls.
                             .min_w(px(75. * table.columns as f32))
                             .border_t_1()
                             .border_l_1()

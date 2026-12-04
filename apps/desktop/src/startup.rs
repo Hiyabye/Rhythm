@@ -33,7 +33,7 @@ impl Render for StartupError {
     }
 }
 
-/// Ends a launch that did not open, with status 1 like the Tauri app. No
+/// Ends a launch that did not open, with status 1. No
 /// core app exists yet, so there is nothing to shut down.
 pub(crate) fn refused() -> ! {
     std::process::exit(1)
@@ -41,7 +41,6 @@ pub(crate) fn refused() -> ! {
 
 /// Shows why the app did not open; closing it quits.
 pub(crate) fn show(error: OpenError, cx: &mut App) {
-    // The notes match the Tauri app's startup dialogs.
     let (title, message) = match error {
         OpenError::Locked(error) => ("Rhythm을 시작할 수 없습니다", error),
         OpenError::Restore(error) => (

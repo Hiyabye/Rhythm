@@ -146,8 +146,8 @@ mod macos {
     }
 }
 
-/// The operating system's notification authorization. The serialized names
-/// are what the UI reads. macOS reports every state; Windows only
+/// The operating system's notification authorization. macOS reports every
+/// state; Windows only
 /// `authorized`, `denied`, `not_determined` (no notifier setting yet) and
 /// `unavailable`; a timeout or a failed check is `unavailable`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]

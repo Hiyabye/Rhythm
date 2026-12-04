@@ -455,17 +455,18 @@ impl Store {
         rows
     }
     /// Documents of a source whose current revision has a file to (re)download,
-    /// newest first. Terminal states (unsupported, too large) are not retried.
+    /// newest first. Terminal states (unsupported, too large) are not retried,
+    /// and a notice in 휴지통 spends no download budget.
     pub fn documents_missing_resources(&self, source: &str) -> Result<Vec<i64>, String> {
         let mut statement = self
             .connection
-            .prepare(
-                "SELECT d.id FROM documents d WHERE d.source_id=?1 AND EXISTS(
+            .prepare(&format!(
+                "SELECT d.id FROM documents d WHERE d.source_id=?1 AND {NOT_TRASHED} AND EXISTS(
                     SELECT 1 FROM resources r WHERE r.document_id=d.id
                       AND r.revision_id=(SELECT MAX(id) FROM document_revisions WHERE document_id=d.id)
                       AND r.status IN ('pending','failed'))
-                 ORDER BY d.published_at DESC,d.id DESC",
-            )
+                 ORDER BY d.published_at DESC,d.id DESC"
+            ))
             .map_err(|e| e.to_string())?;
         let ids = statement
             .query_map([source], |row| row.get(0))

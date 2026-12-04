@@ -1,10 +1,14 @@
-use super::Store;
+use super::{trash::NOT_TRASHED, Store};
 use rusqlite::{params, Connection, OptionalExtension, Row};
 use serde::{Deserialize, Serialize};
 
 mod model;
 mod tasks;
 pub use model::*;
+
+/// Why an event waits for quiet hours to end. The scheduler stores it and a
+/// quiet-hours change releases the events deferred with exactly this reason.
+pub(crate) const QUIET_HOURS_REASON: &str = "조용한 시간에는 알림을 보내지 않습니다.";
 
 // Proactive state is deliberately opt-in. Every default here keeps Rhythm in
 // the foreground: no autostart, no hidden window, no background collection and
@@ -284,10 +288,6 @@ impl Store {
         if settings.quiet_hours.enabled && start == end {
             return Err("조용한 시간의 시작과 종료가 같을 수 없습니다.".into());
         }
-        let start = settings.quiet_hours.start.trim();
-        let end = settings.quiet_hours.end.trim();
-        let start = parse_clock(start).unwrap_or(DEFAULT_QUIET_START as u16);
-        let end = parse_clock(end).unwrap_or(DEFAULT_QUIET_END as u16);
         let transaction = self
             .connection
             .unchecked_transaction()
@@ -355,9 +355,8 @@ impl Store {
                     "UPDATE proactive_events SET deferred_until=NULL,updated_at=strftime(
                          '%Y-%m-%dT%H:%M:%fZ','now'
                      )
-                     WHERE state='deferred'
-                       AND reason='조용한 시간에는 알림을 보내지 않습니다.'",
-                    [],
+                     WHERE state='deferred' AND reason=?1",
+                    [QUIET_HOURS_REASON],
                 )
                 .map_err(|e| e.to_string())?;
         }
@@ -1176,7 +1175,8 @@ impl Store {
     }
 
     /// Newest terminal events (attempted/delivered/suppressed/failed) with the
-    /// notice title joined from the archive instead of duplicated here.
+    /// notice title joined from the archive instead of duplicated here. A
+    /// notice in 휴지통 leaves the history until it is restored.
     pub fn proactive_history(&self, limit: usize) -> Result<Vec<ProactiveHistoryItem>, String> {
         let limit = limit.clamp(1, MAX_HISTORY_QUERY) as i64;
         let mut statement = self
@@ -1187,7 +1187,7 @@ impl Store {
                  JOIN documents d ON d.id=e.document_id
                  JOIN document_revisions r
                    ON r.id=e.revision_id AND r.document_id=e.document_id
-                 WHERE e.state IN ({TERMINAL_STATES_SQL})
+                 WHERE e.state IN ({TERMINAL_STATES_SQL}) AND {NOT_TRASHED}
                  ORDER BY e.updated_at DESC,e.id DESC LIMIT ?1"
             ))
             .map_err(|e| e.to_string())?;

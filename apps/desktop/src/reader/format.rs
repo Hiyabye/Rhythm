@@ -38,8 +38,8 @@ pub(crate) fn archive_size(bytes: Option<u64>) -> String {
     }
 }
 
-/// `(bytes / unit).toFixed(1)`. JavaScript rounds a tie up (2.5 → 3) where
-/// Rust's `{:.1}` rounds it to even, and `bytes / 1024ⁿ` ties exactly, so
+/// `bytes / unit` to one decimal, a tie rounded up (2.5 → 3). Rust's `{:.1}`
+/// rounds a tie to even, and `bytes / 1024ⁿ` ties exactly, so
 /// this rounds in integers instead of floats.
 pub(crate) fn tenths(bytes: u64, unit: u64) -> String {
     let (bytes, unit) = (u128::from(bytes), u128::from(unit));
@@ -125,8 +125,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn errors_read_as_in_the_webview() {
-        // The cases of `tests/ui/format.spec.ts`.
+    fn errors_read_in_korean() {
         assert!(archive_error("database or disk is full").contains("저장 공간이 부족"));
         assert!(archive_error("attempt to write a readonly database").contains("폴더 권한"));
         assert!(archive_error("database is locked").contains("잠시 후"));
@@ -147,7 +146,7 @@ mod tests {
         assert_eq!(archive_size(Some(512)), "512 B");
         assert_eq!(archive_size(Some(1536)), "1.5 KB");
         assert_eq!(archive_size(Some(5 * 1024 * 1024)), "5.0 MB");
-        // Exact ties round up, as `toFixed(1)` does.
+        // Exact ties round up.
         assert_eq!(archive_size(Some(1280)), "1.3 KB");
         assert_eq!(archive_size(Some(1_310_720)), "1.3 MB");
         assert_eq!(archive_size(Some(1_100_000)), "1.0 MB");
@@ -177,9 +176,8 @@ mod tests {
     }
 
     #[test]
-    fn notice_dates_read_as_in_the_webview() {
+    fn notice_dates_read_in_both_clock_formats() {
         use ClockFormat::{Twelve, TwentyFour};
-        // The cases of `tests/ui/format.spec.ts`.
         let span = date("date", None, Some("2027-01-02"), Some("24:00"));
         assert_eq!(
             notice_date_span(&span, Twelve),

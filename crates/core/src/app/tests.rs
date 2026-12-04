@@ -929,6 +929,22 @@ async fn hold_feed(app: &Arc<App>) -> tokio::task::JoinHandle<Result<bool, Strin
     task
 }
 
+/// Once exit has begun, a call that was already on its way must not start an
+/// archive job, a body fetch or a feed sync, and admitting a job must not undo
+/// the cancellation exit sent.
+#[tokio::test]
+async fn exit_refuses_jobs_that_arrive_after_it_began() {
+    let directory = tempfile::tempdir().unwrap();
+    let app = open(directory.path()).unwrap();
+    app.shutdown().await;
+    let exiting = crate::operation_gate::EXITING;
+    assert_eq!(app.archive.reserve().unwrap_err(), exiting);
+    assert!(app.archive.cancel_requested());
+    assert_eq!(app.archive().fetch_body(1).await.unwrap_err(), exiting);
+    assert_eq!(app.archive().fetch_resources(1).await.unwrap_err(), exiting);
+    assert_eq!(app.feed().sync().await.unwrap_err(), exiting);
+}
+
 // Pins that exit and maintenance each cancel and join a running job. Only the
 // feed sync can be held through public API and a fake transport; the archive
 // job (needs an eClass login), body fetches (need a stored pending notice) and
@@ -1029,6 +1045,28 @@ async fn the_feed_and_scheduler_loops_run_only_while_their_extensions_are_on() {
     assert!(!app.proactive.running());
     assert!(app.proactive.start().unwrap().is_none());
     assert!(!app.proactive.running());
+}
+
+/// A maintenance call dropped before it quiesced the scheduler still runs
+/// its resume step, which must not wait for a loop nobody asked to stop.
+#[tokio::test]
+async fn resuming_a_scheduler_that_was_never_quiesced_returns() {
+    let directory = tempfile::tempdir().unwrap();
+    let app = open(directory.path()).unwrap();
+    app.settings()
+        .set_extension(crate::extensions::PROACTIVE, true)
+        .await
+        .unwrap();
+    app.start(None);
+    assert!(app.proactive.running());
+    tokio::time::timeout(
+        Duration::from_secs(5),
+        app.proactive.clone().resume_after_quiesce(),
+    )
+    .await
+    .expect("nothing to wait for");
+    assert!(app.proactive.running());
+    app.shutdown().await;
 }
 
 #[tokio::test]
