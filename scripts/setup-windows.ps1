@@ -33,17 +33,7 @@ function Assert-Prerequisites {
     $nodeText = (& $node.Source --version).Trim().TrimStart('v')
     try { $nodeVersion = [Version]$nodeText } catch { throw "Node.js 버전을 확인할 수 없습니다: $nodeText" }
     if ($nodeVersion -lt [Version]'22.12.0') { throw "Node.js 22.12 이상이 필요합니다: $nodeText" }
-    $runtimeKeys = @(
-        'HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}',
-        'HKCU:\SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}'
-    )
-    $webviewFound = $false
-    foreach ($key in $runtimeKeys) {
-        $entry = Get-ItemProperty -LiteralPath $key -Name pv -ErrorAction SilentlyContinue
-        if ($null -ne $entry -and $entry.pv -and $entry.pv -ne '0.0.0.0') { $webviewFound = $true }
-    }
-    if (-not $webviewFound) { throw 'Microsoft Edge WebView2 Runtime을 먼저 설치해 주세요.' }
-    Write-Host "Node.js $nodeText, WebView2 및 디스크 여유 공간 확인 완료."
+    Write-Host "Node.js $nodeText 및 디스크 여유 공간 확인 완료."
 }
 
 function Find-LocalBuildTools {
