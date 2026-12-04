@@ -67,8 +67,8 @@ pub struct Applied {
 }
 
 /// Step 1: writes the image of the newest post of each current week that has
-/// no result yet into `folder`, with its job, and records it as pending.
-/// `today` is the date in Korea.
+/// no result yet into `folder` (created when missing), with its job, and
+/// records it as pending. `today` is the date in Korea.
 pub async fn offer<T: Transport>(
     state: &State,
     transport: &T,
@@ -78,6 +78,7 @@ pub async fn offer<T: Transport>(
     cancel: &AtomicBool,
 ) -> Result<Offers, String> {
     let today = parse_day(today).ok_or("invalid date")?;
+    std::fs::create_dir_all(folder).map_err(|e| e.to_string())?;
     let mut offers = Offers::default();
     let mut weeks = Vec::new();
     let mut written = Vec::new();
