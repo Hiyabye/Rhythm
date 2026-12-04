@@ -47,7 +47,7 @@ Some areas keep their rules in their own `AGENTS.md` (each with a `CLAUDE.md` th
 | Storage, migrations, schema history, 휴지통 | `crates/core/src/storage/AGENTS.md` |
 | Embedding model, classification, semantic search, `crates/embed` | `crates/core/src/intelligence/AGENTS.md` |
 | Lifecycle, scheduler, notifications, todo reminders | `crates/core/src/proactive/AGENTS.md` |
-| Studium seats (backend, `StudiumView`/`StudiumMini`, seat TLS) | `crates/core/src/studium/AGENTS.md` |
+| Studium seats (backend, the GPUI page and mini window, `StudiumMini`, seat TLS) | `crates/core/src/studium/AGENTS.md` |
 | Cybercampus connector | `crates/core/src/archive/cybercampus/AGENTS.md` |
 
 A new area file needs a sibling `CLAUDE.md` containing only `@AGENTS.md` and a row here. Area files state rules and point to `docs/ARCHITECTURE.md` for behavior instead of restating it (see the documentation table below).
