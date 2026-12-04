@@ -435,14 +435,13 @@ pub(crate) fn footnote(text: impl Into<SharedString>, cx: &App) -> a11y::Node {
 }
 
 /// A row's explanation opens from an ⓘ button named "<label> 설명"
-/// that opens a 300 px popover (360 px when wide). Escape and an outside
+/// that opens a 300 px popover. Escape and an outside
 /// click close it.
 #[derive(IntoElement)]
 pub(crate) struct Hint {
     label: SharedString,
     text: SharedString,
     code: Option<SharedString>,
-    wide: bool,
 }
 
 impl Hint {
@@ -451,19 +450,12 @@ impl Hint {
             label: label.into(),
             text: text.into(),
             code: None,
-            wide: false,
         }
     }
 
     /// A code-styled line under the text (`.popover-code`), such as a path.
     pub(crate) fn code(mut self, code: impl Into<SharedString>) -> Self {
         self.code = Some(code.into());
-        self
-    }
-
-    #[expect(dead_code, reason = "the later settings panes (#351) use it")]
-    pub(crate) fn wide(mut self) -> Self {
-        self.wide = true;
         self
     }
 }
@@ -475,7 +467,7 @@ impl RenderOnce for Hint {
         let (text, code) = (self.text, self.code);
         popover(
             SharedString::from(format!("hint-{}", self.label)),
-            self.wide,
+            false,
             &palette,
         )
         .trigger(
@@ -519,7 +511,7 @@ impl RenderOnce for Hint {
 }
 
 /// A light-dismiss popover under its button, 300 px, or
-/// 360 px when `wide`, as `Hint` and the board status popovers use it.
+/// 360 px when `wide` (the board status popovers).
 pub(crate) fn popover(id: impl Into<ElementId>, wide: bool, palette: &Palette) -> Popover {
     Popover::new(id)
         .anchor(Anchor::TopCenter)

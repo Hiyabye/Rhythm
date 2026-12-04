@@ -107,10 +107,6 @@ pub(crate) fn shown(page: Page, enabled: &[&str], trashed: u64) -> bool {
 /// Where a clicked notification leads (#345). The page opens now, and the
 /// notice, day or room waits for the page that shows it (#346–#349).
 #[derive(Clone, Debug)]
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the pages (#346–#349) read the targets")
-)]
 pub(crate) enum Route {
     /// One notice, opened in 받은 소식.
     Notice(NotificationActivation),
@@ -118,8 +114,15 @@ pub(crate) enum Route {
     History,
     /// A todo reminder: the todo's day.
     Day(String),
-    /// A seat alert: the room, which core already saved as the one shown.
-    Room(String),
+    /// A seat alert: the room, which core already saved as the one shown,
+    /// so the page reads it from core.
+    Room(
+        #[cfg_attr(
+            not(test),
+            expect(dead_code, reason = "the 열람실 page reads the room from core")
+        )]
+        String,
+    ),
 }
 
 impl Route {

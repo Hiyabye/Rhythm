@@ -2509,13 +2509,6 @@ impl MainWindow {
     }
 }
 
-pub(crate) fn placeholder(cx: &App) -> impl IntoElement {
-    a11y::text_node(
-        div().text_color(theme::palette(cx).muted),
-        "GPUI 앱에서는 아직 준비 중인 화면입니다.",
-    )
-}
-
 impl Render for MainWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self.page != Page::Settings(Pane::Data) || self.reader.is_some() || self.setup.is_some()
@@ -2567,7 +2560,12 @@ impl Render for MainWindow {
             (Page::Meals, None, None) => div()
                 .children(self.meals.as_ref().map(|(page, _)| page.clone()))
                 .into_any_element(),
-            _ => placeholder(cx).into_any_element(),
+            // `sync_list` has made the list of every list page.
+            (
+                Page::Inbox | Page::Search | Page::Bookmark | Page::Opportunities | Page::Trash,
+                None,
+                None,
+            ) => div().into_any_element(),
         };
         let key = match &reader {
             Some(reader) => format!("reader-{}", reader.entity_id()),
