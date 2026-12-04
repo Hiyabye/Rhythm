@@ -51,10 +51,11 @@ use std::sync::Arc;
 /// `Rhythm/0.0.0` until the cutover gives this crate the release version.
 const USER_AGENT: &str = concat!("Rhythm/", env!("CARGO_PKG_VERSION"));
 
-/// The build's identity (`identity.rs`, chosen by `build.rs`). Debug builds
-/// and release builds with `RHYTHM_VALIDATION_BUILD=1` are the validation app,
-/// which honors `RHYTHM_VALIDATION_DATA_DIR` (`rhythm_core::paths`); other
-/// release builds are the production app and open the real profile.
+/// The build's identity (`identity.rs`, chosen by `build.rs`). Only a
+/// release-profile build without debug assertions and without
+/// `RHYTHM_VALIDATION_BUILD` is the production app, which opens the real
+/// profile; every other build is the validation app, which honors
+/// `RHYTHM_VALIDATION_DATA_DIR` (`rhythm_core::paths`).
 const IDENTIFIER: &str = env!("RHYTHM_BUILD_IDENTIFIER");
 
 /// On Windows it names the Start Menu shortcut the notification identity
@@ -192,7 +193,7 @@ fn main() {
 
 #[cfg(test)]
 mod packaging_tests {
-    use super::identity::{self, Identity, Kind};
+    use super::identity::{self, Build, Identity, Kind};
     use super::{IDENTIFIER, PRODUCT_NAME};
 
     #[test]
@@ -237,12 +238,13 @@ mod packaging_tests {
 
     #[test]
     fn compiled_identity_matches_the_manifest_for_this_build() {
-        let kind = Kind::select(
-            cfg!(debug_assertions),
-            option_env!("RHYTHM_VALIDATION_BUILD"),
-        )
+        let kind = Kind::select(Build {
+            release_profile: env!("RHYTHM_BUILD_PROFILE") == "release",
+            debug_assertions: cfg!(debug_assertions),
+            switch: option_env!("RHYTHM_VALIDATION_BUILD"),
+        })
         .unwrap();
-        if cfg!(debug_assertions) {
+        if cfg!(debug_assertions) || env!("RHYTHM_BUILD_PROFILE") != "release" {
             assert_eq!(kind, Kind::Validation);
         }
         assert_eq!(

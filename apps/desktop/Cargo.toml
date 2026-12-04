@@ -7,9 +7,10 @@ publish = false
 license = "GPL-3.0-or-later"
 description = "The GPUI desktop app for Rhythm (v3, not shipped yet)"
 
-# The app's two identities (src/identity.rs). Debug builds, and release builds
-# with RHYTHM_VALIDATION_BUILD=1, are the validation app; other release builds
-# are the production app and open the real profile.
+# The app's two identities (src/identity.rs). Only a release-profile build
+# without debug assertions and without RHYTHM_VALIDATION_BUILD is the
+# production app, which opens the real profile; every other build is the
+# validation app.
 [package.metadata.rhythm.production]
 identifier = "io.github.hiyabye.rhythm"
 product-name = "Rhythm"

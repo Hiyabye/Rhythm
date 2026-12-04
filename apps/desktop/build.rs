@@ -3,7 +3,7 @@ use std::{env, fs, path::PathBuf};
 #[path = "src/identity.rs"]
 mod identity;
 
-use identity::{Identity, Kind};
+use identity::{Build, Identity, Kind};
 
 fn main() {
     println!("cargo:rerun-if-changed=Cargo.toml");
@@ -50,11 +50,12 @@ fn main() {
         .expect("Compile the Rhythm Windows icon and version resources");
 }
 
-/// The identity this build compiles in: the validation app for debug builds
-/// and for release builds with the switch, the production app otherwise.
+/// The identity this build compiles in: the production app only for a
+/// release-profile build without debug assertions or the switch.
 fn build_identity() -> Result<Identity<'static>, String> {
-    // `debug_assertions` of the crate being built, not of this script.
-    let debug = env::var_os("CARGO_CFG_DEBUG_ASSERTIONS").is_some();
+    // `release` for the release profile and profiles inheriting it.
+    let profile = env::var("PROFILE").map_err(|error| format!("Cargo PROFILE: {error}"))?;
+    println!("cargo:rustc-env=RHYTHM_BUILD_PROFILE={profile}");
     let read = |name: &str| match env::var(name) {
         Ok(value) => Ok(Some(value)),
         Err(env::VarError::NotPresent) => Ok(None),
@@ -62,7 +63,13 @@ fn build_identity() -> Result<Identity<'static>, String> {
             Err(format!("{name} must be Unicode, found {value:?}"))
         }
     };
-    let kind = Kind::select(debug, read(identity::SWITCH)?.as_deref())?;
+    let switch = read(identity::SWITCH)?;
+    let kind = Kind::select(Build {
+        release_profile: profile == "release",
+        // Of the crate being built, not of this script.
+        debug_assertions: env::var_os("CARGO_CFG_DEBUG_ASSERTIONS").is_some(),
+        switch: switch.as_deref(),
+    })?;
     identity::check_updater_endpoint(kind, read("RHYTHM_UPDATER_ENDPOINT")?.as_deref())?;
     let manifest = include_str!("Cargo.toml");
     // Check both, so a broken entry fails every build, not only its own kind.

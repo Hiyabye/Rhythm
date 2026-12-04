@@ -19,17 +19,34 @@ pub enum Kind {
     Validation,
 }
 
+/// What the identity depends on: Cargo's build-script `PROFILE` (`release`
+/// for the release profile and profiles inheriting it), the crate's
+/// `debug_assertions` and the switch.
+#[derive(Clone, Copy, Debug)]
+pub struct Build<'a> {
+    pub release_profile: bool,
+    pub debug_assertions: bool,
+    pub switch: Option<&'a str>,
+}
+
 impl Kind {
-    /// Debug builds are always validation builds, so `cargo run` and
-    /// `cargo test` never open the real profile. A release build is the
-    /// production app unless the switch is `1`. Any other value is refused,
-    /// not ignored: guessing wrong would open the real profile.
-    pub fn select(debug: bool, switch: Option<&str>) -> Result<Self, String> {
-        match switch {
-            Some("1") => Ok(Self::Validation),
-            Some(other) => Err(format!("{SWITCH} must be 1 or unset, found {other:?}")),
-            None if debug => Ok(Self::Validation),
-            None => Ok(Self::Production),
+    /// Only a release-profile build without debug assertions and without the
+    /// switch is the production app; every other build is the validation app,
+    /// so `cargo run`, `cargo test` and a dev profile with debug assertions
+    /// turned off never open the real profile. A switch value other than `1`
+    /// is refused, not ignored: guessing wrong would open the real profile.
+    pub fn select(build: Build) -> Result<Self, String> {
+        match build {
+            Build {
+                switch: Some(other),
+                ..
+            } if other != "1" => Err(format!("{SWITCH} must be 1 or unset, found {other:?}")),
+            Build {
+                release_profile: true,
+                debug_assertions: false,
+                switch: None,
+            } => Ok(Self::Production),
+            _ => Ok(Self::Validation),
         }
     }
 
@@ -146,24 +163,50 @@ mod tests {
         )
     }
 
-    #[test]
-    fn debug_builds_are_always_validation_builds() {
-        assert_eq!(Kind::select(true, None), Ok(Kind::Validation));
-        assert_eq!(Kind::select(true, Some("1")), Ok(Kind::Validation));
+    fn select(release_profile: bool, debug_assertions: bool, switch: Option<&str>) -> Kind {
+        Kind::select(Build {
+            release_profile,
+            debug_assertions,
+            switch,
+        })
+        .unwrap()
     }
 
     #[test]
-    fn release_builds_are_production_unless_switched() {
-        assert_eq!(Kind::select(false, None), Ok(Kind::Production));
-        assert_eq!(Kind::select(false, Some("1")), Ok(Kind::Validation));
+    fn dev_profile_builds_are_always_validation_builds() {
+        // Including a dev profile with debug assertions turned off.
+        for debug_assertions in [true, false] {
+            for switch in [None, Some("1")] {
+                assert_eq!(
+                    select(false, debug_assertions, switch),
+                    Kind::Validation,
+                    "{debug_assertions} {switch:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn release_builds_are_production_unless_switched_or_debug_asserted() {
+        assert_eq!(select(true, false, None), Kind::Production);
+        assert_eq!(select(true, false, Some("1")), Kind::Validation);
+        assert_eq!(select(true, true, None), Kind::Validation);
+        assert_eq!(select(true, true, Some("1")), Kind::Validation);
     }
 
     #[test]
     fn any_other_switch_value_is_refused() {
-        for debug in [true, false] {
-            for value in ["", "0", "true", "yes", " 1", "1 ", "01"] {
-                let error = Kind::select(debug, Some(value)).unwrap_err();
-                assert!(error.contains("must be 1 or unset"), "{value:?}: {error}");
+        for release_profile in [true, false] {
+            for debug_assertions in [true, false] {
+                for value in ["", "0", "true", "yes", " 1", "1 ", "01"] {
+                    let error = Kind::select(Build {
+                        release_profile,
+                        debug_assertions,
+                        switch: Some(value),
+                    })
+                    .unwrap_err();
+                    assert!(error.contains("must be 1 or unset"), "{value:?}: {error}");
+                }
             }
         }
     }

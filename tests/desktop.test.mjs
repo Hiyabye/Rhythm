@@ -71,8 +71,10 @@ if (command === 'cargo' && args[0] === 'build') {
   const profile = args.includes('--release') ? 'release' : 'debug';
   const output = join('target', profile);
   mkdirSync(output, { recursive: true });
-  // Like build.rs: debug builds and the switch compile the validation identity in.
-  const validation = !args.includes('--release') || process.env.RHYTHM_VALIDATION_BUILD === '1';
+  // Like build.rs: only a release build without debug assertions or the
+  // switch compiles the production identity in.
+  const validation = !args.includes('--release') || process.env.RHYTHM_VALIDATION_BUILD === '1'
+    || process.env.CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS === 'true';
   const compiled = process.env.TEST_BINARY_IDENTIFIER || JSON.parse(process.env.TEST_METADATA)
     .packages.find(({ name }) => name === 'rhythm').metadata.rhythm[validation ? 'validation' : 'production'].identifier;
   writeFileSync(join(output, 'rhythm'), 'cargo-binary ' + compiled, { mode: 0o755 });
@@ -321,6 +323,14 @@ test('an invalid validation switch is refused before staging in every mode', opt
       assert.deepEqual(result.commands, []);
     }
   }
+});
+
+test('a release build with debug assertions forced on is never shipped as production', options, (t) => {
+  const result = build(t, { env: { CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS: 'true' } });
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /was not compiled with the production identity io\.github\.hiyabye\.rhythm\./);
+  assert.ok(!result.commands.includes('codesign'));
+  assert.ok(!existsSync(join(result.root, distribution)));
 });
 
 test('a binary compiled with the other identity is never bundled', options, (t) => {

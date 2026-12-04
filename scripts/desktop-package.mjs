@@ -5,9 +5,12 @@ export const productionIdentifier = 'io.github.hiyabye.rhythm';
 export const validationSwitch = 'RHYTHM_VALIDATION_BUILD';
 
 /**
- * The same choice as `Kind::select` in apps/desktop/src/identity.rs, which
- * compiles the identity in: debug builds are always the validation app, and
- * a release build is the production app unless the switch is exactly 1.
+ * The identity a build is expected to compile in (`Kind::select` in
+ * apps/desktop/src/identity.rs): debug builds are always the validation app,
+ * and a release build is the production app unless the switch is exactly 1.
+ * Rust also makes a release build with debug assertions forced on a
+ * validation build; Cargo config can do that unseen here, so
+ * checkBinaryIdentity refuses such a binary instead of shipping it.
  */
 export function identityKind(release, env) {
   const value = env[validationSwitch];

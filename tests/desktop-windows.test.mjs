@@ -76,8 +76,10 @@ function fixture(t, { fail, host = 'x86_64-pc-windows-msvc', cargoTarget, pkg = 
           for (const file of llamaFiles) write(join(cwd, 'apps', 'desktop', 'binaries', 'llama', file), file);
           break;
         case 'build': {
-          // Like build.rs: debug builds and the switch compile the validation identity in.
-          const kind = argv.includes('--release') && options.env.RHYTHM_VALIDATION_BUILD !== '1' ? 'production' : 'validation';
+          // Like build.rs: only a release build without debug assertions or the
+          // switch compiles the production identity in.
+          const kind = argv.includes('--release') && options.env.RHYTHM_VALIDATION_BUILD !== '1'
+            && options.env.CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS !== 'true' ? 'production' : 'validation';
           const compiled = Buffer.from(binaryIdentifier ?? metadata[kind].identifier);
           write(join(target, argv.includes('--release') ? 'release' : 'debug', 'rhythm.exe'), Buffer.concat([compiled, Buffer.alloc(1536 - compiled.length)]));
           break;
@@ -220,6 +222,13 @@ test('Windows refuses an invalid validation switch before starting tools', async
       assert.deepEqual(build.calls, []);
     }
   }
+});
+
+test('Windows never ships a release build with debug assertions forced on as production', async (t) => {
+  const build = fixture(t, { env: { CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS: 'true' } });
+  await assert.rejects(build.run, /was not compiled with the production identity io\.github\.hiyabye\.rhythm\./);
+  assert.deepEqual(build.calls.map(([step]) => step), stageOrder.slice(0, 5));
+  assert.equal(existsSync(build.distribution), false);
 });
 
 test('Windows never packages a binary compiled with the other identity', async (t) => {
