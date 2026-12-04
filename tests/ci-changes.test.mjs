@@ -28,6 +28,9 @@ test('each area selects only its own jobs', () => {
   assert.deepEqual(classify(['src-tauri/src/main.rs']), { ...none, frontend: true, rust: true });
   assert.deepEqual(classify(['src-tauri/vendor/mac-usernotifications/src/lib.rs']), { ...none, rust: true });
   assert.deepEqual(classify(['src-tauri/vendor/mac-usernotifications/Cargo.toml']), { ...none, rust: true });
+  assert.deepEqual(classify(['vendor/gpui-component/src/time/calendar.rs']), { ...none, rust: true });
+  assert.deepEqual(classify(['vendor/gpui-component/locales/ui.yml']), { ...none, rust: true });
+  assert.deepEqual(classify(['vendor/gpui-component/README.md']), none);
   assert.deepEqual(classify(['crates/sources/src/parser.rs']), { ...none, rust: true });
   // GPUI source changes run the Rust jobs; its manifest also affects the package.
   assert.deepEqual(classify(['apps/desktop/src/main.rs']), { ...none, rust: true });

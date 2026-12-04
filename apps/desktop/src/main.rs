@@ -137,6 +137,7 @@ fn main() {
     application.on_reopen(window::show_main);
     application.run(move |cx: &mut App| {
         gpui_kit::init(cx);
+        gpui_kit::component::set_locale("ko");
         dialog::init(cx);
         a11y::init(cx);
         reader::init(cx);
@@ -184,6 +185,42 @@ fn main() {
 #[cfg(test)]
 mod packaging_tests {
     use super::{IDENTIFIER, PRODUCT_NAME};
+
+    #[test]
+    fn every_component_locale_key_has_a_korean_translation() {
+        let yaml = include_str!("../../../vendor/gpui-component/locales/ui.yml");
+        let mut section = "";
+        let mut key = "";
+        let mut keys = Vec::new();
+        let mut translated = Vec::new();
+        for line in yaml.lines() {
+            if line.starts_with("  ") && !line.starts_with("    ") && line.ends_with(':') {
+                key = line.trim().trim_end_matches(':');
+            } else if !line.starts_with(' ') && line.ends_with(':') {
+                section = line.trim_end_matches(':');
+            } else if line.starts_with("    en:") {
+                keys.push(format!("{section}.{key}"));
+            } else if let Some(value) = line.strip_prefix("    ko:") {
+                assert!(!value.trim().is_empty(), "{section}.{key}");
+                translated.push(format!("{section}.{key}"));
+            }
+        }
+        assert_eq!(keys.len(), 124, "the vendored locale key count");
+        let missing: Vec<_> = keys
+            .iter()
+            .filter(|key| !translated.contains(key))
+            .collect();
+        assert!(
+            missing.is_empty(),
+            "locale keys without ko entries ({}): {}",
+            missing.len(),
+            missing
+                .iter()
+                .map(|key| key.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
+    }
 
     #[test]
     fn packaging_metadata_matches_runtime_identity() {

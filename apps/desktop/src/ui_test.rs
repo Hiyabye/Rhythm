@@ -354,6 +354,7 @@ fn open_core(
 
 fn init_ui(backend: Backend, commands: shell::Commands, cx: &mut App) {
     gpui_kit::init(cx);
+    gpui_kit::component::set_locale("ko");
     dialog::init(cx);
     a11y::init(cx);
     reader::init(cx);
