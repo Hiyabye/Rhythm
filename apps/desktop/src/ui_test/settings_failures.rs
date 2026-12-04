@@ -1,8 +1,5 @@
-//! Failure paths and edge cases of the settings panes and setup (#356),
-//! after `tests/ui/personalization.spec.ts`, `interest-picker.spec.ts`,
-//! `board-picker.spec.ts`, `proactive.spec.ts`, `ai.spec.ts`,
-//! `backup-updater.spec.ts` and `setup.spec.ts`. Failures and call counts
-//! come from core's test seam (`App::fail_for_test`).
+//! Failure paths and edge cases of the settings panes and setup (#356).
+//! Failures and call counts come from core's test seam (`App::fail_for_test`).
 
 use super::*;
 use crate::nav::Pane;
@@ -589,7 +586,7 @@ fn seed_history(store: &Store, board: &str) -> Result<(), String> {
         .map(drop)
 }
 
-/// The lifecycle half of the WebView test (창을 닫아도 백그라운드에서 실행)
+/// The lifecycle switch (창을 닫아도 계속 실행)
 /// is not here: its switch needs a tray, which the test platform lacks, so
 /// it stays disabled. Its failure goes through the same `fail` as a save.
 #[gpui_kit::test]

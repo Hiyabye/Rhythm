@@ -37,11 +37,11 @@ pub(crate) type Node = gpui_kit::base::ObservedElement<Stateful<Div>>;
 /// The key context of [`multi_line`]'s wrapper.
 const MULTI_LINE: &str = "MultiLineField";
 
-/// Lets Tab and Shift-Tab leave a multi-line text field, as a WebView
-/// textarea does. gpui-base binds them to indenting in every `Input`, which
-/// a single-line field passes on but a multi-line one consumes (inserting
-/// spaces), trapping keyboard focus. Return still inserts a line break.
-/// Call after `gpui_kit::init`, so these bindings outrank gpui-base's.
+/// Lets Tab and Shift-Tab leave a multi-line text field. gpui-base binds them
+/// to indenting in every `Input`, which a single-line field passes on but a
+/// multi-line one consumes (inserting spaces), trapping keyboard focus. Return
+/// still inserts a line break. Call after `gpui_kit::init`, so these bindings
+/// outrank gpui-base's.
 pub(crate) fn init(cx: &mut App) {
     let context = format!("{MULTI_LINE} > Input");
     cx.bind_keys([

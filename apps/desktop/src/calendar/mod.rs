@@ -399,7 +399,7 @@ impl Calendar {
         self.open_form(Some(todo.id), draft, None, opener, window, cx);
     }
 
-    /// Opens the todo form with focus in its 제목 (`#calendar-todo-title`).
+    /// Opens the todo form with focus in its 제목.
     fn open_form(
         &mut self,
         id: Option<i64>,

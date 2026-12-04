@@ -16,7 +16,7 @@ use gpui_kit::{
     *,
 };
 
-/// `autoTrashChoices`: core accepts only these months.
+/// Core accepts only these months.
 const AUTO_TRASH_CHOICES: [(u32, &str); 6] = [
     (0, "안 함"),
     (1, "1개월"),
@@ -132,7 +132,7 @@ impl MainWindow {
                         .snapshot
                         .as_ref()
                         .map(|snapshot| snapshot.settings.auto_trash_months);
-                    // Only a change saves, as the `<select>`'s `change` event.
+                    // Only a change saves.
                     if stored.is_some_and(|stored| stored != months) {
                         this.save(|settings| settings.auto_trash_months = months, cx);
                     }
@@ -317,12 +317,12 @@ mod tests {
     };
 
     #[test]
-    fn storage_size_matches_the_webview() {
-        // `(bytes / 1024).toFixed(1)` and the MB form at 1 MiB and up.
+    fn storage_size_reads_in_kb_then_mb() {
+        // Kilobytes to one decimal, and the MB form at 1 MiB and up.
         assert_eq!(storage_size(0), "0.0 KB");
         assert_eq!(storage_size(512), "0.5 KB");
         assert_eq!(storage_size(1536), "1.5 KB");
-        // Exact ties round up, as `toFixed(1)` does.
+        // Exact ties round up.
         assert_eq!(storage_size(256), "0.3 KB");
         assert_eq!(storage_size(1280), "1.3 KB");
         assert_eq!(storage_size(1_310_720), "1.3 MB");

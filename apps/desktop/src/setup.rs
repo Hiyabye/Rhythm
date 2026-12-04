@@ -51,7 +51,7 @@ use rhythm_core::{
 };
 use std::{sync::Arc, time::Duration};
 
-/// One setup step (`allSteps`).
+/// One setup step.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum StepId {
     Start,
@@ -146,7 +146,7 @@ pub(crate) fn opens(onboarding_completed: bool, first: bool) -> bool {
     first && !onboarding_completed
 }
 
-/// `modelState`, the 공지 분류 summary; an unknown status shows as it is.
+/// A model's state in the 공지 분류 summary; an unknown status shows as it is.
 fn model_state(status: &str) -> &str {
     match status {
         "pending" | "downloading" => "내려받는 중",
@@ -159,8 +159,8 @@ fn model_state(status: &str) -> &str {
     }
 }
 
-/// The offered classification model and its row (`embeddingEntry`,
-/// `embeddingModel`): the row is the one installed from that entry.
+/// The offered classification model and its row: the row is the one
+/// installed from that entry.
 fn setup_model<'a>(
     catalog: &'a [CatalogEntry],
     models: &'a [AiModel],
@@ -400,7 +400,7 @@ impl Setup {
 }
 
 impl MainWindow {
-    /// 초기 설정 [다시 실행] (`openSetup`): the flow from its first step;
+    /// 초기 설정 [다시 실행]: the flow from its first step;
     /// the settings stay as they are.
     pub(crate) fn open_setup(&mut self, cx: &mut Context<Self>) {
         self.error = None;
@@ -409,7 +409,7 @@ impl MainWindow {
         cx.notify();
     }
 
-    /// 건너뛰기 and 시작하기 (`finishSetup`): marks the setup done, then 오늘
+    /// 건너뛰기 and 시작하기: marks the setup done, then 오늘
     /// in the normal shell, and the clicks kept meanwhile.
     fn finish_setup(&mut self, cx: &mut Context<Self>) {
         let Some(setup) = self.setup.as_mut().filter(|setup| !setup.finishing) else {
@@ -1358,7 +1358,7 @@ mod tests {
     }
 
     #[test]
-    fn each_step_has_its_svelte_label_title_and_line() {
+    fn each_step_has_its_label_title_and_line() {
         let expected = [
             (StepId::Start, "시작", "Rhythm에 오신 것을 환영합니다", "계정이나 클라우드 없이 학교 소식과 일정을 이 기기에 모읍니다. 여기서 고른 설정은 나중에 설정에서 바꿀 수 있습니다."),
             (StepId::Extensions, "기능", "사용할 기능 고르기", "켠 기능만 메뉴와 오늘 화면에 나타납니다. 처음에는 모두 꺼져 있으며, 설정 → 확장 기능에서 바꿀 수 있습니다."),

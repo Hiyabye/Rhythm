@@ -26,7 +26,7 @@ use gpui_kit::{
 use std::rc::Rc;
 
 /// The pane's heading (`.pane-title`, an `h2` under the page's 설정),
-/// focusable as `tabindex="-1"` is, for a pane opened from elsewhere.
+/// focusable but never a tab stop, for a pane opened from elsewhere.
 pub(crate) fn pane_title(title: &'static str, focus: &FocusHandle) -> impl IntoElement {
     theme::text::PANE_TITLE
         .apply(a11y::heading("settings-pane-title", 2, title).track_focus(focus))
@@ -39,7 +39,7 @@ pub(crate) fn group_title(title: impl Into<SharedString>, hint: Option<Hint>) ->
     group_heading(title, hint, None)
 }
 
-/// A group's title whose heading can take focus, as `tabindex="-1"` does,
+/// A group's title whose heading can take focus (never a tab stop),
 /// for a page that opens on it.
 pub(crate) fn group_heading(
     title: impl Into<SharedString>,

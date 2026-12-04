@@ -1,7 +1,7 @@
-//! The GPUI desktop app (#339) is built on `rhythm-core`. The shell opens the core app,
-//! shows the main window with navigation from the extension registry and
-//! stops the core app at quit; the tray, app menu, close-to-background,
-//! single instance and the login item are #344.
+//! The GPUI desktop app (#339), built on `rhythm-core`. It opens the core app
+//! (or the refused-open window), sets up the UI, the tray, the app menu and
+//! the single-instance listener, shows the main window and stops the core app
+//! at quit.
 // A release build is a GUI app on Windows, with no console window.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
@@ -167,10 +167,10 @@ fn main() {
             runtime: runtime.clone(),
         });
         cx.on_app_quit(|cx| {
-            // While the mini window still exists, as the Tauri app does.
+            // While the mini window still exists.
             studium::mini::save_on_exit(cx);
-            // Blocks the UI thread until every job and loop has stopped, as
-            // the Tauri app does at exit. The shell's commands only queue, so
+            // Blocks the UI thread until every job and loop has stopped. The
+            // shell's commands only queue, so
             // nothing core waits for needs this thread.
             if let Some(backend) = cx.try_global::<Backend>() {
                 backend.runtime.block_on(backend.app.shutdown());

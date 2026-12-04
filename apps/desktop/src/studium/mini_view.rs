@@ -881,8 +881,7 @@ mod tests {
     }
 
     #[test]
-    fn times_read_as_the_svelte_intl_output_in_both_clock_formats() {
-        // Node's `Intl.DateTimeFormat('ko-KR', …)` with the mini view's options.
+    fn times_read_in_korean_time_in_both_clock_formats() {
         let cases = [
             (
                 "2026-11-09T15:00:00Z",

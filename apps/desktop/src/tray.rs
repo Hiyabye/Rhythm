@@ -56,7 +56,7 @@ fn build() -> Result<TrayIcon, String> {
 }
 
 /// 「Rhythm 열기」, the 열람실 현황 submenu when there are rows, and 「Rhythm
-/// 종료」, as `update_studium_tray` builds it in the Tauri app.
+/// 종료」.
 fn menu(rows: &[String]) -> Result<Menu, String> {
     let open = MenuItem::with_id(OPEN, "Rhythm 열기", true, None);
     let quit = MenuItem::with_id(QUIT, "Rhythm 종료", true, None);

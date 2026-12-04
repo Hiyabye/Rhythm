@@ -24,10 +24,9 @@ pub(crate) fn init(cx: &mut App) {
     cx.bind_keys([KeyBinding::new("enter", NoAction {}, Some("Dialog"))]);
 }
 
-/// Asks before a consequential action, as `confirmAction` does in the Tauri
-/// app. Only `ok_label` answers yes; 취소, Escape and a window closed under
-/// the modal all answer no, so a caller must never act on anything but
-/// `true`. Keyboard focus starts on 취소.
+/// Asks before a consequential action. Only `ok_label` answers yes; 취소, Escape
+/// and a window closed under the modal all answer no, so a caller must never
+/// act on anything but `true`. Keyboard focus starts on 취소.
 pub(crate) fn confirm(
     message: &str,
     ok_label: &str,
@@ -144,7 +143,6 @@ pub(crate) fn pick_folder(
     async move {
         match receiver.await {
             Ok(Ok(paths)) => Ok(paths.and_then(|paths| paths.into_iter().next())),
-            // The Tauri command's wording.
             Ok(Err(_)) | Err(_) => Err("폴더 선택 창을 열지 못했습니다.".into()),
         }
     }

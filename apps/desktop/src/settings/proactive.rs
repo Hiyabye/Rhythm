@@ -54,7 +54,7 @@ const SYNC_HINT: &str = "앱이 켜져 있을 때 사이버캠퍼스의 새 공�
 const HISTORY_HINT: &str =
     "기록은 이 기기에만 남습니다. 보낸 알림이 실제로 표시됐는지는 알 수 없습니다.";
 
-/// `historyPreview`.
+/// The history rows shown before 모두 보기.
 const HISTORY_PREVIEW: usize = 10;
 /// The full history the pane reads (`proactive_history`'s `limit`).
 const HISTORY_LIMIT: usize = 200;
@@ -99,8 +99,8 @@ pub(crate) enum PaneEvent {
 
 impl EventEmitter<PaneEvent> for ProactivePane {}
 
-/// `NotificationAuthorization` in `types.ts`: core's states, with the
-/// three that deliver folded into one.
+/// The OS notification permission: core's states, with the three that
+/// deliver folded into one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Status {
     Granted,
@@ -123,7 +123,7 @@ fn status(authorization: Option<Authorization>) -> Status {
     }
 }
 
-/// `authorizationLabel`.
+/// The permission's state line.
 fn status_label(status: Status, windows: bool) -> &'static str {
     match status {
         Status::Granted => "허용됨",
@@ -181,7 +181,7 @@ fn notifications_locked(
     windows && !enabled && !(delivers == Some(true) && status == Status::Granted)
 }
 
-/// `historyLabel`.
+/// A history row's event and state.
 fn history_label(item: &ProactiveHistoryItem) -> String {
     let kind = match item.event.event_type {
         ProactiveEventKind::New => "새 공지",
@@ -199,7 +199,7 @@ fn history_label(item: &ProactiveHistoryItem) -> String {
     format!("{kind} · {state}")
 }
 
-/// `outcomeLabel`.
+/// The last run's outcome.
 fn outcome_label(outcome: SchedulerOutcome) -> &'static str {
     match outcome {
         SchedulerOutcome::Success => "완료",
@@ -210,10 +210,9 @@ fn outcome_label(outcome: SchedulerOutcome) -> &'static str {
     }
 }
 
-/// `localTimestamp`: `26. 11. 29. 오후 9:30` (ko-KR, two-digit year, month
-/// and day, as the macOS WebView formats them, then the time in the clock
-/// setting); `fallback` when there is no value, the value itself when it
-/// is no time.
+/// `26. 11. 29. 오후 9:30` (two-digit year, month and day, then the time
+/// in the clock setting); `fallback` when there is no value, the value
+/// itself when it is no time.
 fn local_timestamp_in<Z: TimeZone>(
     value: Option<&str>,
     fallback: &str,
@@ -289,7 +288,7 @@ fn merged(
     current
 }
 
-/// `clearHistory`'s error when the confirmation could not open; nothing
+/// 알림 기록 비우기's error when the confirmation could not open; nothing
 /// was cleared.
 fn confirm_failed(reason: &str) -> String {
     format!(
@@ -298,8 +297,8 @@ fn confirm_failed(reason: &str) -> String {
     )
 }
 
-/// The one-notice click a history row's 열기 stands for (`onopen` with the
-/// row's event as its only one).
+/// The one-notice click a history row's 열기 stands for, with the row's
+/// event as its only one.
 fn row_activation(item: &ProactiveHistoryItem) -> NotificationActivation {
     let event = &item.event;
     NotificationActivation {
@@ -370,7 +369,7 @@ pub(crate) struct ProactivePane {
     sensitivity: Option<(ChoiceSelect<NotificationSensitivity>, Subscription)>,
     quiet: Option<[(Entity<TimeField>, Subscription); 2]>,
     /// 알림 기록's heading, which a digest click brings into view and
-    /// focuses (`openSettings('notifications', 'notification-history-title')`).
+    /// focuses.
     history_focus: FocusHandle,
     reveal: bool,
     /// The focus when 알림 기록 비우기 was pressed, once the history is
@@ -561,7 +560,7 @@ impl ProactivePane {
         .detach();
     }
 
-    /// `setLifecycle`: one switch through its own path, then the stored
+    /// One switch through its own path, then the stored
     /// switches, the OS login item and the scheduler snapshot read again.
     fn set_lifecycle(&mut self, change: LifecycleChange, cx: &mut Context<Self>) {
         if !self.begin(cx) {
@@ -662,7 +661,7 @@ impl ProactivePane {
         .detach();
     }
 
-    /// `clearHistory`, after the confirmation answers yes.
+    /// 알림 기록 비우기, after the confirmation answers yes.
     fn clear_history(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.data.is_none() || self.busy || self.history_busy {
             return;
@@ -734,7 +733,7 @@ impl ProactivePane {
                         return;
                     };
                     let minutes = *minutes;
-                    // Only a change saves, as the `<select>`'s `change` event.
+                    // Only a change saves.
                     let stored = this
                         .data
                         .as_ref()
@@ -1369,7 +1368,7 @@ mod tests {
     ];
 
     #[test]
-    fn authorization_maps_to_the_webview_states_and_labels() {
+    fn authorization_maps_to_its_states_and_labels() {
         let labels =
             |windows| ALL.map(|authorization| status_label(status(Some(authorization)), windows));
         assert_eq!(
@@ -1534,7 +1533,7 @@ mod tests {
     }
 
     #[test]
-    fn outcomes_read_as_in_the_webview() {
+    fn outcomes_read_in_korean() {
         use SchedulerOutcome::*;
         assert_eq!(
             [Success, Partial, Skipped, Failure, Cancelled].map(outcome_label),
@@ -1623,7 +1622,7 @@ mod tests {
     }
 
     #[test]
-    fn the_choices_are_the_webview_options() {
+    fn the_choices_are_the_stored_options() {
         assert_eq!(
             INTERVALS.map(|(minutes, _)| minutes),
             [0, 15, 30, 60, 120, 240, 720]

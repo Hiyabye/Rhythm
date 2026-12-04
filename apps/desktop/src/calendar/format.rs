@@ -598,7 +598,7 @@ mod tests {
     }
 
     #[test]
-    fn export_message_matches_the_tauri_page() {
+    fn export_message_counts_todos_and_deadlines() {
         assert!(exported(2, 3).starts_with("할 일 2개와 마감 3개를 내보냈습니다."));
         assert!(exported(0, 1).starts_with("마감 1개를 내보냈습니다."));
         assert!(exported(4, 0).starts_with("할 일 4개를 내보냈습니다."));

@@ -32,7 +32,7 @@ pub(crate) fn start(app: &Rhythm, cx: &mut App) {
 }
 
 /// Quits normally on SIGTERM, SIGINT or SIGHUP, so the quit hook stops every
-/// job and reaps the embedding server, as the Tauri app does (#273). SIGKILL
+/// job and reaps the embedding server (#273). SIGKILL
 /// and crashes are left to `intelligence::stop_orphan` at the next launch.
 #[cfg(unix)]
 pub(crate) fn quit_on_signal(runtime: &tokio::runtime::Runtime, cx: &mut App) {

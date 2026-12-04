@@ -211,8 +211,8 @@ pub(super) fn parse_favorites(value: &str, capacity: u32) -> Result<Vec<u32>, St
     if value.is_empty() {
         return Ok(Vec::new());
     }
-    // JS split(/[,\s]+/) ignores repeated separators inside the string,
-    // but a leading or trailing comma produces an invalid empty part.
+    // Repeated separators inside the string count as one, but a leading or
+    // trailing comma makes an invalid empty part.
     let invalid =
         || format!("1부터 {capacity} 사이의 좌석 번호를 쉼표나 공백으로 구분해 입력해 주세요.");
     if value.starts_with(',') || value.ends_with(',') {

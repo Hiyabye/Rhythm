@@ -1,5 +1,5 @@
-//! Placement, geometry and close-generation rules with the Tauri app's
-//! expected values, in logical pixels. No window or display exists here.
+//! Placement, geometry and close-generation rules, in logical pixels. No window
+//! or display exists here.
 use super::{content_bounds, geometry, placement, MiniGeometry, Placement, Screen, WindowState};
 use gpui_kit::{point, px, size, Bounds, WindowBounds};
 

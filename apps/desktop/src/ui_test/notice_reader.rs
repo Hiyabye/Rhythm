@@ -1,6 +1,5 @@
 //! The notice reader over a list (#353): opening, closing, its read, save
-//! and trash controls, and fetching the body and files of a feed notice,
-//! after `tests/ui/archive.spec.ts` and `tests/ui/feed-reader.spec.ts`.
+//! and trash controls, and fetching the body and files of a feed notice.
 
 use super::*;
 use gpui_kit::{point, px, ScrollDelta};

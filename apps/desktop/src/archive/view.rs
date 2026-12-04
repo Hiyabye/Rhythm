@@ -1179,7 +1179,7 @@ fn chip(
         .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| choose(this, value.clone(), cx)))
 }
 
-/// `text` with the search terms marked (`mark` in the WebView).
+/// `text` with the search terms marked.
 fn highlighted(text: &str, query: &str, palette: &Palette) -> StyledText {
     let style = HighlightStyle {
         color: Some(palette.text.into()),
@@ -1223,8 +1223,7 @@ mod tests {
     const NOTE: &str = "검색어는 없지만 뜻이 비슷한 공지";
     const FOOTNOTE: &str = "관련도순에서는 이 기기의 분류 모델로 뜻이 비슷한 공지도 함께 찾습니다.";
 
-    /// A notice found only by meaning (#356, after `tests/ui/archive.spec.ts`
-    /// "relevance search marks notices found only by meaning"): no model
+    /// A notice found only by meaning (#356): no model
     /// runs here, so the list is handed the page a semantic search returns.
     #[gpui_kit::test]
     async fn meaning_only_results_are_marked_while_relevance_order_shows_them(

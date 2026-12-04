@@ -257,8 +257,7 @@ pub(crate) fn refresh(cx: &mut App) {
         theme.secondary = palette.surface.into();
         theme.secondary_foreground = palette.text.into();
         theme.secondary_hover = palette.hover.into();
-        // The Tauri switch: a `line` track, an `accent-text` knob (one knob
-        // color here; the Tauri app uses `surface` for the off knob).
+        // The switch: a `line` track and an `accent-text` knob, on or off.
         theme.switch = palette.line.into();
         theme.switch_thumb = palette.accent_text.into();
         theme.ring = palette.accent.into();

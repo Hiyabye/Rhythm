@@ -1,6 +1,5 @@
 //! 휴지통 (#353): moving notices there one by one and together, restoring
-//! them, and deleting them for good only after confirming, after
-//! `tests/ui/trash.spec.ts`.
+//! them, and deleting them for good only after confirming.
 
 use super::*;
 use gpui_kit::{point, px, ScrollDelta};

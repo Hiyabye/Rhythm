@@ -8,7 +8,7 @@ use std::{
     ops::Range,
 };
 
-/// Rows per page, as in the Tauri app.
+/// Rows per page.
 pub(crate) const PAGE_SIZE: u32 = 30;
 
 // A list scope is "" (every source), one board ID, or `group:<id>` for the
@@ -23,8 +23,7 @@ pub(crate) fn scope_group(scope: &str) -> Option<&str> {
     scope.strip_prefix(GROUP_PREFIX)
 }
 
-/// An organization without the university's own prefix
-/// (`organizationLabel`): `서강대학교 · 컴퓨터공학과` reads `컴퓨터공학과`.
+/// An organization without the university's own prefix: `서강대학교 · 컴퓨터공학과` reads `컴퓨터공학과`.
 pub(crate) fn organization_label(organization: &str) -> &str {
     let rest = organization.strip_prefix("서강대학교").map(|rest| {
         rest.trim_start()
@@ -130,8 +129,7 @@ pub(crate) fn fold_rows(
     rows
 }
 
-/// `마감 12월 1일 오후 6:00 · D-9`, `오늘 마감`, `마감 지남 · 11월 20일`
-/// (`deadlineLabel`).
+/// `마감 12월 1일 오후 6:00 · D-9`, `오늘 마감`, `마감 지남 · 11월 20일`.
 pub(crate) fn deadline_label(
     deadline: &ItemDeadline,
     today: NaiveDate,
@@ -215,7 +213,7 @@ pub(crate) fn empty_text(
     }
 }
 
-/// `1,234` (`toLocaleString('ko-KR')`).
+/// `1,234`, with thousands separators.
 pub(crate) fn count(value: u64) -> String {
     let digits = value.to_string();
     let mut out = String::new();
@@ -263,9 +261,8 @@ mod tests {
         NaiveDate::parse_from_str(value, "%Y-%m-%d").unwrap()
     }
 
-    // The cases of `format.spec.ts`.
     #[test]
-    fn deadline_labels_match_the_tauri_app() {
+    fn deadline_labels_count_days_and_follow_the_clock_format() {
         let twelve = ClockFormat::Twelve;
         let label = |deadline, today| deadline_label(&deadline, day(today), twelve);
         assert_eq!(

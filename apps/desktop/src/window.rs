@@ -259,7 +259,7 @@ pub(crate) fn open_for_screenshot(page: Page, cx: &mut App) -> AnyWindowHandle {
 
 /// The main window's close button (and Alt+F4 on Windows). With 창을 닫아도
 /// 계속 실행 on and a tray to come back from, only the window closes;
-/// otherwise closing it quits, as in the Tauri app.
+/// otherwise closing it quits.
 fn should_close(_: &mut Window, cx: &mut App) -> bool {
     let background = crate::lifecycle::tray_available(cx)
         && cx
@@ -506,10 +506,10 @@ pub(crate) struct MainWindow {
     sidebar_focus: a11y::Handles<ElementId>,
     /// The skip link's tab stop, the window's first.
     skip_focus: FocusHandle,
-    /// The page column (`<main tabindex="-1">`): focusable, never a tab
+    /// The page column: focusable, never a tab
     /// stop; the skip link and every page change move keyboard focus here.
     main_focus: FocusHandle,
-    /// The open settings pane's title (`#settings-pane-title`, focusable,
+    /// The open settings pane's title (focusable,
     /// never a tab stop), where opening a pane from elsewhere moves focus.
     pub(crate) pane_title_focus: FocusHandle,
     /// The destination of 업데이트 보기 in 데이터 및 정보.
@@ -659,7 +659,7 @@ impl MainWindow {
         if let Route::Notice(_) = &route {
             // The notice opens even when 받은 소식 cannot (a Cybercampus
             // notice with the feed's extension off): the page under the
-            // reader falls back to 오늘, as in the Tauri app.
+            // reader falls back to 오늘.
             let page = if self.reachable(Page::Inbox) {
                 Page::Inbox
             } else {
@@ -710,7 +710,7 @@ impl MainWindow {
         let Route::Notice(activation) = &route else {
             return;
         };
-        // A page change clears the save notice (`openProactiveDocument`).
+        // A page change clears the save notice.
         self.notice = None;
         self.page = page;
         // Nothing on the page opened it: focus returns to its row, if listed.
@@ -768,7 +768,7 @@ impl MainWindow {
             ReaderEvent::Open(id) => {
                 this.route = None;
                 // Its button goes with this reader: focus returns to the
-                // new notice's row (`openDocument(id, 'notice-' + id)`).
+                // new notice's row.
                 this.open_reader(*id, None, a11y::Opener::default(), cx);
                 cx.notify();
             }
@@ -776,7 +776,7 @@ impl MainWindow {
         });
         self.reader = Some((reader, subscription));
         self.reader_return = Some((opener, id));
-        // A notice starts at its top, as in the WebView.
+        // A notice starts at its top.
         self.scroll.set_offset(point(px(0.), px(0.)));
     }
 
@@ -1008,7 +1008,7 @@ impl MainWindow {
         self.page_offset = None;
         self.reveal_history = false;
         self.reader_return = None;
-        // `showTop`: the new page starts at its top, with focus on the page
+        // The new page starts at its top, with focus on the page
         // column. The page left takes its controls, text fields included,
         // with it, so this takes focus from nothing the user still uses.
         self.scroll.set_offset(Point::default());
@@ -1017,7 +1017,7 @@ impl MainWindow {
         cx.notify();
     }
 
-    /// `openSettings`: a settings pane opened from elsewhere, with focus on
+    /// A settings pane opened from elsewhere, with focus on
     /// its title.
     fn open_settings(&mut self, pane: Pane, cx: &mut Context<Self>) {
         self.navigate(Page::Settings(pane), String::new(), String::new(), cx);
@@ -1025,8 +1025,7 @@ impl MainWindow {
     }
 
     /// Moves focus where the last page change, pane opening or reader close
-    /// sends it, once the page it lands on has been made (`showTop`,
-    /// `openSettings`, `focusList`).
+    /// sends it, once the page it lands on has been made.
     fn apply_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(request) = self.focus_to.take() else {
             return;
@@ -1058,7 +1057,7 @@ impl MainWindow {
     }
 
     /// Where focus goes when the element it was on is gone: the list's
-    /// heading (`focusList`), 오늘's or the calendar day's, else the page
+    /// heading, 오늘's or the calendar day's, else the page
     /// column.
     fn fallback_focus(&self, cx: &App) -> Vec<FocusHandle> {
         let mut targets = Vec::new();
@@ -1367,8 +1366,8 @@ impl MainWindow {
     }
 
     /// Core's copies of a click that came before this app subscribed to its
-    /// events, as the Tauri app reads them when its window mounts. A copy of
-    /// a notice click already routed is dropped.
+    /// events, read when the window opens. A copy of a notice click already
+    /// routed is dropped.
     fn read_activations(&mut self, cx: &mut Context<Self>) {
         let task = cx.global::<Backend>().run(|app| async move {
             // Each is refused while its extension is off, which means no click.
@@ -1717,7 +1716,7 @@ impl MainWindow {
             .child(
                 // `.brand`; the Beat mark is decorative and the icon column
                 // hides the word. Wide-only margin puts the mark at 20 px
-                // from the top and left, as the WebView does.
+                // from the top and left.
                 div()
                     .h_flex()
                     .items_center()
@@ -2191,9 +2190,9 @@ fn page_icon(page: Page) -> Name {
 
 /// Where [`MainWindow::apply_focus`] moves focus.
 enum PageFocus {
-    /// The page column, after a page change (`showTop`).
+    /// The page column, after a page change.
     Main,
-    /// The open settings pane's title (`openSettings`).
+    /// The open settings pane's title.
     PaneTitle,
     /// The 정보 heading, after 업데이트 보기 opens 데이터 및 정보.
     About,
@@ -2634,11 +2633,10 @@ impl Render for MainWindow {
                 root.child(settings::save_notice(notice, self.notice_key, cx))
             })
             .child(self.skip_link(palette, cx))
-            // Escape closes the reader from anywhere in the window, as the
-            // WebView's window-wide key listener does; popovers, selects and
-            // dialogs bind Escape in deeper contexts (or outside this tree),
-            // so they still take it first, and the reader handles it itself
-            // while it has focus.
+            // Escape closes the reader from anywhere in the window; popovers,
+            // selects and dialogs bind Escape in deeper contexts (or outside
+            // this tree), so they still take it first, and the reader handles
+            // it itself while it has focus.
             .when_some(reader, |root, reader| {
                 root.key_context(reader::CONTEXT)
                     .on_action(move |_: &CloseReader, _, cx| {

@@ -127,7 +127,7 @@ pub(crate) enum Route {
 
 impl Route {
     /// The route of a click event; `None` for other events and for a day or
-    /// room that is not one, which the Tauri app ignores too.
+    /// room that is not one.
     pub(crate) fn of(event: &Event) -> Option<Self> {
         match event {
             Event::NoticeClicked(activation) if activation.event_ids.len() > 1 => {
@@ -169,9 +169,8 @@ pub(crate) enum Arrival {
 }
 
 /// Before the snapshot loads every click waits for it. While the setup
-/// flow shows, a reminder or seat click waits for it to end
-/// (`pendingReminderDay`, `pendingStudiumRoom`), and so does a notice: the
-/// Tauri app opens it in the reader once the flow ends and 오늘 shows. A
+/// flow shows, a reminder or seat click waits for it to end, and so does a
+/// notice, which opens in the reader once the flow ends and 오늘 shows. A
 /// digest's page change is undone by that move to 오늘, so it is dropped.
 pub(crate) fn arrival(route: &Route, loaded: bool, setup: bool) -> Arrival {
     match (loaded, setup, route) {
@@ -211,9 +210,8 @@ impl Deferred {
     }
 
     /// The clicks kept while the setup flow showed, once it has ended on
-    /// 오늘 (`finishSetup`), each once: a notice opens in the reader over
-    /// 오늘, where the Tauri app's list opens it, then a seat alert or
-    /// reminder opens its page. A digest is never kept then.
+    /// 오늘, each once: a notice opens in the reader over 오늘, then a seat
+    /// alert or reminder opens its page. A digest is never kept then.
     pub(crate) fn after_setup(&mut self) -> Vec<Replay> {
         self.take()
             .into_iter()
@@ -258,7 +256,7 @@ impl RoutedClicks {
     }
 }
 
-/// `YYYY-MM-DD`, as the Tauri app checks a reminder's day.
+/// A reminder's day: `YYYY-MM-DD`.
 fn is_day(value: &str) -> bool {
     let bytes = value.as_bytes();
     bytes.len() == 10
@@ -370,7 +368,7 @@ mod tests {
     }
 
     #[test]
-    fn clicks_route_like_the_tauri_app() {
+    fn each_click_routes_to_its_page() {
         let notice = Route::of(&Event::NoticeClicked(activation(vec![3]))).unwrap();
         assert!(matches!(&notice, Route::Notice(a) if a.document_id == 7));
         assert_eq!(notice.page(), Page::Inbox);
