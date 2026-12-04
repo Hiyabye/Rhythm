@@ -44,9 +44,6 @@ use rhythm_core::{
 };
 use std::{cell::Cell, rc::Rc};
 
-/// `save`.
-const SAVED: &str = "설정을 저장했습니다.";
-/// `setLifecycle`.
 const LIFECYCLE_SAVED: &str = "시작과 종료 설정을 저장했습니다.";
 const PERMISSION_GRANTED: &str = "알림 권한을 허용했습니다.";
 const TEST_SENT: &str = "Windows에 시험 알림을 보냈습니다. 화면에 표시됐는지는 알 수 없습니다.";
@@ -551,7 +548,7 @@ impl ProactivePane {
                         match saved {
                             Ok(snapshot) => {
                                 this.adopt(snapshot, None, cx);
-                                cx.emit(PaneEvent::Notice(Some(SAVED.into())));
+                                cx.emit(PaneEvent::Notice(Some(super::SAVED.into())));
                             }
                             Err(error) => this.fail(&error),
                         }

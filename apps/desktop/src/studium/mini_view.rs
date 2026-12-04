@@ -4,7 +4,7 @@
 
 use super::{
     mini,
-    model::{stale, studium_state_label},
+    model::{selected, stale, studium_state_label},
     view::{actions, button, help, status},
 };
 use crate::a11y::RevealExt as _;
@@ -769,13 +769,6 @@ impl Render for MiniView {
             );
         a11y::reveal_scope("mini-scope", &self.scroll, main)
     }
-}
-
-fn selected(value: &Snapshot) -> impl Iterator<Item = &rhythm_core::studium::model::Room> {
-    value
-        .rooms
-        .iter()
-        .filter(|room| value.preferences.room_ids.iter().any(|id| id == room.id))
 }
 
 fn danger(id: &'static str, line: impl Into<SharedString>, palette: &Palette) -> a11y::Node {

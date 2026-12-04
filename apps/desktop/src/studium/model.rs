@@ -7,7 +7,7 @@ use crate::clock::{self, ClockFormat};
 use chrono::{DateTime, FixedOffset, Utc};
 use rhythm_core::{
     notification::permission::Authorization,
-    studium::model::{AlertRule, AlertRuleInput, RoomState, RoomStatus, SeatData, Snapshot},
+    studium::model::{AlertRule, AlertRuleInput, Room, RoomState, RoomStatus, SeatData, Snapshot},
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -165,6 +165,14 @@ impl AlertDraft {
             kind: self.kind.key().into(),
         })
     }
+}
+
+/// The rooms chosen as targets, in the catalog's order.
+pub(super) fn selected(value: &Snapshot) -> impl Iterator<Item = &Room> {
+    value
+        .rooms
+        .iter()
+        .filter(|room| value.preferences.room_ids.iter().any(|id| id == room.id))
 }
 
 pub(super) fn saved_favorites(value: &Snapshot) -> &[u32] {

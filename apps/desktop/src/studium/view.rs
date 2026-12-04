@@ -624,13 +624,6 @@ impl StudiumPage {
     }
 }
 
-fn selected(value: &Snapshot) -> impl Iterator<Item = &Room> {
-    value
-        .rooms
-        .iter()
-        .filter(|room| value.preferences.room_ids.iter().any(|id| id == room.id))
-}
-
 fn preferred_numbers(line: String, palette: &Palette) -> StyledText {
     let style = HighlightStyle {
         background_color: Some(palette.field.into()),

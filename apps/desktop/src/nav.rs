@@ -73,9 +73,6 @@ pub(crate) const SETTINGS_PANES: [Item<Pane>; 8] = [
     item(Pane::Data, "데이터 및 정보", None),
 ];
 
-/// Extensions that own archive sources; 휴지통 belongs to them.
-const SOURCE_EXTENSIONS: [&str; 2] = ["sogang_notices", "cybercampus"];
-
 fn contributed<T>(items: &'static [Item<T>], enabled: &[&str]) -> Vec<&'static Item<T>> {
     items
         .iter()
@@ -83,9 +80,12 @@ fn contributed<T>(items: &'static [Item<T>], enabled: &[&str]) -> Vec<&'static I
         .collect()
 }
 
-/// The sidebar's pages. 휴지통 stays reachable while it still holds notices.
+/// The sidebar's pages. 휴지통 belongs to the source extensions and stays
+/// reachable while it still holds notices.
 pub(crate) fn primary(enabled: &[&str], trashed: u64) -> Vec<&'static Item<Page>> {
-    let sources_on = SOURCE_EXTENSIONS.iter().any(|id| enabled.contains(id));
+    let sources_on = crate::sidebar::SOURCE_EXTENSIONS
+        .iter()
+        .any(|(id, _)| enabled.contains(id));
     let mut items = contributed(&NAVIGATION, enabled);
     items.retain(|item| item.id != Page::Trash || sources_on || trashed > 0);
     items
