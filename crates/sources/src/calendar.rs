@@ -49,8 +49,7 @@ pub fn parse(bytes: &[u8]) -> Result<Parsed, String> {
     if bytes.len() > MAX_BYTES {
         return Err("the calendar is too large".into());
     }
-    let text = std::str::from_utf8(bytes).map_err(|_| "the calendar is not UTF-8")?;
-    let lines = unfold(text);
+    let lines = unfold(bytes)?;
     if lines.first().map(String::as_str) != Some("BEGIN:VCALENDAR") {
         return Err("not an iCalendar file".into());
     }
@@ -94,6 +93,11 @@ pub fn parse(bytes: &[u8]) -> Result<Parsed, String> {
     if current.is_some() {
         return Err("the calendar ends inside an event".into());
     }
+    // A file cut off between two events would otherwise parse, and the events
+    // after the cut would start to count as gone from the calendar.
+    if lines.last().map(String::as_str) != Some("END:VCALENDAR") {
+        return Err("the calendar ends early".into());
+    }
     if name.as_deref() != Some(CALENDAR_NAME) {
         return Err(format!("unexpected calendar name {name:?}"));
     }
@@ -115,18 +119,24 @@ pub struct Parsed {
     pub skipped: usize,
 }
 
-/// RFC 5545 §3.1: a line starting with a space or tab continues the previous one.
-fn unfold(text: &str) -> Vec<String> {
-    let mut lines: Vec<String> = Vec::new();
-    for line in text.trim_start_matches('\u{feff}').split('\n') {
-        let line = line.strip_suffix('\r').unwrap_or(line);
-        match (line.strip_prefix([' ', '\t']), lines.last_mut()) {
-            (Some(rest), Some(last)) => last.push_str(rest),
-            _ if line.is_empty() => {}
-            _ => lines.push(line.to_owned()),
+/// RFC 5545 §3.1: a line starting with a space or tab continues the previous
+/// one. Folding counts octets and may split a UTF-8 sequence, so lines are
+/// joined before they are decoded.
+fn unfold(bytes: &[u8]) -> Result<Vec<String>, String> {
+    let bytes = bytes.strip_prefix("\u{feff}".as_bytes()).unwrap_or(bytes);
+    let mut lines: Vec<Vec<u8>> = Vec::new();
+    for line in bytes.split(|&b| b == b'\n') {
+        let line = line.strip_suffix(b"\r").unwrap_or(line);
+        match (line.split_first(), lines.last_mut()) {
+            (Some((b' ' | b'\t', rest)), Some(last)) => last.extend_from_slice(rest),
+            (None, _) => {}
+            _ => lines.push(line.to_vec()),
         }
     }
     lines
+        .into_iter()
+        .map(|line| String::from_utf8(line).map_err(|_| "the calendar is not UTF-8".into()))
+        .collect()
 }
 
 fn event(properties: &[(String, String)]) -> Option<Event> {

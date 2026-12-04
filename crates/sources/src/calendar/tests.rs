@@ -91,6 +91,22 @@ fn unfolds_lines_and_reads_times() {
 }
 
 #[test]
+fn a_fold_may_split_a_korean_character() {
+    let mut bytes = with_filler(&["UID:split\nSUMMARY:기말고사\nDTSTART;VALUE=DATE:20260615"]);
+    // RFC 5545 folds at 75 octets, which can fall inside a UTF-8 sequence:
+    // split `말` (EB A7 90) after its first byte.
+    let at = bytes
+        .windows("말".len())
+        .position(|w| w == "말".as_bytes())
+        .unwrap()
+        + 1;
+    bytes.splice(at..at, *b"\r\n ");
+    let parsed = parse(&bytes).unwrap();
+    let split = parsed.events.iter().find(|e| e.uid == "split").unwrap();
+    assert_eq!(split.title, "기말고사");
+}
+
+#[test]
 fn skips_events_it_cannot_represent() {
     let parsed = parse(&with_filler(&[
         "UID:weekly\nSUMMARY:매주\nDTSTART;VALUE=DATE:20260302\nRRULE:FREQ=WEEKLY",
@@ -121,6 +137,12 @@ fn refuses_the_wrong_or_a_broken_calendar() {
     let truncated = String::from_utf8(calendar(&events)).unwrap();
     let truncated = &truncated[..truncated.rfind("END:VEVENT").unwrap()];
     assert!(parse(truncated.as_bytes()).is_err());
+    // Cut between two events, with enough whole events left.
+    let mut more = events.clone();
+    more.push("UID:one-more\nSUMMARY:하나 더\nDTSTART;VALUE=DATE:20260401");
+    let between = String::from_utf8(calendar(&more)).unwrap();
+    let between = &between[..between.rfind("BEGIN:VEVENT").unwrap()];
+    assert!(parse(between.as_bytes()).is_err());
     assert!(parse(b"<html>login</html>").is_err());
     assert!(parse(&vec![b' '; MAX_BYTES + 1]).is_err());
 }

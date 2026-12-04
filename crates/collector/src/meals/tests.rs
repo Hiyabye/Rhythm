@@ -178,6 +178,32 @@ fn the_ocr_step_uses_this_version_and_job_shape() {
 }
 
 #[tokio::test]
+async fn the_offer_creates_its_folder_and_reports_one_it_cannot() {
+    let state = State::open_in_memory().unwrap();
+    let fake = Fake::new();
+    post(
+        &state,
+        1,
+        "11월 23일 ~ 11월 29일 식단",
+        "2026-11-19",
+        &["week"],
+    );
+    fake.serve(&image_path("week"), &jpeg("week"), "image/jpeg");
+    let root = tempfile::tempdir().unwrap();
+    // A file where the folder should be is the offer's error (printed by
+    // the run), never the run's.
+    let blocked = root.path().join("blocked");
+    std::fs::write(&blocked, b"").unwrap();
+    let cancel = AtomicBool::new(false);
+    assert!(offer(&state, &fake, &blocked, TODAY, NOW, &cancel)
+        .await
+        .is_err());
+    let folder = root.path().join("meal-jobs");
+    assert_eq!(offer_now(&state, &fake, &folder).await.offered, 1);
+    assert_eq!(files(&folder).len(), 2);
+}
+
+#[tokio::test]
 async fn the_newest_post_of_each_current_week_is_offered_once() {
     let state = State::open_in_memory().unwrap();
     let fake = Fake::new();

@@ -663,6 +663,47 @@ fn deeply_nested_legacy_tables_keep_their_text() {
     assert!(sanitize(&"<p>가</p>".repeat(60_000), base).is_err());
 }
 #[test]
+fn the_sanitizer_drops_styles_data_images_srcset_and_handlers() {
+    let base = "https://www.sogang.ac.kr/ko/notice/1";
+    let (html, plain, resources) = sanitize(
+        concat!(
+            "<style>p { color: red }</style>",
+            "<p style=\"color:red\" onclick=\"evil()\" class=\"x\">본문</p>",
+            "<img src=\"data:image/png;base64,iVBORw0KGgo=\" alt=\"인라인\">",
+            "<img src=\"/a.png\" srcset=\"https://evil.test/b.png 2x\" onerror=\"evil()\" alt=\"그림\">",
+            "<a href=\"javascript:evil()\">스크립트 링크</a>",
+            "<a href=\"/next\" target=\"_blank\" onmouseover=\"evil()\">다음</a>",
+        ),
+        base,
+    )
+    .unwrap();
+    for gone in [
+        "style",
+        "color",
+        "onclick",
+        "class",
+        "data:",
+        "srcset",
+        "evil",
+        "onerror",
+        "javascript",
+        "target",
+    ] {
+        assert!(!html.contains(gone), "{gone} in {html}");
+    }
+    assert!(!plain.contains("color"));
+    for kept in ["본문", "스크립트 링크", "다음"] {
+        assert!(plain.contains(kept), "{kept}");
+    }
+    // Only the HTTPS image is a resource, and the reader gets it by reference.
+    assert_eq!(resources.len(), 1);
+    assert_eq!(resources[0].url, "https://www.sogang.ac.kr/a.png");
+    assert!(
+        html.contains("<img data-resource-url=\"https://www.sogang.ac.kr/a.png\" alt=\"그림\">")
+    );
+    assert!(html.contains("<a href=\"https://www.sogang.ac.kr/next\" data-external=\"true\""));
+}
+#[test]
 fn pdf_viewer_body_references_its_pdf_and_takes_the_pdf_text() {
     let source = source("sogang-academic");
     let entry = ListingEntry {
