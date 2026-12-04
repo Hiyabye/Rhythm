@@ -33,7 +33,7 @@ test('the release version check also requires the GPUI Cargo version to match', 
     });
     return output;
   }
-  assert.throws(() => validate('0.0.0'), /Tag\/version mismatch: .*rhythm-desktop=0\.0\.0/);
+  assert.throws(() => validate('0.0.0'), /Tag\/version mismatch: .*rhythm=0\.0\.0/);
   assert.throws(() => validate('3.0.0', '2.4.1'), /Tag\/version mismatch: .*lock=2\.4\.1/);
   assert.deepEqual(validate('3.0.0'), ['version=3.0.0\n']);
 });

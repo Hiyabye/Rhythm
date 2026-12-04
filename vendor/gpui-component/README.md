@@ -28,15 +28,15 @@ Rhythm's shared `init_gpui_kit` helper selects the locale with `gpui_kit::compon
 2. Extract the published files, keep every upstream license and notice, and rename the new upstream README to `README.upstream.md`. Restore this README, the modification comments, the locale rebuild-tracking line in `build.rs`, and the root patch and workspace exclusion if the replacement removed them.
 3. Port every `ko` entry to the new `locales/ui.yml`, translating any newly added keys as well. Update the expected key count in `packaging_tests::every_component_locale_key_has_a_korean_translation` to the new upstream total; that test must cover every key, not only controls Rhythm uses today.
 4. Compare the new component and base calendar sources. Re-check the month/year ordering instead of assuming the limitation still applies or was fixed. Port any separately approved local source change; no Rust source under `src/` is patched in this copy.
-5. After the `gpui-kit` upgrade has been resolved, re-applying only this patch should change only the `gpui-component` package entry in `Cargo.lock`. The upgrade itself also changes `gpui-kit` and related package entries as Cargo resolves them. Update the lockfile offline, inspect those distinctions, then run the tests below and Rhythm's `cargo fmt`, Clippy, full `rhythm-desktop` test and CI path checks before committing the upgrade.
+5. After the `gpui-kit` upgrade has been resolved, re-applying only this patch should change only the `gpui-component` package entry in `Cargo.lock`. The upgrade itself also changes `gpui-kit` and related package entries as Cargo resolves them. Update the lockfile offline, inspect those distinctions, then run the tests below and Rhythm's `cargo fmt`, Clippy, full `rhythm` test and CI path checks before committing the upgrade.
 
 ## Testing
 
 From Rhythm's repository root:
 
 ```sh
-cargo test --locked -p rhythm-desktop packaging_tests::every_component_locale_key_has_a_korean_translation -- --exact
-cargo test --locked -p rhythm-desktop ui_test::lists::a_selected_archive_filter_names_its_clear_button_in_korean -- --exact
+cargo test --locked -p rhythm packaging_tests::every_component_locale_key_has_a_korean_translation -- --exact
+cargo test --locked -p rhythm ui_test::lists::a_selected_archive_filter_names_its_clear_button_in_korean -- --exact
 ```
 
 The first test parses `locales/ui.yml` line by line and rejects a missing Korean entry or an empty value, including empty quotes. The second opens the real archive filter harness and checks the selected filter clear button's accessible role and Korean name. Neither test starts the app's background loops or uses the real profile.

@@ -246,7 +246,7 @@ test('the release workflow verifies signatures cryptographically, not by presenc
   assert.match(workflow, /verify-update\.mjs artifact --artifact target\/release\/distribution\/Rhythm\.app\.tar\.gz/);
   assert.match(workflow, /verify-update\.mjs bundle --archive target\/release\/distribution\/Rhythm\.app\.tar\.gz/);
   assert.match(workflow, /verify-update\.mjs artifact --artifact "target\/release\/distribution\/Rhythm_\$\(\$env:RELEASE_VERSION\)_x64-setup\.exe"/);
-  assert.match(workflow, /verify-update\.mjs binary --file target\/release\/rhythm-desktop\.exe/);
+  assert.match(workflow, /verify-update\.mjs binary --file target\/release\/rhythm\.exe/);
   // The manifest is generated and verified before the draft is created.
   const generate = workflow.indexOf('update-manifest.mjs');
   const verify = workflow.indexOf('verify-update.mjs manifest --manifest release-assets/latest.json');

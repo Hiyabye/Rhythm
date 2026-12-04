@@ -3,7 +3,7 @@ $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 $metadata = cargo metadata --manifest-path (Join-Path $root 'Cargo.toml') --no-deps --format-version 1 --locked
 if ($LASTEXITCODE -ne 0) { throw "cargo metadata failed ($LASTEXITCODE)." }
-$desktop = ($metadata | ConvertFrom-Json).packages | Where-Object { $_.name -eq 'rhythm-desktop' }
+$desktop = ($metadata | ConvertFrom-Json).packages | Where-Object { $_.name -eq 'rhythm' }
 $identifier = $desktop.metadata.rhythm.identifier
 $product = $desktop.metadata.rhythm.'product-name'
 if ($identifier -cne 'io.github.hiyabye.rhythm.gpui.validation' -or $product -cne 'Rhythm GPUI') {

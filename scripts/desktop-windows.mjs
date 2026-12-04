@@ -16,7 +16,7 @@ const msvcHost = 'x86_64-pc-windows-msvc';
 
 function installerResources(cwd, profileDir, llama, vc) {
   const resources = [
-    ['rhythm.exe', join(profileDir, 'rhythm-desktop.exe')],
+    ['rhythm.exe', join(profileDir, 'rhythm.exe')],
     ...vcRuntime.map((name) => [name, join(vc, name)]),
     ...[...windowsLicenses].map(([name, source]) => ['licenses\\' + name, join(cwd, source)]),
   ];
@@ -160,7 +160,7 @@ export async function desktop({ platform = process.platform, arch = process.arch
     mkdirSync(profileDir, { recursive: true });
     cpSync(llama, destination, { recursive: true });
     for (const name of vcRuntime) copyFileSync(join(vc, name), join(profileDir, name));
-    run('cargo', ['run', '--locked', '-p', 'rhythm-desktop', '--', ...extra]);
+    run('cargo', ['run', '--locked', '-p', 'rhythm', '--', ...extra]);
     return;
   }
 
@@ -169,7 +169,7 @@ export async function desktop({ platform = process.platform, arch = process.arch
     [childEnv.CARGO_HOME ?? join(home, '.cargo'), 'C:\\cargo'],
     [resolve(cwd), 'C:\\rhythm'],
   ]) : childEnv;
-  run('cargo', ['build', '--locked', ...(release ? ['--release'] : []), '-p', 'rhythm-desktop'], { commandEnv });
+  run('cargo', ['build', '--locked', ...(release ? ['--release'] : []), '-p', 'rhythm'], { commandEnv });
   if (!bundle) return;
 
   const { identifier, productName, version } = identity;

@@ -1,11 +1,11 @@
 import { resolve } from 'node:path';
 
 export function packageIdentity(packages) {
-  const pkg = packages.find(({ name }) => name === 'rhythm-desktop');
+  const pkg = packages.find(({ name }) => name === 'rhythm');
   const { identifier, 'product-name': productName } = pkg?.metadata?.rhythm ?? {};
   if (typeof identifier !== 'string' || !/^[a-zA-Z0-9.-]+$/.test(identifier)
       || typeof productName !== 'string' || !productName.trim() || /[/\\:\u0000-\u001f]/.test(productName)) {
-    throw new Error('Invalid rhythm-desktop package.metadata.rhythm identifier or product-name.');
+    throw new Error('Invalid rhythm package.metadata.rhythm identifier or product-name.');
   }
   const production = identifier === 'io.github.hiyabye.rhythm';
   if ((production && productName !== 'Rhythm') || (!production && /^rhythm(?:$|_)/i.test(productName))) {

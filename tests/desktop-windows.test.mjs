@@ -55,7 +55,7 @@ function fixture(t, { fail, host = 'x86_64-pc-windows-msvc', cargoTarget, pkg = 
         case 'metadata':
           return { status: 0, stdout: JSON.stringify({
             target_directory: cargoTarget ?? target,
-            packages: [{ name: 'rhythm-desktop', version,
+            packages: [{ name: 'rhythm', version,
               metadata: { rhythm: { identifier, 'product-name': productName, ...pkg.metadata } },
               ...(pkg.version ? { version: pkg.version } : {}),
             }],
@@ -67,7 +67,7 @@ function fixture(t, { fail, host = 'x86_64-pc-windows-msvc', cargoTarget, pkg = 
           for (const file of llamaFiles) write(join(cwd, 'apps', 'desktop', 'binaries', 'llama', file), file);
           break;
         case 'build':
-          write(join(target, argv.includes('--release') ? 'release' : 'debug', 'rhythm-desktop.exe'), Buffer.alloc(1536));
+          write(join(target, argv.includes('--release') ? 'release' : 'debug', 'rhythm.exe'), Buffer.alloc(1536));
           break;
         case 'makensis': {
           result.defines = Object.fromEntries(argv.filter((arg) => arg.startsWith('/D'))
@@ -178,7 +178,7 @@ test('Windows stages VC runtime, llama, Cargo, pinned NSIS and makensis in order
   assert.deepEqual(build.calls[2].slice(1, 3), [env.RHYTHM_POWERSHELL,
     ['-NoProfile', '-File', join(build.cwd, 'scripts', 'stage-vc-runtime.ps1')]]);
   const [, , argv, options] = build.calls[4];
-  assert.deepEqual(argv, ['build', '--locked', '--release', '-p', 'rhythm-desktop']);
+  assert.deepEqual(argv, ['build', '--locked', '--release', '-p', 'rhythm']);
   assert.deepEqual(options.env.CARGO_ENCODED_RUSTFLAGS.split('\x1f'), [
     '-C', 'debuginfo=1', '--remap-path-prefix=' + build.home + '=C:\\home',
     '--remap-path-prefix=C:\\Cargo Cache=C:\\cargo', '--remap-path-prefix=' + build.cwd + '=C:\\rhythm',
@@ -207,7 +207,7 @@ test('makensis receives the metadata and exact payload, and release publishes bo
   const scratch = dirname(defines.OUTFILE);
   const src = join(cwd, 'apps', 'desktop', 'binaries');
   const expected = [
-    ['rhythm.exe', join(target, 'release', 'rhythm-desktop.exe')],
+    ['rhythm.exe', join(target, 'release', 'rhythm.exe')],
     ...dlls.map((dll) => [dll, join(src, 'vc-runtime', dll)]),
     ...[...windowsLicenses].map(([name, path]) => ['licenses\\' + name, join(cwd, path)]),
     ...llamaFiles.map((file) => ['llama\\' + file.replaceAll('/', '\\'), join(src, 'llama', file)]),
@@ -248,7 +248,7 @@ test('debug and no-bundle builds leave release distribution alone', async (t) =>
     const build = fixture(t, { args: ['build', ...flags], env: { TAURI_SIGNING_PRIVATE_KEY: 'ignored' } });
     await build.run();
     assert.deepEqual(build.calls.map(([step]) => step), hasInstaller ? stageOrder : stageOrder.slice(0, 5));
-    assert.deepEqual(build.calls[4][2], ['build', '--locked', ...cargoFlags, '-p', 'rhythm-desktop']);
+    assert.deepEqual(build.calls[4][2], ['build', '--locked', ...cargoFlags, '-p', 'rhythm']);
     assert.equal(existsSync(build.distribution), false);
     const debugInstaller = join(build.target, 'debug', 'bundle', 'nsis', installer);
     assert.equal(existsSync(debugInstaller), hasInstaller);
@@ -262,7 +262,7 @@ test('Windows dev replaces the llama tree, stages VC DLLs beside the binary and 
   write(join(debug, 'llama', 'old.dll'), 'old');
   await build.run();
   assert.deepEqual(build.calls.map(([step]) => step), ['host', 'metadata', 'vc-runtime', 'llama', 'run']);
-  assert.deepEqual(build.calls[4][2], ['run', '--locked', '-p', 'rhythm-desktop', '--', '--autostart']);
+  assert.deepEqual(build.calls[4][2], ['run', '--locked', '-p', 'rhythm', '--', '--autostart']);
   assert.equal(existsSync(join(debug, 'llama', 'old.dll')), false);
   for (const file of llamaFiles) assert.equal(readFileSync(join(debug, 'llama', file), 'utf8'), file);
   for (const dll of dlls) assert.equal(readFileSync(join(debug, dll), 'utf8'), dll);

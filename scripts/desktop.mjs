@@ -62,7 +62,7 @@ if (mode === 'dev') {
   const llama = join(targetDir, 'debug', 'llama');
   rmSync(llama, { recursive: true, force: true });
   cpSync(llamaResources, llama, { recursive: true, verbatimSymlinks: true });
-  run('cargo', ['run', '--locked', '-p', 'rhythm-desktop', '--', ...args]);
+  run('cargo', ['run', '--locked', '-p', 'rhythm', '--', ...args]);
 } else {
   // The most specific remaps come last, since the last matching remap wins.
   const home = homedir();
@@ -71,6 +71,6 @@ if (mode === 'dev') {
     [childEnv.CARGO_HOME ?? join(home, '.cargo'), '/cargo'],
     [resolve('.'), '/rhythm'],
   ]) : childEnv;
-  run('cargo', ['build', '--locked', ...(release ? ['--release'] : []), '-p', 'rhythm-desktop'], { env });
+  run('cargo', ['build', '--locked', ...(release ? ['--release'] : []), '-p', 'rhythm'], { env });
   if (bundle) bundleMacos(join(targetDir, release ? 'release' : 'debug'), identity, { distribution, updaterEnv, run });
 }

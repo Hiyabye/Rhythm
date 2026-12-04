@@ -62,7 +62,7 @@ jobs:
           const packageLock = JSON.parse(fs.readFileSync('package-lock.json', 'utf8')).version;
           const desktop = fs.readFileSync('apps/desktop/Cargo.toml', 'utf8').match(/^version\s*=\s*"([^"]+)"/m)?.[1];
           if (packageLock !== pkg || desktop !== pkg || tag !== `v${pkg}`) {
-            throw new Error(`Tag/version mismatch: tag=${tag}, package=${pkg}, lock=${packageLock}, rhythm-desktop=${desktop}`);
+            throw new Error(`Tag/version mismatch: tag=${tag}, package=${pkg}, lock=${packageLock}, rhythm=${desktop}`);
           }
           fs.appendFileSync(process.env.GITHUB_OUTPUT, `version=${pkg}\n`);
           console.log(`Validated ${tag}`);
@@ -177,7 +177,7 @@ jobs:
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
           node scripts/verify-update.mjs artifact --artifact "target/release/distribution/Rhythm_$($env:RELEASE_VERSION)_x64-setup.exe" --version $env:RELEASE_VERSION
-          node scripts/verify-update.mjs binary --file target/release/rhythm-desktop.exe
+          node scripts/verify-update.mjs binary --file target/release/rhythm.exe
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: rhythm-windows-x64
