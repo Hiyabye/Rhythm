@@ -8,15 +8,15 @@ use tokio::sync::broadcast;
 /// A change or activation for the shell to handle.
 #[derive(Clone, Debug)]
 pub enum Event {
-    /// A notice digest was clicked (`proactive://notification-clicked`).
+    /// A notice digest was clicked.
     NoticeClicked(crate::proactive::NotificationActivation),
-    /// A todo reminder was clicked (`calendar://reminder-clicked`): the todo's day.
+    /// A todo reminder was clicked: the todo's day.
     ReminderClicked(String),
-    /// A seat alert was clicked (`studium://notification-clicked`): the room's ID.
+    /// A seat alert was clicked: the room's ID.
     StudiumClicked(String),
-    /// The saved theme (`rhythm://theme-changed`).
+    /// The saved theme changed.
     ThemeChanged(String),
-    /// The saved 12/24-hour setting (`rhythm://clock-format-changed`).
+    /// The saved 12/24-hour setting changed.
     ClockFormatChanged(String),
     /// An automatic update check found a newer release for this device.
     UpdateAvailable(crate::app::UpdateInfo),

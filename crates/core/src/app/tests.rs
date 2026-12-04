@@ -1031,6 +1031,28 @@ async fn the_feed_and_scheduler_loops_run_only_while_their_extensions_are_on() {
     assert!(!app.proactive.running());
 }
 
+/// A maintenance call dropped before it quiesced the scheduler still runs
+/// its resume step, which must not wait for a loop nobody asked to stop.
+#[tokio::test]
+async fn resuming_a_scheduler_that_was_never_quiesced_returns() {
+    let directory = tempfile::tempdir().unwrap();
+    let app = open(directory.path()).unwrap();
+    app.settings()
+        .set_extension(crate::extensions::PROACTIVE, true)
+        .await
+        .unwrap();
+    app.start(None);
+    assert!(app.proactive.running());
+    tokio::time::timeout(
+        Duration::from_secs(5),
+        app.proactive.clone().resume_after_quiesce(),
+    )
+    .await
+    .expect("nothing to wait for");
+    assert!(app.proactive.running());
+    app.shutdown().await;
+}
+
 #[tokio::test]
 async fn seat_alerts_are_received_only_while_studium_and_proactive_are_on() {
     use crate::extensions::PROACTIVE;

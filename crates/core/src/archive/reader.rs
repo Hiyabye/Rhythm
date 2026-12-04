@@ -399,7 +399,7 @@ impl Builder {
     }
 }
 
-/// Removed with their content, as the sanitizer and the WebView reader do.
+/// Removed with their content, as the sanitizer does.
 const BLOCKED: [&str; 17] = [
     "script", "style", "iframe", "object", "embed", "svg", "math", "form", "input", "button",
     "textarea", "select", "nav", "footer", "header", "template", "noscript",

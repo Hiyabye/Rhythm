@@ -1038,6 +1038,27 @@ fn truncated_and_unsupported_gguf_rejected() {
     }
 }
 
+/// Opening a FIFO for reading blocks until a writer appears, which would hold
+/// the classifier's engine lock (and with it exit) forever.
+#[cfg(unix)]
+#[test]
+fn a_fifo_in_place_of_the_model_file_is_refused_without_blocking() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("model.gguf");
+    assert!(std::process::Command::new("mkfifo")
+        .arg(&path)
+        .status()
+        .unwrap()
+        .success());
+    let (sender, receiver) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = sender.send(verify_file(&path, None, &AtomicBool::new(false)).is_err());
+    });
+    assert!(receiver
+        .recv_timeout(std::time::Duration::from_secs(5))
+        .expect("verification must not block on a FIFO"));
+}
+
 #[test]
 fn gguf_architecture_is_found_after_values_that_span_the_read_buffer() {
     let entry = |key: &str, kind: u32, value: &[u8]| {

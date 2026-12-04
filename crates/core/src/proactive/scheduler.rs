@@ -258,12 +258,21 @@ impl Scheduler {
     pub async fn resume_after_quiesce(&self) {
         loop {
             let stopped = match self.control.lock() {
-                Ok(mut control) => match control.task_done.as_mut() {
-                    Some(done) => {
-                        !matches!(done.try_recv(), Err(oneshot::error::TryRecvError::Empty))
+                Ok(mut control) => {
+                    let stopping = *control.sender.borrow();
+                    let stopped = match control.task_done.as_mut() {
+                        Some(done) => {
+                            !matches!(done.try_recv(), Err(oneshot::error::TryRecvError::Empty))
+                        }
+                        None => true,
+                    };
+                    // A maintenance call dropped before it quiesced: the loop
+                    // was never asked to stop, so there is nothing to resume.
+                    if !stopped && !stopping {
+                        return;
                     }
-                    None => true,
-                },
+                    stopped
+                }
                 Err(_) => {
                     eprintln!("Proactive: 유지보수 취소 후 스케줄러 상태를 복구하지 못했습니다.");
                     return;

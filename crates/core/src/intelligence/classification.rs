@@ -103,6 +103,9 @@ pub struct Controller {
     worker: AsyncMutex<Worker>,
     batch: Arc<AsyncMutex<()>>,
     paused: AtomicBool,
+    /// Set for good by `shutdown`: a pause dropped while exit waits for the
+    /// batch guard must not let a search start the engine again.
+    closed: AtomicBool,
     processed: AtomicU64,
     state: Mutex<&'static str>,
     detail: Mutex<Option<String>>,
@@ -160,6 +163,7 @@ impl Controller {
             worker: AsyncMutex::new(worker),
             batch: Arc::new(AsyncMutex::new(())),
             paused: AtomicBool::new(false),
+            closed: AtomicBool::new(false),
             processed: AtomicU64::new(0),
             state: Mutex::new("idle"),
             detail: Mutex::new(None),
@@ -215,6 +219,11 @@ impl Controller {
         }
     }
 
+    /// Paused, or shut down for exit: no batch or search may use the engine.
+    fn halted(&self) -> bool {
+        self.paused.load(Ordering::Acquire) || self.closed.load(Ordering::Acquire)
+    }
+
     pub fn resume(&self) {
         self.paused.store(false, Ordering::Release);
         self.wake();
@@ -230,6 +239,7 @@ impl Controller {
     }
 
     pub async fn shutdown(&self) {
+        self.closed.store(true, Ordering::Release);
         self.paused.store(true, Ordering::Release);
         let _guard = self.batch.clone().lock_owned().await;
         self.worker.lock().await.shutdown().await;
@@ -344,7 +354,7 @@ impl Controller {
         data_root: &Path,
         shutdown: &AtomicBool,
     ) {
-        if self.paused.load(Ordering::Acquire) || shutdown.load(Ordering::Acquire) {
+        if self.halted() || shutdown.load(Ordering::Acquire) {
             return;
         }
         let selected = {
@@ -365,7 +375,7 @@ impl Controller {
             self.release_worker(false).await;
             return;
         }
-        if models.busy() || self.paused.load(Ordering::Acquire) {
+        if models.busy() || self.halted() {
             return;
         }
         let candidates = {
@@ -394,7 +404,7 @@ impl Controller {
         let Ok(_batch) = self.batch.try_lock() else {
             return;
         };
-        if self.paused.load(Ordering::Acquire) || shutdown.load(Ordering::Acquire) {
+        if self.halted() || shutdown.load(Ordering::Acquire) {
             return;
         }
         let Some((mut worker, path)) = self.local_engine(data_root, &model, &identity).await else {
@@ -652,11 +662,11 @@ impl Controller {
         }) {
             return Some(vector);
         }
-        if self.stopped(identity) || self.paused.load(Ordering::Acquire) {
+        if self.stopped(identity) || self.halted() {
             return None;
         }
         let _batch = self.batch.lock().await;
-        if self.paused.load(Ordering::Acquire) {
+        if self.halted() {
             return None;
         }
         let (mut worker, path) = self.local_engine(data_root, model, identity).await?;
@@ -916,6 +926,34 @@ mod tests {
             .await
             .is_none());
         assert!(!controller.is_failed(&identity));
+    }
+
+    #[tokio::test]
+    async fn a_pause_dropped_during_shutdown_does_not_reopen_the_engine() {
+        let (directory, controller, model) = fake_controller();
+        let identity = model.sha256.clone().unwrap();
+        *controller.verified.lock().unwrap() = Some(identity.clone());
+        let controller = Arc::new(controller);
+        // A command (a model removal, the classification switch) holds a pause
+        // when exit begins; shutdown waits for it, then the guard drops.
+        let pause = controller.quiesce().await;
+        let exiting = tokio::spawn({
+            let controller = controller.clone();
+            async move { controller.shutdown().await }
+        });
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        drop(pause);
+        tokio::time::timeout(Duration::from_secs(5), exiting)
+            .await
+            .expect("shutdown finishes once the pause is dropped")
+            .unwrap();
+        // A search arriving before the process ends must not start a server.
+        assert!(controller
+            .embed_query(directory.path(), &model, &identity, "장학")
+            .await
+            .is_none());
+        assert!(!engine_loaded(&controller).await);
+        assert!(!directory.path().join("requests").exists());
     }
 
     /// Authored prototypes would need a multi-vector reply the fake cannot

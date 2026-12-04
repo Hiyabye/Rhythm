@@ -4,7 +4,7 @@ pub use rhythm_sources::model::{
     ArticleInput, ListingEntry, ResourceInput, SourceDefinition, SourceGroup,
 };
 
-/// What an archive job does. `archive_start` takes the first four.
+/// What an archive job does. `App::archive().start` takes the first four.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SyncMode {
@@ -17,7 +17,7 @@ pub enum SyncMode {
     /// Downloads the missing files of archived notices; leaves the source's
     /// status as it was.
     Resources,
-    /// One file's retry (`archive_retry_resource`), never a started job.
+    /// One file's retry (`App::archive().retry_resource`), never a started job.
     Resource,
 }
 
