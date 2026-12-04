@@ -324,8 +324,13 @@ impl Store {
             )
             .map_err(|e| e.to_string())?;
         transaction.commit().map_err(|e| e.to_string())?;
+        // The file and its cursor are committed: a failed recompute must not
+        // turn them into an error that drops the orphan list. The next
+        // recompute catches up, as after a purge from 휴지통.
         if applied.removed > 0 {
-            self.recompute_learned()?;
+            if let Err(error) = self.recompute_learned() {
+                eprintln!("Feed: 개인화 학습 결과를 다시 계산하지 못했습니다: {error}");
+            }
         }
         Ok(applied)
     }
