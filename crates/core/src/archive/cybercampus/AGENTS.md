@@ -18,5 +18,5 @@ Area instructions for `crates/core/src/archive/cybercampus/` (in `rhythm-core`),
 
 ```sh
 cargo test --locked -p rhythm-core archive::cybercampus
-cargo test --locked -p rhythm-desktop cybercampus
+cargo test --locked -p rhythm cybercampus
 ```

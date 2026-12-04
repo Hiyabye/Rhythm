@@ -21,7 +21,7 @@ Area instructions for `crates/core/src/studium/` (in `rhythm-core`), the GPUI ap
 ## Focused checks
 
 ```sh
-cargo test --locked -p rhythm-desktop studium
+cargo test --locked -p rhythm studium
 cargo test --locked -p rhythm-core studium
 ```
 

@@ -17,7 +17,7 @@ Area instructions for `crates/core/src/proactive/` (in `rhythm-core`), the share
 Focused lifecycle/proactive checks:
 
 ```sh
-cargo test --locked -p rhythm-desktop lifecycle
+cargo test --locked -p rhythm lifecycle
 cargo test --locked -p rhythm-core storage::proactive_tests
 cargo test --locked -p rhythm-core proactive::tests
 ```

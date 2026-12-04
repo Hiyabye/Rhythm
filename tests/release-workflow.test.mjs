@@ -1,6 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readdirSync, readFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { runInNewContext } from 'node:vm';
 
 // A Windows checkout with core.autocrlf converts the workflows to CRLF.
@@ -33,7 +36,7 @@ test('the release version check also requires the GPUI Cargo version to match', 
     });
     return output;
   }
-  assert.throws(() => validate('0.0.0'), /Tag\/version mismatch: .*rhythm-desktop=0\.0\.0/);
+  assert.throws(() => validate('0.0.0'), /Tag\/version mismatch: .*rhythm=0\.0\.0/);
   assert.throws(() => validate('3.0.0', '2.4.1'), /Tag\/version mismatch: .*lock=2\.4\.1/);
   assert.deepEqual(validate('3.0.0'), ['version=3.0.0\n']);
 });
@@ -49,7 +52,74 @@ test('the Node CI job runs both script suites', () => {
 test('macOS CI exercises the full DMG build when packaging inputs changed', () => {
   const workflow = read('.github/workflows/ci.yml');
   const desktop = workflow.split('\n  desktop:\n')[1].split('\n  windows:\n')[0];
-  assert.match(desktop, /if: needs\.changes\.outputs\.packaging == 'true'\n\s+run: npm run desktop:build\n/);
+  assert.match(desktop, /if: needs\.changes\.outputs\.packaging == 'true'\n\s+env:\n\s+RHYTHM_VALIDATION_BUILD: '1'\n\s+run: npm run desktop:build\n/);
+});
+
+// Steps of one job, keyed by name, from the job's `steps:` list.
+function steps(workflow, job) {
+  const body = workflow.split(`\n  ${job}:\n`)[1].split(/\n  [\w-]+:\n/)[0];
+  return Object.fromEntries(body.split('\n      - ').slice(1)
+    .map((step) => [step.match(/^name: (.+)$/m)?.[1] ?? step.split('\n')[0], step]));
+}
+
+test('CI builds stay validation builds, set on the build steps only', () => {
+  const workflow = read('.github/workflows/ci.yml');
+  for (const [job, name] of [['desktop', 'Build macOS app and DMG'], ['windows', 'Build unsigned NSIS installer (no publish)']]) {
+    const step = steps(workflow, job)[name];
+    assert.match(step, /\n        env:\n          RHYTHM_VALIDATION_BUILD: '1'\n        run: /, job);
+    // The job env must stay identical to release.yml's for the shared cache.
+    const jobEnv = workflow.split(`\n  ${job}:\n`)[1].split('\n    steps:\n')[0];
+    assert.doesNotMatch(jobEnv, /RHYTHM_VALIDATION_BUILD/, job);
+  }
+  assert.equal(workflow.match(/RHYTHM_VALIDATION_BUILD/g)?.length, 2);
+  // The install check expects the validation app the switch built.
+  assert.match(steps(workflow, 'windows')['Check validation installer and uninstaller'], /run: \.\/scripts\/ci-install-check\.ps1/);
+});
+
+test('the release refuses the validation switch and checks the production identity', (t) => {
+  const workflow = read('.github/workflows/release.yml');
+  const macos = steps(workflow, 'desktop');
+  const windows = steps(workflow, 'windows');
+  const macBuild = macos['Build DMG and signed updater archive'];
+  const windowsBuild = windows['Build NSIS installer and its updater signature'];
+  // Checked inside the build steps, so an env set at any level or through
+  // GITHUB_ENV is seen; the workflow never sets the switch itself.
+  assert.match(macBuild, /if \[ -n "\$\{RHYTHM_VALIDATION_BUILD\+set\}" \]; then [^\n]+; exit 1; fi\n[\s\S]*npm run desktop:build/);
+  assert.match(windowsBuild, /if \(Test-Path Env:RHYTHM_VALIDATION_BUILD\) \{ throw [^\n]+\}\n[\s\S]*npm run desktop:build/);
+  assert.equal(workflow.match(/RHYTHM_VALIDATION_BUILD/g)?.length, 4);
+  assert.doesNotMatch(workflow, /RHYTHM_VALIDATION_BUILD(:|=)/);
+
+  const dmg = macos['Check the DMG holds the production app'];
+  assert.match(dmg, /hdiutil attach [^\n]+ "target\/release\/distribution\/Rhythm_\$\{RELEASE_VERSION\}_aarch64\.dmg"\n/);
+  assert.match(dmg, /plutil -extract CFBundleIdentifier raw "\$mount\/Rhythm\.app\/Contents\/Info\.plist"/);
+  assert.match(dmg, /if \[\[ "\$identifier" != 'io\.github\.hiyabye\.rhythm' \]\]; then\n[^\n]+\n\s+exit 1/);
+  // The updater archive check keeps its production defaults (Rhythm.app, io.github.hiyabye.rhythm).
+  assert.match(macos['Verify updater signature and bundle contents'], /verify-update\.mjs bundle --archive target\/release\/distribution\/Rhythm\.app\.tar\.gz --version "\$RELEASE_VERSION"\n/);
+  assert.doesNotMatch(workflow, /--app-name|--identifier/);
+  const installer = windows['Check the installer holds the production app'];
+  assert.match(installer, /"target\/release\/distribution\/Rhythm_\$\(\$env:RELEASE_VERSION\)_x64-setup\.exe", 'target\/release\/rhythm\.exe'/);
+  assert.match(installer, /VersionInfo\.ProductName\n\s+if \(\$product -cne 'Rhythm'\) \{ throw/);
+
+  // Run the macOS refusal itself with npm stubbed out.
+  if (process.platform === 'win32') return t.skip('POSIX shell');
+  const run = macBuild.split('\n        run: |\n')[1].replace(/^ {10}/gm, '');
+  const shell = (env) => spawnSync('bash', ['-c', run], {
+    encoding: 'utf8',
+    env: { PATH: process.env.PATH, TAURI_SIGNING_PRIVATE_KEY: 'key', RHYTHM_UPDATER_PUBKEY: 'key', ...env },
+  });
+  const stub = mkdtempSync(join(tmpdir(), 'rhythm-release-step-'));
+  t.after(() => rmSync(stub, { recursive: true, force: true }));
+  writeFileSync(join(stub, 'npm'), '#!/bin/sh\necho "npm $*"\n', { mode: 0o755 });
+  const path = stub + ':' + process.env.PATH;
+  for (const value of ['1', '', '0']) {
+    const refused = shell({ PATH: path, RHYTHM_VALIDATION_BUILD: value });
+    assert.equal(refused.status, 1, JSON.stringify(value));
+    assert.match(refused.stdout, /RHYTHM_VALIDATION_BUILD is set/);
+    assert.doesNotMatch(refused.stdout, /npm run/);
+  }
+  const built = shell({ PATH: path });
+  assert.equal(built.status, 0, built.stderr);
+  assert.equal(built.stdout, 'npm run desktop:build\n');
 });
 
 test('the tag release workflow creates a draft from distribution files only', () => {

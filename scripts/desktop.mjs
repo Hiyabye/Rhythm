@@ -3,7 +3,10 @@ import { cpSync, rmSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { bundleMacos, llamaResources } from './bundle-macos.mjs';
-import { hasUpdaterKeys, packageIdentity, requireTargetDir, withoutUpdaterSecrets } from './desktop-package.mjs';
+import {
+  checkBinaryIdentity, describeIdentity, hasUpdaterKeys, identityKind, packageIdentity, requireTargetDir,
+  withoutUpdaterSecrets,
+} from './desktop-package.mjs';
 import { remapFlags } from './release-common.mjs';
 
 if (process.platform === 'win32') {
@@ -44,6 +47,8 @@ const expectedTargetDir = resolve('target');
 const distribution = release && bundle ? join(expectedTargetDir, 'release', 'distribution') : undefined;
 if (distribution) rmSync(distribution, { recursive: true, force: true });
 const updaterEnv = distribution && hasUpdaterKeys(process.env) ? process.env : undefined;
+// Cargo reads the same switch from this environment (build.rs).
+const kind = identityKind(release, process.env);
 
 const rust = spawnSync('rustc', ['-vV'], { encoding: 'utf8', env: childEnv });
 if (rust.status !== 0) {
@@ -56,13 +61,14 @@ if (rust.stdout.match(/^host: (.+)$/m)?.[1].trim() !== 'aarch64-apple-darwin') {
 const metadata = run('cargo', ['metadata', '--no-deps', '--format-version', '1', '--locked'], { capture: true });
 const { target_directory: targetDir, packages } = JSON.parse(metadata.stdout);
 requireTargetDir(targetDir, expectedTargetDir, 'macOS');
-const identity = bundle ? packageIdentity(packages) : undefined;
+const identity = packageIdentity(packages, kind);
+console.log(describeIdentity(identity));
 run(process.execPath, [join('scripts', 'stage-llama.mjs')]);
 if (mode === 'dev') {
   const llama = join(targetDir, 'debug', 'llama');
   rmSync(llama, { recursive: true, force: true });
   cpSync(llamaResources, llama, { recursive: true, verbatimSymlinks: true });
-  run('cargo', ['run', '--locked', '-p', 'rhythm-desktop', '--', ...args]);
+  run('cargo', ['run', '--locked', '-p', 'rhythm', '--', ...args]);
 } else {
   // The most specific remaps come last, since the last matching remap wins.
   const home = homedir();
@@ -71,6 +77,8 @@ if (mode === 'dev') {
     [childEnv.CARGO_HOME ?? join(home, '.cargo'), '/cargo'],
     [resolve('.'), '/rhythm'],
   ]) : childEnv;
-  run('cargo', ['build', '--locked', ...(release ? ['--release'] : []), '-p', 'rhythm-desktop'], { env });
-  if (bundle) bundleMacos(join(targetDir, release ? 'release' : 'debug'), identity, { distribution, updaterEnv, run });
+  run('cargo', ['build', '--locked', ...(release ? ['--release'] : []), '-p', 'rhythm'], { env });
+  const profileDir = join(targetDir, release ? 'release' : 'debug');
+  checkBinaryIdentity(join(profileDir, 'rhythm'), identity);
+  if (bundle) bundleMacos(profileDir, identity, { distribution, updaterEnv, run });
 }

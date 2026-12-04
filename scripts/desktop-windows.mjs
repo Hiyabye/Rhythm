@@ -5,7 +5,10 @@ import {
 } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { hasUpdaterKeys, packageIdentity, requireTargetDir, withoutUpdaterSecrets } from './desktop-package.mjs';
+import {
+  checkBinaryIdentity, describeIdentity, hasUpdaterKeys, identityKind, packageIdentity, requireTargetDir,
+  withoutUpdaterSecrets,
+} from './desktop-package.mjs';
 import { windowsLicenses } from './licenses.mjs';
 import { checksumLine, remapFlags } from './release-common.mjs';
 import { signUpdateFile } from './sign-update.mjs';
@@ -16,7 +19,7 @@ const msvcHost = 'x86_64-pc-windows-msvc';
 
 function installerResources(cwd, profileDir, llama, vc) {
   const resources = [
-    ['rhythm.exe', join(profileDir, 'rhythm-desktop.exe')],
+    ['rhythm.exe', join(profileDir, 'rhythm.exe')],
     ...vcRuntime.map((name) => [name, join(vc, name)]),
     ...[...windowsLicenses].map(([name, source]) => ['licenses\\' + name, join(cwd, source)]),
   ];
@@ -93,7 +96,7 @@ function publishInstaller(installer, name, version, distribution, updaterEnv) {
 
 export async function desktop({ platform = process.platform, arch = process.arch, env = process.env,
   args = process.argv.slice(2), cwd = process.cwd(), spawn = spawnSync,
-  home = homedir(), stage = stageNsis } = {}) {
+  home = homedir(), stage = stageNsis, log = console.log } = {}) {
   const [mode = 'dev', ...extra] = args;
   if (mode !== 'dev' && mode !== 'build') throw new Error('Unknown Windows desktop mode: ' + mode);
   const release = mode === 'build' && !extra.includes('--debug');
@@ -108,6 +111,8 @@ export async function desktop({ platform = process.platform, arch = process.arch
   // Invalidate the previous result even if preflight or staging fails.
   if (distribution) rmSync(distribution, { recursive: true, force: true });
   const updaterEnv = distribution && hasUpdaterKeys(env) ? env : undefined;
+  // Cargo reads the same switch from this environment (build.rs).
+  const kind = identityKind(release, env);
   const childEnv = withoutUpdaterSecrets(env);
   if (platform !== 'win32' || arch !== 'x64') throw new Error('Rhythm Windows builds require Windows 11 x64.');
   const flags = [env.RUSTFLAGS, env.CARGO_ENCODED_RUSTFLAGS, env.CARGO_BUILD_RUSTFLAGS,
@@ -130,14 +135,12 @@ export async function desktop({ platform = process.platform, arch = process.arch
   const metadata = run('cargo', ['metadata', '--no-deps', '--format-version', '1', '--locked'], { capture: true });
   const { target_directory: cargoTargetDir, packages } = JSON.parse(metadata.stdout);
   requireTargetDir(cargoTargetDir, targetDir, 'Windows');
-  const identity = bundle ? packageIdentity(packages) : undefined;
-  if (identity) {
+  const identity = packageIdentity(packages, kind);
+  log(describeIdentity(identity));
+  if (bundle) {
+    // packageIdentity keeps the validation identifier apart from production.
     const { identifier, productName, version } = identity;
-    const canonicalIdentifier = identifier.toLowerCase();
-    if (canonicalIdentifier === 'io.github.hiyabye.rhythm' && identifier !== canonicalIdentifier) {
-      throw new Error('Windows installers must use the exact production identifier or a distinct identifier.');
-    }
-    if (/[<>"|?*$]|[ .]$/.test(productName) || canonicalIdentifier === productName.toLowerCase() ||
+    if (/[<>"|?*$]|[ .]$/.test(productName) || identifier.toLowerCase() === productName.toLowerCase() ||
         !/^\d+\.\d+\.\d+$/.test(version)) {
       throw new Error('Windows installer metadata requires a Windows product name distinct from its profile and a plain X.Y.Z version.');
     }
@@ -160,7 +163,7 @@ export async function desktop({ platform = process.platform, arch = process.arch
     mkdirSync(profileDir, { recursive: true });
     cpSync(llama, destination, { recursive: true });
     for (const name of vcRuntime) copyFileSync(join(vc, name), join(profileDir, name));
-    run('cargo', ['run', '--locked', '-p', 'rhythm-desktop', '--', ...extra]);
+    run('cargo', ['run', '--locked', '-p', 'rhythm', '--', ...extra]);
     return;
   }
 
@@ -169,7 +172,8 @@ export async function desktop({ platform = process.platform, arch = process.arch
     [childEnv.CARGO_HOME ?? join(home, '.cargo'), 'C:\\cargo'],
     [resolve(cwd), 'C:\\rhythm'],
   ]) : childEnv;
-  run('cargo', ['build', '--locked', ...(release ? ['--release'] : []), '-p', 'rhythm-desktop'], { commandEnv });
+  run('cargo', ['build', '--locked', ...(release ? ['--release'] : []), '-p', 'rhythm'], { commandEnv });
+  checkBinaryIdentity(join(profileDir, 'rhythm.exe'), identity);
   if (!bundle) return;
 
   const { identifier, productName, version } = identity;

@@ -71,7 +71,7 @@ test('Node test fixtures read by Rust tests also run the Rust jobs', () => {
 });
 
 test('Windows executable resources and installer inputs run packaging', () => {
-  for (const file of ['apps/desktop/build.rs', 'apps/desktop/windows.rc', 'assets/icons/icon.ico',
+  for (const file of ['apps/desktop/build.rs', 'apps/desktop/src/identity.rs', 'apps/desktop/windows.rc', 'assets/icons/icon.ico',
     'assets/icons/32x32.png', 'assets/icons/tray-template.png']) {
     assert.deepEqual(classify([file]), { ...none, rust: true, packaging: true }, file);
   }

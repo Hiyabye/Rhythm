@@ -280,7 +280,7 @@ mod tests {
 
     #[test]
     fn name_is_one_executable_in_the_temporary_folder() {
-        let name = "Rhythm GPUI_3.0.0_x64-setup.exe";
+        let name = "Rhythm Validation_3.0.0_x64-setup.exe";
         assert_eq!(installer_name(name), Ok(name));
         for bad in [
             ".exe",

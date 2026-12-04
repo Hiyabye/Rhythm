@@ -53,7 +53,7 @@ export function bundleMacos(profileDir, identity, { distribution, updaterEnv, ru
 
   mkdirSync(executables, { recursive: true });
   // Preserve the v2 login item's executable path.
-  copyFileSync(join(profileDir, 'rhythm-desktop'), join(executables, 'rhythm'));
+  copyFileSync(join(profileDir, 'rhythm'), join(executables, 'rhythm'));
   writeFileSync(plist, infoPlist(identity));
   run('plutil', ['-lint', plist]);
   mkdirSync(join(resources, 'licenses'), { recursive: true });
