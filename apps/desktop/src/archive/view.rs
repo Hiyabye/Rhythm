@@ -3,8 +3,8 @@
 
 use super::{
     format::{
-        self, count, deadline_label, fold_rows, group_scope, highlight_ranges, read_state,
-        scope_group, PAGE_SIZE,
+        self, count, deadline_closed, deadline_label, fold_rows, group_scope, highlight_ranges,
+        read_state, scope_group, PAGE_SIZE,
     },
     ArchiveList, ListEvent, Sort,
 };
@@ -807,15 +807,12 @@ impl ArchiveList {
                     .when_some(item.category.clone(), |this, category| this.child(category))
                     .when_some(deadline, |this, deadline| {
                         let label = deadline_label(deadline, today, self.clock);
-                        let near = !deadline.closed && deadline.day <= soon;
+                        let closed = deadline_closed(deadline, today);
+                        let near = !closed && deadline.day <= soon;
                         this.child(
                             div()
-                                .font_weight(crate::fonts::weight(if deadline.closed {
-                                    400
-                                } else {
-                                    600
-                                }))
-                                .text_color(if deadline.closed {
+                                .font_weight(crate::fonts::weight(if closed { 400 } else { 600 }))
+                                .text_color(if closed {
                                     palette.muted
                                 } else if near {
                                     palette.danger

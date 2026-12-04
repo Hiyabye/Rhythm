@@ -130,6 +130,13 @@ pub(crate) fn fold_rows(
 }
 
 /// `마감 12월 1일 오후 6:00 · D-9`, `오늘 마감`, `마감 지남 · 11월 20일`.
+/// Whether the deadline has passed. `closed` is as of the page's read; a
+/// day before today has passed since, on a page left open past midnight.
+pub(crate) fn deadline_closed(deadline: &ItemDeadline, today: NaiveDate) -> bool {
+    deadline.closed
+        || NaiveDate::parse_from_str(&deadline.day, "%Y-%m-%d").is_ok_and(|day| day < today)
+}
+
 pub(crate) fn deadline_label(
     deadline: &ItemDeadline,
     today: NaiveDate,
@@ -148,9 +155,7 @@ pub(crate) fn deadline_label(
             day.format("%-d")
         )
     };
-    // `closed` is as of the page's read; a day before today has passed
-    // since, on a page left open past midnight.
-    if deadline.closed || day < today {
+    if deadline_closed(deadline, today) {
         return format!("마감 지남 · {written}");
     }
     let time = match deadline.time.as_deref() {
@@ -297,6 +302,18 @@ mod tests {
             label(at("2026-11-20", Some("18:00"), true), "2026-11-22"),
             "마감 지남 · 11월 20일"
         );
+    }
+
+    #[test]
+    fn a_deadline_closes_with_core_or_once_its_day_is_past() {
+        let today = day("2026-11-22");
+        assert!(deadline_closed(&at("2026-11-21", None, false), today));
+        assert!(deadline_closed(&at("2026-11-25", None, true), today));
+        assert!(!deadline_closed(
+            &at("2026-11-22", Some("18:00"), false),
+            today
+        ));
+        assert!(!deadline_closed(&at("2026-11-23", None, false), today));
     }
 
     // Core decides `closed` when it reads the page; a page left open past
