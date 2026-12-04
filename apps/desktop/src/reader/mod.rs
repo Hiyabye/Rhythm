@@ -190,6 +190,9 @@ pub(crate) struct NoticeReader {
     revision_select: Option<RevisionSelect>,
     /// Drops the answers of loads that a newer one replaced.
     generation: u64,
+    /// The revision the latest load asked for (`None`: the latest), so a
+    /// reload that starts before its answer keeps that choice.
+    requested: Option<i64>,
     /// Set once the latest load's answer can no longer be shown (a newer
     /// load replaced it or the reader closed), so its images stop reading.
     stale: Arc<AtomicBool>,
@@ -258,6 +261,7 @@ impl NoticeReader {
             similar: Vec::new(),
             revision_select: None,
             generation: 0,
+            requested: revision,
             stale: Arc::default(),
             focus,
             focused: false,
@@ -337,6 +341,7 @@ impl NoticeReader {
     ) {
         self.generation += 1;
         let generation = self.generation;
+        self.requested = revision;
         self.stale.store(true, Ordering::Relaxed);
         self.stale = Arc::default();
         let stale = self.stale.clone();
@@ -539,8 +544,18 @@ impl NoticeReader {
         }
     }
 
+    /// Opens `revision` as a choice in 보관 이력 does.
+    #[cfg(test)]
+    pub(crate) fn open_revision_for_test(&mut self, revision: i64, cx: &mut Context<Self>) {
+        self.load(Some(revision), false, false, cx);
+    }
+
+    /// The open revision, or while one loads, the one it asked for.
     fn revision(&self) -> Option<i64> {
-        self.detail.as_ref().map(|detail| detail.revision_id)
+        self.detail
+            .as_ref()
+            .map(|detail| detail.revision_id)
+            .or(self.requested)
     }
 
     fn fetch_body(&mut self, cx: &mut Context<Self>) {

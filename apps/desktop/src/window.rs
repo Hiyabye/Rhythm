@@ -535,6 +535,11 @@ impl MainWindow {
         self.scroll.offset()
     }
 
+    #[cfg(test)]
+    pub(crate) fn reader_for_test(&self) -> Option<Entity<NoticeReader>> {
+        self.reader.as_ref().map(|(reader, _)| reader.clone())
+    }
+
     fn new(page: Page, window: &mut Window, cx: &mut Context<Self>) -> Self {
         // Neither follows the OS on its own.
         let appearance = cx.observe_window_appearance(window, |_, _, cx| theme::refresh(cx));
