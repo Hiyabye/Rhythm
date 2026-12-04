@@ -1,4 +1,4 @@
-use super::Store;
+use super::{trash::NOT_TRASHED, Store};
 use rusqlite::{params, Connection, OptionalExtension, Row};
 use serde::{Deserialize, Serialize};
 
@@ -1172,7 +1172,8 @@ impl Store {
     }
 
     /// Newest terminal events (attempted/delivered/suppressed/failed) with the
-    /// notice title joined from the archive instead of duplicated here.
+    /// notice title joined from the archive instead of duplicated here. A
+    /// notice in 휴지통 leaves the history until it is restored.
     pub fn proactive_history(&self, limit: usize) -> Result<Vec<ProactiveHistoryItem>, String> {
         let limit = limit.clamp(1, MAX_HISTORY_QUERY) as i64;
         let mut statement = self
@@ -1183,7 +1184,7 @@ impl Store {
                  JOIN documents d ON d.id=e.document_id
                  JOIN document_revisions r
                    ON r.id=e.revision_id AND r.document_id=e.document_id
-                 WHERE e.state IN ({TERMINAL_STATES_SQL})
+                 WHERE e.state IN ({TERMINAL_STATES_SQL}) AND {NOT_TRASHED}
                  ORDER BY e.updated_at DESC,e.id DESC LIMIT ?1"
             ))
             .map_err(|e| e.to_string())?;
