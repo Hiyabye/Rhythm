@@ -7,34 +7,27 @@ import { fileURLToPath } from 'node:url';
 // change runs everything. Issue and pull request templates run nothing.
 const workflow = /^\.github\/(workflows|actions)\//;
 const rules = {
-  frontend: [/^src\//, /^tests\//, /^scripts\//, /^package(-lock)?\.json$/, /^index\.html$/,
-    /^vite\.config\.ts$/, /^tsconfig\.json$/, /^playwright(\.screenshots)?\.config\.ts$/,
-    // tests/capabilities.test.mjs compares these Rust-side files with src/.
-    /^src-tauri\/(build\.rs|src\/main\.rs|capabilities\/)/,
-    // tests/desktop.test.mjs compares bundled notices against the Tauri config.
-    /^src-tauri\/tauri\.conf\.json$/,
+  node: [/^tests\//, /^scripts\//, /^package(-lock)?\.json$/,
     // tests/desktop-windows.test.mjs checks that every license notice is bundled.
     /^assets\/licenses\//,
     // tests/desktop.test.mjs copies the app's license into its bundle fixture.
-    /^LICENSE$/,
-    // tests/ui/interest-picker.spec.ts reads the sensitive-topic markers.
-    /^crates\/core\/src\/storage\/personalization\/topics\.rs$/],
-  rust: [/^src-tauri\//, /^crates\//, /^apps\//, /^vendor\//, /^Cargo\.(toml|lock)$/, /^\.cargo\//, /^rust-toolchain/,
+    /^LICENSE$/],
+  rust: [/^crates\//, /^apps\//, /^vendor\//, /^Cargo\.(toml|lock)$/, /^\.cargo\//, /^rust-toolchain/,
     /^(rustfmt|clippy)\.toml$/,
     // Windows CI runs these PowerShell scripts before its Rust tests.
     /^scripts\/[^/]+\.ps1$/,
     // Rust CI stages the pinned llama.cpp build; the real-server test runs it.
     /^scripts\/(stage-llama\.mjs|llama-cpp\.json)$/,
     // Rust tests read these through include_str!.
-    /^src\/lib\/UpdaterSettings\.svelte$/, /^\.impeccable\/design\.json$/,
+    /^\.impeccable\/design\.json$/,
     /^tests\/fixtures\/updater-signing\//,
-    // tauri-build fails when a bundled resource is missing or renamed.
-    /^assets\/licenses\//],
+    // The Windows resource script embeds the app icon, and Rust embeds the tray icons.
+    /^assets\/icons\/(icon\.ico|32x32\.png|tray-template\.png)$/],
   // Release builds run on main only; a pull request never builds packages.
-  packaging: [/^scripts\//, /^src-tauri\/(tauri[^/]*\.conf\.json|build\.rs|Cargo\.toml)$/,
+  packaging: [/^scripts\//,
     /^crates\/[^/]+\/Cargo\.toml$/,
     /^apps\/desktop\/(Cargo\.toml|build\.rs|[^/]+\.rc)$/,
-    /^src-tauri\/(icons|capabilities)\//, /^Cargo\.(toml|lock)$/,
+    /^assets\/icons\//, /^Cargo\.(toml|lock)$/,
     /^package(-lock)?\.json$/,
     // Bundled as app resources.
     /^LICENSE$/, /^assets\/licenses\//],
@@ -44,7 +37,7 @@ const rules = {
   meal_ocr: [/^crates\/collector\/meal-ocr\//],
 };
 
-// Markdown under src-tauri/, crates/ or scripts/ is documentation; no Rust
+// Markdown under apps/, crates/, vendor/ or scripts/ is documentation; no Rust
 // build or test reads it.
 const markdown = /\.md$/i;
 const ignoresMarkdown = new Set(['rust', 'packaging']);

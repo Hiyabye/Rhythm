@@ -2,8 +2,8 @@
 # Prepares a Linux cloud agent checkout (Claude Code on the web through the
 # SessionStart hook in .claude/settings.json, the Copilot coding agent through
 # .github/workflows/copilot-setup-steps.yml). Linux is not a product platform:
-# the app crate (src-tauri) needs macOS/Windows staging, so agents here run the
-# frontend checks and the four library crates; CI covers the app on both OSes.
+# the desktop app needs macOS/Windows staging. Agents here check the Node
+# scripts and four Rust crates; CI covers the app on both product platforms.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -12,7 +12,6 @@ if [ "${1:-}" = "--claude-hook" ] && [ "${CLAUDE_CODE_REMOTE:-}" != "true" ]; th
   exit 0
 fi
 
-npm ci --no-audit --no-fund
 (cd worker && npm ci --ignore-scripts --no-audit --no-fund)
 
 if command -v cargo >/dev/null; then

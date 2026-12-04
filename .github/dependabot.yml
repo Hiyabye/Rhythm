@@ -44,21 +44,6 @@ updates:
       default-days: 7
     labels: ["dependencies"]
 
-  # Lockfile only, like `npm update`: package.json ranges stay as they are.
-  # The Tauri CLI refuses npm/crate minor mismatches, so merge this PR
-  # together with the cargo one when either moves Tauri.
-  - package-ecosystem: npm
-    directory: /
-    schedule:
-      interval: monthly
-    versioning-strategy: lockfile-only
-    groups:
-      npm:
-        patterns: ["*"]
-    cooldown:
-      default-days: 7
-    labels: ["dependencies"]
-
   # Workflow actions are pinned by commit SHA with the version as a comment;
   # Dependabot moves both. dtolnay/rust-toolchain is pinned to its `stable`
   # branch, which Dependabot may not follow: refresh it by hand now and then.
