@@ -980,6 +980,29 @@ fn negative_feedback_is_document_scoped_and_beats_positive_relevance() {
         .any(|interest| interest.origin == "learned"));
 }
 #[test]
+fn feedback_dated_after_today_still_counts_as_recent() {
+    let (_directory, store) = store();
+    save_interest(&store, "장학", 5);
+    store
+        .personalization_set_feedback(2, Some("not_interested"))
+        .unwrap();
+    // The clock was set back after the feedback was given.
+    store
+        .connection
+        .execute(
+            "UPDATE personalization_feedback SET updated_at=?1",
+            [format!("{}T00:00:00Z", date_offset(-3))],
+        )
+        .unwrap();
+    let recommendations = store.personalization_recommendations(3).unwrap();
+    let last = recommendations.items.last().unwrap();
+    assert_eq!(last.item.id, 2);
+    assert!(last
+        .reasons
+        .iter()
+        .any(|reason| reason.contains("관심 없음")));
+}
+#[test]
 fn unsubscribed_sources_are_not_recommended() {
     let (_directory, store) = store();
     store

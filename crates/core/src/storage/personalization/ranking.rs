@@ -278,7 +278,13 @@ pub(super) struct ScoredCandidate {
 pub(super) fn score_candidate(context: &ScoringContext, candidate: &Candidate) -> ScoredCandidate {
     let item = &candidate.item;
     let feedback = candidate.feedback.as_deref();
-    let feedback_age = candidate.feedback_updated_at.as_deref().and_then(date_days);
+    // Feedback dated after today (the clock was set back) is today's: a
+    // negative age would fall outside every window and drop it entirely.
+    let feedback_age = candidate
+        .feedback_updated_at
+        .as_deref()
+        .and_then(date_days)
+        .map(|age| age.max(0));
     let last_revision_age = candidate.last_revision_at.as_deref().and_then(date_days);
     let mut score = 0i32;
     let mut reasons = Vec::new();
