@@ -9,10 +9,10 @@ import { runInNewContext } from 'node:vm';
 // A Windows checkout with core.autocrlf converts the workflows to CRLF.
 const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
 
-test('the release version check also requires the GPUI Cargo version to match', () => {
+test('the release version check requires every version file and lockfile to match', () => {
   const workflow = read('.github/workflows/release.yml');
   const [, script] = workflow.match(/name: Verify tag and version metadata\n[\s\S]*?node <<'NODE'\n([\s\S]*?)\n\s+NODE/);
-  function validate(desktopVersion, lockVersion = '3.0.0') {
+  function validate({ desktop = '3.0.0', lock = '3.0.0', lockRoot = '3.0.0', cargoLock = '3.0.0' } = {}) {
     const output = [];
     const version = '3.0.0';
     runInNewContext(script, {
@@ -23,9 +23,16 @@ test('the release version check also requires the GPUI Cargo version to match', 
         return {
           readFileSync(path) {
             if (path === 'package.json') return JSON.stringify({ version });
-            if (path === 'package-lock.json') return JSON.stringify({ version: lockVersion });
+            if (path === 'package-lock.json') {
+              return JSON.stringify({ version: lock, packages: { '': { name: 'rhythm', version: lockRoot } } });
+            }
+            if (path === 'Cargo.lock') {
+              // rhythm-core comes first and must not be mistaken for the app.
+              return '[[package]]\nname = "rhythm-core"\nversion = "0.0.0"\n\n'
+                + '[[package]]\nname = "rhythm"\nversion = "' + cargoLock + '"\ndependencies = [\n]\n';
+            }
             assert.equal(path, 'apps/desktop/Cargo.toml');
-            return '[package]\nversion = "' + desktopVersion + '"\n';
+            return '[package]\nversion = "' + desktop + '"\n';
           },
           appendFileSync(path, value) {
             assert.equal(path, 'output');
@@ -36,9 +43,11 @@ test('the release version check also requires the GPUI Cargo version to match', 
     });
     return output;
   }
-  assert.throws(() => validate('0.0.0'), /Tag\/version mismatch: .*rhythm=0\.0\.0/);
-  assert.throws(() => validate('3.0.0', '2.4.1'), /Tag\/version mismatch: .*lock=2\.4\.1/);
-  assert.deepEqual(validate('3.0.0'), ['version=3.0.0\n']);
+  assert.throws(() => validate({ desktop: '0.0.0' }), /Tag\/version mismatch: .*rhythm=0\.0\.0/);
+  assert.throws(() => validate({ lock: '2.4.1' }), /Tag\/version mismatch: .*lock=2\.4\.1/);
+  assert.throws(() => validate({ lockRoot: '2.4.1' }), /Tag\/version mismatch: .*lock root=2\.4\.1/);
+  assert.throws(() => validate({ cargoLock: '2.4.1' }), /Tag\/version mismatch: .*Cargo\.lock=2\.4\.1/);
+  assert.deepEqual(validate(), ['version=3.0.0\n']);
 });
 
 test('the committed version files pass the release version check for their own tag', () => {
