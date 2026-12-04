@@ -1603,10 +1603,8 @@ impl NoticeReader {
             .into_any_element()
     }
 
-    /// The body region's keys, as a focused scrolling region takes them in
-    /// the WebView: while the region itself has focus, ArrowLeft and
-    /// ArrowRight scroll the wide tables in view sideways (Svelte scrolls
-    /// the whole body; here each table scrolls on its own); while it or a
+    /// ArrowLeft and ArrowRight scroll each wide table in view sideways
+    /// while the region itself has focus. While it or a
     /// link inside it has focus, the arrow, page, Home, End and Space keys
     /// scroll the page, as a browser scrolls it from a focused link (Enter
     /// stays the link's).

@@ -274,9 +274,9 @@ pub(crate) fn hover_accent(palette: &theme::Palette, cx: &App) -> ButtonCustomVa
 }
 
 /// The picker (`.suggest-list`): a wrapping list named 추천 관심 주제 of pill
-/// toggles. Chips stay focusable while a write runs (`aria-disabled` in
-/// Svelte, so the pressed chip keeps focus) and a blocked chip only dims,
-/// with its tooltip; GPUI's button has no `aria-disabled`, so neither is
+/// toggles. Chips stay focusable while a write runs so the pressed chip
+/// keeps focus. A blocked chip dims and keeps its tooltip. GPUI's button
+/// has no `aria-disabled`, so neither is
 /// announced as disabled.
 pub(crate) fn picker(
     interests: &[PersonalInterest],

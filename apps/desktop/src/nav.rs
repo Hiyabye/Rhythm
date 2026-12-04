@@ -1,7 +1,6 @@
-//! What each built-in extension adds to the shell.
-//! Core owns whether an extension is on; this module
-//! maps its ID to pages and settings panes. Entries without an extension are
-//! the core shell and always shown.
+//! This module maps extension IDs to shell pages and settings panes. Core
+//! owns whether each extension is on. Entries without an extension belong
+//! to the core shell and are always shown.
 
 use rhythm_core::{proactive::NotificationActivation, shell::Event, studium::rooms::ROOMS};
 use std::collections::HashSet;
@@ -106,8 +105,7 @@ pub(crate) fn shown(page: Page, enabled: &[&str], trashed: u64) -> bool {
 }
 
 /// Where a clicked notification leads (#345). The page opens now, and the
-/// notice, day or room waits for
-/// the page that shows it (#346–#349).
+/// notice, day or room waits for the page that shows it (#346–#349).
 #[derive(Clone, Debug)]
 #[cfg_attr(
     not(test),
@@ -234,10 +232,9 @@ pub(crate) enum Replay {
     Page(Route),
 }
 
-/// The notice clicks already routed, by event and attempt
-/// The same click can arrive as the
-/// event and as a snapshot's one-shot copy, even long after it was routed,
-/// and must open its notice only once; a later attempt is a new click.
+/// Tracks routed notice clicks by event and attempt. The same click can
+/// arrive as an event and as a snapshot's one-shot copy long after it was
+/// routed. Open its notice once per attempt.
 #[derive(Default)]
 pub(crate) struct RoutedClicks(HashSet<(i64, u32)>);
 

@@ -62,7 +62,7 @@ pub(super) fn week_day_label(day: NaiveDate, today: NaiveDate) -> &'static str {
 }
 
 /// A day row's spoken name: the shown day name and number read as a date,
-/// with the weekday kept for 오늘 (Svelte adds it as `sr-only`).
+/// with the weekday included when the visual label is 오늘.
 pub(super) fn week_day_name(day: NaiveDate, today: NaiveDate) -> String {
     let weekday = WEEKDAYS[day.weekday().num_days_from_sunday() as usize];
     let date = short_day(day);

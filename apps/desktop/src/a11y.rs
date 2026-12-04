@@ -6,8 +6,8 @@
 //! `aria_label`, or as a `Label`'s value); callers keep their own styling.
 //!
 //! Live regions (`Live`): only messages that appear because of the user's
-//! action or a finished operation announce themselves, like Svelte's
-//! `role="status"`/`role="alert"` (saves, errors, loading lines, results).
+//! action or a finished operation announce themselves, such as saves,
+//! errors, loading lines and results.
 //! Standing or periodic text (the feed banner, the sync line, counts,
 //! clocks, seat ages) gets a role and a name but stays silent, so VoiceOver
 //! is not flooded.
@@ -136,7 +136,7 @@ pub(crate) fn current_description(active: bool, rest: Option<String>) -> Option<
 }
 
 /// The keyboard focus ring of a custom tab stop, for `focus_visible`: the
-/// 2px `--accent` outline of Svelte's `:focus-visible`. It is drawn inset,
+/// 2 px accent outline. It is drawn inset,
 /// so it moves no layout and a clipping ancestor (a scrolling list) cannot
 /// cut it off.
 pub(crate) fn focus_ring(style: StyleRefinement, accent: impl Into<Hsla>) -> StyleRefinement {
@@ -292,8 +292,7 @@ impl Element for Live {
     }
 }
 
-// Focus flow (#352): where focus goes after the user's actions, as the
-// Svelte app moves it. A view that opens something records the element that
+// Focus flow (#352). A view that opens something records the element that
 // had focus (`Opener`) and sends focus back to it on close; the elements
 // focus returns to keep view-owned handles (`Handles`), so they outlive the
 // frames in which they are not drawn (a list under the reader, a button
@@ -468,7 +467,7 @@ pub(crate) enum AfterRemoval<K> {
 /// After the user removed `removed` from a list drawn as `order` (the
 /// rows of one action), and the list now holds `listed`: the first row after
 /// the first removed one that is still listed, else the last one before it,
-/// else the heading, as the Svelte list moves focus.
+/// else the heading.
 pub(crate) fn after_removal<K: PartialEq + Clone>(
     order: &[K],
     removed: &[K],
@@ -569,8 +568,7 @@ pub(crate) fn keep_focus_drawn<T: 'static>(
 }
 
 /// Whether keyboard focus is inside `handle`'s element, for controls shown
-/// only on hover or focus (Svelte's `:focus-within` reveal, which WebKit
-/// gives only to keyboard focus). Focus that arrives by mouse does not count;
+/// only on hover or keyboard focus. Focus that arrives by mouse does not count;
 /// focus that arrives by keyboard keeps counting until it leaves, even after
 /// the mouse moves (GPUI counts a mouse move as mouse input). `key` must be
 /// unique to the element in the window.

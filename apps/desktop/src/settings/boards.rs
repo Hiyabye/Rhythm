@@ -494,8 +494,8 @@ fn polled(
 
 /// The chips that fade in (`in:pop`): only those inserted into a card
 /// already shown. A card's chips appear at once the first time it shows,
-/// when the pane opens or its group is switched on, as Svelte's local
-/// transition plays only for items added to an existing list.
+/// when the pane opens or its group is switched on. Animate only items
+/// added to an existing list.
 #[derive(Default)]
 struct CardChips(HashMap<String, Entering<String>>);
 

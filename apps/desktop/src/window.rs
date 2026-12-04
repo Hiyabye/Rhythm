@@ -451,7 +451,7 @@ pub(crate) struct MainWindow {
     pub(crate) notice: Option<SharedString>,
     notice_key: u64,
     /// 알림·백그라운드's two parts while the pane is open; each opening
-    /// reads them again, as the Svelte components load when they mount.
+    /// reads them again.
     proactive: Option<ProactivePanes>,
     /// A digest click opened the pane: 알림 기록 comes into view once both
     /// parts have loaded.
@@ -2392,9 +2392,8 @@ impl MainWindow {
         self.list.as_ref().map(|(list, _)| list)
     }
 
-    /// Makes 게시판 or 사이버캠퍼스 when its pane opens (so each opening
-    /// reads the boards again, as the Svelte components load when they
-    /// mount), drops it when it closes, and hands it the extension switch
+    /// Builds the 게시판 or 사이버캠퍼스 pane and reads its boards on open,
+    /// drops it on close, and hands it the extension switch
     /// and clock setting.
     fn sync_boards(&mut self, cx: &mut Context<Self>) {
         let pane = match self.page {
@@ -2668,8 +2667,7 @@ impl MainWindow {
             .text_color(palette.accent_text)
             .text_size(px(13.))
             .focus(|link| link.top(px(12.)))
-            // Svelte's `a:focus-visible` outline; an accent ring would vanish
-            // on the accent fill, so it takes the fill's text colour.
+            // Use the accent fill's text color so the focus ring is visible.
             .focus_visible(|link| a11y::focus_ring(link, palette.accent_text))
             .child(SKIP_LINK)
             .on_press(cx.listener(|this, _: &ClickEvent, window, cx| {
@@ -2677,8 +2675,7 @@ impl MainWindow {
             }))
     }
 
-    /// The setup flow in place of the whole shell (`showSetup`): the
-    /// shell's pages and panes are dropped, as the Svelte shell unmounts.
+    /// The setup flow replaces the shell and drops its pages and panes.
     fn render_setup(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         // The setup flow moves focus to its own step headings.
         self.focus_to = None;

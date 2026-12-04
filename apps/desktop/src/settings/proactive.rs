@@ -113,8 +113,7 @@ enum Status {
     Unavailable,
 }
 
-/// `authorizationStatus`; a failed read (`None`) is `Unavailable`, as the
-/// Svelte `catch` makes it.
+/// A failed authorization read (`None`) maps to `Unavailable`.
 fn status(authorization: Option<Authorization>) -> Status {
     match authorization {
         Some(Authorization::Authorized | Authorization::Provisional | Authorization::Ephemeral) => {
@@ -368,7 +367,7 @@ pub(crate) struct ProactivePane {
     /// read.
     authorization: Option<Authorization>,
     /// Availability as of the last read (`capabilities`), which a
-    /// permission request leaves as it is, as in Svelte.
+    /// permission request leaves as it is.
     delivers: Option<bool>,
     interval: Option<(ChoiceSelect<u32>, Subscription)>,
     sensitivity: Option<(ChoiceSelect<NotificationSensitivity>, Subscription)>,

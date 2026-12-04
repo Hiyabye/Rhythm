@@ -1,7 +1,6 @@
-//! Backup and restore in 데이터 및 정보. Save a backup, or pick one and
-//! have core inspect it, check what it
-//! holds (복원할 백업 확인), confirm and stage the restore, after which Rhythm
-//! quits without relaunching and the next launch finishes it.
+//! Backup and restore in 데이터 및 정보. To restore, pick a backup and
+//! review its contents (복원할 백업 확인). After confirmation, Rhythm stages
+//! the restore and quits. The next launch finishes the restore.
 
 use crate::a11y::RevealExt as _;
 use crate::{

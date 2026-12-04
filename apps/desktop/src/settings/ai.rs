@@ -405,7 +405,7 @@ impl AiPane {
     fn adopt(&mut self, result: Result<AiSnapshot, String>) {
         match result {
             Ok(snapshot) => {
-                // A folder problem keeps 고급 open, as the Svelte effect does.
+                // A folder problem keeps 고급 open.
                 if snapshot.model_storage.error.is_some() {
                     self.advanced_open = true;
                 }
@@ -710,7 +710,7 @@ impl AiPane {
         row.into_any_element()
     }
 
-    /// `removeConfirm`: inline under the model, as in Svelte, not a dialog.
+    /// The removal confirmation appears inline below the model.
     fn remove_confirm(
         &self,
         model: &AiModel,

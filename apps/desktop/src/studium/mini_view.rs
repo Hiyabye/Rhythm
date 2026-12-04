@@ -100,7 +100,7 @@ fn on_top_after(
     }
 }
 
-/// When the view reads, as `refresh` in Svelte: one read at a time, a
+/// The view runs one read at a time. A
 /// change or full read asked for meanwhile runs after it, and only full
 /// reads before the first one has succeeded.
 #[derive(Debug, Default)]
@@ -206,7 +206,7 @@ impl MiniView {
                 }
             },
         );
-        // The window focusing reads everything again (Svelte's focus).
+        // The window reads everything again when it gains focus.
         let activation = cx.observe_window_activation(window, |this, window, cx| {
             if window.is_window_active() {
                 motion::follow_os(cx);
@@ -228,7 +228,7 @@ impl MiniView {
                 break;
             }
         });
-        // Polls only while a check runs, as the Svelte interval does.
+        // Poll only while a check runs.
         let poll = cx.spawn(async move |this, cx| loop {
             cx.background_executor()
                 .timer(Duration::from_millis(500))
@@ -479,7 +479,7 @@ impl MiniView {
     }
 
     /// Keeps keyboard focus on 지금 확인 / 확인 취소 as the check starts and
-    /// ends, like the Svelte effect.
+    /// ends.
     fn keep_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.keep_action_focus || !window.is_window_active() {
             return;

@@ -475,7 +475,7 @@ impl MainWindow {
     }
 
     /// Before each frame: makes the shown step's pane (a step entered anew
-    /// drops the last one's, as Svelte remounts it) and starts what a step
+    /// drops the previous pane) and starts what a step
     /// does when it opens (the AI poll, the summary's reads).
     pub(crate) fn sync_setup(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some((_, step)) = self.setup_step() else {

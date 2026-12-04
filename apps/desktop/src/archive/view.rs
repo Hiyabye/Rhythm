@@ -375,7 +375,7 @@ impl ArchiveList {
                     .items_baseline()
                     .gap(px(8.))
                     .child(
-                        // Svelte's `h2` holds the count too.
+                        // Include the result count in the heading.
                         text::HEADLINE
                             .apply(div())
                             .id("list-heading")
@@ -740,9 +740,8 @@ impl ArchiveList {
             .then_some(item.snippet.as_str());
         let missing =
             (item.content_status == "missing_resources").then_some("일부 첨부 자료 미저장");
-        // `.notice-open`: named by the title and the read state the dot
-        // shows (Svelte's `sr-only` text), with the other lines as its
-        // description.
+        // The accessible name includes the title and read state. The
+        // remaining lines form its description.
         let mut about = vec![item.source_name.clone(), published.clone()];
         about.extend(item.category.clone());
         about.extend(deadline.map(|deadline| deadline_label(deadline, today, self.clock)));
