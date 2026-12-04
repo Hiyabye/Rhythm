@@ -79,6 +79,30 @@ test('a verified cached archive is reused without downloading', async () => {
   }
 });
 
+test('a cached archive that no longer matches its pin is downloaded again', async () => {
+  const first = stage({ platform: 'darwin', archiveFiles: ['llama-server', 'LICENSE'], run: () => ({ stdout: '' }) });
+  try {
+    await first.promise;
+    const cached = join(first.cwd, 'target/llama-cache', pins.assets.metal.file);
+    writeFileSync(cached, 'tampered archive bytes');
+    const fetched = [];
+    const extracted = [];
+    await stageLlama({ cwd: first.cwd, platform: 'darwin', arch: 'arm64', pins, log: () => {},
+      fetchImpl: async (url) => { fetched.push(url); return response(archive); },
+      run: () => ({ stdout: '' }),
+      extract: (file, directory) => {
+        extracted.push(readFileSync(file));
+        mkdirSync(join(directory, 'llama-b1'));
+        for (const name of ['llama-server', 'LICENSE']) writeFileSync(join(directory, 'llama-b1', name), name);
+      } });
+    assert.equal(fetched.length, 1);
+    assert.ok(readFileSync(cached).equals(archive));
+    assert.deepEqual(extracted, [archive]);
+  } finally {
+    first.cleanup();
+  }
+});
+
 test('an archive that does not match its pin is rejected and nothing is staged', async () => {
   for (const bytes of [Buffer.from('tampered archive bytes'), Buffer.concat([archive, Buffer.from('x')])]) {
     const { cwd, promise, cleanup } = stage({ platform: 'darwin', bytes, archiveFiles: ['llama-server'] });
