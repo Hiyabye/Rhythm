@@ -1157,12 +1157,29 @@ async fn discover_and_deliver(
         return Ok(());
     }
     #[cfg(target_os = "macos")]
-    match notification::show_digest(&deliver).await {
+    let attempts = deliver
+        .iter()
+        .map(|item| (item.event_id, item.attempt_count))
+        .collect::<Vec<_>>();
+    // A clone: waiting on the loop's own receiver would mark the stop seen,
+    // and the loop's `stop.changed()` would then miss it.
+    #[cfg(target_os = "macos")]
+    let mut stopping = stop.clone();
+    #[cfg(target_os = "macos")]
+    let sent = match crate::notification::bounded(notification::show_digest(&deliver), async {
+        let _ = stopping.wait_for(|stopped| *stopped).await;
+    })
+    .await
+    {
+        crate::notification::Handoff::Sent(sent) => sent,
+        // The OS may still show it: record the attempt and never replay it.
+        crate::notification::Handoff::Stopped | crate::notification::Handoff::TimedOut => {
+            return with_store(store, |store| mark_attempted(store, &attempts));
+        }
+    };
+    #[cfg(target_os = "macos")]
+    match sent {
         Ok(Some(handle)) => {
-            let attempts = deliver
-                .iter()
-                .map(|item| (item.event_id, item.attempt_count))
-                .collect::<Vec<_>>();
             with_store(store, |store| mark_attempted(store, &attempts))?;
             let store = store.clone();
             let shell = shell.clone();

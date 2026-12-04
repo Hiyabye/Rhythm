@@ -15,7 +15,6 @@ use crate::{
 use serde::Serialize;
 use std::{path::PathBuf, sync::atomic::Ordering};
 
-const EXIT_ERROR: &str = "앱을 종료하고 있습니다.";
 const OFF: &str = "AI 분류 확장 기능이 꺼져 있습니다.";
 /// The most notices one list page asks about.
 const PAGE: usize = 200;
@@ -292,7 +291,7 @@ impl Ai<'_> {
 
     fn check_open(&self) -> Result<(), String> {
         if self.0.maintenance_shutdown.load(Ordering::Acquire) {
-            Err(EXIT_ERROR.into())
+            Err(crate::operation_gate::EXITING.into())
         } else {
             self.0.operation_gate.ensure_open()
         }

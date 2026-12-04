@@ -39,6 +39,8 @@ pub(super) fn ensure_active(cancel: &AtomicBool) -> Result<(), String> {
 pub struct Controller {
     busy: AtomicBool,
     cancel: AtomicBool,
+    /// Set by [`Self::close`] at exit: no job is admitted after it.
+    closed: AtomicBool,
     status: Mutex<SyncStatus>,
     next_task_id: AtomicU64,
     task_outcomes: Mutex<HashMap<u64, Option<TaskOutcome>>>,
@@ -75,6 +77,7 @@ impl Controller {
         Arc::new(Self {
             busy: AtomicBool::new(false),
             cancel: AtomicBool::new(false),
+            closed: AtomicBool::new(false),
             status: Mutex::new(SyncStatus {
                 running: false,
                 mode: None,
@@ -143,6 +146,15 @@ impl Controller {
             }
         }
     }
+    /// Cancels the running job and refuses every later one, for exit. Under
+    /// the admission lock, so a job being admitted meanwhile is either refused
+    /// or admitted first and then cancelled; admission never clears this
+    /// cancellation.
+    pub fn close(&self) {
+        let _admission = self.admission.lock();
+        self.closed.store(true, Ordering::Release);
+        self.cancel();
+    }
     /// Cancels the running job only when `extension` owns it, so turning off
     /// one extension never stops another's job. Called under the Store lock,
     /// which job admission also takes, so the owner cannot change meanwhile.
@@ -199,8 +211,12 @@ impl Controller {
         }
     }
     #[cfg(test)]
-    fn reserve(&self) -> Result<(), String> {
+    pub(crate) fn reserve(&self) -> Result<(), String> {
         self.reserve_task(0, crate::extensions::CYBERCAMPUS)
+    }
+    #[cfg(test)]
+    pub(crate) fn cancel_requested(&self) -> bool {
+        self.cancel.load(Ordering::Acquire)
     }
     /// The extension that owns the current or last job.
     #[cfg(test)]
@@ -212,6 +228,9 @@ impl Controller {
             .admission
             .lock()
             .map_err(|_| "동기화를 시작할 수 없습니다.")?;
+        if self.closed.load(Ordering::Acquire) {
+            return Err(crate::operation_gate::EXITING.into());
+        }
         self.busy
             .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
             .map_err(|_| "다른 동기화가 진행 중입니다. 완료하거나 중단한 뒤 시도해 주세요.")?;

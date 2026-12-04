@@ -436,7 +436,7 @@ impl Notifications {
                 Poll::Pending => tokio::select! {
                     biased;
                     _ = super::cancelled(&run.cancel) => return Ok(()),
-                    result = tokio::time::timeout(Duration::from_secs(20), sending) => result,
+                    result = tokio::time::timeout(crate::notification::HANDOFF_TIMEOUT, sending) => result,
                 },
             };
             let handle = sent
