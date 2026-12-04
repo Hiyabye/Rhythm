@@ -150,7 +150,9 @@ pub(crate) fn deadline_label(
             day.format("%-d")
         )
     };
-    if deadline.closed {
+    // `closed` is as of the page's read; a day before today has passed
+    // since, on a page left open past midnight.
+    if deadline.closed || day < today {
         return format!("마감 지남 · {written}");
     }
     let time = match deadline.time.as_deref() {
@@ -297,6 +299,20 @@ mod tests {
         assert_eq!(
             label(at("2026-11-20", Some("18:00"), true), "2026-11-22"),
             "마감 지남 · 11월 20일"
+        );
+    }
+
+    // Core decides `closed` when it reads the page; a page left open past
+    // midnight then relabels yesterday's deadline with no new read.
+    #[test]
+    fn a_deadline_before_today_reads_as_closed() {
+        assert_eq!(
+            deadline_label(
+                &at("2026-11-21", Some("18:00"), false),
+                day("2026-11-22"),
+                ClockFormat::Twelve
+            ),
+            "마감 지남 · 11월 21일"
         );
     }
 
