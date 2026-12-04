@@ -6,6 +6,11 @@ pub fn verify_file(
     expected: Option<(&str, u64)>,
     cancel: &AtomicBool,
 ) -> Result<(String, u64), String> {
+    // Opening a FIFO or device for reading can block with no writer, and the
+    // classifier verifies while holding the engine lock that exit waits for.
+    if !std::fs::metadata(path).is_ok_and(|metadata| metadata.is_file()) {
+        return Err("모델 파일을 열지 못했습니다.".into());
+    }
     let mut file = File::open(path).map_err(|_| "모델 파일을 열지 못했습니다.")?;
     let size = file
         .metadata()
