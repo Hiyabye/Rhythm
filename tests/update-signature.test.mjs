@@ -1,19 +1,17 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
+import { scryptSync } from 'node:crypto';
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { spawnSync, execFileSync } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { checkEmbeddedKey, verifyArtifact, verifyManifest } from '../scripts/verify-update.mjs';
 import { buildManifest, parseArguments } from '../scripts/update-manifest.mjs';
-import { signatureLayout, signatureTimestamp } from './fixtures/updater-signing/fixture.mjs';
+import { minisignSecretChecksum, writeDisposableUpdaterKey } from '../scripts/disposable-updater-key.mjs';
+import { scryptOptions, signUpdateFile } from '../scripts/sign-update.mjs';
+import { readFixture, signatureLayout, signatureTimestamp, signingEnv } from './fixtures/updater-signing/fixture.mjs';
 
-// Signatures are produced by the official Tauri signer with disposable keys that exist only in
-// a temporary directory; the verifier under test is independent of that implementation.
-// Invoke the JS entry point directly so Windows needs neither a POSIX shim nor
-// shell quoting, and URL-escaped checkout paths are decoded on every host.
-const tauri = fileURLToPath(new URL('../node_modules/@tauri-apps/cli/tauri.js', import.meta.url));
 const repo = 'Hiyabye/Rhythm';
 const version = '9.9.9';
 const tag = `v${version}`;
@@ -23,16 +21,21 @@ let root;
 let publicKey;
 let otherPublicKey;
 
-function generate(name, password = 'disposable') {
-  execFileSync(process.execPath, [tauri, 'signer', 'generate', '--ci', '-p', password, '-w', join(root, name), '-f'], { stdio: 'ignore', windowsHide: true });
+function generate(name) {
+  writeDisposableUpdaterKey(join(root, name), 'disposable');
   return readFileSync(join(root, `${name}.pub`), 'utf8').trim();
 }
 
-function sign(key, file, appVersion = version) {
-  const result = spawnSync(process.execPath, [tauri, 'signer', 'sign', '-f', join(root, key), '--app-version', appVersion, file], {
-    env: { ...process.env, TAURI_SIGNING_PRIVATE_KEY_PASSWORD: 'disposable' }, encoding: 'utf8', windowsHide: true,
-  });
-  assert.equal(result.status, 0, result.stderr);
+function generatedSigningEnv() {
+  return {
+    TAURI_SIGNING_PRIVATE_KEY: readFileSync(join(root, 'release.key'), 'utf8'),
+    TAURI_SIGNING_PRIVATE_KEY_PASSWORD: 'disposable',
+    RHYTHM_UPDATER_PUBKEY: publicKey,
+  };
+}
+
+function sign(file, appVersion = version, timestamp) {
+  signUpdateFile(file, appVersion, generatedSigningEnv(), timestamp);
   return readFileSync(`${file}.sig`, 'utf8').trim();
 }
 
@@ -47,8 +50,8 @@ function stage(name, bytes) {
 function release(name) {
   const dir = stage(name, 'genuine update bytes');
   writeFileSync(join(dir, installer), 'genuine installer bytes');
-  sign('release.key', join(dir, asset));
-  sign('release.key', join(dir, installer));
+  sign(join(dir, asset));
+  sign(join(dir, installer));
   return dir;
 }
 
@@ -65,45 +68,71 @@ const check = (dir, signature, overrides = {}) => verifyArtifact({
 
 test('a matching artifact, signature and key verify', () => {
   const dir = stage('valid', 'genuine update bytes');
-  const signature = sign('release.key', join(dir, asset));
+  const signature = sign(join(dir, asset));
   assert.equal(check(dir, signature).version, version);
 });
 
-test('the Node and Tauri signers produce the same layout for a freshly generated key', async () => {
-  const { signUpdateFile } = await import('../scripts/sign-update.mjs');
+test('the minisign checksum matches the decrypted Tauri fixture key', () => {
+  const [, inner] = Buffer.from(signingEnv.TAURI_SIGNING_PRIVATE_KEY, 'base64').toString('utf8').split('\n');
+  const key = Buffer.from(inner, 'base64');
+  const secret = key.subarray(54);
+  const mask = scryptSync(
+    signingEnv.TAURI_SIGNING_PRIVATE_KEY_PASSWORD, key.subarray(6, 38), secret.length,
+    scryptOptions(key.readBigUInt64LE(38), key.readBigUInt64LE(46)),
+  );
+  for (let i = 0; i < secret.length; i++) secret[i] ^= mask[i];
+  assert.deepEqual(minisignSecretChecksum(secret.subarray(0, 72)), secret.subarray(72));
+});
+
+test('the signer decrypts a generated key only with the correct password', () => {
   const dir = stage('node-sign', 'genuine update bytes');
   const file = join(dir, asset);
-  const tauriSignature = sign('release.key', file);
-  const timestamp = signatureTimestamp(tauriSignature);
-  const env = {
-    TAURI_SIGNING_PRIVATE_KEY: readFileSync(join(root, 'release.key'), 'utf8'),
-    TAURI_SIGNING_PRIVATE_KEY_PASSWORD: 'disposable',
-    RHYTHM_UPDATER_PUBKEY: publicKey,
-  };
+  const timestamp = 1770000000;
+  const env = generatedSigningEnv();
+  const signature = sign(file, version, timestamp);
   const wrongPassword = 'incorrect-disposable-password';
   assert.throws(() => signUpdateFile(file, version, { ...env, TAURI_SIGNING_PRIVATE_KEY_PASSWORD: wrongPassword }, timestamp),
     ({ message }) => /password/.test(message) && !message.includes(wrongPassword) &&
       !message.includes(env.TAURI_SIGNING_PRIVATE_KEY.trim()));
   assert.throws(() => signUpdateFile(file, version, { ...env, RHYTHM_UPDATER_PUBKEY: otherPublicKey }, timestamp),
     /different key/);
-  assert.equal(readFileSync(file + '.sig', 'utf8'), tauriSignature);
-  signUpdateFile(file, version, env, timestamp);
-  const signature = readFileSync(file + '.sig', 'utf8');
-  assert.equal(signatureLayout(signature), signatureLayout(tauriSignature));
+  assert.equal(readFileSync(file + '.sig', 'utf8'), signature);
   assert.deepEqual(check(dir, signature), { timestamp: String(timestamp), file: asset, version });
   assert.throws(() => check(dir, signature, { publicKey: otherPublicKey }), /different key/);
   assert.throws(() => check(dir, signature, { bytes: Buffer.from('tampered update bytes') }), /does not match/);
 });
 
-test('the Node CLI signs with a Tauri key generated with an empty password', () => {
+test('a fresh key produces the committed Tauri signature layout', () => {
+  const fileName = 'payload.txt';
+  const fixtureSignature = readFixture(fileName + '.sig').trim();
+  const timestamp = signatureTimestamp(fixtureSignature);
+  const file = join(root, fileName);
+  writeFileSync(file, readFixture(fileName));
+  const signature = sign(file, version, timestamp);
+  function layoutWithoutKeyId(value) {
+    const lines = Buffer.from(signatureLayout(value), 'base64').toString('utf8').split('\n');
+    const artifact = Buffer.from(lines[1], 'base64');
+    artifact.fill(0, 2, 10); // The fresh key has its own minisign key ID.
+    lines[1] = artifact.toString('base64');
+    return lines.join('\n');
+  }
+  assert.equal(layoutWithoutKeyId(signature), layoutWithoutKeyId(fixtureSignature));
+});
+
+test('the Node CLI signs with a key generated with an empty password', () => {
   const dir = stage('empty-password', 'genuine update bytes');
   const file = join(dir, asset);
-  const publicKey = generate('empty.key', '');
+  const keyPath = join(root, 'empty.key');
+  const keygen = spawnSync(process.execPath, [
+    fileURLToPath(new URL('../scripts/disposable-updater-key.mjs', import.meta.url)), keyPath, '--password', '',
+  ], { encoding: 'utf8', windowsHide: true });
+  assert.equal(keygen.status, 0, keygen.stderr);
+  const publicKey = readFileSync(keyPath + '.pub', 'utf8');
   const result = spawnSync(process.execPath, [
     fileURLToPath(new URL('../scripts/sign-update.mjs', import.meta.url)), '--file', file, '--version', version,
   ], {
     env: {
-      ...process.env, TAURI_SIGNING_PRIVATE_KEY: readFileSync(join(root, 'empty.key'), 'utf8'),
+      ...process.env, TAURI_SIGNING_PRIVATE_KEY: readFileSync(keyPath, 'utf8'),
       TAURI_SIGNING_PRIVATE_KEY_PASSWORD: '', RHYTHM_UPDATER_PUBKEY: publicKey,
     },
     encoding: 'utf8', windowsHide: true,
@@ -126,7 +155,7 @@ test('the generated manifest covers both platforms and verifies', () => {
 
 test('modified or corrupt artifacts are rejected', () => {
   const dir = stage('modified', 'genuine update bytes');
-  const signature = sign('release.key', join(dir, asset));
+  const signature = sign(join(dir, asset));
   writeFileSync(join(dir, asset), 'genuine update bytez');
   assert.throws(() => check(dir, signature), /does not match/);
   writeFileSync(join(dir, asset), Buffer.alloc(0));
@@ -136,13 +165,13 @@ test('modified or corrupt artifacts are rejected', () => {
 test('a signature from a different artifact is rejected', () => {
   const dir = stage('swapped', 'artifact A');
   const other = stage('other-artifact', 'artifact B');
-  const signatureForB = sign('release.key', join(other, asset));
+  const signatureForB = sign(join(other, asset));
   assert.throws(() => check(dir, signatureForB), /does not match/);
 });
 
 test('a different or invalid public key is rejected', () => {
   const dir = stage('wrong-key', 'genuine update bytes');
-  const signature = sign('release.key', join(dir, asset));
+  const signature = sign(join(dir, asset));
   assert.throws(() => check(dir, signature, { publicKey: otherPublicKey }), /different key|does not match/);
   assert.throws(() => check(dir, signature, { publicKey: '' }), /not Tauri base64/);
   assert.throws(() => check(dir, signature, { publicKey: Buffer.from('untrusted comment: x\nAAAA').toString('base64') }), /Public key/);
@@ -150,7 +179,7 @@ test('a different or invalid public key is rejected', () => {
 
 test('invalid, empty and non-empty garbage signatures are rejected', () => {
   const dir = stage('bad-signature', 'genuine update bytes');
-  const signature = sign('release.key', join(dir, asset));
+  const signature = sign(join(dir, asset));
   // A non-empty .sig is not evidence of a signature: the old workflow accepted exactly this.
   assert.throws(() => check(dir, 'not a signature'), /not Tauri base64/);
   assert.throws(() => check(dir, Buffer.from('untrusted comment: x\nnonsense').toString('base64')), /Signature has 6 bytes/);
@@ -162,9 +191,9 @@ test('invalid, empty and non-empty garbage signatures are rejected', () => {
 
 test('a signature bound to another version or file name is rejected', () => {
   const dir = stage('version', 'genuine update bytes');
-  const older = sign('release.key', join(dir, asset), '9.9.8');
+  const older = sign(join(dir, asset), '9.9.8');
   assert.throws(() => check(dir, older), /binds version 9.9.8/);
-  const signature = sign('release.key', join(dir, asset));
+  const signature = sign(join(dir, asset));
   assert.throws(() => check(dir, signature, { fileName: 'Other.app.tar.gz' }), /made for Rhythm.app.tar.gz/);
 });
 
