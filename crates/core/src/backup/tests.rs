@@ -136,15 +136,19 @@ fn cancellation_before_create_or_restore_commit_leaves_no_published_files() {
     database(&db, 0, None);
     let archive = directory.path().join("cancelled.rhythm-backup");
     let cancelled = BackupCancellation(AtomicU8::new(CANCEL_REQUESTED));
-    assert!(
-        create_cancellable(&archive, &db, &resources, "test".into(), 6, 0, &cancelled).is_err()
+    assert_eq!(
+        create_cancellable(&archive, &db, &resources, "test".into(), 6, 0, &cancelled).unwrap_err(),
+        CANCELLED
     );
     assert!(!archive.exists());
 
     let valid_archive = directory.path().join("valid.rhythm-backup");
     create(&valid_archive, &db, &resources, "test".into(), 6, 0).unwrap();
     let staging = directory.path().join("cancelled-stage");
-    assert!(extract_verified_cancellable(&valid_archive, &staging, &cancelled).is_err());
+    assert_eq!(
+        extract_verified_cancellable(&valid_archive, &staging, &cancelled).unwrap_err(),
+        CANCELLED
+    );
     assert!(!staging.exists());
     assert!(!directory.path().join(JOURNAL).exists());
 }
