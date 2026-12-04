@@ -369,8 +369,11 @@ async fn an_unreadable_feed_asks_for_an_app_update(cx: &mut TestAppContext) {
         },
     )
     .await;
+    // The banner and the rows come from separate reads; wait for both.
     harness
-        .until(cx, |window, _| banner(window).is_some())
+        .until(cx, |window, _| {
+            banner(window).is_some() && !row_titles(window).is_empty()
+        })
         .await;
     harness.read(cx, |window, _| {
         assert_eq!(
