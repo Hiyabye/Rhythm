@@ -445,6 +445,24 @@ fn a_signed_manifest_verifies_only_unchanged_and_with_a_trusted_key() {
 }
 
 #[test]
+fn a_signature_is_only_hex_digits() {
+    // Ed25519 is deterministic, so this signature is always the same.
+    let signer = test_keys::signer();
+    let manifest = EXAMPLE.as_bytes();
+    let mut signature: Signature = serde_json::from_slice(&signer.sign(manifest)).unwrap();
+    let trusted = [signer.public_key()];
+    // `u8::from_str_radix` alone reads `+a` as 0x0a: respell a byte below
+    // 0x10 that way, which must no longer verify.
+    let at = (0..signature.signature.len())
+        .step_by(2)
+        .find(|&at| signature.signature[at..].starts_with('0'))
+        .expect("a byte below 0x10");
+    signature.signature.replace_range(at..at + 1, "+");
+    let bytes = serde_json::to_vec(&signature).unwrap();
+    assert_eq!(verify(manifest, &bytes, &trusted), Err(Error::BadSignature));
+}
+
+#[test]
 fn standard_ed25519_keys_and_signatures_interoperate() {
     // RFC 8032, section 7.1, test 1 (empty message).
     let seed = unhex("9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60");
