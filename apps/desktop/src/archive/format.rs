@@ -1,6 +1,4 @@
-//! Pure helpers of the list pages, ported from `ArchiveView.svelte`,
-//! `Highlighted.svelte` and `deadlineLabel`/`groupScope`/`scopeGroup` in
-//! `src/lib/archive-format.ts`.
+//! Formatting, highlighting and group scope helpers for the archive lists.
 
 use crate::{clock, clock::ClockFormat, nav::Page};
 use chrono::NaiveDate;
@@ -48,7 +46,7 @@ pub(crate) fn last_offset(total: u64) -> u32 {
 }
 
 /// The byte ranges of `text` that match a search term, case-insensitively.
-/// As in `Highlighted.svelte`, the leftmost match wins and, at one position,
+/// The leftmost match wins and, at one position,
 /// the longest term, so `컴` never marks only the start of `컴퓨터`.
 pub(crate) fn highlight_ranges(text: &str, query: &str) -> Vec<Range<usize>> {
     let mut terms: Vec<Vec<char>> = query

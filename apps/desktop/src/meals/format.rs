@@ -1,5 +1,5 @@
-//! The 식단 page's date math, week choice and labels, the helpers of
-//! `MealsView.svelte`. Days are Korean dates as plain `YYYY-MM-DD`.
+//! The 식단 page's date math, week choice and labels.
+//! Days are Korean dates as plain `YYYY-MM-DD`.
 
 use crate::clock::{wall_time, ClockFormat};
 use chrono::{Datelike as _, NaiveDate, TimeDelta};

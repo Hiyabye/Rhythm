@@ -1,6 +1,4 @@
-//! Motion: durations from `.impeccable/design.json` "motion" (added as the
-//! pages that use them are ported) and the ease-out curve the Tauri app uses
-//! (`src/lib/motion.ts`).
+//! Motion durations from `.impeccable/design.json` and easing curves.
 //!
 //! Reduced motion needs no zeroing here: GPUI animations and gpui-base
 //! transitions draw their end state while `App::reduce_motion` is set, and
@@ -20,7 +18,7 @@ pub(crate) const FLY: u64 = 180;
 /// element scale, so it only fades.
 pub(crate) const POP: u64 = 160;
 
-/// A progress bar easing between status polls (`Progress.svelte`).
+/// A progress bar easing between status polls.
 pub(crate) const PROGRESS: u64 = 400;
 
 /// One pass of a running progress bar's sheen (`progress-sheen`).
@@ -34,7 +32,7 @@ pub(crate) fn ease_out(ms: u64) -> Animation {
     Animation::new(Duration::from_millis(ms)).with_easing(cubic_out)
 }
 
-/// Svelte's `cubicOut`.
+/// Cubic ease-out.
 fn cubic_out(t: f32) -> f32 {
     1. - (1. - t).powi(3)
 }

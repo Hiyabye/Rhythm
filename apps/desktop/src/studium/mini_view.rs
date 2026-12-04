@@ -1,5 +1,4 @@
-//! The mini window's view, ported from `src/lib/StudiumMini.svelte` with its
-//! wording. It reads and acts only through `App::studium_mini()`, plus the
+//! The mini window reads and acts only through `App::studium_mini()`, plus the
 //! shell's own window controls (`mini.rs`): no backup, extension, credential
 //! or settings write other than the display room.
 

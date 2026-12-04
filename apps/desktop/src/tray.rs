@@ -103,7 +103,6 @@ pub(crate) fn show_summary(next: Summary, cx: &mut App) -> Result<(), String> {
 }
 
 fn icon() -> Result<Icon, String> {
-    // The Tauri app's icons, until the cutover moves them (#356).
     #[cfg(target_os = "macos")]
     let png = include_bytes!("../../../assets/icons/tray-template.png");
     #[cfg(not(target_os = "macos"))]

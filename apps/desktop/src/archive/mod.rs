@@ -1,5 +1,4 @@
-//! The list pages (#347), the GPUI counterpart of the list half of
-//! `ArchiveView.svelte`: 받은 소식, 검색, 보관함, 기회 and 휴지통. Each shows
+//! The list pages (#347) are 받은 소식, 검색, 보관함, 기회 and 휴지통. Each shows
 //! one 30-row page of the core query with its filters; rows open the reader,
 //! save, move to or from 휴지통 and delete for good. The feed pages (받은
 //! 소식, 기회) list subscribed sources only; 검색, 보관함 and 휴지통 cover the
@@ -579,7 +578,7 @@ impl ArchiveList {
     }
 
     /// 이전 or 다음: the rows change under the buttons, so focus moves to
-    /// the list's heading (`ArchiveView.svelte` `paginate`).
+    /// the list's heading.
     fn paginate(&mut self, delta: i64, window: &mut Window, cx: &mut Context<Self>) {
         let next = i64::from(self.offset) + delta * i64::from(PAGE_SIZE);
         self.offset = u32::try_from(next.max(0)).unwrap_or(0);

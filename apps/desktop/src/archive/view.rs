@@ -1,6 +1,5 @@
 //! How a list page draws: the search field, filters and chips, the feed
-//! banner, the heading with its actions, the rows and the pagination, after
-//! the `ArchiveView.svelte` markup and its `app.css` rules.
+//! banner, the heading with its actions, the rows and the pagination.
 
 use super::{
     format::{

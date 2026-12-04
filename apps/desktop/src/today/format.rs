@@ -1,4 +1,4 @@
-//! Recommendation labels and the rolling agenda from `ArchiveView.svelte`.
+//! Recommendation labels and the rolling agenda.
 
 use crate::{
     archive::PAGE_SIZE,

@@ -1,5 +1,4 @@
-//! 개인화's 추천 주제 picker (#351), ported from `InterestChips.svelte` and
-//! `interest-suggestions.ts`: built-in, offline topics (no network, no AI).
+//! 개인화's 추천 주제 picker (#351) uses built-in offline topics.
 //! A chosen chip saves an explicit positive interest and its narrower chips
 //! open right after it. Openness comes from the interests, so nothing else
 //! is stored.

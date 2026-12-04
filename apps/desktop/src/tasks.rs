@@ -1,4 +1,4 @@
-//! The 과제·마감 page, ported from CybercampusTasks.svelte.
+//! The Cybercampus 과제·마감 page.
 
 use crate::a11y::RevealExt as _;
 use crate::{

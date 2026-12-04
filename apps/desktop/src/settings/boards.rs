@@ -1,5 +1,5 @@
-//! The board manager of the 게시판 and 사이버캠퍼스 panes (#351), ported from
-//! `SourceSettings.svelte`: each pane manages only the sources its
+//! The board manager of the 게시판 and 사이버캠퍼스 panes (#351).
+//! Each pane manages only the sources its
 //! extension owns. Grouped public boards sit in group cards with a chip
 //! picker; ungrouped boards are tiles under their organization; unsupported
 //! ones are folded behind 미지원 게시판 n개. Each supported board has a

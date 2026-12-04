@@ -1,8 +1,8 @@
 # Lifecycle, scheduler and notifications
 
-Area instructions for `crates/core/src/proactive/` (in `rhythm-core`), the app's `src-tauri/src/proactive/` (commands and the Windows validation helper), `src-tauri/src/core/lifecycle.rs`, the launch helpers both shells share (`crates/core/src/lifecycle.rs`), the GPUI app's lifecycle (`apps/desktop/src/{lifecycle,tray,menu,instance,activation,autostart}.rs` and the close decision in `window.rs`, #344) and `storage/proactive.rs`. The root `AGENTS.md` (project-wide rules) applies too.
+Area instructions for `crates/core/src/proactive/` (in `rhythm-core`), the shared launch helpers (`crates/core/src/lifecycle.rs`), the GPUI app's lifecycle (`apps/desktop/src/{lifecycle,tray,menu,instance,activation,autostart}.rs` and the close decision in `window.rs`, #344) and `storage/proactive.rs`. The root `AGENTS.md` (project-wide rules) applies too.
 
-- `crates/core/src/proactive/`: `scheduler.rs` runs persisted source tasks while the app is open and the `proactive` extension is on (`App::open` builds it with the shell, runtime handle and User-Agent the app passes in; `Scheduler::start` starts or stops its loop to match the extension, so `App::start`, an enable and a maintenance guard's drop never start it while the extension is off); `notification.rs` discovers, filters, batches and routes notification actions; `reminders.rs` sends due todo reminders from the scheduler loop. The methods the 알림·백그라운드 pane calls are `App::proactive()` (`crates/core/src/app/proactive.rs`), refused while the extension is off; the app keeps one-line command wrappers (`src-tauri/src/proactive/mod.rs`, `src-tauri/src/notification_permission.rs`), and its `src-tauri/src/core/lifecycle.rs` owns tray/window/login behavior; settings and durable event/task state live in `storage/proactive.rs` (with `storage/proactive/{model,tasks}.rs`) and schema migrations 005–007.
+- `crates/core/src/proactive/`: `scheduler.rs` runs persisted source tasks while the app is open and the `proactive` extension is on (`App::open` builds it with the shell, runtime handle and User-Agent the app passes in; `Scheduler::start` starts or stops its loop to match the extension, so `App::start`, an enable and a maintenance guard's drop never start it while the extension is off); `notification.rs` discovers, filters, batches and routes notification actions; `reminders.rs` sends due todo reminders from the scheduler loop. The methods the 알림·백그라운드 pane calls are `App::proactive()` (`crates/core/src/app/proactive.rs`), refused while the extension is off. Settings and durable event/task state live in `storage/proactive.rs` (with `storage/proactive/{model,tasks}.rs`) and schema migrations 005–007.
 
 ## Invariants
 
@@ -17,11 +17,11 @@ Area instructions for `crates/core/src/proactive/` (in `rhythm-core`), the app's
 Focused lifecycle/proactive checks:
 
 ```sh
-cargo test --locked -p rhythm core::lifecycle
+cargo test --locked -p rhythm-desktop lifecycle
 cargo test --locked -p rhythm-core storage::proactive_tests
 cargo test --locked -p rhythm-core proactive::tests
 ```
 
 - Native notification, scheduler and login evidence is recorded once in `docs/ROADMAP.md#verification-status` (macOS) and `docs/WINDOWS_VALIDATION.md`. Do not generalize beyond those records.
-- Windows-only ignored native checks (`native_validation::prepare_one_native_notification_revision`, `rhythm_core::notification::windows::tests::installed_notification_diagnostics`) run only under an isolated validation identity.
+- The Windows-only ignored native check `rhythm_core::notification::windows::tests::installed_notification_diagnostics` runs only under an isolated validation identity.
 - Deterministic Rust tests do not verify native tray/login/notification behavior. Do not report an API handoff as display or receipt.

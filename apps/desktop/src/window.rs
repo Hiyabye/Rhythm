@@ -1797,8 +1797,8 @@ impl MainWindow {
             )
     }
 
-    /// Each enabled source extension's section (`sidebarGroups` in
-    /// `App.svelte`): its group feeds, then the other boards under their
+    /// Each enabled source extension's section shows group feeds, then the
+    /// other boards under their
     /// organization, Cybercampus as its courses once they are known.
     fn board_entries(
         &self,

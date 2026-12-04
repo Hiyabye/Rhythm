@@ -1,5 +1,5 @@
-//! What each built-in extension adds to the shell, ported from
-//! `src/lib/extensions.ts`. Core owns whether an extension is on; this only
+//! What each built-in extension adds to the shell.
+//! Core owns whether an extension is on; this module
 //! maps its ID to pages and settings panes. Entries without an extension are
 //! the core shell and always shown.
 
@@ -105,8 +105,8 @@ pub(crate) fn shown(page: Page, enabled: &[&str], trashed: u64) -> bool {
     }
 }
 
-/// Where a clicked notification leads (#345), with the Tauri app's rules
-/// (`App.svelte`): the page opens now, and the notice, day or room waits for
+/// Where a clicked notification leads (#345). The page opens now, and the
+/// notice, day or room waits for
 /// the page that shows it (#346–#349).
 #[derive(Clone, Debug)]
 #[cfg_attr(
@@ -158,7 +158,7 @@ impl Route {
     }
 }
 
-/// What the window does with a click now (`App.svelte`'s rules).
+/// What the window does with a click now.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Arrival {
     Now,
@@ -183,7 +183,7 @@ pub(crate) fn arrival(route: &Route, loaded: bool, setup: bool) -> Arrival {
 
 /// The clicks kept by [`arrival`]: the last of each kind (a notice or
 /// digest, a seat alert, a reminder), routed in that order, the order in
-/// which `App.svelte` handles them after loading and after the setup flow,
+/// which the window handles them after loading and after the setup flow,
 /// so a reminder or seat page wins over a notice.
 #[derive(Default)]
 pub(crate) struct Deferred {
@@ -235,7 +235,7 @@ pub(crate) enum Replay {
 }
 
 /// The notice clicks already routed, by event and attempt
-/// (`handledActivations` in `App.svelte`). The same click can arrive as the
+/// The same click can arrive as the
 /// event and as a snapshot's one-shot copy, even long after it was routed,
 /// and must open its notice only once; a later attempt is a new click.
 #[derive(Default)]

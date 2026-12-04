@@ -1,8 +1,7 @@
-//! 개인화 (#351), ported from `PersonalizationSettings.svelte` and
-//! `InterestChips.svelte`: 프로필, 관심 분야 (the 추천 주제 picker in
+//! 개인화 (#351) includes 프로필, 관심 분야 (the 추천 주제 picker in
 //! `interest_picker.rs`, the 관심 and 관심 없음 chips with their quick-add
 //! fields, and 학습됨), 행동으로 배우기 and 개인화 초기화. A
-//! [`PersonalizationPane`] loads on its own, as the Svelte component does.
+//! [`PersonalizationPane`] loads on its own.
 //! `compact` (the setup flow's) shows only the profile and the explicit
 //! interests.
 //!

@@ -1,4 +1,4 @@
-//! The 오늘 content of `ArchiveView.svelte`.
+//! The 오늘 page content.
 
 use super::{
     format::{self, DayEntry},

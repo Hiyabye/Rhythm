@@ -1,10 +1,10 @@
-//! AI (#351), ported from `AiSettings.svelte`: 공지 분류 (the embedding
+//! AI (#351) has 공지 분류 (the embedding
 //! model's state, its download with 중단, its install, the 새 공지 자동 분류
 //! switch, removal and 분류 다시 시도), 더 이상 제공하지 않는 모델 (retired
 //! models still installed) and 고급 (this device and the model folder).
 //!
 //! An [`AiPane`] reads `App::ai().snapshot()` when it is made and then every
-//! second while it lives, as the Svelte component polls while mounted; the
+//! second while it lives. The
 //! window drops it when the pane closes, which ends the poll. The save
 //! notices go to the window ([`PaneEvent::Notice`]). A model download starts
 //! only from the 분류 모델 설치 button.

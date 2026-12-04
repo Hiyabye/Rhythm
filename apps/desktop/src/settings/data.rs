@@ -1,4 +1,4 @@
-//! 데이터 및 정보, ported from `App.svelte` and `UpdaterSettings.svelte`:
+//! 데이터 및 정보 includes
 //! 오래된 공지 정리, 로컬 데이터, the backup pane (`backup.rs`) and 정보 with
 //! the app version, updater controls or manual steps for a keyless build.
 
@@ -76,7 +76,7 @@ const MACOS_STEPS: [Step; 6] = [
 ];
 const MACOS_FOOTNOTE: &str = "Apple 공증을 받지 않아 새 버전을 처음 열 때 macOS 보안 경고가 나올 수 있습니다. 여는 방법은 저장소 README에 있습니다.";
 
-/// `storageSize` in `App.svelte`: KB below 1 MiB, else MB, one decimal.
+/// Storage size uses KB below 1 MiB and MB otherwise, with one decimal.
 fn storage_size(bytes: u64) -> String {
     if bytes < 1024 * 1024 {
         format!("{} KB", tenths(bytes, 1024))

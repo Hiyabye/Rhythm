@@ -1,4 +1,4 @@
-//! The app's own icons, from the paths in `src/lib/Icon.svelte` (24-unit
+//! The app's own icons (24-unit
 //! grid, 1.6 stroke, round caps and joins), added as pages use them. They
 //! are drawn as raw SVG data, so no asset source is needed; the color comes
 //! from the element's text color.
@@ -35,7 +35,7 @@ pub(crate) enum Name {
     Database,
     Refresh,
     Warning,
-    /// Not in `Icon.svelte`: the closed and open marker of a `<details>`
+    /// The closed and open marker of a `<details>`
     /// summary, which the WebView draws itself.
     DisclosureClosed,
     DisclosureOpen,

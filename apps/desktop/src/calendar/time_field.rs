@@ -194,8 +194,7 @@ impl TimeField {
         self
     }
 
-    /// Shows `time` (a stored `HH:MM`) unless it already does, as a changed
-    /// `value` prop does in `TimeField.svelte`.
+    /// Updates the displayed `HH:MM` when the stored time changes.
     pub(crate) fn set_value(&mut self, time: Option<&str>, cx: &mut Context<Self>) {
         if self.time.value().as_deref() != time {
             self.time = TimeValue::new(time);
