@@ -1317,6 +1317,9 @@ impl MainWindow {
         self.refresh_today(cx);
         self.refresh_list(cx);
         self.calendar.update(cx, |calendar, cx| calendar.reload(cx));
+        if let Some((page, _)) = &self.tasks_page {
+            page.update(cx, |page, cx| page.reload(cx));
+        }
     }
 
     /// The sidebar's status line: what the job is doing, else the last
