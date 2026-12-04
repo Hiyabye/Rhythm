@@ -6,6 +6,10 @@ mod model;
 mod tasks;
 pub use model::*;
 
+/// Why an event waits for quiet hours to end. The scheduler stores it and a
+/// quiet-hours change releases the events deferred with exactly this reason.
+pub(crate) const QUIET_HOURS_REASON: &str = "조용한 시간에는 알림을 보내지 않습니다.";
+
 // Proactive state is deliberately opt-in. Every default here keeps Rhythm in
 // the foreground: no autostart, no hidden window, no background collection and
 // no notifications. Notice content is never copied; events reference
@@ -351,9 +355,8 @@ impl Store {
                     "UPDATE proactive_events SET deferred_until=NULL,updated_at=strftime(
                          '%Y-%m-%dT%H:%M:%fZ','now'
                      )
-                     WHERE state='deferred'
-                       AND reason='조용한 시간에는 알림을 보내지 않습니다.'",
-                    [],
+                     WHERE state='deferred' AND reason=?1",
+                    [QUIET_HOURS_REASON],
                 )
                 .map_err(|e| e.to_string())?;
         }

@@ -1,6 +1,7 @@
 use super::notification::{self, DeliveryItem};
 use crate::notification::permission::Authorization;
 use crate::shell::{Event, Ui};
+use crate::storage::proactive::QUIET_HOURS_REASON;
 use crate::{
     archive::{
         self,
@@ -804,7 +805,7 @@ pub(super) fn revalidate_delivery_batch(
                 item.attempt_count,
                 minutes,
                 Some(if prefs.notifications_enabled {
-                    "조용한 시간에는 알림을 보내지 않습니다."
+                    QUIET_HOURS_REASON
                 } else {
                     "알림이 꺼져 있어 나중에 다시 확인합니다."
                 }),
@@ -1014,14 +1015,14 @@ pub(super) fn claim_delivery_items(
                             event.id,
                             event.attempt_count,
                             minutes,
-                            Some("조용한 시간에는 알림을 보내지 않습니다."),
+                            Some(QUIET_HOURS_REASON),
                         )?;
                     } else {
                         store.proactive_defer_pending_event(
                             event.id,
                             event.attempt_count,
                             minutes,
-                            Some("조용한 시간에는 알림을 보내지 않습니다."),
+                            Some(QUIET_HOURS_REASON),
                         )?;
                     }
                     None
@@ -1062,7 +1063,7 @@ pub(super) fn claim_delivery_items(
                             event_id,
                             0,
                             minutes,
-                            Some("조용한 시간에는 알림을 보내지 않습니다."),
+                            Some(QUIET_HOURS_REASON),
                         )?;
                     } else {
                         let claimed = store.proactive_claim_due_event(event_id)?;
