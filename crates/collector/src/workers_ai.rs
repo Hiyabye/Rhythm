@@ -107,7 +107,7 @@ impl Request for WorkersAi {
                     let body = response
                         .text()
                         .await
-                        .map_err(|e| Failure::Other(e.to_string()))?;
+                        .map_err(|e| Failure::Other(e.without_url().to_string()))?;
                     if status != StatusCode::OK {
                         let error = format!("Workers AI HTTP {status}{}", errors(&body));
                         return Err(if status == StatusCode::BAD_REQUEST && too_big(&body) {
