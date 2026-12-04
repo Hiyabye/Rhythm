@@ -207,7 +207,7 @@ impl Notifications {
 
     pub fn take_activation(&self) -> Result<Option<String>, String> {
         // Store is always acquired before runtime memory, as in publication
-        // and OS activation. A click can precede the frontend subscription by
+        // and OS activation. A click can precede the window's subscription by
         // enough time for the room, settings or worker generation to change.
         let store = self
             .store

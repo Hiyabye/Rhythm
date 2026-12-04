@@ -48,7 +48,7 @@ pub async fn automatic_start_with_transport<T: Transport + Clone + 'static>(
     snapshot_with_store(controller, &store)
 }
 
-/// The IPC command and in-process callers use the same admission boundary.
+/// Every caller (the app and tests) uses the same admission boundary.
 /// Transport injection lets command tests observe requests without a live server.
 pub async fn start_with_transport<T: Transport + 'static>(
     controller: &Arc<Controller>,

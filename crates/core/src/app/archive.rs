@@ -14,7 +14,6 @@ use crate::{
     },
     storage::notice_dates::NoticeDate,
 };
-use base64::Engine;
 #[cfg(any(test, feature = "test-support"))]
 use std::sync::atomic::Ordering;
 use std::{path::PathBuf, sync::Arc};
@@ -268,11 +267,6 @@ impl Archive<'_> {
         LocalImage::check(bytes)
     }
 
-    /// [`Self::local_image`] encoded as a `data:` URI.
-    pub async fn resource_image(&self, id: i64) -> Result<String, String> {
-        Ok(self.local_image(id).await?.data_uri())
-    }
-
     /// The path of a downloaded file whose hash matches, for the shell to
     /// reveal in the file manager. Never open or execute it.
     pub async fn resource_to_reveal(&self, id: i64) -> Result<PathBuf, String> {
@@ -329,14 +323,6 @@ impl LocalImage {
         let mime = sync::image_mime(&bytes).ok_or("안전한 로컬 이미지 형식이 아닙니다.")?;
         Ok(LocalImage { bytes, mime })
     }
-
-    fn data_uri(&self) -> String {
-        format!(
-            "data:{};base64,{}",
-            self.mime,
-            base64::engine::general_purpose::STANDARD.encode(&self.bytes)
-        )
-    }
 }
 
 #[cfg(test)]
@@ -363,7 +349,6 @@ mod tests {
         let png = b"\x89PNG\r\n\x1a\nlocal raster".to_vec();
         let image = LocalImage::check(png.clone()).unwrap();
         assert_eq!((image.mime, &image.bytes), ("image/png", &png));
-        assert!(image.data_uri().starts_with("data:image/png;base64,"));
         assert!(LocalImage::check(b"%PDF-document".to_vec()).is_err());
         assert!(LocalImage::check(b"<svg onload=\"alert(1)\"></svg>".to_vec()).is_err());
         assert!(LocalImage::check(vec![0; IMAGE_LIMIT + 1]).is_err());
