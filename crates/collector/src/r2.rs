@@ -75,7 +75,11 @@ impl R2 {
             account_id.to_ascii_lowercase()
         ))
         .map_err(|e| e.to_string())?;
+        // reqwest's own Rustls setup would need a process-wide crypto provider,
+        // and a workspace build would default to native TLS.
+        let tls = rhythm_sources::tls::public_config()?;
         let http = reqwest::Client::builder()
+            .tls_backend_preconfigured(tls)
             .https_only(true)
             .redirect(reqwest::redirect::Policy::none())
             .connect_timeout(Duration::from_secs(30))

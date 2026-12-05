@@ -263,6 +263,22 @@ fn listings_are_parsed_and_truncation_is_refused() {
 }
 
 #[test]
+fn client_builds_with_its_own_tls_config() {
+    // No process-wide rustls provider exists; `build` would panic without the
+    // preconfigured `public_config`.
+    let credentials = Credentials {
+        access_key_id: "id".into(),
+        secret_access_key: "secret".into(),
+    };
+    assert!(R2::new(
+        "0123456789abcdef0123456789abcdef",
+        "rhythm-state",
+        credentials
+    )
+    .is_ok());
+}
+
+#[test]
 fn keys_and_account_ids_are_checked_before_any_request() {
     assert!(validate_key("state/20261117T000000Z.sqlite3.zst").is_ok());
     for key in ["", "/state/a", "state//a", "state/a b", "state/../a?x"] {
@@ -291,14 +307,21 @@ fn keys_and_account_ids_are_checked_before_any_request() {
 #[tokio::test]
 async fn error_text_does_not_name_the_account_host() {
     // https_only refuses this before any connection, with the URL in the error.
-    let error = reqwest::Client::builder()
-        .https_only(true)
-        .build()
-        .unwrap()
-        .get("http://0123456789abcdef0123456789abcdef.r2.invalid/rhythm-feed/key")
-        .send()
-        .await
-        .unwrap_err();
+    let credentials = Credentials {
+        access_key_id: "id".into(),
+        secret_access_key: "secret".into(),
+    };
+    let error = R2::new(
+        "0123456789abcdef0123456789abcdef",
+        "rhythm-feed",
+        credentials,
+    )
+    .unwrap()
+    .http
+    .get("http://0123456789abcdef0123456789abcdef.r2.invalid/rhythm-feed/key")
+    .send()
+    .await
+    .unwrap_err();
     assert!(error.to_string().contains("0123456789abcdef"));
     assert!(!no_url(error).contains("0123456789abcdef"));
 }

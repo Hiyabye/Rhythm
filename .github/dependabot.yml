@@ -16,14 +16,12 @@ updates:
     allow:
       - dependency-type: direct
     # Lockfile-only cannot leave the Cargo.toml requirements, yet Dependabot
-    # still tries the newest version: these 0.x bumps either wrote a broken
-    # Cargo.lock (#504) or failed the run as unresolvable. Each upgrade is
-    # planned in its issue: drop its entry when the upgrade lands. gpui-kit is
-    # an exact pin (#496), never moved by Dependabot.
+    # still tries the newest version: such 0.x bumps either wrote a broken
+    # Cargo.lock (#504) or failed the run as unresolvable. A planned 0.x
+    # upgrade gets an ignore entry here until its issue lands. gpui-kit is an
+    # exact pin (#496), never moved by Dependabot.
     ignore:
       - dependency-name: gpui-kit
-      - dependency-name: reqwest # #492
-        versions: [">= 0.13"]
     groups:
       cargo:
         patterns: ["*"]

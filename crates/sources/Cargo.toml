@@ -15,16 +15,20 @@ url = "2"
 pdf-extract = "0.12"
 base64 = "0.23"
 # Rustls is the backend of every client; only the `studium` feature adds OS TLS.
-reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
+# `rustls-no-provider`: each Rustls client passes its own ring config from
+# `tls.rs`, so no aws-lc-rs and no process-wide crypto provider; reqwest's
+# platform verifier is compiled in but never used.
+reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 tokio = { version = "1", features = ["macros", "net", "sync", "time"] }
 webpki-roots = "1"
 
 [features]
 # The reading-room seat server (`Access::Studium`). Its CBC-only TLS 1.2 suites
-# need OS TLS, so this feature alone enables reqwest's native-tls backend. Only
-# the desktop app enables it; the collector stays Rustls-only.
-studium = ["reqwest/native-tls"]
+# need OS TLS, so this feature alone enables reqwest's native-tls backend
+# (without ALPN). Only the desktop app enables it; the collector stays
+# Rustls-only.
+studium = ["reqwest/native-tls-no-alpn"]
 
 [dev-dependencies]
 http = "1"

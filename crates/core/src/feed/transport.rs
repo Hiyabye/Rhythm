@@ -125,6 +125,28 @@ impl Transport for HttpsTransport {
     }
 }
 
+/// The client of one request, pinned to the public `addresses` just checked
+/// for `host`.
+fn client(
+    host: &str,
+    addresses: &[SocketAddr],
+    user_agent: &str,
+) -> Result<reqwest::Client, FetchError> {
+    let failed = || FetchError::Failed("공지 피드 HTTPS 연결을 준비하지 못했습니다.".into());
+    reqwest::Client::builder()
+        .tls_backend_preconfigured(rhythm_sources::tls::public_config().map_err(|_| failed())?)
+        .https_only(true)
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .resolve_to_addrs(host, addresses)
+        .connect_timeout(Duration::from_secs(15))
+        .read_timeout(Duration::from_secs(45))
+        .pool_max_idle_per_host(0)
+        .user_agent(user_agent)
+        .build()
+        .map_err(|_| failed())
+}
+
 async fn fetch(
     url: &Url,
     limit: u64,
@@ -149,18 +171,7 @@ async fn fetch(
             "공개 인터넷이 아닌 공지 피드 연결을 차단했습니다.".into(),
         ));
     }
-    let client = reqwest::Client::builder()
-        .use_rustls_tls()
-        .https_only(true)
-        .no_proxy()
-        .redirect(reqwest::redirect::Policy::none())
-        .resolve_to_addrs(host, &addresses)
-        .connect_timeout(Duration::from_secs(15))
-        .read_timeout(Duration::from_secs(45))
-        .pool_max_idle_per_host(0)
-        .user_agent(user_agent)
-        .build()
-        .map_err(|_| FetchError::Failed("공지 피드 HTTPS 연결을 준비하지 못했습니다.".into()))?;
+    let client = client(host, &addresses, user_agent)?;
     let mut response = client
         .get(url.clone())
         .header(header::ACCEPT_ENCODING, "identity")
@@ -227,6 +238,14 @@ pub(crate) async fn cancelled(cancel: &AtomicBool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn client_builds_with_its_own_tls_config() {
+        // No process-wide rustls provider exists; `build` would panic without
+        // the preconfigured `public_config`.
+        let addresses = [SocketAddr::from(([203, 0, 113, 1], 443))];
+        assert!(client("feed.example.org", &addresses, "Rhythm-test").is_ok());
+    }
 
     #[test]
     fn base_accepts_only_plain_https_host_names() {

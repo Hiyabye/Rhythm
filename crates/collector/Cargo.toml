@@ -17,8 +17,8 @@ rhythm-embed = { path = "../embed" }
 rhythm-feed = { path = "../feed" }
 # The R2 S3 API is signed by hand (SigV4, `r2.rs`); `hmac` 0.13 pairs with `sha2` 0.11.
 hmac = "0.13"
-# Rustls only, like every school client in `rhythm-sources`.
-reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
+# Rustls only; each client passes `rhythm_sources::tls::public_config`.
+reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider"] }
 rusqlite = { version = "0.43", default-features = false, features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

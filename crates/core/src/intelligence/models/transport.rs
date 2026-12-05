@@ -92,6 +92,27 @@ impl Body {
         }
     }
 }
+/// The client of one hop, pinned to the public `addresses` just checked for
+/// `host`.
+pub(super) fn download_client(
+    host: &str,
+    addresses: &[SocketAddr],
+    user_agent: &'static str,
+) -> Result<reqwest::Client, String> {
+    const FAILED: &str = "모델 HTTPS 연결을 준비하지 못했습니다.";
+    reqwest::Client::builder()
+        .tls_backend_preconfigured(rhythm_sources::tls::public_config().map_err(|_| FAILED)?)
+        .https_only(true)
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .resolve_to_addrs(host, addresses)
+        .connect_timeout(Duration::from_secs(15))
+        .read_timeout(Duration::from_secs(45))
+        .pool_max_idle_per_host(0)
+        .user_agent(user_agent)
+        .build()
+        .map_err(|_| FAILED.into())
+}
 pub(super) struct HttpsTransport {
     pub(super) user_agent: &'static str,
 }
@@ -121,18 +142,7 @@ impl Transport for HttpsTransport {
             if addresses.is_empty() || addresses.iter().any(|a| !public_ip(a.ip())) {
                 return Err("공개 인터넷이 아닌 모델 서버 연결을 차단했습니다.".into());
             }
-            let client = reqwest::Client::builder()
-                .use_rustls_tls()
-                .https_only(true)
-                .no_proxy()
-                .redirect(reqwest::redirect::Policy::none())
-                .resolve_to_addrs(host, &addresses)
-                .connect_timeout(Duration::from_secs(15))
-                .read_timeout(Duration::from_secs(45))
-                .pool_max_idle_per_host(0)
-                .user_agent(self.user_agent)
-                .build()
-                .map_err(|_| "모델 HTTPS 연결을 준비하지 못했습니다.")?;
+            let client = download_client(host, &addresses, self.user_agent)?;
             let mut request = client
                 .get(url.clone())
                 .header(header::ACCEPT_ENCODING, "identity");

@@ -139,7 +139,7 @@ async fn send(
     }
     // Same pinned-DNS, no-proxy, no-redirect policy as the archive transport.
     let client = reqwest::Client::builder()
-        .use_preconfigured_tls(rhythm_sources::tls::config()?)
+        .tls_backend_preconfigured(rhythm_sources::tls::config()?)
         .https_only(true)
         .no_proxy()
         .redirect(reqwest::redirect::Policy::none())

@@ -35,6 +35,19 @@ pub(crate) const SUPPORTED: bool = cfg!(any(
     all(target_os = "windows", target_arch = "x86_64"),
 ));
 
+#[test]
+fn release_and_loopback_clients_build_with_their_own_tls_config() {
+    use super::transport::{client, release_client};
+    // No process-wide rustls provider exists; `build` would panic without the
+    // preconfigured `public_config`.
+    let addresses = [std::net::SocketAddr::from(([203, 0, 113, 1], 443))];
+    assert!(release_client("Rhythm-test", "github.com", &addresses)
+        .unwrap()
+        .build()
+        .is_ok());
+    assert!(client("Rhythm-test").unwrap().build().is_ok());
+}
+
 #[tokio::test]
 async fn loopback_transport_keeps_origin_redirects_and_sizes_bounded() {
     use super::transport::{loopback_package_url, LoopbackTransport};

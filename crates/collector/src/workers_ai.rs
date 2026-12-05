@@ -51,7 +51,11 @@ impl WorkersAi {
         if token.is_empty() || !token.bytes().all(|b| b.is_ascii_graphic()) {
             return Err("the Workers AI token is not a plain token".into());
         }
+        // reqwest's own Rustls setup would need a process-wide crypto provider,
+        // and a workspace build would default to native TLS.
+        let tls = rhythm_sources::tls::public_config()?;
         let http = reqwest::Client::builder()
+            .tls_backend_preconfigured(tls)
             .https_only(true)
             .redirect(reqwest::redirect::Policy::none())
             .connect_timeout(Duration::from_secs(30))
@@ -257,6 +261,13 @@ mod tests {
             "result": { "shape": [rows, dims], "data": vec![row; rows], "usage": usage }
         })
         .to_string()
+    }
+
+    #[test]
+    fn client_builds_with_its_own_tls_config() {
+        // No process-wide rustls provider exists; `build` would panic without
+        // the preconfigured `public_config`.
+        assert!(WorkersAi::new("0123456789abcdef0123456789abcdef", "token".into()).is_ok());
     }
 
     #[test]
