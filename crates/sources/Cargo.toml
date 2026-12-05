@@ -31,4 +31,4 @@ http = "1"
 http-body = "1"
 sha2 = "0.11"
 tokio = { version = "1", features = ["rt-multi-thread", "test-util"] }
-rusqlite = { version = "0.38", default-features = false, features = ["bundled"] }
+rusqlite = { version = "0.43", default-features = false, features = ["bundled"] }

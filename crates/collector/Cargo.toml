@@ -19,7 +19,7 @@ rhythm-feed = { path = "../feed" }
 hmac = "0.13"
 # Rustls only, like every school client in `rhythm-sources`.
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
-rusqlite = { version = "0.38", default-features = false, features = ["bundled"] }
+rusqlite = { version = "0.43", default-features = false, features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.11"
