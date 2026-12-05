@@ -77,7 +77,8 @@ impl R2 {
         .map_err(|e| e.to_string())?;
         // reqwest's own Rustls setup would need a process-wide crypto provider,
         // and a workspace build would default to native TLS.
-        let tls = rhythm_sources::tls::public_config()?;
+        let tls = rhythm_sources::tls::public_config()
+            .map_err(|_| "could not prepare the TLS configuration".to_string())?;
         let http = reqwest::Client::builder()
             .tls_backend_preconfigured(tls)
             .https_only(true)
