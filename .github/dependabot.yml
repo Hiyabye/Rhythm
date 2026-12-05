@@ -22,8 +22,6 @@ updates:
     # an exact pin (#496), never moved by Dependabot.
     ignore:
       - dependency-name: gpui-kit
-      - dependency-name: rusqlite # #491
-        versions: [">= 0.39"]
       - dependency-name: reqwest # #492
         versions: [">= 0.13"]
       - dependency-name: windows # #495

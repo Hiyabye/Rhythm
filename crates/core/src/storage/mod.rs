@@ -464,6 +464,17 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn store_uses_bundled_sqlite_3_54_1() {
+        let (_directory, store) = temp_store();
+        let version: String = store
+            .connection
+            .query_row("SELECT sqlite_version()", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(version, "3.54.1");
+    }
+
     #[test]
     fn migration_and_restart_preserve_preferences() {
         let dir = tempfile::tempdir().unwrap();
