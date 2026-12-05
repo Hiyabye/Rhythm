@@ -24,8 +24,6 @@ updates:
       - dependency-name: gpui-kit
       - dependency-name: reqwest # #492
         versions: [">= 0.13"]
-      - dependency-name: windows # #495
-        versions: [">= 0.62"]
     groups:
       cargo:
         patterns: ["*"]
