@@ -38,8 +38,9 @@ pub(crate) const SUPPORTED: bool = cfg!(any(
 #[test]
 fn release_and_loopback_clients_build_with_their_own_tls_config() {
     use super::transport::{client, release_client};
-    // No process-wide rustls provider exists; `build` would panic without the
-    // preconfigured `public_config`.
+    // Builds the real client with `public_config`. rhythm-core enables native TLS
+    // (`studium`), so a client without its own config would not panic here
+    // but fall back to native TLS, which this test cannot see.
     let addresses = [std::net::SocketAddr::from(([203, 0, 113, 1], 443))];
     assert!(release_client("Rhythm-test", "github.com", &addresses)
         .unwrap()

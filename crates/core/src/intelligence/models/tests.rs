@@ -532,8 +532,9 @@ async fn missing_custom_directory_never_redirects_install_or_remove_to_default()
 }
 #[test]
 fn download_client_builds_with_its_own_tls_config() {
-    // No process-wide rustls provider exists; `build` would panic without the
-    // preconfigured `public_config`.
+    // Builds the real client with `public_config`. rhythm-core enables native TLS
+    // (`studium`), so a client without its own config would not panic here
+    // but fall back to native TLS, which this test cannot see.
     let addresses = [std::net::SocketAddr::from(([203, 0, 113, 1], 443))];
     assert!(download_client("huggingface.co", &addresses, "Rhythm-test").is_ok());
 }

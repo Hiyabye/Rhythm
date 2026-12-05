@@ -594,7 +594,9 @@ mod tests {
     #[test]
     fn every_access_builds_its_client_without_a_process_wide_crypto_provider() {
         // Rhythm installs no process-wide rustls provider; a client without its
-        // own TLS config would panic in `build` (reqwest `rustls-no-provider`).
+        // own TLS config would panic in `build` (reqwest `rustls-no-provider`)
+        // when this crate is tested without native TLS (no `studium` and no
+        // workspace build), and fall back to native TLS otherwise.
         assert!(rustls::crypto::CryptoProvider::get_default().is_none());
         let addresses = [SocketAddr::from(([203, 0, 113, 1], 443))];
         for access in [Access::Source, Access::EmbeddedImage, Access::Calendar] {

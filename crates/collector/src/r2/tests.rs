@@ -264,8 +264,9 @@ fn listings_are_parsed_and_truncation_is_refused() {
 
 #[test]
 fn client_builds_with_its_own_tls_config() {
-    // No process-wide rustls provider exists; `build` would panic without the
-    // preconfigured `public_config`.
+    // No process-wide rustls provider exists, so without `public_config`
+    // `build` panics when this crate is tested alone; with native TLS
+    // unified in (a workspace build) it would fall back to native TLS.
     let credentials = Credentials {
         access_key_id: "id".into(),
         secret_access_key: "secret".into(),
