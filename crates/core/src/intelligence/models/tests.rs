@@ -530,6 +530,14 @@ async fn missing_custom_directory_never_redirects_install_or_remove_to_default()
     assert_eq!(std::fs::read(replacement.join(&filename)).unwrap(), bytes);
     assert!(!original.exists());
 }
+#[tokio::test]
+async fn download_client_offers_rustls_ring_with_http1_alpn() {
+    let addresses = [std::net::SocketAddr::from(([203, 0, 113, 1], 443))];
+    let builder = download_client("huggingface.co", &addresses, "Rhythm-test").unwrap();
+    rhythm_sources::test_support::client_hello(builder)
+        .await
+        .assert_rustls_ring(&["http/1.1"]);
+}
 #[test]
 fn catalog_provenance_and_destination_policy() {
     let entries = catalog();

@@ -125,6 +125,29 @@ impl Transport for HttpsTransport {
     }
 }
 
+const CLIENT_FAILED: &str = "공지 피드 HTTPS 연결을 준비하지 못했습니다.";
+
+/// The client builder of one request, pinned to the public `addresses` just
+/// checked for `host`.
+fn client(
+    host: &str,
+    addresses: &[SocketAddr],
+    user_agent: &str,
+) -> Result<reqwest::ClientBuilder, FetchError> {
+    let tls = rhythm_sources::tls::public_config()
+        .map_err(|_| FetchError::Failed(CLIENT_FAILED.into()))?;
+    Ok(reqwest::Client::builder()
+        .tls_backend_preconfigured(tls)
+        .https_only(true)
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .resolve_to_addrs(host, addresses)
+        .connect_timeout(Duration::from_secs(15))
+        .read_timeout(Duration::from_secs(45))
+        .pool_max_idle_per_host(0)
+        .user_agent(user_agent))
+}
+
 async fn fetch(
     url: &Url,
     limit: u64,
@@ -149,18 +172,9 @@ async fn fetch(
             "공개 인터넷이 아닌 공지 피드 연결을 차단했습니다.".into(),
         ));
     }
-    let client = reqwest::Client::builder()
-        .use_rustls_tls()
-        .https_only(true)
-        .no_proxy()
-        .redirect(reqwest::redirect::Policy::none())
-        .resolve_to_addrs(host, &addresses)
-        .connect_timeout(Duration::from_secs(15))
-        .read_timeout(Duration::from_secs(45))
-        .pool_max_idle_per_host(0)
-        .user_agent(user_agent)
+    let client = client(host, &addresses, user_agent)?
         .build()
-        .map_err(|_| FetchError::Failed("공지 피드 HTTPS 연결을 준비하지 못했습니다.".into()))?;
+        .map_err(|_| FetchError::Failed(CLIENT_FAILED.into()))?;
     let mut response = client
         .get(url.clone())
         .header(header::ACCEPT_ENCODING, "identity")
@@ -227,6 +241,16 @@ pub(crate) async fn cancelled(cancel: &AtomicBool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn client_offers_rustls_ring_with_http1_alpn() {
+        let addresses = [SocketAddr::from(([203, 0, 113, 1], 443))];
+        let builder = client("feed.example.org", &addresses, "Rhythm-test")
+            .unwrap_or_else(|_| panic!("prepare the feed client"));
+        rhythm_sources::test_support::client_hello(builder)
+            .await
+            .assert_rustls_ring(&["http/1.1"]);
+    }
 
     #[test]
     fn base_accepts_only_plain_https_host_names() {

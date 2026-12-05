@@ -262,6 +262,13 @@ fn listings_are_parsed_and_truncation_is_refused() {
     assert!(parse_list("<Error><Code>AccessDenied</Code></Error>").is_err());
 }
 
+#[tokio::test]
+async fn client_offers_rustls_ring_with_http1_alpn() {
+    rhythm_sources::test_support::client_hello(http().unwrap())
+        .await
+        .assert_rustls_ring(&["http/1.1"]);
+}
+
 #[test]
 fn keys_and_account_ids_are_checked_before_any_request() {
     assert!(validate_key("state/20261117T000000Z.sqlite3.zst").is_ok());
@@ -291,14 +298,21 @@ fn keys_and_account_ids_are_checked_before_any_request() {
 #[tokio::test]
 async fn error_text_does_not_name_the_account_host() {
     // https_only refuses this before any connection, with the URL in the error.
-    let error = reqwest::Client::builder()
-        .https_only(true)
-        .build()
-        .unwrap()
-        .get("http://0123456789abcdef0123456789abcdef.r2.invalid/rhythm-feed/key")
-        .send()
-        .await
-        .unwrap_err();
+    let credentials = Credentials {
+        access_key_id: "id".into(),
+        secret_access_key: "secret".into(),
+    };
+    let error = R2::new(
+        "0123456789abcdef0123456789abcdef",
+        "rhythm-feed",
+        credentials,
+    )
+    .unwrap()
+    .http
+    .get("http://0123456789abcdef0123456789abcdef.r2.invalid/rhythm-feed/key")
+    .send()
+    .await
+    .unwrap_err();
     assert!(error.to_string().contains("0123456789abcdef"));
     assert!(!no_url(error).contains("0123456789abcdef"));
 }

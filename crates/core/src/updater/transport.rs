@@ -100,16 +100,7 @@ impl Transport for HttpsTransport {
                 return Err(Error::Network);
             }
 
-            // Bind the request to the public addresses just checked. Disabling
-            // decoding explicitly also covers reqwest features unified by a shell.
-            get(
-                client(self.0)
-                    .https_only(true)
-                    .resolve_to_addrs(host, &addresses),
-                url,
-                accept,
-            )
-            .await
+            get(release_client(self.0, host, &addresses)?, url, accept).await
         })
     }
 }
@@ -148,14 +139,29 @@ impl Transport for LoopbackTransport {
             if url.origin() != self.endpoint.origin() {
                 return Err(Error::Network);
             }
-            get(client(self.user_agent), url, accept).await
+            get(client(self.user_agent)?, url, accept).await
         })
     }
 }
 
-fn client(user_agent: &'static str) -> reqwest::ClientBuilder {
-    reqwest::Client::builder()
-        .use_rustls_tls()
+/// The GitHub release client, bound to the public `addresses` just checked for
+/// `host`.
+pub(super) fn release_client(
+    user_agent: &'static str,
+    host: &str,
+    addresses: &[SocketAddr],
+) -> Result<reqwest::ClientBuilder, Error> {
+    Ok(client(user_agent)?
+        .https_only(true)
+        .resolve_to_addrs(host, addresses))
+}
+
+/// Disabling decoding explicitly also covers reqwest features unified by a
+/// shell.
+pub(super) fn client(user_agent: &'static str) -> Result<reqwest::ClientBuilder, Error> {
+    let tls = rhythm_sources::tls::public_config().map_err(|_| Error::Network)?;
+    Ok(reqwest::Client::builder()
+        .tls_backend_preconfigured(tls)
         .no_proxy()
         .redirect(reqwest::redirect::Policy::none())
         .no_gzip()
@@ -164,7 +170,7 @@ fn client(user_agent: &'static str) -> reqwest::ClientBuilder {
         .no_deflate()
         .connect_timeout(CONNECT_TIMEOUT)
         .read_timeout(READ_TIMEOUT)
-        .user_agent(user_agent)
+        .user_agent(user_agent))
 }
 
 async fn get(

@@ -56,6 +56,20 @@ pub struct R2 {
     credentials: Credentials,
 }
 
+/// The HTTP client builder. reqwest's own Rustls setup would need a
+/// process-wide crypto provider, and a workspace build would default to native
+/// TLS.
+fn http() -> Result<reqwest::ClientBuilder, String> {
+    let tls = rhythm_sources::tls::public_config()
+        .map_err(|_| "could not prepare the TLS configuration".to_string())?;
+    Ok(reqwest::Client::builder()
+        .tls_backend_preconfigured(tls)
+        .https_only(true)
+        .redirect(reqwest::redirect::Policy::none())
+        .connect_timeout(Duration::from_secs(30))
+        .timeout(Duration::from_secs(300)))
+}
+
 impl R2 {
     pub fn new(account_id: &str, bucket: &str, credentials: Credentials) -> Result<Self, String> {
         // The account ID becomes the host name, so only its exact form is accepted.
@@ -75,13 +89,7 @@ impl R2 {
             account_id.to_ascii_lowercase()
         ))
         .map_err(|e| e.to_string())?;
-        let http = reqwest::Client::builder()
-            .https_only(true)
-            .redirect(reqwest::redirect::Policy::none())
-            .connect_timeout(Duration::from_secs(30))
-            .timeout(Duration::from_secs(300))
-            .build()
-            .map_err(no_url)?;
+        let http = http()?.build().map_err(no_url)?;
         Ok(Self {
             http,
             endpoint,

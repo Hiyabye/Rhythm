@@ -6,7 +6,8 @@ use rustls::{
         WebPkiServerVerifier,
     },
     pki_types::{CertificateDer, ServerName, UnixTime},
-    ClientConfig, DigitallySignedStruct, Error, RootCertStore, SignatureScheme,
+    ClientConfig, ConfigBuilder, DigitallySignedStruct, Error, RootCertStore, SignatureScheme,
+    WantsVerifier,
 };
 use std::sync::Arc;
 
@@ -111,17 +112,44 @@ fn verifier() -> Result<Arc<ChainCompletion>, String> {
     }))
 }
 
-/// Reqwest must use this exact rustls version's ClientConfig. No global crypto
-/// provider, operating-system store, or application-wide trust setting is changed.
+fn builder() -> Result<ConfigBuilder<ClientConfig, WantsVerifier>, String> {
+    ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+        .with_safe_default_protocol_versions()
+        .map_err(|_| "안전한 TLS 프로토콜을 준비하지 못했습니다.".to_string())
+}
+
+/// The TLS setup of the school transport and the eClass client. Reqwest must
+/// use this exact rustls version's ClientConfig. No global crypto provider,
+/// operating-system store, or application-wide trust setting is changed.
 pub fn config() -> Result<ClientConfig, String> {
-    let builder =
-        ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
-            .with_safe_default_protocol_versions()
-            .map_err(|_| "안전한 TLS 프로토콜을 준비하지 못했습니다.".to_string())?;
-    Ok(builder
+    Ok(builder()?
         .dangerous()
         .with_custom_certificate_verifier(verifier()?)
         .with_no_client_auth())
+}
+
+fn public_verifier() -> Result<Arc<WebPkiServerVerifier>, String> {
+    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    WebPkiServerVerifier::builder_with_provider(Arc::new(roots()), provider)
+        .build()
+        .map_err(|_| "HTTPS 인증서 검증을 준비하지 못했습니다.".to_string())
+}
+
+/// The TLS setup of every Rustls client that reaches a public service instead
+/// of a school host: the feed, model downloads, the updater, R2 and Workers AI.
+/// It is what reqwest 0.12's built-in `rustls-tls` config was: the ring
+/// provider, TLS 1.3 and 1.2, Mozilla's roots (`webpki_roots`, without the
+/// school chain completion) under the standard WebPKI verifier, no client
+/// certificate, SNI on and `http/1.1` as the only ALPN protocol. Reqwest 0.13
+/// would otherwise take the process-wide crypto provider, which Rhythm never
+/// installs (building the client would panic), and verify with the operating
+/// system's trust store, so every such client passes this config instead.
+pub fn public_config() -> Result<ClientConfig, String> {
+    let mut config = builder()?
+        .with_webpki_verifier(public_verifier()?)
+        .with_no_client_auth();
+    config.alpn_protocols = vec![b"http/1.1".to_vec()];
+    Ok(config)
 }
 
 pub(crate) fn decode_pem(pem: &str) -> Result<Vec<CertificateDer<'static>>, String> {
@@ -254,6 +282,48 @@ mod tests {
                 &[],
                 valid_time()
             )
+            .is_err());
+    }
+
+    #[test]
+    fn public_config_is_ring_with_mozilla_roots_and_no_chain_completion() {
+        use rustls::crypto::CryptoProvider;
+        let config = public_config().unwrap();
+        let ring = rustls::crypto::ring::default_provider();
+        let suites = |provider: &CryptoProvider| {
+            provider
+                .cipher_suites
+                .iter()
+                .map(|suite| suite.suite())
+                .collect::<Vec<_>>()
+        };
+        let groups = |provider: &CryptoProvider| {
+            provider
+                .kx_groups
+                .iter()
+                .map(|group| group.name())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(suites(config.crypto_provider()), suites(&ring));
+        assert_eq!(groups(config.crypto_provider()), groups(&ring));
+        assert_eq!(config.alpn_protocols, [b"http/1.1".to_vec()]);
+        assert!(config.enable_sni);
+        assert!(!config.enable_early_data);
+
+        let verifier = public_verifier().unwrap();
+        let supplemental = decode_pem(INTERMEDIATES).unwrap();
+        let name = ServerName::try_from("www.sogang.ac.kr").unwrap();
+        // A complete chain from the server still reaches a Mozilla root...
+        assert!(verifier
+            .verify_server_cert(&leaf(), &supplemental, &name, &[], valid_time())
+            .is_ok());
+        // ...but no host, not even a school host, gets the bundled intermediates.
+        assert!(verifier
+            .verify_server_cert(&leaf(), &[], &name, &[], valid_time())
+            .is_err());
+        let wrong = ServerName::try_from("wrong.example").unwrap();
+        assert!(verifier
+            .verify_server_cert(&leaf(), &supplemental, &wrong, &[], valid_time())
             .is_err());
     }
 

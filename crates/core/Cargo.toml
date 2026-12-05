@@ -18,7 +18,9 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 dirs = "7"
 tokio = { version = "1", features = ["process", "io-util", "time", "sync", "rt-multi-thread", "macros", "fs", "net"] }
-reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
+# Rustls clients pass their own config (`rhythm_sources::tls`); `form` is the
+# eClass login.
+reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "form"] }
 getrandom = "0.4"
 chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
 url = "2"
@@ -48,6 +50,7 @@ windows = { version = "0.62", features = ["Data_Xml_Dom", "UI_Notifications", "F
 keyring = { version = "4.2", default-features = false, features = ["v1", "windows-native-keyring-store"] }
 
 [dev-dependencies]
+rhythm-sources = { path = "../sources", features = ["test-support"] }
 tokio = { version = "1", features = ["test-util"] }
 rhythm-feed = { path = "../feed", features = ["test-keys"] }
 tempfile = "3"

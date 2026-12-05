@@ -36,6 +36,21 @@ pub(crate) const SUPPORTED: bool = cfg!(any(
 ));
 
 #[tokio::test]
+async fn release_and_loopback_clients_offer_rustls_ring_with_http1_alpn() {
+    use super::transport::{client, release_client};
+    use rhythm_sources::test_support::client_hello;
+    let addresses = [std::net::SocketAddr::from(([203, 0, 113, 1], 443))];
+    for builder in [
+        release_client("Rhythm-test", "github.com", &addresses),
+        client("Rhythm-test"),
+    ] {
+        client_hello(builder.unwrap())
+            .await
+            .assert_rustls_ring(&["http/1.1"]);
+    }
+}
+
+#[tokio::test]
 async fn loopback_transport_keeps_origin_redirects_and_sizes_bounded() {
     use super::transport::{loopback_package_url, LoopbackTransport};
     let endpoint = "http://127.0.0.1:4117/latest.json";
