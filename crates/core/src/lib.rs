@@ -22,3 +22,14 @@ mod updater;
 pub mod windows_autostart;
 #[cfg(any(windows, test, feature = "test-support"))]
 pub mod windows_identity;
+
+/// Formats stored SHA-256 digests as 64 lowercase hexadecimal characters.
+fn sha256_hex(hash: sha2::digest::Output<sha2::Sha256>) -> String {
+    use std::fmt::Write as _;
+
+    let mut hex = String::with_capacity(hash.len() * 2);
+    for byte in hash {
+        write!(hex, "{byte:02x}").expect("writing to a String cannot fail");
+    }
+    hex
+}

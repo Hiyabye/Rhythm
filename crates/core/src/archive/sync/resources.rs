@@ -186,7 +186,7 @@ pub(in crate::archive) async fn install_resource(
         mime
     };
     active(cancel)?;
-    let hash = format!("{:x}", Sha256::digest(&bytes));
+    let hash = crate::sha256_hex(Sha256::digest(&bytes));
     let extension = if resource.kind == "image" {
         match media.as_deref() {
             Some("image/png") => "png",
@@ -371,7 +371,7 @@ pub async fn local_resource(
     let bytes = tokio::fs::read(&canonical)
         .await
         .map_err(|_| "로컬 첨부 파일을 읽지 못했습니다.")?;
-    if Some(format!("{:x}", Sha256::digest(&bytes))) != resource.sha256 {
+    if Some(crate::sha256_hex(Sha256::digest(&bytes))) != resource.sha256 {
         return Err("저장된 자료가 손상되었습니다. 다시 내려받아 주세요.".into());
     }
     Ok((resource, bytes))

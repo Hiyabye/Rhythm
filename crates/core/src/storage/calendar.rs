@@ -186,7 +186,7 @@ fn valid_token(token: &str) -> bool {
             .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
 }
 fn digest(token: &str) -> String {
-    format!("{:x}", Sha256::digest(token.as_bytes()))
+    crate::sha256_hex(Sha256::digest(token.as_bytes()))
 }
 fn todo(row: &Row) -> rusqlite::Result<CalendarTodo> {
     Ok(CalendarTodo {

@@ -176,7 +176,10 @@ mod tests {
         assert_eq!(certificates.len(), expected.len());
         for (certificate, fingerprint) in certificates.iter().zip(expected) {
             assert_eq!(
-                format!("{:x}", Sha256::digest(certificate.as_ref())),
+                Sha256::digest(certificate.as_ref())
+                    .iter()
+                    .map(|byte| format!("{byte:02x}"))
+                    .collect::<String>(),
                 fingerprint
             );
         }

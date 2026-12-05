@@ -19,24 +19,15 @@ updates:
     # still tries the newest version: these 0.x bumps either wrote a broken
     # Cargo.lock (#504) or failed the run as unresolvable. Each upgrade is
     # planned in its issue: drop its entry when the upgrade lands. gpui-kit is
-    # an exact pin (#496), never moved by Dependabot. The sha2 entry also holds
-    # back the collector's 0.11 patches until #494; `cargo update` covers them.
+    # an exact pin (#496), never moved by Dependabot.
     ignore:
       - dependency-name: gpui-kit
       - dependency-name: rusqlite # #491
         versions: [">= 0.39"]
       - dependency-name: reqwest # #492
         versions: [">= 0.13"]
-      - dependency-name: sha2 # #494
-        versions: [">= 0.11"]
-      - dependency-name: tray-icon # #494
-        versions: [">= 0.26"]
       - dependency-name: windows # #495
         versions: [">= 0.62"]
-      - dependency-name: getrandom # #494
-        versions: [">= 0.4"]
-      - dependency-name: base64 # #494
-        versions: [">= 0.23"]
     groups:
       cargo:
         patterns: ["*"]

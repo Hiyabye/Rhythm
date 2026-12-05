@@ -15,7 +15,7 @@ pub(super) fn database(path: &Path, document_count: u64, resource: Option<(&str,
                 rusqlite::params![
                     name,
                     bytes.len() as i64,
-                    format!("{:x}", Sha256::digest(bytes))
+                    crate::sha256_hex(Sha256::digest(bytes))
                 ],
             )
             .unwrap();
@@ -196,7 +196,7 @@ fn a_cancel_while_a_staged_resource_is_hashed_reports_cancelled() {
 fn a_cancel_while_a_kept_model_is_hashed_reports_cancelled() {
     let root = tempfile::tempdir().unwrap();
     fs::write(root.path().join("model.gguf"), b"weights").unwrap();
-    let hash = format!("{:x}", Sha256::digest(b"weights"));
+    let hash = crate::sha256_hex(Sha256::digest(b"weights"));
     let check = |cancellation: &BackupCancellation| {
         managed_model_matches(
             root.path(),
@@ -371,14 +371,14 @@ fn complete_restore_preserves_previous_data_models_and_reconciles_missing_weight
     source_connection.execute_batch("CREATE TABLE ai_models(id TEXT,path TEXT,ownership TEXT,status TEXT,error TEXT,sha256 TEXT,bytes INTEGER); CREATE TABLE ai_preferences(active_model_id TEXT);").unwrap();
     let present_bytes = b"leave existing weights untouched";
     let absent_bytes = b"missing managed weights";
-    source_connection.execute("INSERT INTO ai_models VALUES('managed','models/managed.gguf','managed','installed',NULL,?1,?2)", rusqlite::params![format!("{:x}", Sha256::digest(present_bytes)), present_bytes.len() as i64]).unwrap();
-    source_connection.execute("INSERT INTO ai_models VALUES('missing','models/missing.gguf','managed','installed',NULL,?1,?2)", rusqlite::params![format!("{:x}", Sha256::digest(absent_bytes)), absent_bytes.len() as i64]).unwrap();
-    source_connection.execute("INSERT INTO ai_models VALUES('external','/outside/model.gguf','external','installed',NULL,?1,?2)", rusqlite::params![format!("{:x}", Sha256::digest(absent_bytes)), absent_bytes.len() as i64]).unwrap();
+    source_connection.execute("INSERT INTO ai_models VALUES('managed','models/managed.gguf','managed','installed',NULL,?1,?2)", rusqlite::params![crate::sha256_hex(Sha256::digest(present_bytes)), present_bytes.len() as i64]).unwrap();
+    source_connection.execute("INSERT INTO ai_models VALUES('missing','models/missing.gguf','managed','installed',NULL,?1,?2)", rusqlite::params![crate::sha256_hex(Sha256::digest(absent_bytes)), absent_bytes.len() as i64]).unwrap();
+    source_connection.execute("INSERT INTO ai_models VALUES('external','/outside/model.gguf','external','installed',NULL,?1,?2)", rusqlite::params![crate::sha256_hex(Sha256::digest(absent_bytes)), absent_bytes.len() as i64]).unwrap();
     source_connection.execute_batch("CREATE TABLE ai_projectors(model_id TEXT PRIMARY KEY,path TEXT,sha256 TEXT,expected_sha256 TEXT,expected_bytes INTEGER,bytes INTEGER,status TEXT,downloaded_bytes INTEGER,resume_etag TEXT,error TEXT);").unwrap();
     let present_projector = b"leave existing projector untouched";
-    source_connection.execute("INSERT INTO ai_projectors VALUES('managed','models/present-projector.gguf',?1,?1,?2,?2,'installed',?2,NULL,NULL)", rusqlite::params![format!("{:x}", Sha256::digest(present_projector)), present_projector.len() as i64]).unwrap();
-    source_connection.execute("INSERT INTO ai_projectors VALUES('missing','models/missing-projector.gguf',?1,?1,?2,?2,'installed',?2,NULL,NULL)", rusqlite::params![format!("{:x}", Sha256::digest(absent_bytes)), absent_bytes.len() as i64]).unwrap();
-    source_connection.execute("INSERT INTO ai_projectors VALUES('external','models/external-projector.gguf',?1,?1,?2,?2,'installed',?2,NULL,NULL)", rusqlite::params![format!("{:x}", Sha256::digest(absent_bytes)), absent_bytes.len() as i64]).unwrap();
+    source_connection.execute("INSERT INTO ai_projectors VALUES('managed','models/present-projector.gguf',?1,?1,?2,?2,'installed',?2,NULL,NULL)", rusqlite::params![crate::sha256_hex(Sha256::digest(present_projector)), present_projector.len() as i64]).unwrap();
+    source_connection.execute("INSERT INTO ai_projectors VALUES('missing','models/missing-projector.gguf',?1,?1,?2,?2,'installed',?2,NULL,NULL)", rusqlite::params![crate::sha256_hex(Sha256::digest(absent_bytes)), absent_bytes.len() as i64]).unwrap();
+    source_connection.execute("INSERT INTO ai_projectors VALUES('external','models/external-projector.gguf',?1,?1,?2,?2,'installed',?2,NULL,NULL)", rusqlite::params![crate::sha256_hex(Sha256::digest(absent_bytes)), absent_bytes.len() as i64]).unwrap();
     source_connection
         .execute("INSERT INTO ai_preferences VALUES('managed')", [])
         .unwrap();

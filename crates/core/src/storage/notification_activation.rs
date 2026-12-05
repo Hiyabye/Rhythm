@@ -22,7 +22,7 @@ pub fn valid_token(token: &str) -> bool {
 }
 
 fn digest(token: &str) -> String {
-    format!("{:x}", Sha256::digest(token.as_bytes()))
+    crate::sha256_hex(Sha256::digest(token.as_bytes()))
 }
 
 impl Store {

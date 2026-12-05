@@ -38,7 +38,7 @@ pub fn verify_file(
         }
         hash.update(&buffer[..n]);
     }
-    let hash = format!("{:x}", hash.finalize());
+    let hash = crate::sha256_hex(hash.finalize());
     if bytes != size || expected.is_some_and(|(h, _)| h != hash) {
         return Err("모델 파일의 SHA-256이 맞지 않습니다. 다시 설치해 주세요.".into());
     }

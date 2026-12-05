@@ -179,7 +179,11 @@ pub fn config_hash() -> &'static str {
                 hasher.update(prototype);
             }
         }
-        format!("{:x}", hasher.finalize())
+        hasher
+            .finalize()
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect()
     });
     &HASH
 }
@@ -272,10 +276,10 @@ mod tests {
 
     #[test]
     fn config_hash_is_stable_and_hex() {
-        let hash = config_hash();
-        assert_eq!(hash.len(), 64);
-        assert!(hash.bytes().all(|byte| byte.is_ascii_hexdigit()));
-        assert_eq!(hash, config_hash());
+        assert_eq!(
+            config_hash(),
+            "4e4150fdebae2e6e3e30bb8f2578f253181df5d4f13f83c0fdfa6e279a364e75"
+        );
     }
 
     #[test]

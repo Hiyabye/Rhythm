@@ -228,7 +228,7 @@ pub(super) fn meaningful_hash(article: &ArticleInput) -> Result<String, String> 
         resources,
     ))
     .map_err(|e| e.to_string())?;
-    Ok(format!("{:x}", Sha256::digest(encoded)))
+    Ok(crate::sha256_hex(Sha256::digest(encoded)))
 }
 /// Reciprocal rank fusion constant; 60 is the value from the original paper.
 const RRF_K: f64 = 60.0;

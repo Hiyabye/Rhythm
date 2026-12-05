@@ -8,4 +8,4 @@ description = "Notice embedding inputs, category prototypes and scoring shared b
 publish = false
 
 [dependencies]
-sha2 = "0.10"
+sha2 = "0.11"

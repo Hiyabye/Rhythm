@@ -25,11 +25,11 @@ fn catalog_offers_only_verified_models() {
 #[test]
 fn sha256_target_features_preserve_standard_known_answers() {
     assert_eq!(
-        format!("{:x}", Sha256::digest(b"abc")),
+        crate::sha256_hex(Sha256::digest(b"abc")),
         "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
     );
     assert_eq!(
-        format!("{:x}", Sha256::digest(vec![b'a'; 1_000_000])),
+        crate::sha256_hex(Sha256::digest(vec![b'a'; 1_000_000])),
         "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0"
     );
 }
@@ -46,6 +46,19 @@ fn gguf(architecture: &str) -> Vec<u8> {
     bytes.extend([0u8; 256]);
     bytes
 }
+#[test]
+fn verified_gguf_identity_matches_known_sha256() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("model.gguf");
+    let bytes = gguf("qwen3");
+    std::fs::write(&path, &bytes).unwrap();
+    let (hash, size) = verify_file(&path, None, &AtomicBool::new(false)).unwrap();
+    assert_eq!(
+        hash,
+        "c1aaf0880fb5cf06beaec47e2984b8d56e5d7808c56ac9b6b9d682c9d1da002d"
+    );
+    assert_eq!(size, bytes.len() as u64);
+}
 fn fixture() -> (tempfile::TempDir, Arc<Mutex<Store>>, CatalogEntry, Vec<u8>) {
     let dir = tempfile::tempdir().unwrap();
     let store = Arc::new(Mutex::new(
@@ -54,7 +67,7 @@ fn fixture() -> (tempfile::TempDir, Arc<Mutex<Store>>, CatalogEntry, Vec<u8>) {
     let bytes = gguf("qwen3");
     let mut entry = catalog().remove(0);
     entry.bytes = bytes.len() as u64;
-    entry.sha256 = format!("{:x}", Sha256::digest(&bytes));
+    entry.sha256 = crate::sha256_hex(Sha256::digest(&bytes));
     (dir, store, entry, bytes)
 }
 struct Fake {
@@ -370,7 +383,7 @@ async fn removing_custom_model_preserves_unrelated_files_and_default_model() {
     let mut default_bytes = bytes.clone();
     default_bytes.push(0);
     default_entry.bytes = default_bytes.len() as u64;
-    default_entry.sha256 = format!("{:x}", Sha256::digest(&default_bytes));
+    default_entry.sha256 = crate::sha256_hex(Sha256::digest(&default_bytes));
     let mut default_model = inventory(&default_entry);
     install(
         &store,
@@ -1440,7 +1453,7 @@ async fn removing_a_model_also_removes_its_retired_projector() {
     // still hold one beside a generation model.
     let (dir, store, _entry, model) = installed_fixture();
     let projector_bytes = gguf("clip");
-    let sha256 = format!("{:x}", Sha256::digest(&projector_bytes));
+    let sha256 = crate::sha256_hex(Sha256::digest(&projector_bytes));
     let relative = format!("models/{sha256}.gguf");
     std::fs::write(dir.path().join(&relative), &projector_bytes).unwrap();
     with_store(&store, |s| {

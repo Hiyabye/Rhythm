@@ -30,8 +30,8 @@ gpui-kit = { version = "=0.12.0", default-features = false, features = ["gpui-pr
 image = { version = "0.25", default-features = false, features = ["png"] }
 rhythm-core = { path = "../../crates/core" }
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "signal", "macros", "net", "io-util", "time"] }
-# The crate (and version) the v2.x releases' tray used, so no new crates (#344).
-tray-icon = { version = "0.25", default-features = false }
+# Provides the system tray. Disable default features to avoid Linux libappindicator.
+tray-icon = { version = "0.27", default-features = false }
 
 [target.'cfg(any(target_os = "macos", windows))'.dependencies]
 # The version GPUI uses: its `Window` hands out the native handle that the

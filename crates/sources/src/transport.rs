@@ -572,7 +572,10 @@ mod tests {
             crate::tls::decode_pem(std::str::from_utf8(STUDIUM_ROOT).unwrap()).unwrap();
         assert_eq!(certificates.len(), 1);
         assert_eq!(
-            format!("{:x}", Sha256::digest(certificates[0].as_ref())),
+            Sha256::digest(certificates[0].as_ref())
+                .iter()
+                .map(|byte| format!("{byte:02x}"))
+                .collect::<String>(),
             "7bb647a62aeeac88bf257aa522d01ffea395e0ab45c73f93f65654ec38f25a06"
         );
         studium_root().unwrap();
