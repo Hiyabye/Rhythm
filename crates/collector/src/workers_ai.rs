@@ -42,6 +42,20 @@ pub struct WorkersAi {
     token: String,
 }
 
+/// The HTTP client builder. reqwest's own Rustls setup would need a
+/// process-wide crypto provider, and a workspace build would default to native
+/// TLS.
+fn http() -> Result<reqwest::ClientBuilder, String> {
+    let tls = rhythm_sources::tls::public_config()
+        .map_err(|_| "could not prepare the TLS configuration".to_string())?;
+    Ok(reqwest::Client::builder()
+        .tls_backend_preconfigured(tls)
+        .https_only(true)
+        .redirect(reqwest::redirect::Policy::none())
+        .connect_timeout(Duration::from_secs(30))
+        .timeout(Duration::from_secs(120)))
+}
+
 impl WorkersAi {
     pub fn new(account_id: &str, token: String) -> Result<Self, String> {
         // The account ID becomes part of the URL path.
@@ -51,18 +65,7 @@ impl WorkersAi {
         if token.is_empty() || !token.bytes().all(|b| b.is_ascii_graphic()) {
             return Err("the Workers AI token is not a plain token".into());
         }
-        // reqwest's own Rustls setup would need a process-wide crypto provider,
-        // and a workspace build would default to native TLS.
-        let tls = rhythm_sources::tls::public_config()
-            .map_err(|_| "could not prepare the TLS configuration".to_string())?;
-        let http = reqwest::Client::builder()
-            .tls_backend_preconfigured(tls)
-            .https_only(true)
-            .redirect(reqwest::redirect::Policy::none())
-            .connect_timeout(Duration::from_secs(30))
-            .timeout(Duration::from_secs(120))
-            .build()
-            .map_err(|e| e.to_string())?;
+        let http = http()?.build().map_err(|e| e.to_string())?;
         Ok(Self {
             http,
             url: format!(
@@ -264,12 +267,11 @@ mod tests {
         .to_string()
     }
 
-    #[test]
-    fn client_builds_with_its_own_tls_config() {
-        // No process-wide rustls provider exists, so without `public_config`
-        // `build` panics when this crate is tested alone; with native TLS
-        // unified in (a workspace build) it would fall back to native TLS.
-        assert!(WorkersAi::new("0123456789abcdef0123456789abcdef", "token".into()).is_ok());
+    #[tokio::test]
+    async fn client_offers_rustls_ring_with_http1_alpn() {
+        rhythm_sources::test_support::client_hello(http().unwrap())
+            .await
+            .assert_rustls_ring(&["http/1.1"]);
     }
 
     #[test]

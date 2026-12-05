@@ -35,18 +35,19 @@ pub(crate) const SUPPORTED: bool = cfg!(any(
     all(target_os = "windows", target_arch = "x86_64"),
 ));
 
-#[test]
-fn release_and_loopback_clients_build_with_their_own_tls_config() {
+#[tokio::test]
+async fn release_and_loopback_clients_offer_rustls_ring_with_http1_alpn() {
     use super::transport::{client, release_client};
-    // Builds the real client with `public_config`. rhythm-core enables native TLS
-    // (`studium`), so a client without its own config would not panic here
-    // but fall back to native TLS, which this test cannot see.
+    use rhythm_sources::test_support::client_hello;
     let addresses = [std::net::SocketAddr::from(([203, 0, 113, 1], 443))];
-    assert!(release_client("Rhythm-test", "github.com", &addresses)
-        .unwrap()
-        .build()
-        .is_ok());
-    assert!(client("Rhythm-test").unwrap().build().is_ok());
+    for builder in [
+        release_client("Rhythm-test", "github.com", &addresses),
+        client("Rhythm-test"),
+    ] {
+        client_hello(builder.unwrap())
+            .await
+            .assert_rustls_ring(&["http/1.1"]);
+    }
 }
 
 #[tokio::test]

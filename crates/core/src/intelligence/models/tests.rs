@@ -530,13 +530,13 @@ async fn missing_custom_directory_never_redirects_install_or_remove_to_default()
     assert_eq!(std::fs::read(replacement.join(&filename)).unwrap(), bytes);
     assert!(!original.exists());
 }
-#[test]
-fn download_client_builds_with_its_own_tls_config() {
-    // Builds the real client with `public_config`. rhythm-core enables native TLS
-    // (`studium`), so a client without its own config would not panic here
-    // but fall back to native TLS, which this test cannot see.
+#[tokio::test]
+async fn download_client_offers_rustls_ring_with_http1_alpn() {
     let addresses = [std::net::SocketAddr::from(([203, 0, 113, 1], 443))];
-    assert!(download_client("huggingface.co", &addresses, "Rhythm-test").is_ok());
+    let builder = download_client("huggingface.co", &addresses, "Rhythm-test").unwrap();
+    rhythm_sources::test_support::client_hello(builder)
+        .await
+        .assert_rustls_ring(&["http/1.1"]);
 }
 #[test]
 fn catalog_provenance_and_destination_policy() {

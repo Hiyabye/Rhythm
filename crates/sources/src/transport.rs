@@ -220,7 +220,9 @@ impl Client {
         })?;
         // Resolve once, validate every answer, and pin this connection to those
         // answers.
-        let client = http_client(host, &addresses, access, self.user_agent)?;
+        let client = client_builder(host, &addresses, access, self.user_agent)?
+            .build()
+            .map_err(|_| Failure::Fatal("안전한 HTTPS 연결을 준비하지 못했습니다.".into()))?;
         // Held until the response headers arrive, so the server sees one
         // request at a time; the body streams without it.
         let gate = self.pace(server, cancel).await?;
@@ -436,15 +438,15 @@ fn is_studium(access: Access) -> bool {
 fn is_studium(_: Access) -> bool {
     false
 }
-/// The reqwest client of one attempt, pinned to `addresses`, the public DNS
+/// The reqwest client builder of one attempt, pinned to `addresses`, the public DNS
 /// answers already checked for `host`. Automatic redirects and proxies must not
 /// bypass the same policy.
-fn http_client(
+fn client_builder(
     host: &str,
     addresses: &[SocketAddr],
     #[cfg_attr(not(feature = "studium"), allow(unused_variables))] access: Access,
     user_agent: &'static str,
-) -> Result<reqwest::Client, Failure> {
+) -> Result<reqwest::ClientBuilder, Failure> {
     let builder = reqwest::Client::builder();
     // The seat server offers only TLS 1.2 CBC cipher suites, which rustls
     // does not implement. Only the exact Studium origin uses OS TLS, with
@@ -466,7 +468,7 @@ fn http_client(
     let builder = builder.tls_backend_preconfigured(
         crate::tls::config().map_err(|error| Failure::Fatal(error.into()))?,
     );
-    builder
+    Ok(builder
         .https_only(true)
         .no_proxy()
         .redirect(reqwest::redirect::Policy::none())
@@ -476,9 +478,7 @@ fn http_client(
         // below. A body that stalls still ends after this idle time.
         .read_timeout(HEADER_WAIT)
         .pool_max_idle_per_host(0)
-        .user_agent(user_agent)
-        .build()
-        .map_err(|_| Failure::Fatal("안전한 HTTPS 연결을 준비하지 못했습니다.".into()))
+        .user_agent(user_agent))
 }
 /// Sectigo Public Server Authentication Root R46, the root of the
 /// `libseat.sogang.ac.kr` chain (provenance in `certificates/README.md`).
@@ -591,25 +591,29 @@ mod tests {
         );
         studium_root().unwrap();
     }
-    #[test]
-    fn every_access_builds_its_client_without_a_process_wide_crypto_provider() {
-        // Rhythm installs no process-wide rustls provider; a client without its
-        // own TLS config would panic in `build` (reqwest `rustls-no-provider`)
-        // when this crate is tested without native TLS (no `studium` and no
-        // workspace build), and fall back to native TLS otherwise.
+    fn builder(host: &str, port: u16, access: Access) -> reqwest::ClientBuilder {
+        let addresses = [SocketAddr::from(([203, 0, 113, 1], port))];
+        client_builder(host, &addresses, access, TEST_AGENT)
+            .unwrap_or_else(|_| panic!("prepare the {access:?} client"))
+    }
+    #[tokio::test]
+    async fn school_accesses_offer_rustls_ring_without_alpn() {
+        // Rhythm installs no process-wide rustls provider. A client without
+        // its own config would panic in `build` without native TLS, or offer
+        // native TLS suites where `studium` is on; the ClientHello shows both.
         assert!(rustls::crypto::CryptoProvider::get_default().is_none());
-        let addresses = [SocketAddr::from(([203, 0, 113, 1], 443))];
         for access in [Access::Source, Access::EmbeddedImage, Access::Calendar] {
-            assert!(http_client("www.sogang.ac.kr", &addresses, access, TEST_AGENT).is_ok());
+            crate::test_support::client_hello(builder("www.sogang.ac.kr", 443, access))
+                .await
+                .assert_rustls_ring(&[]);
         }
-        #[cfg(feature = "studium")]
-        assert!(http_client(
-            "libseat.sogang.ac.kr",
-            &[SocketAddr::from(([203, 0, 113, 1], 444))],
-            Access::Studium,
-            TEST_AGENT
-        )
-        .is_ok());
+    }
+    #[cfg(feature = "studium")]
+    #[tokio::test]
+    async fn studium_offers_native_tls_without_alpn() {
+        crate::test_support::client_hello(builder("libseat.sogang.ac.kr", 444, Access::Studium))
+            .await
+            .assert_native_without_alpn();
     }
     #[test]
     fn community_policy_is_limited_to_current_routes_and_robots_allowed_resources() {

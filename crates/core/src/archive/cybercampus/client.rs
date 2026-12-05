@@ -116,11 +116,11 @@ impl Http for Reqwest {
         }
     }
 }
-/// The client of one request, pinned to the public `addresses` just checked
-/// for the eClass host. Same pinned-DNS, no-proxy, no-redirect policy as the
-/// archive transport.
-fn client(addresses: &[SocketAddr], user_agent: &str) -> Result<reqwest::Client, String> {
-    reqwest::Client::builder()
+/// The client builder of one request, pinned to the public `addresses` just
+/// checked for the eClass host. Same pinned-DNS, no-proxy, no-redirect policy
+/// as the archive transport.
+fn client(addresses: &[SocketAddr], user_agent: &str) -> Result<reqwest::ClientBuilder, String> {
+    Ok(reqwest::Client::builder()
         .tls_backend_preconfigured(rhythm_sources::tls::config()?)
         .https_only(true)
         .no_proxy()
@@ -131,9 +131,7 @@ fn client(addresses: &[SocketAddr], user_agent: &str) -> Result<reqwest::Client,
         // eClass rejects requests without a browser user agent (eclass-cli).
         .user_agent(format!(
             "Mozilla/5.0 (compatible) AppleWebKit/537.36 Chrome/120.0.0.0 Safari/537.36 {user_agent}"
-        ))
-        .build()
-        .map_err(|_| "안전한 HTTPS 연결을 준비하지 못했습니다.".into())
+        )))
 }
 async fn send(
     url: &Url,
@@ -156,7 +154,9 @@ async fn send(
     {
         return Err("공개 인터넷 주소가 아닌 사이버캠퍼스 요청을 차단했습니다.".into());
     }
-    let client = client(&addresses, user_agent)?;
+    let client = client(&addresses, user_agent)?
+        .build()
+        .map_err(|_| "안전한 HTTPS 연결을 준비하지 못했습니다.")?;
     let request = match method {
         Method::Get => client.get(url.clone()),
         Method::Post(form) => client.post(url.clone()).form(form),
@@ -503,12 +503,12 @@ fn login_page(body: &str) -> bool {
 mod tests {
     use super::*;
 
-    #[test]
-    fn client_builds_with_its_own_tls_config() {
-        // Builds the real client with `tls::config`. rhythm-core enables native TLS
-        // (`studium`), so a client without its own config would not panic here
-        // but fall back to native TLS, which this test cannot see.
+    #[tokio::test]
+    async fn client_offers_rustls_ring_without_alpn() {
         let addresses = [SocketAddr::from(([203, 0, 113, 1], 443))];
-        assert!(client(&addresses, "Rhythm-test").is_ok());
+        let builder = client(&addresses, "Rhythm-test").unwrap();
+        rhythm_sources::test_support::client_hello(builder)
+            .await
+            .assert_rustls_ring(&[]);
     }
 }

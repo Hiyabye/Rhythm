@@ -29,6 +29,9 @@ webpki-roots = "1"
 # (without ALPN). Only the desktop app enables it; the collector stays
 # Rustls-only.
 studium = ["reqwest/native-tls-no-alpn"]
+# The loopback ClientHello probe (`test_support`) for the app's and the
+# collector's tests. Enable only as a dev-dependency.
+test-support = []
 
 [dev-dependencies]
 http = "1"

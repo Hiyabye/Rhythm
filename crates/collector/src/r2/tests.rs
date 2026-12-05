@@ -262,21 +262,11 @@ fn listings_are_parsed_and_truncation_is_refused() {
     assert!(parse_list("<Error><Code>AccessDenied</Code></Error>").is_err());
 }
 
-#[test]
-fn client_builds_with_its_own_tls_config() {
-    // No process-wide rustls provider exists, so without `public_config`
-    // `build` panics when this crate is tested alone; with native TLS
-    // unified in (a workspace build) it would fall back to native TLS.
-    let credentials = Credentials {
-        access_key_id: "id".into(),
-        secret_access_key: "secret".into(),
-    };
-    assert!(R2::new(
-        "0123456789abcdef0123456789abcdef",
-        "rhythm-state",
-        credentials
-    )
-    .is_ok());
+#[tokio::test]
+async fn client_offers_rustls_ring_with_http1_alpn() {
+    rhythm_sources::test_support::client_hello(http().unwrap())
+        .await
+        .assert_rustls_ring(&["http/1.1"]);
 }
 
 #[test]

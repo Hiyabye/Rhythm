@@ -50,6 +50,7 @@ windows = { version = "0.62", features = ["Data_Xml_Dom", "UI_Notifications", "F
 keyring = { version = "4.2", default-features = false, features = ["v1", "windows-native-keyring-store"] }
 
 [dev-dependencies]
+rhythm-sources = { path = "../sources", features = ["test-support"] }
 tokio = { version = "1", features = ["test-util"] }
 rhythm-feed = { path = "../feed", features = ["test-keys"] }
 tempfile = "3"
