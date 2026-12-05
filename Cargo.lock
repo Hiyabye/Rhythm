@@ -4676,10 +4676,11 @@ dependencies = [
 
 [[package]]
 name = "muda"
-version = "0.20.0"
+version = "0.22.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cca139e57da4383727f189e43e66e84fa372347027fc996f9f1a007ec0a37996"
+checksum = "3e7609cfd65ff44fcff6158e8213370778297a978c1bc0633be63a79b8900a73"
 dependencies = [
+ "block2 0.6.2",
  "crossbeam-channel",
  "dpi",
  "keyboard-types",
@@ -4687,7 +4688,7 @@ dependencies = [
  "objc2-app-kit 0.3.2",
  "objc2-core-foundation",
  "objc2-foundation 0.3.2",
- "once_cell",
+ "objc2-ui-kit",
  "png",
  "thiserror 2.0.21",
  "windows-sys 0.61.2",
@@ -6585,12 +6586,12 @@ dependencies = [
 name = "rhythm-core"
 version = "0.0.0"
 dependencies = [
- "base64 0.22.1",
+ "base64 0.23.1",
  "block2 0.6.2",
  "chrono",
  "dirs 7.0.0",
  "encoding_rs",
- "getrandom 0.3.4",
+ "getrandom 0.4.3",
  "keyring",
  "mac-usernotifications",
  "minisign-verify",
@@ -6604,7 +6605,7 @@ dependencies = [
  "semver",
  "serde",
  "serde_json",
- "sha2 0.10.9",
+ "sha2 0.11.3",
  "tempfile",
  "tokio",
  "url",
@@ -6616,7 +6617,7 @@ dependencies = [
 name = "rhythm-embed"
 version = "0.0.0"
 dependencies = [
- "sha2 0.10.9",
+ "sha2 0.11.3",
 ]
 
 [[package]]
@@ -6633,7 +6634,7 @@ dependencies = [
 name = "rhythm-sources"
 version = "0.0.0"
 dependencies = [
- "base64 0.22.1",
+ "base64 0.23.1",
  "http",
  "http-body",
  "pdf-extract",
@@ -6643,7 +6644,7 @@ dependencies = [
  "scraper",
  "serde",
  "serde_json",
- "sha2 0.10.9",
+ "sha2 0.11.3",
  "tokio",
  "url",
  "webpki-roots",
@@ -7237,7 +7238,6 @@ dependencies = [
  "cfg-if",
  "cpufeatures 0.2.17",
  "digest 0.10.7",
- "sha2-asm",
 ]
 
 [[package]]
@@ -7249,15 +7249,6 @@ dependencies = [
  "cfg-if",
  "cpufeatures 0.3.1",
  "digest 0.11.3",
-]
-
-[[package]]
-name = "sha2-asm"
-version = "0.6.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b845214d6175804686b2bd482bcffe96651bb2d1200742b712003504a2dac1ab"
-dependencies = [
- "cc",
 ]
 
 [[package]]
@@ -8123,9 +8114,9 @@ dependencies = [
 
 [[package]]
 name = "tray-icon"
-version = "0.25.1"
+version = "0.27.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b2b9c52859a94554803ccd4a24b98f74148ebc73b90676d783f3490b1bff9d72"
+checksum = "19886363e700addca09f3787a1394eda88a80c89b9305f96effb9ea5ce09146d"
 dependencies = [
  "crossbeam-channel",
  "muda",
@@ -8134,7 +8125,6 @@ dependencies = [
  "objc2-core-foundation",
  "objc2-core-graphics",
  "objc2-foundation 0.3.2",
- "once_cell",
  "png",
  "thiserror 2.0.21",
  "windows-sys 0.61.2",

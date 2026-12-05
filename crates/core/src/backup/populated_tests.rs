@@ -9,7 +9,7 @@ use crate::storage::{
 };
 
 fn digest(bytes: &[u8]) -> String {
-    format!("{:x}", Sha256::digest(bytes))
+    crate::sha256_hex(Sha256::digest(bytes))
 }
 
 /// Deterministic incompressible bytes, so large entries exercise real copying.
@@ -1264,7 +1264,7 @@ fn table_digests(path: &Path) -> std::collections::BTreeMap<String, (u64, String
                 }
                 hash.update(b"\x1e");
             }
-            (table, (count, format!("{:x}", hash.finalize())))
+            (table, (count, crate::sha256_hex(hash.finalize())))
         })
         .collect()
 }

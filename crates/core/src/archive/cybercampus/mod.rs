@@ -118,7 +118,7 @@ fn canonical_url() -> String {
 /// another view) again.
 fn fingerprint(row: &parser::NoticeRow) -> String {
     let digest = Sha256::digest(format!("{}\n{}", row.title, row.preview));
-    format!("list:{:x}", digest)[..37].to_owned()
+    format!("list:{}", crate::sha256_hex(digest))[..37].to_owned()
 }
 /// Carries the TODO list's contribution of the last successful sync into a
 /// fresh task list: the `pending` flag of rows both have and the stored rows
@@ -485,7 +485,7 @@ enum Fetched {
 }
 /// `skipped_articles` keeps a 64-character hash of the list fingerprint.
 fn skipped_marker(marker: &str) -> String {
-    format!("{:x}", Sha256::digest(marker))
+    crate::sha256_hex(Sha256::digest(marker))
 }
 
 #[allow(clippy::too_many_arguments)]

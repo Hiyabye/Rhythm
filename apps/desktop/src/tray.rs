@@ -6,6 +6,7 @@
 
 use crate::studium::summary::{self, Summary};
 use gpui_kit::{App, Global};
+use std::sync::Arc;
 use tray_icon::{
     menu::{Menu, MenuEvent, MenuId, MenuItem, PredefinedMenuItem, Submenu},
     Icon, TrayIcon, TrayIconBuilder,
@@ -44,15 +45,17 @@ pub(crate) fn install(cx: &mut App) -> bool {
 }
 
 fn build() -> Result<TrayIcon, String> {
-    TrayIconBuilder::new()
+    let builder = TrayIconBuilder::new()
         .with_menu(Box::new(menu(&[])?))
         .with_menu_on_left_click(true)
-        .with_tooltip("Rhythm")
-        .with_icon(icon()?)
-        // The monochrome template follows the macOS menu bar's appearance.
-        .with_icon_as_template(cfg!(target_os = "macos"))
-        .build()
-        .map_err(|error| error.to_string())
+        .with_tooltip("Rhythm");
+    let icon = icon()?;
+    // The monochrome template follows the macOS menu bar's appearance.
+    #[cfg(target_os = "macos")]
+    let builder = builder.with_icon_templated(icon);
+    #[cfg(not(target_os = "macos"))]
+    let builder = builder.with_icon(icon);
+    builder.build().map_err(|error| error.to_string())
 }
 
 /// 「Rhythm 열기」, the 열람실 현황 submenu when there are rows, and 「Rhythm
@@ -111,7 +114,10 @@ fn icon() -> Result<Icon, String> {
         .map_err(|error| error.to_string())?
         .into_rgba8();
     let (width, height) = image.dimensions();
-    Icon::from_rgba(image.into_raw(), width, height).map_err(|error| error.to_string())
+    // Keep the template at 18 points, the height tray-icon previously used.
+    // Windows ignores the scale and uses the existing 32×32 icon.
+    Icon::from_rgba_with_scale(image.into_raw(), width, height, f64::from(height) / 18.0)
+        .map_err(|error| error.to_string())
 }
 
 /// Runs the menu's clicks on the UI thread. muda calls the handler on the
@@ -119,9 +125,9 @@ fn icon() -> Result<Icon, String> {
 fn serve(cx: &mut App) {
     let (open, quit) = (MenuId::new(OPEN), MenuId::new(QUIT));
     let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel();
-    MenuEvent::set_event_handler(Some(move |event: MenuEvent| {
+    MenuEvent::set_event_handler(Some(Arc::new(move |event| {
         let _ = sender.send(event.id);
-    }));
+    })));
     cx.spawn(async move |cx| {
         while let Some(id) = receiver.recv().await {
             if id == open {

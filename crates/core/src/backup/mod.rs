@@ -284,7 +284,7 @@ fn hash_file(
         }
         hash.update(&buf[..n]);
     }
-    Ok((size, format!("{:x}", hash.finalize())))
+    Ok((size, crate::sha256_hex(hash.finalize())))
 }
 /// A downloaded resource row with its database-recorded size and SHA-256.
 struct ReferencedResource {
@@ -481,7 +481,7 @@ fn create_cancellable(
             zip.write_all(&buffer[..n])
                 .map_err(|_| "백업 파일을 기록하지 못했습니다. 저장 공간을 확인해 주세요.")?;
         }
-        let sha256 = format!("{:x}", hash.finalize());
+        let sha256 = crate::sha256_hex(hash.finalize());
         if let Some((expected_bytes, expected_hash)) = expected {
             if bytes != *expected_bytes || &sha256 != expected_hash {
                 return Err(format!(
@@ -640,7 +640,7 @@ fn verify_zip<R: Read + io::Seek>(
                     .map_err(|_| "복원 임시 파일을 기록하지 못했습니다.")?;
             }
         }
-        if copied != entry.bytes || format!("{:x}", hash.finalize()) != entry.sha256 {
+        if copied != entry.bytes || crate::sha256_hex(hash.finalize()) != entry.sha256 {
             return Err(format!("백업 파일 무결성 확인 실패: {}", entry.path));
         }
         if let Some(out) = output {

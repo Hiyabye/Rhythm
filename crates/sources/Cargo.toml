@@ -13,7 +13,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 url = "2"
 pdf-extract = "0.12"
-base64 = "0.22"
+base64 = "0.23"
 # Rustls is the backend of every client; only the `studium` feature adds OS TLS.
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
@@ -29,6 +29,6 @@ studium = ["reqwest/native-tls"]
 [dev-dependencies]
 http = "1"
 http-body = "1"
-sha2 = "0.10"
+sha2 = "0.11"
 tokio = { version = "1", features = ["rt-multi-thread", "test-util"] }
 rusqlite = { version = "0.38", default-features = false, features = ["bundled"] }
