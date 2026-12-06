@@ -54,9 +54,10 @@ def grid(dx=0):
     return picture
 
 
-def detections(lines):
+def detections(lines, score=0.99):
     """One detection per line, stacked vertically."""
-    return [{"text": text, "left": 10, "top": i * 20 + 2, "bottom": i * 20 + 16} for i, text in enumerate(lines)]
+    return [{"text": text, "left": 10, "top": i * 20 + 2, "bottom": i * 20 + 16, "score": score}
+            for i, text in enumerate(lines)]
 
 
 class IdentityTests(unittest.TestCase):
@@ -128,39 +129,64 @@ class IdentityTests(unittest.TestCase):
 
 
 class OfferingTests(unittest.TestCase):
+    def test_low_confidence_dish_makes_the_cell_unknown(self):
+        found = detections(["믿감"], score=0.759)
+        self.assertEqual(meal_ocr.offering(meal_ocr.rows(found)),
+                         {"status": "unknown", "items": [], "time": None})
+
+    def test_confidence_exactly_at_the_cutoff_is_kept(self):
+        self.assertEqual(meal_ocr.offering([("밀감", 0.8)]),
+                         {"status": "available", "items": ["밀감"], "time": None})
+
+    def test_low_confidence_decorations_are_ignored(self):
+        lines = [("#수제베이커리#", 0.5), ("추천", 0.5), (" ", 0.5), ("카라멜애플파이", 0.99)]
+        self.assertEqual(meal_ocr.offering(lines),
+                         {"status": "available", "items": ["카라멜애플파이"], "time": None})
+
+    def test_low_confidence_closure_is_unknown(self):
+        self.assertEqual(meal_ocr.offering([("미운영", 0.79)]),
+                         {"status": "unknown", "items": [], "time": None})
+
+    def test_one_low_confidence_line_makes_the_whole_cell_unknown(self):
+        self.assertEqual(meal_ocr.offering([("쌀밥", 0.99), ("믿감", 0.759)]),
+                         {"status": "unknown", "items": [], "time": None})
+
     def test_typo_is_kept_blank_is_unknown_closure_is_closed(self):
-        self.assertEqual(meal_ocr.offering(["계란짐"])["items"], ["계란짐"])
+        self.assertEqual(meal_ocr.offering([("계란짐", 0.99)])["items"], ["계란짐"])
         self.assertEqual(meal_ocr.offering([])["status"], "unknown")
-        self.assertEqual(meal_ocr.offering(["토요일석식미운영"]),
+        self.assertEqual(meal_ocr.offering([("토요일석식미운영", 0.99)]),
                          {"status": "closed", "items": [], "time": None})
 
     def test_badges_alone_are_not_items(self):
-        for lines in (["강력추"], ["강력추천"], ["HIT"], ["#수제베이커리#"], ["#Self 베이커리"]):
-            self.assertEqual(meal_ocr.offering(lines)["status"], "unknown")
-        self.assertEqual(meal_ocr.offering(["#수제베이커리#", "카라멜애플파이"])["items"], ["카라멜애플파이"])
+        for badge in ("강력추", "강력추천", "HIT", "#수제베이커리#", "#Self 베이커리"):
+            self.assertEqual(meal_ocr.offering([(badge, 0.99)])["status"], "unknown")
 
     def test_printed_time_is_kept_apart_from_items(self):
-        self.assertEqual(meal_ocr.offering(["11:40", "돈까스덮밥"]),
+        self.assertEqual(meal_ocr.offering([("11:40", 0.99), ("돈까스덮밥", 0.99)]),
                          {"status": "available", "items": ["돈까스덮밥"], "time": "11:40"})
-        self.assertEqual(meal_ocr.offering(["9:30", "덮밥"])["time"], "09:30")
-        self.assertIsNone(meal_ocr.offering(["쌀밥"])["time"])
-        self.assertEqual(meal_ocr.offering(["11:40"])["status"], "unknown")
-        self.assertIsNone(meal_ocr.offering(["11:40", "12:00", "쌀밥"])["time"])
+        self.assertEqual(meal_ocr.offering([("9:30", 0.99), ("덮밥", 0.99)])["time"], "09:30")
+        self.assertIsNone(meal_ocr.offering([("쌀밥", 0.99)])["time"])
+        self.assertEqual(meal_ocr.offering([("11:40", 0.99)])["status"], "unknown")
+        self.assertIsNone(meal_ocr.offering([("11:40", 0.99), ("12:00", 0.99), ("쌀밥", 0.99)])["time"])
 
     def test_items_continue_across_ampersands_and_lose_stray_jamo(self):
         # 2026-11-23 Wednesday dinner (two printed lines) and Monday breakfast
         # (the sticker added a `ㄷ`).
-        self.assertEqual(meal_ocr.offering(["치즈 함박스테이크", "& 데미그라소스", "핫바"])["items"],
+        self.assertEqual(meal_ocr.offering([("치즈 함박스테이크", 0.99), ("& 데미그라소스", 0.99), ("핫바", 0.99)])["items"],
                          ["치즈 함박스테이크&데미그라소스", "핫바"])
-        self.assertEqual(meal_ocr.offering(["돼지불백전골&ㄷ 당면사리"])["items"], ["돼지불백전골&당면사리"])
-        self.assertEqual(meal_ocr.offering(["돼지불백전골 &", "당면사리"])["items"], ["돼지불백전골&당면사리"])
-        self.assertEqual(meal_ocr.offering(["씨리얼 2종/ 우유"])["items"], ["씨리얼 2종/우유"])
+        self.assertEqual(meal_ocr.offering([("돼지불백전골&ㄷ 당면사리", 0.99)])["items"], ["돼지불백전골&당면사리"])
+        self.assertEqual(meal_ocr.offering([("돼지불백전골 &", 0.99), ("당면사리", 0.99)])["items"], ["돼지불백전골&당면사리"])
+        self.assertEqual(meal_ocr.offering([("씨리얼 2종/ 우유", 0.99)])["items"], ["씨리얼 2종/우유"])
+
+    def test_detection_keeps_the_confidence_score(self):
+        box = [(10, 2), (60, 2), (60, 16), (10, 16)]
+        self.assertEqual(meal_ocr.detection(box, "밀감", 0.87)["score"], 0.87)
 
     def test_rows_join_fragments_of_one_printed_line(self):
-        found = [{"text": "함박스테이크", "left": 60, "top": 1, "bottom": 15},
-                 {"text": "치즈", "left": 10, "top": 0, "bottom": 14},
-                 {"text": "& 데미그라소스", "left": 20, "top": 20, "bottom": 34}]
-        self.assertEqual(meal_ocr.rows(found), ["치즈 함박스테이크", "& 데미그라소스"])
+        found = [{"text": "함박스테이크", "left": 60, "top": 0, "bottom": 14, "score": 0.99},
+                 {"text": "치즈", "left": 10, "top": 1, "bottom": 15, "score": 0.76},
+                 {"text": "& 데미그라소스", "left": 20, "top": 20, "bottom": 34, "score": 0.95}]
+        self.assertEqual(meal_ocr.rows(found), [("치즈 함박스테이크", 0.76), ("& 데미그라소스", 0.95)])
 
 
 class JobTests(unittest.TestCase):
@@ -331,9 +357,9 @@ class GeometryTests(unittest.TestCase):
             if read is not None:
                 read.append(stem)
             if stem == "banner":
-                return detections(["2026.10.05~10.11"] if wrong_banner else banner)
+                return detections(["2026.10.05~10.11"] if wrong_banner else banner, score=0.75)
             if stem.startswith("day_header_"):
-                return detections(headers[int(stem.rsplit("_", 1)[1])])
+                return detections(headers[int(stem.rsplit("_", 1)[1])], score=0.75)
             if stem.startswith("cup_rice_"):
                 return []
             if stem == "dinner_5":

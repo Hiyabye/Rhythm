@@ -27,7 +27,7 @@ use url::Url;
 pub const SOURCE_ID: &str = "dorm-menu";
 /// Must equal `VERSION` in `meal-ocr/meal_ocr.py`. A result of another version
 /// is never read; an image read by an older version is offered again.
-pub const OCR_VERSION: &str = "meal-ocr-1";
+pub const OCR_VERSION: &str = "meal-ocr-2";
 /// The OCR step's own limits on an image.
 const MAX_IMAGE_BYTES: usize = 5 * 1024 * 1024;
 const MAX_RESULT_BYTES: u64 = 256 * 1024;
