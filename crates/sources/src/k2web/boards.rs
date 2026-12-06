@@ -125,7 +125,7 @@ pub const K2WEB_BOARDS: &[K2webBoard] = &[
     board("outbound-programs", "해외 교류 프로그램", "해외 교류 프로그램", "서강대학교 · 국제팀 아웃바운드", "sogang-outbound", "outbound", 1919, 614, 10, Skin::Table),
     board("outbound-events", "행사 공지", "행사 공지", "서강대학교 · 국제팀 아웃바운드", "sogang-outbound", "outbound", 2147, 616, 10, Skin::Table),
     board("dasoni-notice", "주요 공지사항", "공지사항", "서강대학교 · 장애학생지원센터", "sogang-dasoni", "dasoni", 11969, 3885, 10, Skin::Table),
-    board("dasoni-assistants", "교육지원인력활동 공지사항", "교육지원인력 활동 공지", "서강대학교 · 장애학생지원센터", "sogang-dasoni", "dasoni", 11966, 3881, 7, Skin::Table),
+    board("dasoni-assistants", "교육지원인력활동 공지사항", "활동보고서 제출 안내", "서강대학교 · 장애학생지원센터", "sogang-dasoni", "dasoni", 11966, 3881, 7, Skin::Table),
     board("dasoni-jobs", "채용정보", "진로·취업 정보", "서강대학교 · 장애학생지원센터", "sogang-dasoni", "dasoni", 11970, 3887, 7, Skin::Table),
     board("character-notice", "센터 공지사항", "센터 공지사항", "서강대학교 · 인성교육센터", "sogang-character", "character", 10068, 2932, 10, Skin::Table),
     board("wholeperson-academic", "학사공지", "학사공지", "서강대학교 · 전인교육원", "sogang-wholeperson", "wholeperson", 2591, 782, 10, Skin::Table),

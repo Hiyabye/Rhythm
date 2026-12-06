@@ -254,6 +254,29 @@ fn a_site_wide_pin_of_another_board_is_left_to_that_board() {
 }
 
 #[test]
+fn dasoni_assistants_parses_the_renamed_menu_with_intro_block() {
+    let board = board("dasoni-assistants");
+    let list = include_str!("k2web-dasoni-assistants-list.html");
+    let page = listing(board, 1, list).unwrap();
+    assert_eq!(
+        (page.total_pages, pins(&page), page.entries.len()),
+        (25, 0, 7)
+    );
+    assert_eq!(
+        entry_of(&page, "399009").url,
+        "https://new-cms.sogang.ac.kr/bbs/dasoni/3881/399009/artclView.do"
+    );
+
+    let old_title = list.replacen(
+        "<title>활동보고서 제출 안내</title>",
+        "<title>교육지원인력 활동 공지</title>",
+        1,
+    );
+    assert_ne!(old_title, list);
+    assert!(listing(board, 1, &old_title).is_err());
+}
+
+#[test]
 fn gallery_boards_read_cards_and_their_ordinals() {
     let first = listing(
         board("liberalarts-posters"),
