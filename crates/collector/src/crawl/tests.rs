@@ -17,6 +17,7 @@ const GENERAL_IDS: u64 = 1_000_000_000;
 
 const MAIN: &str = "sogang-academic";
 const MECHANICAL: &str = "me-general";
+const MECHANICAL_ROBOTS: &str = "https://me.sogang.ac.kr/robots.txt";
 const MECHANICAL_SITEMAP: &str = "https://me.sogang.ac.kr/sitemap.xml";
 const MECHANICAL_DETAIL: &str = "https://me.sogang.ac.kr/ko/board/notice/1";
 
@@ -38,6 +39,8 @@ struct Fake {
     extra: Mutex<HashMap<String, (String, String)>>,
     /// URLs answered with HTTP 404.
     not_found: Mutex<HashSet<String>>,
+    /// HTTP errors by exact URL.
+    http_errors: Mutex<HashMap<String, FetchError>>,
     calls: Mutex<Vec<(String, Validators)>>,
     /// `Transport::server` answers by host; others are unknown.
     servers: Mutex<HashMap<String, IpAddr>>,
@@ -58,6 +61,7 @@ impl Fake {
             robots: Mutex::new("User-agent: *\nAllow: /\n".into()),
             extra: Mutex::default(),
             not_found: Mutex::default(),
+            http_errors: Mutex::default(),
             calls: Mutex::default(),
             servers: Mutex::default(),
             delay: Mutex::default(),
@@ -168,6 +172,9 @@ impl Transport for Fake {
         };
         if self.not_found.lock().unwrap().contains(url.as_str()) {
             return Err(FetchError::http(404, "없는 공지".into()));
+        }
+        if let Some(error) = self.http_errors.lock().unwrap().get(url.as_str()).cloned() {
+            return Err(error);
         }
         if let Some((text, mime)) = self.extra.lock().unwrap().get(url.as_str()).cloned() {
             return body(text, &mime, None);
@@ -1043,6 +1050,106 @@ async fn a_rate_limited_notice_stops_the_board_without_requesting_the_rest() {
         "a refusal is not a skipped notice"
     );
     assert_eq!(notices(&state).len(), 1);
+}
+
+#[tokio::test]
+async fn refused_robots_blocks_both_boards_with_one_request_per_run() {
+    for status in [403, 401] {
+        let state = State::open_in_memory().unwrap();
+        let fake = Fake::new(vec![vec![2]]);
+        let message = format!("공개 자료에 접근할 수 없습니다. (HTTP {status})");
+        fake.http_errors.lock().unwrap().insert(
+            MECHANICAL_ROBOTS.into(),
+            FetchError::http(status, message.clone()),
+        );
+        let boards = [
+            definition(MECHANICAL),
+            definition("me-academic"),
+            definition(MAIN),
+        ];
+        for run in 1..=2 {
+            let report = run_boards(
+                &state,
+                &fake,
+                &boards,
+                Budget::default(),
+                &AtomicBool::new(false),
+            )
+            .await;
+            let mechanical_paths: Vec<_> = fake
+                .paths()
+                .into_iter()
+                .filter(|path| path.starts_with("https://me.sogang.ac.kr/"))
+                .collect();
+            assert_eq!(mechanical_paths, vec![MECHANICAL_ROBOTS; run]);
+            for (id, outcome) in &report.outcomes[..2] {
+                assert_eq!(outcome, &Err(BoardError::Blocked(message.clone())));
+                let board = state.board(id).unwrap();
+                assert_eq!(board.status, "failed");
+                assert_eq!(board.last_error.as_deref(), Some(message.as_str()));
+                assert_eq!(board.consecutive_failures, run as u64);
+            }
+            assert!(report.outcomes[2].1.is_ok());
+            assert_eq!(state.board(MAIN).unwrap().status, "completed");
+        }
+    }
+}
+
+#[tokio::test]
+async fn other_robots_http_errors_fail_and_are_retried_by_the_next_board() {
+    for status in [404, 429, 500] {
+        let state = State::open_in_memory().unwrap();
+        let fake = Fake::new(vec![]);
+        let message = format!("모의 HTTP 오류 ({status})");
+        fake.http_errors.lock().unwrap().insert(
+            MECHANICAL_ROBOTS.into(),
+            FetchError::http(status, message.clone()),
+        );
+        let boards = [definition(MECHANICAL), definition("me-academic")];
+        let report = run_boards(
+            &state,
+            &fake,
+            &boards,
+            Budget::default(),
+            &AtomicBool::new(false),
+        )
+        .await;
+        assert_eq!(fake.paths(), [MECHANICAL_ROBOTS; 2]);
+        assert_eq!(report.outcomes.len(), 2);
+        for (_, outcome) in report.outcomes {
+            assert_eq!(outcome, Err(BoardError::Failed(message.clone())));
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_refused_listing_fails_the_board_without_blocking_its_origin() {
+    let state = State::open_in_memory().unwrap();
+    let fake = Fake::new(vec![vec![2]]);
+    let boards = [definition(MAIN), definition(GENERAL)];
+    let list = parser::list_url(&boards[0], 1).unwrap().to_string();
+    let message = "공개 자료에 접근할 수 없습니다. (HTTP 403)";
+    fake.http_errors
+        .lock()
+        .unwrap()
+        .insert(list.clone(), FetchError::http(403, message.into()));
+    let report = run_boards(
+        &state,
+        &fake,
+        &boards,
+        Budget::default(),
+        &AtomicBool::new(false),
+    )
+    .await;
+    assert_eq!(
+        report.outcomes,
+        [
+            (MAIN.into(), Err(BoardError::Failed(message.into()))),
+            (GENERAL.into(), Ok(())),
+        ]
+    );
+    assert_eq!(requests(&fake, "https://www.sogang.ac.kr/robots.txt"), 1);
+    assert_eq!(requests(&fake, &list), 1);
 }
 
 #[tokio::test]

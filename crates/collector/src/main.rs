@@ -14,7 +14,8 @@
 //! `--history-minutes`, the history backlog then runs in turns until that many
 //! minutes after the crawl started (`crawl::run_boards`). A failed board is
 //! recorded in its health row and printed, and does not fail the run: only a
-//! run that cannot use its state exits with an error.
+//! run that cannot use its state exits with an error. A robots.txt refusal
+//! (HTTP 401/403) is printed as blocked and counts as a failed pass in health.
 //!
 //! With `--r2`, the state file is a new working copy of the newest version
 //! under that prefix in the private state bucket (credentials from the
@@ -36,7 +37,7 @@
 //! client to it (docs/FEED.md).
 use rhythm_collector::{
     calendar,
-    crawl::{self, Budget},
+    crawl::{self, BoardError, Budget},
     embedding::{self, Limits},
     meals,
     measured::Measured,
@@ -251,16 +252,21 @@ async fn crawl(
     let cancel = AtomicBool::new(false);
     let report = crawl::run_boards(state, &client, &boards, budget, &cancel).await;
     let mut failed = 0;
+    let mut blocked = 0;
     for (id, outcome) in report.outcomes {
         match outcome {
             Ok(()) => println!("{id}: ok"),
-            Err(error) => {
+            Err(BoardError::Failed(error)) => {
                 failed += 1;
                 println!("{id}: failed: {error}");
             }
+            Err(BoardError::Blocked(error)) => {
+                blocked += 1;
+                println!("{id}: blocked: {error}");
+            }
         }
     }
-    println!("{} boards, {failed} failed", boards.len());
+    println!("{}", boards_summary(boards.len(), failed, blocked));
     println!(
         "new notices took {}s, history {}s; {} boards still owe history",
         report.incremental.as_secs(),
@@ -301,6 +307,14 @@ async fn crawl(
         state.refresh_dates()?
     );
     Ok(())
+}
+
+fn boards_summary(boards: usize, failed: usize, blocked: usize) -> String {
+    let mut summary = format!("{boards} boards, {failed} failed");
+    if blocked > 0 {
+        summary.push_str(&format!(", {blocked} blocked (robots.txt refused)"));
+    }
+    summary
 }
 
 async fn run(args: Args) -> Result<(), String> {
@@ -385,6 +399,15 @@ async fn main() -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn boards_summary_counts_blocked_separately_when_present() {
+        assert_eq!(boards_summary(172, 7, 0), "172 boards, 7 failed");
+        assert_eq!(
+            boards_summary(172, 0, 7),
+            "172 boards, 0 failed, 7 blocked (robots.txt refused)"
+        );
+    }
 
     fn args(list: &[&str]) -> Result<Args, String> {
         parse(list.iter().map(|arg| arg.to_string()))
