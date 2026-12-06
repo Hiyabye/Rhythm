@@ -64,13 +64,49 @@ pub struct Budget {
 pub struct Report {
     /// Each board's outcome in input order; after cancellation, boards not yet
     /// started have none.
-    pub outcomes: Vec<(String, Result<(), String>)>,
+    pub outcomes: Vec<(String, Result<(), BoardError>)>,
     pub incremental: Duration,
     pub history: Duration,
     /// Boards that ended the run with history still owed.
     pub history_owed: usize,
     /// Each server group's incremental phase, in the order the groups finished.
     pub groups: Vec<GroupTime>,
+}
+
+/// The reason a board crawl stopped.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum BoardError {
+    /// The origin returned HTTP 401 or 403 for robots.txt.
+    Blocked(String),
+    Failed(String),
+}
+
+impl BoardError {
+    fn message(&self) -> &str {
+        match self {
+            Self::Blocked(message) | Self::Failed(message) => message,
+        }
+    }
+}
+
+impl From<String> for BoardError {
+    fn from(message: String) -> Self {
+        Self::Failed(message)
+    }
+}
+
+impl From<&str> for BoardError {
+    fn from(message: &str) -> Self {
+        Self::Failed(message.to_owned())
+    }
+}
+
+impl From<BoardError> for String {
+    fn from(error: BoardError) -> Self {
+        match error {
+            BoardError::Blocked(message) | BoardError::Failed(message) => message,
+        }
+    }
 }
 
 /// How long one server group's incremental passes took, to find a slow server.
@@ -142,8 +178,8 @@ pub async fn run_boards<T: Transport>(
     let start = Instant::now();
     let policies = &Policies::default();
     let groups = server_groups(transport, boards).await;
-    let outcomes = Mutex::new(Vec::<(usize, Result<(), String>)>::new());
-    let record = |index: usize, outcome: Result<(), String>| {
+    let outcomes = Mutex::new(Vec::new());
+    let record = |index: usize, outcome: Result<(), BoardError>| {
         if let Ok(mut outcomes) = outcomes.lock() {
             match outcomes.iter_mut().find(|(i, _)| *i == index) {
                 Some(entry) => entry.1 = outcome,
@@ -215,7 +251,7 @@ pub async fn run_boards<T: Transport>(
                     index,
                 }),
                 Ok(_) => {}
-                Err(error) => record(index, Err(error)),
+                Err(error) => record(index, Err(error.into())),
             }
         }
         if !turns.is_empty() {
@@ -388,6 +424,7 @@ pub async fn run_board<T: Transport>(
     run_history(state, transport, definition, budget, cancel, policies)
         .await
         .map(drop)
+        .map_err(String::from)
 }
 
 /// The first phase for one board: new notices and recent edits, then the
@@ -399,7 +436,7 @@ async fn run_incremental<T: Transport>(
     budget: Budget,
     cancel: &AtomicBool,
     policies: &Policies,
-) -> Result<(), String> {
+) -> Result<(), BoardError> {
     let mut board = state.board(&definition.id)?;
     // Counters describe this attempt; checkpoints stay cumulative.
     board.status = "running".into();
@@ -424,8 +461,11 @@ async fn run_incremental<T: Transport>(
     }
     let outcome = match outcome {
         Ok(listed) => match active(cancel) {
-            Ok(()) => crawl.upkeep(definition, listed.as_ref()).await,
-            Err(error) => Err(error),
+            Ok(()) => crawl
+                .upkeep(definition, listed.as_ref())
+                .await
+                .map_err(BoardError::from),
+            Err(error) => Err(error.into()),
         },
         Err(error) => Err(error),
     };
@@ -441,14 +481,14 @@ async fn run_history<T: Transport>(
     budget: Budget,
     cancel: &AtomicBool,
     policies: &Policies,
-) -> Result<Option<u32>, String> {
+) -> Result<Option<u32>, BoardError> {
     let mut board = state.board(&definition.id)?;
     if board.history_complete {
         return Ok(None);
     }
     let before = (board.next_page, board.discovered);
     if let Err(error) = active(cancel) {
-        return fail(state, &board, Err(error), cancel).map(|()| None);
+        return fail(state, &board, Err(error.into()), cancel).map(|()| None);
     }
     let crawl = Crawl {
         state,
@@ -474,9 +514,9 @@ async fn run_history<T: Transport>(
 fn fail(
     state: &State,
     board: &Board,
-    outcome: Result<(), String>,
+    outcome: Result<(), BoardError>,
     cancel: &AtomicBool,
-) -> Result<(), String> {
+) -> Result<(), BoardError> {
     let Err(error) = outcome else {
         return Ok(());
     };
@@ -485,7 +525,7 @@ fn fail(
     } else {
         "failed"
     };
-    state.progress(board, status, Some(&error), false)?;
+    state.progress(board, status, Some(error.message()), false)?;
     Err(error)
 }
 
@@ -505,10 +545,10 @@ struct Crawl<'a, T> {
 
 /// robots.txt policies by origin, loaded once per run: every board of an
 /// origin shares one file, and loading it for each pass cost about 90 s a run
-/// on new-cms (118 loads). A failed load is not kept, so the next board on
-/// that origin tries again.
+/// on new-cms (118 loads). HTTP 401/403 refusals are also cached for the run.
+/// After any other load failure, the next board on that origin tries again.
 #[derive(Default)]
-struct Policies(Mutex<HashMap<String, Arc<Robots>>>);
+struct Policies(Mutex<HashMap<String, Result<Arc<Robots>, BoardError>>>);
 
 impl Policies {
     async fn get<T: Transport>(
@@ -516,19 +556,23 @@ impl Policies {
         transport: &T,
         url: &Url,
         cancel: &AtomicBool,
-    ) -> Result<Arc<Robots>, FetchError> {
+    ) -> Result<Arc<Robots>, BoardError> {
         let origin = url.origin().ascii_serialization();
         if let Some(policy) = self.lookup(&origin) {
-            return Ok(policy);
+            return policy;
         }
-        let policy = Arc::new(Robots::load(transport, url, cancel, Access::Source).await?);
+        let policy = match Robots::load(transport, url, cancel, Access::Source).await {
+            Ok(policy) => Ok(Arc::new(policy)),
+            Err(error) if error.access_denied() => Err(BoardError::Blocked(error.message)),
+            Err(error) => return Err(error.message.into()),
+        };
         if let Ok(mut policies) = self.0.lock() {
-            policies.insert(origin, Arc::clone(&policy));
+            policies.insert(origin, policy.clone());
         }
-        Ok(policy)
+        policy
     }
 
-    fn lookup(&self, origin: &str) -> Option<Arc<Robots>> {
+    fn lookup(&self, origin: &str) -> Option<Result<Arc<Robots>, BoardError>> {
         self.0.lock().ok()?.get(origin).cloned()
     }
 }
@@ -541,7 +585,7 @@ impl<T: Transport> Crawl<'_, T> {
         definition: &SourceDefinition,
         board: &mut Board,
         pass: Pass,
-    ) -> Result<Option<HashSet<String>>, String> {
+    ) -> Result<Option<HashSet<String>>, BoardError> {
         let state = self.state;
         let historical = pass == Pass::Historical;
         // The durable flag, not the current notice count, decides whether the
@@ -592,7 +636,8 @@ impl<T: Transport> Crawl<'_, T> {
                 self.cancel,
                 &policy,
             )
-            .await?;
+            .await
+            .map_err(|error| BoardError::Failed(error.message))?;
             let listing = match response {
                 Fetch::Body { bytes, mime, .. } => {
                     parser::check_document_mime(definition, mime.as_deref(), true)?;
@@ -613,7 +658,7 @@ impl<T: Transport> Crawl<'_, T> {
                             page = last;
                             continue;
                         }
-                        Err(error) => return Err(error),
+                        Err(error) => return Err(error.into()),
                     }
                 }
                 Fetch::NotModified | Fetch::Redirect(_) => {
@@ -697,7 +742,7 @@ impl<T: Transport> Crawl<'_, T> {
                 let deadline = historical && past(self.budget.history_until);
                 if deadline || self.budget.articles.is_some_and(|max| processed >= max) {
                     if !errors.is_empty() {
-                        return Err(page_failure(&errors));
+                        return Err(page_failure(&errors).into());
                     }
                     let reason = if deadline {
                         HISTORY_DEADLINE
@@ -748,7 +793,7 @@ impl<T: Transport> Crawl<'_, T> {
                         // would only repeat the refusal.
                         if error == network::RATE_LIMITED {
                             board.failed += 1;
-                            return Err(error);
+                            return Err(error.into());
                         }
                         ensure_active(self.cancel)?;
                         if state.record_transient(&definition.id, &entry.external_id)?
@@ -776,7 +821,7 @@ impl<T: Transport> Crawl<'_, T> {
             }
             // Never checkpoint beyond a page containing transient article failures.
             if !errors.is_empty() {
-                return Err(page_failure(&errors));
+                return Err(page_failure(&errors).into());
             }
             if historical {
                 board.next_page = page + 1;

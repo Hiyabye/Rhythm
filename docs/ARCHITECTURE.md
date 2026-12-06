@@ -343,6 +343,10 @@ optional hero image or video blocks among the direct children are kept and embed
 Attachment links are recorded from the page's `첨부파일` section (Supabase or a legacy R2
 bucket) but are never downloaded from a third-party host, so they surface as unsupported.
 
+Since 2026-11-29, `me.sogang.ac.kr` returns HTTP 403 for robots.txt to the collector
+from GitHub Actions (#537). The collector stops before fetching the sitemap, so the feed
+gets no new `me-*` notices. The app can still open existing notices from these boards.
+
 `semiconductor.rs` covers the five `se-*` boards of the 반도체공학과 site, which renders every board through the same PHP routes: lists `board_list.php?board_id=<board>&page=<n>` and articles `board_view.php?board_id=<board>&no=<id>`. The parser binds the pager and descending ordinals; articles carry no canonical or self-identity link, so it binds the exact requested URL, the board label, the back-to-list link and the page structure. It downloads `/board/filedown.php` attachments and `/smart_editor/upload/` editor images, and records images from other school boards (`/se2/`, `/data/`) as unsupported.
 
 Host robots exceptions, each for that host only: `scc.sogang.ac.kr` serves its robots.txt as unrendered ASP source (rules in "Transport, resources and safe rendering"); `klec.sogang.ac.kr` has no robots.txt, so a 404/410 there means no rules (`transport::ABSENT_ROBOTS_HOSTS`), while every other school host's robots error stays an error; `admission.sogang.ac.kr` answers with its HTML not-found page (200 `text/html`), which means no rules for that host (`robots.rs`, user decision), while every other host's HTML robots answer is refused; `outlook.office365.com` (the academic calendar, #319) has no robots.txt either: under `Access::Calendar` only, a redirect or 4xx other than 401/403/429 there means no rules (`transport.rs`, user decision), and that access reaches only the exact ICS URL and that host's robots.txt (`calendar::validate_url`).
