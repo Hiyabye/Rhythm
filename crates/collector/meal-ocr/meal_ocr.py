@@ -8,9 +8,10 @@ The collector writes `<sha>.json` jobs with their `<sha>.jpg|png` image into the
 folder; this writes `<sha>.result.json` next to each. A week is accepted only
 when the table's ruling lines, its banner dates and all seven column headers
 are read independently and agree with the job's week; anything else is
-`rejected` with a short reason. Text is never moved between days, and a merged
-or blank cell stays `unknown`. The collector validates every result again
-before publishing it (crates/collector/src/meals.rs).
+`rejected` with a short reason. Text is never moved between days. A merged
+or blank cell or any cell with a non-decoration line scored below 0.8 stays
+`unknown`. The collector validates every result again before publishing it
+(crates/collector/src/meals.rs).
 
 This step runs without secrets or network access beyond the model download,
 and it never writes outside the folder except to a temporary crop directory.
@@ -30,7 +31,9 @@ import unicodedata
 
 # Must equal `meals::OCR_VERSION` in the collector, which only reads results
 # of its own version. Bump both with any change to what a result means.
-VERSION = "meal-ocr-1"
+VERSION = "meal-ocr-2"
+# Confidence cutoff measured on three real menus in #387.
+MIN_SCORE = 0.8
 WEEKDAYS = "월화수목금토일"
 MAX_IMAGE_BYTES = 5 * 1024 * 1024
 MAX_PIXELS = 20_000_000
@@ -168,7 +171,7 @@ def detect_geometry(image):
 
 
 def rows(detections):
-    """Groups detections into printed lines, top to bottom, each left to right."""
+    """Returns (text, lowest score) for each printed line, in reading order."""
     found = []
     for item in sorted(detections, key=lambda item: item["top"]):
         for row in found:
@@ -179,7 +182,8 @@ def rows(detections):
                 break
         else:
             found.append({"top": item["top"], "bottom": item["bottom"], "items": [item]})
-    return [" ".join(item["text"] for item in sorted(row["items"], key=lambda item: item["left"]))
+    return [(" ".join(item["text"] for item in sorted(row["items"], key=lambda item: item["left"])),
+             min(item["score"] for item in row["items"]))
             for row in found]
 
 
@@ -197,7 +201,7 @@ def detection(box, text, score):
     score = float(score)
     if not isinstance(text, str) or not math.isfinite(score) or not 0 <= score <= 1:
         raise ValueError("OCR returned invalid text or confidence")
-    return {"text": text, "left": min(xs), "top": min(ys), "bottom": max(ys)}
+    return {"text": text, "left": min(xs), "top": min(ys), "bottom": max(ys), "score": score}
 
 
 def paddle_detections(results):
@@ -217,7 +221,7 @@ def paddle_detections(results):
 
 
 def bounded(lines):
-    if len(lines) > 40 or any(len(line) > 500 for line in lines):
+    if len(lines) > 40 or any(len(text) > 500 for text, _ in lines):
         raise Rejected("invalid_ocr_lines")
     return lines
 
@@ -302,15 +306,19 @@ def items_of(lines):
 
 def offering(lines):
     """One cell: `available` with items (and a printed time), `closed`, or
-    `unknown` when nothing usable was read."""
+    `unknown` when nothing usable was read or a non-decoration line has low confidence."""
     bounded(lines)
     # Recommendation badges sit in otherwise empty cells; they are decoration.
-    lines = [line for line in lines if line.strip()
-             and not line.strip().startswith("#")
-             and not re.fullmatch(r"(?:강력추(?:천)?|추천|HIT|BEST|NEW)", normalize_text(line), re.IGNORECASE)]
+    lines = [
+        (line, score) for line, score in lines
+        if line.strip()
+        and not line.strip().startswith("#")
+        and not re.fullmatch(r"(?:강력추(?:천)?|추천|HIT|BEST|NEW)", normalize_text(line), re.IGNORECASE)
+    ]
     unknown = {"status": "unknown", "items": [], "time": None}
-    if not lines:
+    if not lines or any(score < MIN_SCORE for _, score in lines):
         return unknown
+    lines = [line for line, _ in lines]
     normalized = normalize_text(" ".join(lines))
     if any(token in normalized for token in ("미운영", "운영안함", "운영없음", "휴무", "식사없음")):
         return {"status": "closed", "items": [], "time": None}
@@ -355,8 +363,8 @@ def extract_week(image_path, job, infer):
                 image.crop(geometry["crops"][crop]).save(path)
                 return bounded(rows(infer(path)))
 
-            banner = read("banner")
-            headers = [read(f"day_header_{index}") for index in range(7)]
+            banner = [text for text, _ in read("banner")]
+            headers = [[text for text, _ in read(f"day_header_{index}")] for index in range(7)]
             dates = observe_identity(banner, headers, start)
             days = []
             for index, day in enumerate(dates):
