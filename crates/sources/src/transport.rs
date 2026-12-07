@@ -137,7 +137,7 @@ impl Client {
                 return Err("사용자가 동기화를 중단했습니다.".into());
             }
             let outcome = tokio::select! {
-                result=tokio::time::timeout(ATTEMPT_WAIT,self.attempt(url,validators.clone(),max_bytes,cancel,access))=>match result {Ok(value)=>value,Err(_)=>Err(Failure::Retry(TIMED_OUT.into()))},
+                result=self.attempt(url,validators.clone(),max_bytes,cancel,access)=>result,
                 _=cancelled(cancel)=>return Err("사용자가 동기화를 중단했습니다.".into()),
             };
             match outcome {
@@ -214,18 +214,27 @@ impl Client {
         let port = url
             .port_or_known_default()
             .ok_or_else(|| Failure::Fatal(BLOCKED.into()))?;
-        let addresses = self.resolve(host, port).await?;
-        let server = server_key(&addresses).ok_or_else(|| {
-            Failure::Fatal("공개 인터넷 주소가 아닌 다운로드 요청을 차단했습니다.".into())
-        })?;
-        // Resolve once, validate every answer, and pin this connection to those
-        // answers.
-        let client = client_builder(host, &addresses, access, self.user_agent)?
-            .build()
-            .map_err(|_| Failure::Fatal("안전한 HTTPS 연결을 준비하지 못했습니다.".into()))?;
-        // Held until the response headers arrive, so the server sees one
-        // request at a time; the body streams without it.
-        let gate = self.pace(server, cancel).await?;
+        // The DNS lookup and the pacing gate have their own bound. The
+        // request's deadlines (`HEADER_WAIT`, then `BODY_WAIT`) start only once
+        // the gate is held, so queueing behind other workers' slow requests to
+        // the same server never cuts this one's body short.
+        let (client, gate) = tokio::time::timeout(GATE_WAIT, async {
+            let addresses = self.resolve(host, port).await?;
+            let server = server_key(&addresses).ok_or_else(|| {
+                Failure::Fatal("공개 인터넷 주소가 아닌 다운로드 요청을 차단했습니다.".into())
+            })?;
+            // Resolve once, validate every answer, and pin this connection to
+            // those answers.
+            let client = client_builder(host, &addresses, access, self.user_agent)?
+                .build()
+                .map_err(|_| Failure::Fatal("안전한 HTTPS 연결을 준비하지 못했습니다.".into()))?;
+            // Held until the response headers arrive, so the server sees one
+            // request at a time; the body streams without it.
+            let gate = self.pace(server, cancel).await?;
+            Ok((client, gate))
+        })
+        .await
+        .unwrap_or_else(|_| Err(Failure::Retry(TIMED_OUT.into())))?;
         let mut request = client.get(url.clone()).header(
             header::ACCEPT,
             if url.path() == "/robots.txt" {
@@ -506,8 +515,10 @@ const HEADER_WAIT: Duration = Duration::from_secs(20);
 /// 20 s from the collector's GitHub runner (the old total timeout), so the
 /// same notices timed out on every run.
 const BODY_WAIT: Duration = Duration::from_secs(90);
-/// Bounds one attempt, including the wait for the server's pacing gate.
-const ATTEMPT_WAIT: Duration = Duration::from_secs(120);
+/// Bounds an attempt's DNS lookup and its wait for the server's pacing gate,
+/// which other requests hold until their headers arrive (at most `HEADER_WAIT`
+/// each, with at most `MAX_HOSTS` requests in flight).
+const GATE_WAIT: Duration = Duration::from_secs(120);
 const CONNECTION_FAILED: &str =
     "학교 서버에 안전하게 연결하지 못했습니다. 연결 상태나 인증서 구성을 확인해 주세요.";
 pub fn validate(url: &Url, access: Access) -> Result<(), String> {

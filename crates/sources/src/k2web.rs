@@ -213,7 +213,7 @@ fn link_post(href: &str) -> bool {
     let Some(url) = safe_url(&format!("https://{HOST}"), href) else {
         return false;
     };
-    let parts: Vec<_> = url.path().trim_start_matches('/').split('/').collect();
+    let parts = crate::policy::segments(url.path());
     let pairs: Vec<_> = url.query_pairs().collect();
     url.scheme() == "https"
         && url.port().is_none()
@@ -258,7 +258,7 @@ fn other_board_article(board: &K2webBoard, href: &str) -> bool {
     let Some(url) = safe_url(&format!("https://{HOST}"), href) else {
         return false;
     };
-    let parts: Vec<_> = url.path().trim_start_matches('/').split('/').collect();
+    let parts = crate::policy::segments(url.path());
     url.scheme() == "https"
         && url.host_str() == Some(HOST)
         && url.query().is_none()
@@ -520,6 +520,16 @@ pub(super) fn listing(board: &K2webBoard, page: u32, body: &str) -> Result<Listi
         return invalid();
     }
     if total == 0 {
+        // An empty board shows no article row; rows under a zero count are a
+        // broken page, not an empty board (it would end the board's backfill).
+        // A row without a number or link (an empty-state message) is allowed.
+        let rows = match board.skin {
+            Skin::Table => "table.board-table tbody tr td.td-num, table.board-table tbody tr a",
+            Skin::Gallery => ".albumWrap li a, .thumnailWrap li a",
+        };
+        if list.select(selector(rows)).next().is_some() {
+            return invalid();
+        }
         return Ok(ListingPage {
             entries: vec![],
             has_next: false,

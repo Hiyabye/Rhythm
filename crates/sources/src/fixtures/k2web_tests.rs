@@ -247,6 +247,11 @@ fn a_site_wide_pin_of_another_board_is_left_to_that_board() {
         list.replacen("전체게시판공지", "일반공지", 1),
         list.replacen(foreign, "/bbs/gsinfo/2710/345497/artclView.do", 1),
         list.replacen(foreign, "/bbs/gscom/2710/345497/artclView.do?x=1", 1),
+        list.replacen(
+            foreign,
+            "https://new-cms.sogang.ac.kr//bbs/gscom/2710/345497/artclView.do",
+            1,
+        ),
     ] {
         assert_ne!(changed, list);
         assert!(listing(board("gscom-alumni"), 1, &changed).is_err());
@@ -753,6 +758,7 @@ fn a_link_post_keeps_its_ordinal_but_is_not_this_boards_notice() {
         "https://oisa.sogang.ac.kr/oisa/1386/subview.do",
         "http://oisa.sogang.ac.kr/oisa/1386/subview.do?enc=Zm5jdDF8QEB8",
         "https://oisa.sogang.ac.kr/oisa/1386/list.do?enc=Zm5jdDF8QEB8",
+        "https://oisa.sogang.ac.kr//oisa/1386/subview.do?enc=Zm5jdDF8QEB8",
     ] {
         assert!(
             listing(board("liberalarts-posters"), 1, &linked(href)).is_err(),
@@ -963,4 +969,33 @@ fn a_title_saved_with_markup_parses_on_the_list_and_the_article() {
     let renamed = detail.replacen(shown, "<strong>다른 제목</strong>", 1);
     assert_ne!(renamed, detail);
     assert!(article(board, &entry, &renamed).is_err());
+}
+
+/// The page with every row of its list table replaced by `rows`.
+fn with_rows(page: &str, rows: &str) -> String {
+    let start = page.find("<tbody>").unwrap() + "<tbody>".len();
+    let end = page.find("</tbody>").unwrap();
+    format!("{}{rows}{}", &page[..start], &page[end..])
+}
+#[test]
+fn a_zero_count_with_rows_is_a_broken_page_not_an_empty_board() {
+    let table = include_str!("k2web-gsot-list.html");
+    let gallery = include_str!("k2web-liberalarts-list.html");
+    for (id, list, declared) in [
+        ("gsot-notice", table, "<strong>1129</strong>"),
+        ("liberalarts-posters", gallery, "<strong>287</strong>"),
+    ] {
+        let zero = list.replacen(declared, "<strong>0</strong>", 1);
+        assert_ne!(zero, list, "{id}");
+        assert!(listing(board(id), 1, &zero).is_err(), "{id}");
+    }
+    // A board without rows (with or without an empty-state row) is empty.
+    let zero = table.replacen("<strong>1129</strong>", "<strong>0</strong>", 1);
+    for rows in ["", "<tr><td colspan=\"5\">등록된 글이 없습니다.</td></tr>"] {
+        let empty = listing(board("gsot-notice"), 1, &with_rows(&zero, rows)).unwrap();
+        assert_eq!(
+            (empty.entries.len(), empty.has_next, empty.total_pages),
+            (0, false, 1)
+        );
+    }
 }

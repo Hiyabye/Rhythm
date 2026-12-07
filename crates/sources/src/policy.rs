@@ -43,7 +43,7 @@ pub fn validate_url(url: &Url) -> Result<(), String> {
                 || path == "/api/api/v1/mainKo/BbsData/boardList"
                 // Attachments of the catalogued BbsData boards only.
                 || {
-                    let parts: Vec<_> = path.trim_start_matches('/').split('/').collect();
+                    let parts = segments(path);
                     // Deeper paths stay allowed, as the earlier board-2 prefix rule did.
                     parts.len() >= 4
                         && parts[..2] == ["file-fe-prd", "board"]
@@ -57,7 +57,7 @@ pub fn validate_url(url: &Url) -> Result<(), String> {
                 // Inline notice images (user decision, #78), e.g.
                 // /dataview/board/2/<uuid>.jpg and /dataview/board/551608/<uuid>.jpg.
                 || {
-                    let parts: Vec<_> = path.trim_start_matches('/').split('/').collect();
+                    let parts = segments(path);
                     parts.len() == 4
                         && parts[..2] == ["dataview", "board"]
                         && positive_id(parts[2])
@@ -66,7 +66,7 @@ pub fn validate_url(url: &Url) -> Result<(), String> {
                 || path == "/robots.txt"
         }
         "computing.sogang.ac.kr" => {
-            let parts: Vec<_> = path.trim_start_matches('/').split('/').collect();
+            let parts = segments(path);
             let boards = [
                 "academicNotice",
                 "graduateNotice",
@@ -87,7 +87,7 @@ pub fn validate_url(url: &Url) -> Result<(), String> {
             article || attachment || path.starts_with("/web/file/editor/") || path == "/robots.txt"
         }
         "eng.sogang.ac.kr" => {
-            let parts: Vec<_> = path.trim_start_matches('/').split('/').collect();
+            let parts = segments(path);
             let board = (parts.len() == 2 || parts.len() == 3)
                 && parts[0] == "board"
                 && ["notice", "recruit", "academic", "research"].contains(&parts[1])
@@ -110,7 +110,7 @@ pub fn validate_url(url: &Url) -> Result<(), String> {
             board || download || image || path == "/robots.txt"
         }
         "ee.sogang.ac.kr" => {
-            let parts: Vec<_> = path.trim_start_matches('/').split('/').collect();
+            let parts = segments(path);
             // robots.txt disallows /se2/ (inline editor images) and /data/; the
             // /aseoul_bbs/ attachment route is not covered by any rule.
             let article = parts.len() == 3
@@ -129,7 +129,7 @@ pub fn validate_url(url: &Url) -> Result<(), String> {
             article || attachment || path == "/robots.txt"
         }
         "me.sogang.ac.kr" => {
-            let parts: Vec<_> = path.trim_start_matches('/').split('/').collect();
+            let parts = segments(path);
             // robots.txt forbids every query string (`Disallow: /*?`), so board
             // paging is never requested. Discovery uses the query-free sitemap;
             // article pages stay under the verified `ko/board/<board>/<id>` route.
@@ -149,7 +149,7 @@ pub fn validate_url(url: &Url) -> Result<(), String> {
             path == "/sitemap.xml" || article || path == "/robots.txt"
         }
         "se.sogang.ac.kr" => {
-            let parts: Vec<_> = path.trim_start_matches('/').split('/').collect();
+            let parts = segments(path);
             // robots.txt allows every path, but only these exact routes are
             // requested: the board list/detail query routes, the filedown
             // attachment route and same-host editor images. Query keys and values
@@ -178,7 +178,7 @@ pub fn validate_url(url: &Url) -> Result<(), String> {
             list || article || attachment || image || path == "/robots.txt"
         }
         "sse.sogang.ac.kr" => {
-            let parts: Vec<_> = path.trim_start_matches('/').split('/').collect();
+            let parts = segments(path);
             // robots.txt disallows /se2/, /data/ and /bbs/, so attachments and
             // inline images are never requested from this host.
             (parts.len() == 3
@@ -188,7 +188,7 @@ pub fn validate_url(url: &Url) -> Result<(), String> {
                 || path == "/robots.txt"
         }
         "new-cms.sogang.ac.kr" => {
-            let parts: Vec<_> = path.trim_start_matches('/').split('/').collect();
+            let parts = segments(path);
             // Only the menus and board ids of the catalogued k2web boards.
             let boards = crate::parser::K2WEB_BOARDS;
             let list = parts.len() == 3
@@ -227,7 +227,7 @@ pub fn validate_url(url: &Url) -> Result<(), String> {
         // every query key bound to the value `parser` sends, one post with its
         // fixed fields, and images under the dated upload folders.
         "creative.sogang.ac.kr" => {
-            let parts: Vec<_> = path.trim_start_matches('/').split('/').collect();
+            let parts = segments(path);
             let list = path == "/wp-json/wp/v2/posts"
                 && exact_query(
                     url,
@@ -268,7 +268,7 @@ pub fn validate_url(url: &Url) -> Result<(), String> {
         // board's list and article routes with every query key bound, its
         // attachment route and the editor and file-view images.
         "scec.sogang.ac.kr" => {
-            let parts: Vec<_> = path.trim_start_matches('/').split('/').collect();
+            let parts = segments(path);
             let board = crate::parser::VENDOR_BOARDS
                 .iter()
                 .any(|board| board.site == crate::parser::VendorSite::Scec && board.page == path);
@@ -304,7 +304,7 @@ pub fn validate_url(url: &Url) -> Result<(), String> {
         // site root's `url` parameter, articles through /index.php with every
         // query key bound; attachments, file-view and uploaded images.
         "klec.sogang.ac.kr" => {
-            let parts: Vec<_> = path.trim_start_matches('/').split('/').collect();
+            let parts = segments(path);
             let list =
                 path == "/" && exact_query(url, &[("url", klec_page), ("pageno", positive_id)]);
             let article = path == "/index.php"
@@ -392,6 +392,12 @@ pub fn validate_url(url: &Url) -> Result<(), String> {
         return Err(BLOCKED.into());
     }
     Ok(())
+}
+/// The segments of a URL path after its one leading slash. Only that one slash
+/// is removed: robots rules match the path literally, so `//file-fe-prd/…` must
+/// not pass as `/file-fe-prd/…` (its first segment is empty and matches no route).
+pub(crate) fn segments(path: &str) -> Vec<&str> {
+    path.strip_prefix('/').unwrap_or(path).split('/').collect()
 }
 fn positive_id(value: &str) -> bool {
     !value.is_empty()
@@ -509,6 +515,7 @@ pub fn public_ip(address: IpAddr) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::HashSet;
     #[test]
     fn main_site_attachments_are_limited_to_catalogued_boards() {
         for board in [1, 2, 3, 34, 141, 142] {
@@ -524,6 +531,139 @@ mod tests {
         ] {
             let url = format!("https://www.sogang.ac.kr{path}");
             assert!(validate_url(&Url::parse(&url).unwrap()).is_err(), "{url}");
+        }
+    }
+    /// The canonical URL of every route on every host, including every
+    /// supported board's list page.
+    fn canonical_urls() -> Vec<Url> {
+        use crate::parser::{VendorSite, K2WEB_BOARDS, VENDOR_BOARDS};
+        let mut urls: Vec<Url> = crate::catalog::definitions()
+            .iter()
+            .filter(|source| source.supported)
+            .filter_map(|source| crate::parser::list_url(source, 1).ok())
+            .collect();
+        let k2web = &K2WEB_BOARDS[0];
+        let scec = VENDOR_BOARDS
+            .iter()
+            .find(|board| board.site == VendorSite::Scec)
+            .unwrap();
+        let klec = VENDOR_BOARDS
+            .iter()
+            .find(|board| board.site == VendorSite::Klec)
+            .unwrap();
+        let with =
+            |base: &str, pairs: &[(&str, &str)]| Url::parse_with_params(base, pairs).unwrap();
+        for value in [
+            "https://www.sogang.ac.kr/api/api/v1/mainKo/BbsData?pkId=1".to_string(),
+            "https://www.sogang.ac.kr/file-fe-prd/board/1/551882_1.pdf".into(),
+            "https://www.sogang.ac.kr/file-fe-prd/editor/a.png".into(),
+            "https://www.sogang.ac.kr/file-fe-prd/upload/a.png".into(),
+            "https://www.sogang.ac.kr/dataview/board/2/a.jpg".into(),
+            "https://www.sogang.ac.kr/robots.txt".into(),
+            "https://computing.sogang.ac.kr/ko/community/news/detail/5".into(),
+            "https://computing.sogang.ac.kr/web/file/community/news/5/a.pdf".into(),
+            "https://computing.sogang.ac.kr/web/file/editor/a.png".into(),
+            "https://eng.sogang.ac.kr/board/recruit/676".into(),
+            "https://eng.sogang.ac.kr/download/708".into(),
+            "https://eng.sogang.ac.kr/files/fBshpBDiVU3e0JhUuiWvR/image-941579-1.png".into(),
+            "https://ee.sogang.ac.kr/kor/recruit/recruit.php".into(),
+            "https://ee.sogang.ac.kr/aseoul_bbs/down.php".into(),
+            "https://me.sogang.ac.kr/sitemap.xml".into(),
+            "https://me.sogang.ac.kr/ko/board/notice/5".into(),
+            "https://se.sogang.ac.kr/smart_editor/upload/a.png".into(),
+            "https://sse.sogang.ac.kr/kor/community/news.php".into(),
+            format!(
+                "https://new-cms.sogang.ac.kr/bbs/{}/{}/5/artclView.do",
+                k2web.site, k2web.bbs
+            ),
+            format!(
+                "https://new-cms.sogang.ac.kr/bbs/{}/{}/5/download.do",
+                k2web.site, k2web.bbs
+            ),
+            "https://new-cms.sogang.ac.kr/CrossEditor/binary/images/000047/a.jpg".into(),
+            format!("https://new-cms.sogang.ac.kr/sites/{}/a/b.png", k2web.site),
+            "https://creative.sogang.ac.kr/wp-content/uploads/2024/01/a.png".into(),
+            "https://scec.sogang.ac.kr/upload/htmlarea/a.png".into(),
+            "https://klec.sogang.ac.kr/univ/upload/bbs/a.png".into(),
+            "https://scc.sogang.ac.kr/Download3?pathStr=MTAxIyMxMDg%3D&fileName=a.pdf&gubun=cmsfile"
+                .into(),
+        ] {
+            urls.push(Url::parse(&value).unwrap());
+        }
+        urls.extend([
+            with(
+                "https://se.sogang.ac.kr/board/board_view.php",
+                &[("board_id", "notice"), ("no", "1")],
+            ),
+            with(
+                "https://se.sogang.ac.kr/board/filedown.php",
+                &[("filepath", "x"), ("filename", "a.pdf")],
+            ),
+            with(
+                "https://creative.sogang.ac.kr/wp-json/wp/v2/posts/5",
+                &[("_fields", crate::parser::WORDPRESS_POST_FIELDS)],
+            ),
+            with(
+                &format!("https://scec.sogang.ac.kr{}", scec.page),
+                &[("smode", "view"), ("bbs_idx", "5"), ("bbsid", scec.bbsid)],
+            ),
+            with(
+                "https://scec.sogang.ac.kr/nGsmart/modules/dn.php",
+                &[
+                    ("downloadname", "a.pdf"),
+                    ("filename", "b.pdf"),
+                    ("bbs_idx", "5"),
+                ],
+            ),
+            with(
+                "https://scec.sogang.ac.kr/nGsmart/modules/dnview.php",
+                &[("downloadname", "a.png"), ("filename", "b.png")],
+            ),
+            with(
+                "https://klec.sogang.ac.kr/index.php",
+                &[("bbs_idx", "5"), ("pagekind", "c"), ("bbsid", klec.bbsid)],
+            ),
+            with(
+                "https://klec.sogang.ac.kr/univ/lms_bbs/dn.php",
+                &[
+                    ("downloadname", "a.pdf"),
+                    ("filename", "b.pdf"),
+                    ("bbs_idx", "5"),
+                ],
+            ),
+            with(
+                "https://klec.sogang.ac.kr/univ/lms_bbs/dnview.php",
+                &[("downloadname", "a.png"), ("filename", "b.png")],
+            ),
+            with(
+                "https://admission.sogang.ac.kr/enter/html/counsel/noticeView.asp",
+                &[("idx", "5")],
+            ),
+            with(
+                "https://admission.sogang.ac.kr/common/download.File.asp",
+                &[
+                    ("strRealFileName", "/upload/BBS0004/abc123.pdf"),
+                    ("strFileName", "a.pdf"),
+                ],
+            ),
+        ]);
+        urls
+    }
+    #[test]
+    fn routes_reject_extra_leading_slashes() {
+        let urls = canonical_urls();
+        let hosts: HashSet<_> = urls.iter().map(|url| url.host_str().unwrap()).collect();
+        // Every host `validate_url` knows has a canonical URL here.
+        assert_eq!(hosts.len(), 13, "{hosts:?}");
+        for url in urls {
+            assert!(validate_url(&url).is_ok(), "{url}");
+            // Robots rules match the path literally: `//file-fe-prd/…` escapes
+            // a `Disallow: /file-fe-prd/` rule, so the route must refuse it.
+            for slashes in ["/", "//"] {
+                let mut doubled = url.clone();
+                doubled.set_path(&format!("{slashes}{}", url.path()));
+                assert!(validate_url(&doubled).is_err(), "{doubled}");
+            }
         }
     }
     #[test]
