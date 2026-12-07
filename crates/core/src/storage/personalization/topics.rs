@@ -65,7 +65,7 @@ pub(super) fn display_topic(topic: &str) -> (&str, &'static [&'static str]) {
         ),
         "quantitative finance" => (
             "퀀트 금융",
-            &["quantitative finance", "quant finance", "퀀트금융"],
+            &["quantitative finance", "quant finance", "퀀트금융", "퀀트"],
         ),
         "ai infrastructure" => (
             "AI 인프라",
@@ -113,6 +113,7 @@ pub(super) fn known_aliases(value: &str) -> &'static [&'static str] {
         ],
         "quantitative finance" => &[
             "퀀트 금융",
+            "퀀트",
             "퀀트금융",
             "quantitative finance",
             "quant finance",
@@ -345,4 +346,55 @@ pub fn topics(title: &str, category: Option<&str>) -> BTreeSet<String> {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Migration 004's canonicalization lists (`WHEN normalized IN (...) THEN
+    /// '<topic>'`): every name it maps to a topic, independent of the Rust tables.
+    fn migration_inputs() -> Vec<(String, Vec<String>)> {
+        include_str!("../../../migrations/004_personalization.sql")
+            .lines()
+            .filter_map(|line| {
+                let rest = line.trim().strip_prefix("WHEN normalized IN (")?;
+                let (inputs, topic) = rest.split_once(") THEN '")?;
+                // The second CASE maps the same lists to alias JSON arrays.
+                let topic = topic
+                    .strip_suffix('\'')
+                    .filter(|topic| !topic.starts_with('['))?;
+                let inputs = inputs
+                    .split(',')
+                    .map(|input| input.trim_matches('\'').to_string())
+                    .collect();
+                Some((topic.to_string(), inputs))
+            })
+            .collect()
+    }
+
+    #[test]
+    fn every_input_of_a_topic_is_one_of_its_known_and_shown_aliases() {
+        let topics = migration_inputs();
+        assert_eq!(topics.len(), 9);
+        for (topic, inputs) in topics {
+            let known = known_aliases(&topic)
+                .iter()
+                .map(|alias| folded(alias))
+                .collect::<Vec<_>>();
+            let (name, shown) = display_topic(&topic);
+            let shown = std::iter::once(name)
+                .chain(shown.iter().copied())
+                .map(folded)
+                .collect::<Vec<_>>();
+            for input in inputs {
+                assert_eq!(canonical_topic(&input), topic, "{input}");
+                assert!(known.contains(&folded(&input)), "known {topic}: {input}");
+                assert!(shown.contains(&folded(&input)), "shown {topic}: {input}");
+            }
+            for alias in known_aliases(&topic) {
+                assert_eq!(canonical_topic(alias), topic, "{alias}");
+            }
+        }
+    }
 }
