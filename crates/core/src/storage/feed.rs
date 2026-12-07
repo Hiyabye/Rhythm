@@ -18,7 +18,7 @@ use rhythm_embed::CATEGORIES;
 use rhythm_feed::{
     record::{
         BodyState, Classification, Embedding, Entry, Event, EventRemoval, Meal, MealCell, MealDay,
-        MealStatus, MealWeek, Notice, Record, ResourceKind,
+        MealStatus, MealWeek, Notice, NoticeDate, Record, ResourceKind,
     },
     vector, Revision, VECTOR_BYTES,
 };
@@ -431,8 +431,7 @@ fn valid_notice(notice: &Notice) -> bool {
         && notice.author.as_ref().is_none_or(|a| a.len() <= MAX_TEXT)
         && notice.category.as_ref().is_none_or(|c| c.len() <= MAX_TEXT)
         && public_url(&notice.canonical_url)
-        && !notice.published_at.trim().is_empty()
-        && notice.published_at.len() <= 64
+        && super::calendar::day_number(&notice.published_at).is_some()
         && notice.excerpt.len() <= MAX_TEXT
         && notice.body_hash.as_deref().is_none_or(is_sha256)
         && notice.resources.len() <= MAX_RESOURCES
@@ -441,10 +440,39 @@ fn valid_notice(notice: &Notice) -> bool {
             .iter()
             .all(|r| web_url(&r.url, true) && r.filename.len() <= 4096)
         && notice.dates.len() <= MAX_DATES
-        && notice
-            .dates
+}
+
+/// A date as `crates/sources/src/dates.rs` writes it. A malformed one is
+/// dropped alone; the notice and its other dates still apply.
+fn valid_date(date: &NoticeDate) -> bool {
+    let Some(day) = super::calendar::day_number(&date.day) else {
+        return false;
+    };
+    date.end_day
+        .as_deref()
+        .is_none_or(|end| super::calendar::day_number(end).is_some_and(|end| end >= day))
+        && date.time.as_deref().is_none_or(valid_time)
+        && date.end_time.as_deref().is_none_or(valid_time)
+        && date.label.len() <= 512
+}
+
+/// `HH:MM`, or `24:00`, which the extractor writes for `밤 12시` (the end of
+/// that day).
+fn valid_time(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    let number = |range: std::ops::Range<usize>| {
+        bytes[range.clone()]
             .iter()
-            .all(|d| d.label.len() <= 512 && d.day.len() <= 32)
+            .all(u8::is_ascii_digit)
+            .then(|| value[range].parse::<u8>().ok())
+            .flatten()
+    };
+    bytes.len() == 5
+        && bytes[2] == b':'
+        && matches!(
+            (number(0..2), number(3..5)),
+            (Some(hour), Some(minute)) if hour < 24 && minute < 60 || hour == 24 && minute == 0
+        )
 }
 
 fn is_sha256(text: &str) -> bool {
@@ -471,6 +499,12 @@ fn upsert(
     if !known_board(connection, &notice.source_id)? || !valid_notice(notice) {
         return Ok(false);
     }
+    let dates: Vec<NoticeDate> = notice
+        .dates
+        .iter()
+        .filter(|d| valid_date(d))
+        .cloned()
+        .collect();
     // A notice the user deleted permanently is never archived again.
     let deleted: bool = connection
         .query_row(
@@ -530,7 +564,7 @@ fn upsert(
                         id,
                         &notice.revision_hash,
                         notice.dates_version,
-                        &notice.dates,
+                        &dates,
                     )?;
                 }
                 return Ok(true);
@@ -628,7 +662,7 @@ fn upsert(
         id,
         &notice.revision_hash,
         notice.dates_version,
-        &notice.dates,
+        &dates,
     )?;
     applied.revised += 1;
     Ok(true)
