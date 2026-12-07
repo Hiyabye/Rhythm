@@ -597,7 +597,7 @@ mod parsing {
         assert_eq!(open.late_due_at, None);
         assert!(assignment("<p>not an assignment</p>").is_err());
         // No 마감일 row means no deadline; a page without its info table is broken.
-        let undated = assignment(&super::report_without_deadline()).unwrap();
+        let undated = assignment(&super::without_deadline("report_open.html")).unwrap();
         assert_eq!(
             (undated.title.as_str(), undated.due_at, undated.opens_at),
             ("실습 과제 2", None, Some("2026-11-02T10:00".into()))
@@ -999,9 +999,9 @@ fn task_titles(setup: &Setup) -> Vec<String> {
     titles
 }
 
-/// The open assignment's page without its 마감일 row.
-fn report_without_deadline() -> String {
-    let page = fixture("report_open.html");
+/// An assignment fixture page without its 마감일 row.
+fn without_deadline(name: &str) -> String {
+    let page = fixture(name);
     let heading = page.find("<th scope=\"row\">마감일</th>").unwrap();
     let start = page[..heading].rfind("<tr>").unwrap();
     let end = heading + page[heading..].find("</tr>").unwrap() + "</tr>".len();
@@ -1011,13 +1011,51 @@ fn report_without_deadline() -> String {
 #[tokio::test]
 async fn an_assignment_without_a_deadline_keeps_its_course_syncing() {
     let setup = setup(Some("right"));
-    *setup.fake.open_report.lock().unwrap() = Some(report_without_deadline());
+    setup.fake.reports.lock().unwrap().insert(
+        "RT_SEQ=7000020".into(),
+        without_deadline("report_open.html"),
+    );
     run(&setup).await.unwrap();
     assert_eq!(task_titles(&setup), ["6000001*", "7000010", "7000020*"]);
     let tasks = setup.store.lock().unwrap().cybercampus_tasks().unwrap();
     let open = tasks.iter().find(|t| t.item_id == "7000020").unwrap();
     assert_eq!(open.due_at, None);
     assert_eq!(open.status.as_deref(), Some("미제출"));
+}
+
+#[tokio::test]
+async fn a_closed_assignment_without_a_deadline_is_read_once() {
+    let setup = setup(Some("right"));
+    setup.fake.reports.lock().unwrap().insert(
+        "RT_SEQ=7000010".into(),
+        without_deadline("report_submitted.html"),
+    );
+    let closed_reads = |setup: &Setup| {
+        setup
+            .fake
+            .requests()
+            .iter()
+            .filter(|r| {
+                r.path == "/ilos/cls/st/report/report_view_form.acl"
+                    && r.query.as_deref() == Some("RT_SEQ=7000010")
+            })
+            .count()
+    };
+    run(&setup).await.unwrap();
+    assert_eq!(closed_reads(&setup), 1);
+    {
+        let tasks = setup.store.lock().unwrap().cybercampus_tasks().unwrap();
+        let closed = tasks.iter().find(|t| t.item_id == "7000010").unwrap();
+        assert_eq!(closed.due_at, None);
+        assert_eq!(closed.status.as_deref(), Some("정상제출"));
+    }
+    setup.fake.clear();
+    run(&setup).await.unwrap();
+    assert_eq!(
+        closed_reads(&setup),
+        0,
+        "stored from its page: not read again"
+    );
 }
 
 #[tokio::test]
