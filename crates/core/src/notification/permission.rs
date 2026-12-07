@@ -150,8 +150,7 @@ mod macos {
 /// state; Windows only
 /// `authorized`, `denied`, `not_determined` (no notifier setting yet) and
 /// `unavailable`; a timeout or a failed check is `unavailable`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Authorization {
     NotDetermined,
     Denied,
@@ -188,7 +187,6 @@ pub async fn notification_authorization_status() -> Authorization {
     }
 }
 
-#[derive(serde::Serialize)]
 pub struct NotificationConnectionResult {
     status: Authorization,
     test_notification_requested: bool,

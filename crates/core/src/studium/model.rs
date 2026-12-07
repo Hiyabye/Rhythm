@@ -1,6 +1,4 @@
-use serde::{Deserialize, Serialize};
-
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug)]
 pub struct Room {
     pub id: &'static str,
     pub name: &'static str,
@@ -17,7 +15,7 @@ impl Room {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Preferences {
     pub room_ids: Vec<String>,
     pub view_room: String,
@@ -32,7 +30,7 @@ impl Default for Preferences {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SeatPoint {
     pub number: u32,
     pub x: u32,
@@ -41,14 +39,14 @@ pub struct SeatPoint {
 
 /// Relative marker origins and positive extents share a fixed-point scale of
 /// 1000 units per source CSS pixel. They do not describe physical seat sizes.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SeatLayout {
     pub width: u32,
     pub height: u32,
     pub points: Vec<SeatPoint>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SeatData {
     pub total: u32,
     pub used: u32,
@@ -62,8 +60,7 @@ pub struct SeatData {
 }
 
 /// Where one room's check stands.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RoomStatus {
     NotChecked,
     Loading,
@@ -75,7 +72,7 @@ pub enum RoomStatus {
     Cancelled,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug)]
 pub struct RoomState {
     pub room_id: String,
     pub status: RoomStatus,
@@ -84,7 +81,7 @@ pub struct RoomState {
     pub checked_at: Option<String>,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug)]
 pub struct AutomaticStatus {
     pub active: bool,
     pub interval_minutes: u32,
@@ -92,7 +89,7 @@ pub struct AutomaticStatus {
     pub error: Option<String>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AlertRule {
     pub enabled: bool,
     pub kind: String,
@@ -100,7 +97,7 @@ pub struct AlertRule {
     pub version: i64,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AlertRuleInput {
     pub enabled: bool,
     pub kind: String,
@@ -116,7 +113,7 @@ pub struct AlertCandidate {
     pub data: SeatData,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug)]
 pub struct Snapshot {
     pub rooms: Vec<Room>,
     pub preferences: Preferences,
@@ -129,23 +126,3 @@ pub struct Snapshot {
     pub alert_error: Option<String>,
 }
 
-#[cfg(test)]
-mod tests {
-    use super::RoomStatus;
-
-    // The UI compares these strings, so a renamed variant must not change them.
-    #[test]
-    fn room_status_keeps_its_wire_names() {
-        let names = [
-            (RoomStatus::NotChecked, "not_checked"),
-            (RoomStatus::Loading, "loading"),
-            (RoomStatus::Ready, "ready"),
-            (RoomStatus::CountOnly, "count_only"),
-            (RoomStatus::Failed, "failed"),
-            (RoomStatus::Cancelled, "cancelled"),
-        ];
-        for (status, name) in names {
-            assert_eq!(serde_json::to_value(status).unwrap(), name);
-        }
-    }
-}

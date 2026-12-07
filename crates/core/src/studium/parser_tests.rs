@@ -449,12 +449,11 @@ fn wrapper_dimensions_are_not_exported_as_seat_sizes() {
     let changed = page.replace(FIRST_ORIGIN, &format!("{FIRST_ORIGIN};width:1px;height:999999px;background:url(https://example.invalid/never-requested)"));
     let parsed = parse_seats(&changed, "5", now()).unwrap();
     assert_eq!(parsed.layout, reference.layout);
-    let serialized = serde_json::to_string(parsed.layout.as_ref().unwrap()).unwrap();
-    assert!(
-        !serialized.contains("background")
-            && !serialized.contains("https")
-            && !serialized.contains("style")
-    );
+    // The extent spans the seat origins (19 columns of 30 px, 5 rows of
+    // 40 px), never the 1 px by 999999 px wrapper.
+    let layout = parsed.layout.unwrap();
+    assert_eq!((layout.width, layout.height), (570_000, 200_000));
+    assert_eq!((layout.points[0].x, layout.points[0].y), (0, 0));
 }
 
 #[test]
