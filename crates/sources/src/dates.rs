@@ -749,7 +749,21 @@ fn duration_follows(rest: &str) -> bool {
     ["이내", "동안", "안에", "내에"]
         .iter()
         .any(|long| rest.starts_with(long))
-        || ["내", "안", "후", "뒤", "전", "전에", "전까지"].contains(&word.as_str())
+        || [
+            "내",
+            "안",
+            "후",
+            "후에",
+            "후까지",
+            "뒤",
+            "뒤에",
+            "뒤까지",
+            "이후",
+            "전",
+            "전에",
+            "전까지",
+        ]
+        .contains(&word.as_str())
 }
 
 /// `(목)`, `(목요일)`, `(목)요일` or `목요일`, optionally after one space;
