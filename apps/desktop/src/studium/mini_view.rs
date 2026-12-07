@@ -697,6 +697,7 @@ impl Render for MiniView {
         };
         let main = text::BODY
             .apply(div())
+            .font_features(text::tabular())
             .id("mini-main")
             .role(Role::Main)
             .aria_label("Studium 미니 창")

@@ -29,7 +29,7 @@ use gpui_kit::{
     *,
 };
 use rhythm_core::storage::feed::{state::FeedBoard, FeedStatus};
-use std::{sync::Arc, time::Duration};
+use std::time::Duration;
 
 const HINT: &str = "서버가 30분마다 학교 게시판을 모아 서명한 공지 목록입니다. Rhythm은 서명을 확인한 뒤에만 반영합니다. 본문과 첨부 파일은 공지를 열 때 학교 사이트에서 받습니다.";
 const OFFLINE: &str = "인터넷에 연결되지 않았습니다. 연결되면 다시 받습니다.";
@@ -406,7 +406,6 @@ impl Render for FeedPane {
                             .ml(px(6.))
                             .text_size(px(12.))
                             .text_color(palette.secondary)
-                            .font_features(FontFeatures(Arc::new(vec![("tnum".into(), 1)])))
                             .when_some(state, |line, state| {
                                 line.when(state.spinner, |line| line.child(Spinner::new().xsmall()))
                                     .child(state.text)

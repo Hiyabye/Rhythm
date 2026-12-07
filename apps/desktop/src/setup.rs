@@ -49,7 +49,7 @@ use rhythm_core::{
     shell::Event,
     storage::{intelligence::AiModel, proactive::ProactiveSettings},
 };
-use std::{sync::Arc, time::Duration};
+use std::time::Duration;
 
 /// One setup step.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1064,18 +1064,11 @@ impl MainWindow {
                                             model.expected_bytes.unwrap_or(0) as f64,
                                         ),
                                 )
-                                .child(
-                                    div()
-                                        .font_features(FontFeatures(Arc::new(vec![(
-                                            "tnum".into(),
-                                            1,
-                                        )])))
-                                        .child(format!(
-                                            "{} / {}",
-                                            archive_size(Some(model.downloaded_bytes)),
-                                            archive_size(Some(model.expected_bytes.unwrap_or(0)))
-                                        )),
-                                ),
+                                .child(div().child(format!(
+                                    "{} / {}",
+                                    archive_size(Some(model.downloaded_bytes)),
+                                    archive_size(Some(model.expected_bytes.unwrap_or(0)))
+                                ))),
                         ),
                         (TileBody::Verifying, _) => tile.child(
                             a11y::live_status("setup-ai-verifying", "파일 확인 중")
@@ -1205,7 +1198,6 @@ fn step_indicator(steps: &[&'static Step], current: usize, palette: &Palette) ->
                 .justify_center()
                 .rounded_full()
                 .text_size(px(11.))
-                .font_features(FontFeatures(Arc::new(vec![("tnum".into(), 1)])))
                 .map(|mark| {
                     if done {
                         mark.border_1()

@@ -16,11 +16,13 @@ Apart from the GPUI debug build on the school PC (#465), no second PC or VM has 
 
 ## Automated checks on the contributor PC (PR #2, shared identifier)
 
+The CPU and GPU workers in this table were the former mistral.rs inference crates; the bundled `llama-server` replaced them in PR #63 and they no longer exist.
+
 | Check | Result |
 | --- | --- |
 | `cargo fmt --check`, workspace Clippy with `-D warnings` | Passed |
-| `cargo test --locked --workspace` with the CPU worker set in `RHYTHM_WORKER_TEST_BIN` | App 348 passed, 13 ignored; CPU worker 10 unit + 4 process passed |
-| GPU worker build, Clippy and tests | 14 unit + 4 process passed |
+| `cargo test --locked --workspace` with the former CPU worker set in `RHYTHM_WORKER_TEST_BIN` | App 348 passed, 13 ignored; CPU worker 10 unit + 4 process passed |
+| Former GPU worker build, Clippy and tests | 14 unit + 4 process passed |
 | Cloud Files preflight (`-CheckOnly`) | `0x80070186` for the local temp folder; native path test passed for Korean/space and verbatim paths |
 | Restore process-abort test at each transition | Passed. Process abort is not power-loss validation |
 

@@ -324,7 +324,7 @@ Row controls wrap below their title whenever they do not fit.
 
 ## Typography and layout
 
-The app embeds the four static Pretendard faces (400, 500, 600, 700; `apps/desktop/assets/fonts/`, registered by `fonts.rs`) and never loads a font from the network. Its SIL Open Font License is retained at `assets/licenses/Pretendard-OFL.txt` and bundled as an application resource. GPUI cannot pick weights from a variable font, so the app rounds the in-between weights of the tokens up: 550 → 600, 650 and 750 → 700. It does not apply letter spacing or tabular numerals yet.
+The app embeds the four static Pretendard faces (400, 500, 600, 700; `apps/desktop/assets/fonts/`, registered by `fonts.rs`) and never loads a font from the network. Its SIL Open Font License is retained at `assets/licenses/Pretendard-OFL.txt` and bundled as an application resource. GPUI cannot pick weights from a variable font, so the app rounds the in-between weights of the tokens up: 550 → 600, 650 and 750 → 700. It does not apply letter spacing yet. Each window's root view sets tabular numerals (`theme::text::tabular`), so all text in the app uses them, not only what the Tabular Count Rule names; the confirmation dialogs, which gpui-component draws outside those views, keep proportional digits.
 
 Type sits at macOS system sizes on a 13 px base (line height 1.5). Hierarchy comes from size and weight, not colour or decoration:
 

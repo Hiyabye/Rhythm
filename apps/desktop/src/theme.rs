@@ -126,11 +126,22 @@ pub(crate) fn mix(a: Rgba, b: Rgba, weight: f32) -> Rgba {
     }
 }
 
-/// Text styles (`typography`). Letter spacing (display, pane title) and
-/// tabular numerals (meta) are not applied yet.
+/// Text styles (`typography`). Letter spacing (display, pane title) is not
+/// applied yet.
 pub(crate) mod text {
     use crate::fonts;
-    use gpui_kit::{px, relative, FontWeight, Pixels, Styled};
+    use gpui_kit::{px, relative, FontFeatures, FontWeight, Pixels, Styled};
+    use std::sync::{Arc, LazyLock};
+
+    static TABULAR: LazyLock<FontFeatures> =
+        LazyLock::new(|| FontFeatures(Arc::new(vec![("tnum".into(), 1)])));
+
+    /// Tabular numerals (`tnum`), the Tabular Count Rule. Each window's root
+    /// sets them, so all text inherits them; only text that builds its own
+    /// `Font` (the seat map) has to set them again.
+    pub(crate) fn tabular() -> FontFeatures {
+        TABULAR.clone()
+    }
 
     #[derive(Clone, Copy, Debug)]
     pub(crate) struct Type {

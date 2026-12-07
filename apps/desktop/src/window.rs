@@ -2605,6 +2605,7 @@ impl Render for MainWindow {
         };
         text::BODY
             .apply(div())
+            .font_features(text::tabular())
             .relative()
             .h_flex()
             .size_full()
@@ -2726,6 +2727,7 @@ impl MainWindow {
         self.sync_setup(window, cx);
         let body = self.setup_view(window, cx);
         div()
+            .font_features(text::tabular())
             .relative()
             .size_full()
             .child(body)
