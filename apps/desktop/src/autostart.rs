@@ -41,6 +41,14 @@ fn set(enabled: bool) -> Result<(), String> {
     Ok(())
 }
 
+/// Whether `change` writes the OS entry: turning on from off, and every
+/// turning off. A stale Windows entry of this app (another install path)
+/// reads as off but can still start an old install at login, so turning off
+/// always removes; removing nothing is a no-op.
+fn writes(previous: bool, enabled: bool) -> bool {
+    !enabled || !previous
+}
+
 /// One change at a time, so a rollback never undoes a newer change.
 static CHANGING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
@@ -49,20 +57,20 @@ static CHANGING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 pub(crate) async fn change(app: &Rhythm, enabled: bool) -> Result<(), String> {
     let _changing = CHANGING.lock().await;
     let previous = status()?;
-    let changed = previous != enabled;
+    let written = writes(previous, enabled);
     #[cfg(windows)]
-    let snapshot = if changed {
+    let snapshot = if written {
         Some(rhythm_core::windows_autostart::snapshot(&entry()).map_err(|e| error("확인하지", e))?)
     } else {
         None
     };
-    if changed {
+    if written {
         set(enabled)?;
     }
     let Err(saved) = app.settings().set_launch_at_login(enabled).await else {
         return Ok(());
     };
-    if !changed {
+    if !written {
         return Err(saved);
     }
     #[cfg(windows)]
@@ -169,6 +177,21 @@ mod platform {
             .replace('&', "&amp;")
             .replace('<', "&lt;")
             .replace('>', "&gt;")
+    }
+}
+
+#[cfg(test)]
+mod decision_tests {
+    use super::writes;
+
+    #[test]
+    fn turning_off_always_writes_and_turning_on_only_from_off() {
+        // (previous, enabled) -> writes
+        assert!(writes(false, true));
+        assert!(!writes(true, true));
+        assert!(writes(true, false));
+        // Reads as off, yet a stale entry may be there to remove.
+        assert!(writes(false, false));
     }
 }
 
