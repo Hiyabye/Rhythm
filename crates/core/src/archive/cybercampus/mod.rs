@@ -628,7 +628,9 @@ async fn assignments<H: Http>(
     for row in rows {
         sync::active(cancel)?;
         let known = stored.get(&("report".to_owned(), row.seq.clone()));
-        if let Some(known) = known.filter(|known| !row.open && known.due_at.is_some()) {
+        // Only the detail page sets `status`; a TODO-list stub never does, so a
+        // closed assignment read from its page is not read again, deadline or not.
+        if let Some(known) = known.filter(|known| !row.open && known.status.is_some()) {
             result.push(TaskInput {
                 title: row.title,
                 week: row.week,

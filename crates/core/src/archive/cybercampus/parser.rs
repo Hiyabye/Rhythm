@@ -332,7 +332,9 @@ pub fn assignment(body: &str) -> Result<AssignmentDetail, String> {
     let document = Html::parse_document(body);
     let root = document.root_element();
     let title = first_text(root, ".font_headline2").ok_or(PAGE_ERROR)?;
-    let due = table_value(root, "마감일").ok_or(PAGE_ERROR)?;
+    root.select(selector("table.bbsview"))
+        .next()
+        .ok_or(PAGE_ERROR)?;
     let late = table_value(root, "지각제출").and_then(|value| {
         value
             .split_once("마감일")
@@ -348,7 +350,8 @@ pub fn assignment(body: &str) -> Result<AssignmentDetail, String> {
     Ok(AssignmentDetail {
         title,
         opens_at: table_value(root, "공개일").and_then(|value| full_datetime(&value)),
-        due_at: full_datetime(&due),
+        // Some assignments have no 마감일 row; that is no deadline, not a broken page.
+        due_at: table_value(root, "마감일").and_then(|value| full_datetime(&value)),
         late_due_at: late,
         status,
         submitted_at,

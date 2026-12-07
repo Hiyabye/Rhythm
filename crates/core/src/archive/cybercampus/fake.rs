@@ -4,6 +4,7 @@
 use super::client::{self, Method, Response};
 use base64::Engine;
 use std::{
+    collections::HashMap,
     path::Path,
     sync::{
         atomic::{AtomicBool, AtomicUsize, Ordering},
@@ -55,6 +56,8 @@ pub struct Fake {
     pub failing: Mutex<Vec<&'static str>>,
     /// Replaces the TODO list page.
     pub todo: Mutex<Option<String>>,
+    /// Replaces assignment detail pages, keyed by query (`RT_SEQ=<seq>`).
+    pub reports: Mutex<HashMap<String, String>>,
 }
 impl Fake {
     pub fn requests(&self) -> Vec<Recorded> {
@@ -229,11 +232,17 @@ impl client::Http for Fake {
                     page("<div class=\"activity_list\"></div>")
                 }
             }
-            "/ilos/cls/st/report/report_view_form.acl" => match url.query() {
-                Some("RT_SEQ=7000010") => page(fixture("report_submitted.html")),
-                Some("RT_SEQ=7000020") => page(fixture("report_open.html")),
-                _ => page(""),
-            },
+            "/ilos/cls/st/report/report_view_form.acl" => {
+                let query = url.query().unwrap_or("");
+                match self.reports.lock().unwrap().get(query) {
+                    Some(replaced) => page(replaced.clone()),
+                    None => match query {
+                        "RT_SEQ=7000010" => page(fixture("report_submitted.html")),
+                        "RT_SEQ=7000020" => page(fixture("report_open.html")),
+                        _ => page(""),
+                    },
+                }
+            }
             "/ilos/mp/todo_list.acl" => page(
                 self.todo
                     .lock()

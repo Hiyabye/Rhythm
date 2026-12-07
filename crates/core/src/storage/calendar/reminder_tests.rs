@@ -292,6 +292,23 @@ fn a_click_token_opens_the_todo_day_once() {
 }
 
 #[test]
+fn turning_notifications_off_drops_click_tokens() {
+    let (_directory, store) = fixture();
+    let id = todo(&store, "보고서", "2026-11-10", Some("09:00"), Some(10));
+    store
+        .calendar_reminder_reserve(id, &token(1), at("2026-11-10 08:55"))
+        .unwrap()
+        .unwrap();
+    let mut settings = store.proactive_settings().unwrap();
+    settings.notifications_enabled = false;
+    store.proactive_save_settings(&settings).unwrap();
+    assert_eq!(count(&store, "calendar_reminder_tokens"), 0);
+    settings.notifications_enabled = true;
+    store.proactive_save_settings(&settings).unwrap();
+    assert_eq!(store.calendar_reminder_consume(&token(1)).unwrap(), None);
+}
+
+#[test]
 fn schema_thirty_four_upgrades_todos_without_reminders() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("upgrade.db");

@@ -362,7 +362,9 @@ impl Store {
         }
         if was_notifications_enabled && !settings.notifications_enabled {
             transaction
-                .execute("DELETE FROM studium_alert_tokens", [])
+                .execute_batch(
+                    "DELETE FROM studium_alert_tokens; DELETE FROM calendar_reminder_tokens;",
+                )
                 .map_err(|e| e.to_string())?;
         }
         if (!was_scheduler_enabled && settings.scheduler_enabled)
