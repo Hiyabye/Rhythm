@@ -213,49 +213,24 @@ pub(in crate::archive) async fn install_resource(
             "첨부 파일을 저장하지 못했습니다. 남은 저장 공간과 권한을 확인해 주세요."
         })?;
         // Generated hash paths never contain a remote filename. A completed file
-        // is installed before its reference is committed to SQLite.
-        if tokio::fs::try_exists(&destination)
-            .await
-            .map_err(|_| "첨부 파일 경로를 확인하지 못했습니다.")?
-        {
-            // A retry must repair corrupt bytes, not discard its verified download.
-            let size = tokio::fs::metadata(&destination)
-                .await
-                .map_err(|_| "기존 첨부 파일을 확인하지 못했습니다.")?
-                .len();
-            let matches = if size <= FILE_LIMIT as u64 {
-                let existing = tokio::fs::read(&destination)
-                    .await
-                    .map_err(|_| "기존 첨부 파일을 확인하지 못했습니다.")?;
-                Sha256::digest(&existing) == Sha256::digest(&bytes)
-            } else {
-                false
-            };
-            if matches {
-                tokio::fs::remove_file(&temporary)
-                    .await
-                    .map_err(|_| "임시 첨부 파일을 정리하지 못했습니다.")?;
-            } else {
-                // Windows does not replace an existing destination on rename.
-                tokio::fs::remove_file(&destination)
-                    .await
-                    .map_err(|_| "손상된 첨부 파일을 교체하지 못했습니다.")?;
-                tokio::fs::rename(&temporary, &destination)
-                    .await
-                    .map_err(|_| "첨부 파일 복구를 완료하지 못했습니다.")?;
-            }
-        } else {
-            tokio::fs::rename(&temporary, &destination)
-                .await
-                .map_err(|_| "첨부 파일 저장을 완료하지 못했습니다.")?;
+        // is installed before its reference is committed to SQLite. A retry
+        // must repair corrupt bytes, not discard its verified download.
+        if holds(&destination, &hash).await {
+            return Ok(());
+        }
+        // `rename` replaces a corrupt destination on every platform; on Windows
+        // it fails while another process holds the destination open without
+        // share-delete. A concurrent install of the same file may also win
+        // between the check above and this rename. Either way the right bytes
+        // at the destination are a success.
+        if replace(&temporary, &destination).await.is_err() && !holds(&destination, &hash).await {
+            return Err("첨부 파일 저장을 완료하지 못했습니다.".into());
         }
         Ok(())
     }
     .await;
-    if installed.is_err() {
-        // A failed write or rename must not leave its partial file behind.
-        let _ = tokio::fs::remove_file(&temporary).await;
-    }
+    // A successful rename consumed the partial file; nothing else may leave it behind.
+    let _ = tokio::fs::remove_file(&temporary).await;
     installed?;
     with_store(store, |s| {
         ensure_active(cancel)?;
@@ -299,12 +274,36 @@ async fn restore_if_missing(
     .await;
     if restored.is_err() {
         let _ = tokio::fs::remove_file(&temporary).await;
-        // A concurrent install may have won the rename; only a missing file is an error.
-        if !tokio::fs::try_exists(&destination).await.unwrap_or(false) {
+        // A concurrent install may have won the rename.
+        if !holds(&destination, hash).await {
             return Err("첨부 파일 저장을 완료하지 못했습니다.".into());
         }
     }
     Ok(())
+}
+/// Whether `destination` is a file holding exactly the bytes with this SHA-256.
+async fn holds(destination: &Path, hash: &str) -> bool {
+    match tokio::fs::metadata(destination).await {
+        Ok(metadata) if metadata.is_file() && metadata.len() <= FILE_LIMIT as u64 => {}
+        _ => return false,
+    }
+    tokio::fs::read(destination)
+        .await
+        .is_ok_and(|existing| crate::sha256_hex(Sha256::digest(&existing)) == hash)
+}
+async fn replace(temporary: &Path, destination: &Path) -> std::io::Result<()> {
+    #[cfg(test)]
+    if let Some(race) = INSTALL_RACE.take() {
+        race(destination)?;
+    }
+    tokio::fs::rename(temporary, destination).await
+}
+#[cfg(test)]
+thread_local! {
+    /// Runs between an install's destination check and its rename, standing in
+    /// for a concurrent writer; an error stands in for a failed rename.
+    pub(super) static INSTALL_RACE: std::cell::Cell<Option<fn(&Path) -> std::io::Result<()>>> =
+        const { std::cell::Cell::new(None) };
 }
 /// Records a failed download without discarding a verified earlier copy.
 pub(in crate::archive) async fn record_failure(
