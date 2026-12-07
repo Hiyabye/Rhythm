@@ -218,16 +218,20 @@ pub fn prototype_inputs() -> Vec<(&'static str, String)> {
 }
 
 /// Classifies against already-embedded prototypes. Both sides are unit length,
-/// so the dot product is cosine similarity.
+/// so the dot product is cosine similarity. The margin is the gap to the best
+/// prototype of any other category, since a category has several prototypes.
 pub fn classify_with(vector: &[f32], prototypes: &[(&'static str, Vec<f32>)]) -> Classified {
     let mut best = ("기타", f32::NEG_INFINITY);
+    // The best score among categories other than `best`'s.
     let mut second = f32::NEG_INFINITY;
     for (category, prototype) in prototypes {
         let score = cosine(vector, prototype);
         if score > best.1 {
-            second = best.1;
+            if *category != best.0 {
+                second = best.1;
+            }
             best = (category, score);
-        } else if score > second {
+        } else if *category != best.0 && score > second {
             second = score;
         }
     }
@@ -311,5 +315,26 @@ mod tests {
         let result = classify_with(&[0.8, 0.2], &prototypes);
         assert_eq!(result.category, "장학");
         assert!((result.margin - 0.6).abs() < 1e-6, "{result:?}");
+        // A second prototype of the winning category does not count.
+        let prototypes = vec![
+            ("장학", vec![1.0, 0.0]),
+            ("학사", vec![0.0, 1.0]),
+            ("장학", vec![0.9, 0.1]),
+        ];
+        let result = classify_with(&[0.8, 0.2], &prototypes);
+        assert_eq!(result.category, "장학");
+        assert!((result.margin - 0.6).abs() < 1e-6, "{result:?}");
+        // Nor does one that the winner overtakes later.
+        let prototypes = vec![
+            ("장학", vec![0.9, 0.1]),
+            ("학사", vec![0.0, 1.0]),
+            ("장학", vec![1.0, 0.0]),
+        ];
+        let result = classify_with(&[0.8, 0.2], &prototypes);
+        assert_eq!(result.category, "장학");
+        assert!((result.margin - 0.6).abs() < 1e-6, "{result:?}");
+        // A single category has no runner-up.
+        let result = classify_with(&[0.8, 0.2], &[("장학", vec![1.0, 0.0])]);
+        assert_eq!(result.margin, 0.0);
     }
 }
