@@ -573,7 +573,7 @@ mod parsing {
 
     #[test]
     fn assignments_and_todo() {
-        let rows = assignments(&fixture("activity.html"));
+        let rows = assignments(&fixture("activity.html")).unwrap();
         assert_eq!(
             rows,
             [
@@ -607,7 +607,13 @@ mod parsing {
         )
         .is_err());
 
-        let items = todo(&fixture("todo.html"));
+        // Zero rows are an empty list only on a page with the list's template.
+        assert_eq!(assignments(&fixture("activity_empty.html")), Ok(vec![]));
+        assert!(assignments("<div>점검 중입니다</div>").is_err());
+        assert_eq!(todo(&fixture("todo_empty.html")), Ok(vec![]));
+        assert!(todo("<div>점검 중입니다</div>").is_err());
+
+        let items = todo(&fixture("todo.html")).unwrap();
         // Items of other courses are parsed; the sync keeps only its own.
         assert_eq!(items.len(), 3);
         assert_eq!(items[2].course_key, "A000000000000000");
@@ -1172,9 +1178,41 @@ async fn a_successful_todo_list_still_replaces_the_rows() {
     let setup = setup(Some("right"));
     run(&setup).await.unwrap();
     // The quiz and the open assignment's flag are gone from the list.
-    *setup.fake.todo.lock().unwrap() = Some("<div></div>".into());
+    *setup.fake.todo.lock().unwrap() = Some(fixture("todo_empty.html"));
     run(&setup).await.unwrap();
     assert_eq!(task_titles(&setup), ["7000010", "7000020"]);
+}
+
+#[tokio::test]
+async fn an_unrecognised_todo_page_keeps_the_todo_only_rows_and_flags() {
+    let setup = setup(Some("right"));
+    run(&setup).await.unwrap();
+    let before = task_titles(&setup);
+    *setup.fake.todo.lock().unwrap() = Some("<div>점검 중입니다</div>".into());
+    let error = run(&setup).await.unwrap_err();
+    assert!(error.contains("할 일 목록"), "{error}");
+    assert_eq!(task_titles(&setup), before);
+}
+
+#[tokio::test]
+async fn an_unrecognised_assignment_list_keeps_the_course_rows() {
+    let setup = setup(Some("right"));
+    run(&setup).await.unwrap();
+    let before = task_titles(&setup);
+    *setup.fake.activity.lock().unwrap() = Some("<div>점검 중입니다</div>".into());
+    let error = run(&setup).await.unwrap_err();
+    assert!(error.contains("자료구조실습"), "{error}");
+    assert_eq!(task_titles(&setup), before);
+}
+
+#[tokio::test]
+async fn an_assignment_list_without_assignments_clears_the_course_rows() {
+    let setup = setup(Some("right"));
+    run(&setup).await.unwrap();
+    *setup.fake.activity.lock().unwrap() = Some(fixture("activity_empty.html"));
+    *setup.fake.todo.lock().unwrap() = Some(fixture("todo_empty.html"));
+    run(&setup).await.unwrap();
+    assert!(task_titles(&setup).is_empty(), "{:?}", task_titles(&setup));
 }
 
 #[tokio::test]

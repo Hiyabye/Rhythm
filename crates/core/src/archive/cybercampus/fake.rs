@@ -56,6 +56,8 @@ pub struct Fake {
     pub failing: Mutex<Vec<&'static str>>,
     /// Replaces the TODO list page.
     pub todo: Mutex<Option<String>>,
+    /// Replaces the assignment list of `COURSE`.
+    pub activity: Mutex<Option<String>>,
     /// Replaces assignment detail pages, keyed by query (`RT_SEQ=<seq>`).
     pub reports: Mutex<HashMap<String, String>>,
 }
@@ -227,9 +229,15 @@ impl client::Http for Fake {
             },
             "/ilos/cls/st/activity/activity_list.acl" => {
                 if self.last_course() == COURSE {
-                    page(fixture("activity.html"))
+                    page(
+                        self.activity
+                            .lock()
+                            .unwrap()
+                            .clone()
+                            .unwrap_or_else(|| fixture("activity.html")),
+                    )
                 } else {
-                    page("<div class=\"activity_list\"></div>")
+                    page(fixture("activity_empty.html"))
                 }
             }
             "/ilos/cls/st/report/report_view_form.acl" => {

@@ -281,7 +281,10 @@ pub struct AssignmentRow {
     /// `status_2` rows are open for submission; closed rows show `만료됨`.
     pub open: bool,
 }
-pub fn assignments(body: &str) -> Vec<AssignmentRow> {
+/// The list starts with its empty-state line (`조회할 자료가 없습니다.`) with or
+/// without rows (observed 2026-12-07), so a page with no assignment and no such
+/// line is not the list, and the stored rows must stay.
+pub fn assignments(body: &str) -> Result<Vec<AssignmentRow>, String> {
     let document = Html::parse_document(body);
     let mut week = None;
     let mut result = Vec::new();
@@ -315,7 +318,15 @@ pub fn assignments(body: &str) -> Vec<AssignmentRow> {
                 .has_class("status_2", scraper::CaseSensitivity::CaseSensitive),
         });
     }
-    result
+    if result.is_empty()
+        && document
+            .select(selector("div.error_message"))
+            .next()
+            .is_none()
+    {
+        return Err(PAGE_ERROR.into());
+    }
+    Ok(result)
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -369,7 +380,10 @@ pub struct TodoItem {
     /// The deadline as shown, without a year (`11월 9일 (월) 23:59`).
     pub due: String,
 }
-pub fn todo(body: &str) -> Vec<TodoItem> {
+/// Every TODO answer carries the list's own style rules, including the
+/// `.todo_wrap.no_data` empty state (observed 2026-12-07), so an answer with no
+/// item and no such rules is not the list, and the stored rows must stay.
+pub fn todo(body: &str) -> Result<Vec<TodoItem>, String> {
     let fragment = Html::parse_fragment(body);
     let mut result = Vec::new();
     for item in fragment.select(selector("a.todo_wrap.on[href]")) {
@@ -404,7 +418,15 @@ pub fn todo(body: &str) -> Vec<TodoItem> {
             due: first_text(item, "span.todo_date").unwrap_or_default(),
         });
     }
-    result
+    let template = fragment.select(selector("style")).any(|style| {
+        style
+            .text()
+            .any(|rules| rules.contains(".todo_wrap.no_data"))
+    });
+    if result.is_empty() && !template {
+        return Err(PAGE_ERROR.into());
+    }
+    Ok(result)
 }
 
 /// `2026.10.25 (일) 23:59` as `2026-10-25T23:59` (Korean local time).
