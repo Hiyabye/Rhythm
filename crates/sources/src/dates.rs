@@ -77,7 +77,7 @@ const WEEKDAYS: [char; 7] = ['일', '월', '화', '수', '목', '금', '토'];
 
 /// Bump when the extraction rules change: the app and the collector store it
 /// with their dates and re-extract notices extracted by another version.
-pub const EXTRACTOR_VERSION: i64 = 5;
+pub const EXTRACTOR_VERSION: i64 = 6;
 
 /// The dates of one notice: its title and body as one text, since titles often
 /// carry the deadline (`채용 (~9/29(화)까지)`). The app and the collector both
@@ -152,7 +152,12 @@ pub fn extract(text: &str, published: &str) -> Vec<Found> {
             let Some(start) = resolve(&expression.start, None, published) else {
                 continue;
             };
-            if metadata == Metadata::OnPublication && published == Some(start) {
+            // Only a single date can be the page's own date; a range starting
+            // that day (`신입생 등록일 9.1 ~ 9.5`) is an event.
+            if metadata == Metadata::OnPublication
+                && expression.end_date.is_none()
+                && published == Some(start)
+            {
                 continue;
             }
             first_at.get_or_insert(at);
@@ -245,8 +250,8 @@ pub fn extract(text: &str, published: &str) -> Vec<Found> {
 enum Metadata {
     No,
     Always,
-    /// Only a date on the publication day: `관리자 등록일 2026.09.01` is the
-    /// page's own date, `신입생 등록일: 2. 20.` an event.
+    /// Only a single date on the publication day: `관리자 등록일 2026.09.01`
+    /// is the page's own date, `신입생 등록일: 2. 20.` an event.
     OnPublication,
 }
 
@@ -414,12 +419,16 @@ fn label(before: &str) -> String {
         words = &words[1..];
     }
     let joined = words.join(" ");
+    // A particle is stripped only when its word keeps two letters: `접수가` is
+    // `접수`, but `평가`, `참가` and `추가` are whole words.
     let label = ["에는", "은", "는", "이", "가", "을", "를", "에"]
         .iter()
         .find_map(|particle| {
-            joined
-                .strip_suffix(particle)
-                .filter(|rest| !rest.is_empty())
+            joined.strip_suffix(particle).filter(|rest| {
+                rest.rsplit(' ')
+                    .next()
+                    .is_some_and(|word| word.chars().count() >= 2)
+            })
         })
         .unwrap_or(&joined)
         .trim_end();
@@ -464,8 +473,8 @@ fn is_item_number(word: &str) -> bool {
     word.eq_ignore_ascii_case("step") || word.chars().count() == 1
 }
 
-/// A date as written: the year is optional; a day-only range end takes the
-/// start's year and month.
+/// A date as written: the year is optional; a day-only range end takes its
+/// month from the start ([`end_month`]) and its year in [`resolve`].
 #[derive(Debug, Clone)]
 struct Written {
     year: Option<u32>,
@@ -498,12 +507,11 @@ fn expression_at(text: &str, index: usize) -> Option<Expression> {
     // start and the cursor stays at the date.
     if let Some(after_marker) = range_marker(text, cursor) {
         let next = skip_space(text, after_marker);
-        // A day-only end (`~ 7일`) is in the start's month, so it comes after
-        // the start's day; anything else is not this range's end.
-        let end =
-            date_at(text, next, true).filter(|(end, _)| end.month.is_some() || end.day > start.day);
-        if let Some((mut end, after)) = end {
-            end.month = end.month.or(start.month);
+        // `부터 3일` may still be a count of days; `~` or a dash always marks an end.
+        let explicit = !text[skip_space(text, cursor)..].starts_with("부터");
+        if let Some((end, after)) = date_at(text, next, true)
+            .and_then(|(end, after)| Some((end_month(&start, end, explicit)?, after)))
+        {
             end_date = Some(end);
             cursor = after;
         } else if let Some((_, after)) = time_at(text, next).filter(|_| start.time.is_some()) {
@@ -518,6 +526,29 @@ fn expression_at(text: &str, index: usize) -> Option<Expression> {
         until,
         end: cursor,
     })
+}
+
+/// The range end with its month. A day-only end (`~ 7일`) after the start's
+/// day is in the start's month; one before it (`12월 28일 ~ 3일`) is in the
+/// next month, but only after an explicit `~`/`-` and when that month has the
+/// day. Anything else is not this range's end.
+fn end_month(start: &Written, mut end: Written, explicit: bool) -> Option<Written> {
+    if end.month.is_some() {
+        return Some(end);
+    }
+    let month = start.month?;
+    if end.day > start.day {
+        end.month = Some(month);
+    } else if explicit && end.day < start.day {
+        let next = month % 12 + 1;
+        // 2000 is a leap year, so February allows the 29th here; `resolve`
+        // rejects it in other years.
+        (end.day <= month_days(2000, next)).then_some(())?;
+        end.month = Some(next);
+    } else {
+        return None;
+    }
+    Some(end)
 }
 
 fn range_marker(text: &str, cursor: usize) -> Option<usize> {
@@ -814,15 +845,20 @@ fn resolve(
 }
 
 fn valid((year, month, day): (u32, u32, u32)) -> bool {
-    let days = match month {
+    (1900..=2200).contains(&year)
+        && (1..=12).contains(&month)
+        && (1..=month_days(year, month)).contains(&day)
+}
+
+fn month_days(year: u32, month: u32) -> u32 {
+    match month {
         2 if year.is_multiple_of(4) && (!year.is_multiple_of(100) || year.is_multiple_of(400)) => {
             29
         }
         2 => 28,
         4 | 6 | 9 | 11 => 30,
         _ => 31,
-    };
-    (1900..=2200).contains(&year) && (1..=12).contains(&month) && (1..=days).contains(&day)
+    }
 }
 
 /// Days since 1970-01-01 (Howard Hinnant's `days_from_civil`).

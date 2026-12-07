@@ -336,11 +336,10 @@ fn a_length_of_days_is_not_a_range_end() {
     // A word that only begins like one of them does not make a length.
     let found = extract("신청: 2월 1일부터 3일 내용 확인 후 접수", "2026-01-20");
     assert_eq!(days(&found, Kind::Deadline), ["2026-02-03"]);
-    // A day-only end before the start's day is not in the start's month.
-    assert_eq!(
-        all_days("행사 기간: 9월 28일 ~ 5일", "2026-09-01"),
-        ["2026-09-28"]
-    );
+    // A day-only end before the start's day is in the next month.
+    let found = extract("행사 기간: 9월 28일 ~ 5일", "2026-09-01");
+    assert_eq!(days(&found, Kind::Date), ["2026-09-28"]);
+    assert_eq!(found[0].end_day.as_deref(), Some("2026-10-05"));
     // An end written before its start keeps only the start.
     assert_eq!(
         all_days("행사 기간: 2026. 9. 5. ~ 2026. 9. 1.", "2026-09-01"),
@@ -397,4 +396,67 @@ fn only_a_time_of_day_is_a_time() {
         time("특강 일시: 11월 12일 10시 30분").as_deref(),
         Some("10:30")
     );
+}
+
+#[test]
+fn a_day_only_range_end_may_be_in_the_next_month() {
+    // Across a year: the end rolls into January of the next year.
+    let found = extract("신청기간 12월 28일 ~ 3일까지", "2026-12-01");
+    assert_eq!(days(&found, Kind::Start), ["2026-12-28"]);
+    assert_eq!(days(&found, Kind::Deadline), ["2027-01-03"]);
+    let found = extract("신청기간: 2026. 1. 30. - 2일", "2026-01-10");
+    assert_eq!(days(&found, Kind::Start), ["2026-01-30"]);
+    assert_eq!(days(&found, Kind::Deadline), ["2026-02-02"]);
+    // Unchanged: a listing is no range, `부터 3일` may be a count of days, the
+    // start's own day is no end, and a day the next month lacks is no end.
+    for (text, published) in [
+        ("면접: 9월 28일, 3일, 5일 중 하루", "2026-09-01"),
+        (
+            "합격자는 2월 10일부터 3일 등록금을 납부해야 합니다.",
+            "2026-02-01",
+        ),
+        ("행사 기간: 9월 5일 ~ 5일 진행", "2026-09-01"),
+        ("행사 기간: 1월 31일 ~ 30일 진행", "2026-01-10"),
+    ] {
+        let found = extract(text, published);
+        assert_eq!(found.len(), 1, "{text}");
+        assert_eq!(found[0].end_day, None, "{text}");
+        assert_ne!(found[0].kind, Kind::Start, "{text}");
+    }
+}
+
+#[test]
+fn a_range_starting_on_the_publication_day_is_an_event() {
+    let text = "신입생 등록일 2026.09.01 ~ 09.05 아래 내용을 확인하시기 바랍니다.";
+    let found = extract(text, "2026-09-01");
+    assert_eq!(days(&found, Kind::Start), ["2026-09-01"]);
+    assert_eq!(days(&found, Kind::Deadline), ["2026-09-05"]);
+    assert_eq!(found, extract(text, "2026-08-20"));
+    // A single date there is still the page's own date.
+    assert!(extract(
+        "신입생 등록일 2026.09.01 아래 내용을 확인하시기 바랍니다.",
+        "2026-09-01"
+    )
+    .is_empty());
+}
+
+#[test]
+fn a_particle_is_stripped_only_from_a_longer_word() {
+    let label = |before: &str| {
+        let found = extract(&format!("{before} 2026.09.10 진행"), "2026-09-01");
+        assert_eq!(found.len(), 1, "{before}");
+        found[0].label.clone()
+    };
+    for (before, expected) in [
+        ("서류 평가", "서류 평가"),
+        ("평가", "평가"),
+        ("참가", "참가"),
+        ("추가", "추가"),
+        ("접수가", "접수"),
+        ("마감일이", "마감일"),
+        ("평가가", "평가"),
+        ("행사에는", "행사"),
+    ] {
+        assert_eq!(label(before), expected, "{before}");
+    }
 }
