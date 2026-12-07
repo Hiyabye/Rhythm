@@ -167,11 +167,15 @@ fn event(properties: &[(String, String)]) -> Option<Event> {
         return None;
     }
     let (start_head, start_value) = get("DTSTART")?;
-    let start = day(start_head, start_value)?;
+    let (start, _) = day(start_head, start_value)?;
     let end = match get("DTEND") {
-        // DTEND is exclusive for a date; a timed end keeps its own day.
-        Some((head, value)) if is_date(head) => previous_day(day(head, value)?)?,
-        Some((head, value)) => day(head, value)?,
+        // DTEND is exclusive for a date; a timed end keeps its own day, except
+        // that 00:00 after the start's day closes the day before it.
+        Some((head, value)) if is_date(head) => previous_day(day(head, value)?.0)?,
+        Some((head, value)) => match day(head, value)? {
+            (end, true) if end > start => previous_day(end)?,
+            (end, _) => end,
+        },
         None => start,
     };
     let span = days(end) - days(start);
@@ -192,9 +196,10 @@ fn is_date(head: &str) -> bool {
         .any(|param| param.eq_ignore_ascii_case("VALUE=DATE"))
 }
 
-/// The day of a `DATE` or local `DATE-TIME` value. A UTC time (`Z`) is a
-/// Seoul day: the school's calendar is in Korea (UTC+9, no daylight saving).
-fn day(head: &str, value: &str) -> Option<(u32, u32, u32)> {
+/// The day of a `DATE` or local `DATE-TIME` value, and whether it is a time
+/// of exactly 00:00:00 there. A UTC time (`Z`) is a Seoul day: the school's
+/// calendar is in Korea (UTC+9, no daylight saving).
+fn day(head: &str, value: &str) -> Option<((u32, u32, u32), bool)> {
     let value = value.trim();
     let date = (
         value.get(0..4)?.parse().ok()?,
@@ -205,7 +210,7 @@ fn day(head: &str, value: &str) -> Option<(u32, u32, u32)> {
         return None;
     }
     if is_date(head) {
-        return (value.len() == 8).then_some(date);
+        return (value.len() == 8).then_some((date, false));
     }
     let time = value.strip_prefix(value.get(0..8)?)?.strip_prefix('T')?;
     let (clock, utc) = match time.strip_suffix('Z') {
@@ -216,10 +221,12 @@ fn day(head: &str, value: &str) -> Option<(u32, u32, u32)> {
         return None;
     }
     let hour: u32 = clock[0..2].parse().ok()?;
+    // 15:00 UTC is 00:00 of the next Seoul day.
+    let midnight = &clock[2..] == "0000" && hour == if utc { 15 } else { 0 };
     if utc && hour + 9 >= 24 {
-        return next_day(date);
+        return Some((next_day(date)?, midnight));
     }
-    Some(date)
+    Some((date, midnight))
 }
 
 fn valid((year, month, day): (u32, u32, u32)) -> bool {
