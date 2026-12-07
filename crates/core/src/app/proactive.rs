@@ -74,14 +74,15 @@ impl Proactive<'_> {
     /// Only for an explicit user action: macOS asks for authorization, Windows
     /// checks the installed connection and sends one test notification. No
     /// lease is held while the system prompt is open, so backup, restore and
-    /// updates never wait for it.
+    /// updates never wait for it. A macOS prompt left unanswered past the
+    /// wait comes back as `answer_pending`.
     pub async fn request_permission(&self) -> Result<NotificationConnectionResult, String> {
         self.with_on(|_, _| Ok(())).await?;
         #[cfg(any(test, feature = "test-support"))]
         {
             self.0.test_call(super::TestCall::NotificationRequest)?;
-            if let Some(status) = self.0.scripted_request() {
-                return Ok(NotificationConnectionResult::for_test(status, false));
+            if let Some(result) = self.0.scripted_request() {
+                return Ok(result);
             }
         }
         permission::request_permission().await

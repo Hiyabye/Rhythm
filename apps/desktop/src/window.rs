@@ -540,6 +540,13 @@ impl MainWindow {
         self.reader.as_ref().map(|(reader, _)| reader.clone())
     }
 
+    #[cfg(all(test, not(windows)))]
+    pub(crate) fn notifications_pane_for_test(&self) -> Option<Entity<ProactivePane>> {
+        self.proactive
+            .as_ref()
+            .map(|panes| panes.notifications.clone())
+    }
+
     fn new(page: Page, window: &mut Window, cx: &mut Context<Self>) -> Self {
         // Neither follows the OS on its own.
         let appearance = cx.observe_window_appearance(window, |_, _, cx| theme::refresh(cx));
@@ -551,6 +558,18 @@ impl MainWindow {
                 }
                 if let Some((page, _)) = &this.studium {
                     page.update(cx, |page, cx| page.tick(cx));
+                }
+                // The open notifications part rereads the OS permission,
+                // which may have been answered outside the window.
+                let setup = this.setup.as_ref().and_then(Setup::notifications_pane);
+                for pane in this
+                    .proactive
+                    .as_ref()
+                    .map(|panes| &panes.notifications)
+                    .into_iter()
+                    .chain(setup)
+                {
+                    pane.update(cx, |pane, cx| pane.window_activated(cx));
                 }
             }
         });

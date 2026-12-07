@@ -38,6 +38,8 @@ pub struct Settings<'a>(pub(super) &'a App);
 
 impl Settings<'_> {
     pub async fn snapshot(&self) -> Result<Snapshot, String> {
+        #[cfg(any(test, feature = "test-support"))]
+        self.0.test_call(super::TestCall::SettingsSnapshot)?;
         let _lease = self.0.operation_gate.shared().await?;
         self.read_snapshot()
     }
