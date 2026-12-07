@@ -298,11 +298,13 @@ async fn replace(temporary: &Path, destination: &Path) -> std::io::Result<()> {
     }
     tokio::fs::rename(temporary, destination).await
 }
+/// Runs between an install's destination check and its rename, standing in
+/// for a concurrent writer; an error stands in for a failed rename.
+#[cfg(test)]
+pub(super) type InstallRace = fn(&Path) -> std::io::Result<()>;
 #[cfg(test)]
 thread_local! {
-    /// Runs between an install's destination check and its rename, standing in
-    /// for a concurrent writer; an error stands in for a failed rename.
-    pub(super) static INSTALL_RACE: std::cell::Cell<Option<fn(&Path) -> std::io::Result<()>>> =
+    pub(super) static INSTALL_RACE: std::cell::Cell<Option<InstallRace>> =
         const { std::cell::Cell::new(None) };
 }
 /// Records a failed download without discarding a verified earlier copy.

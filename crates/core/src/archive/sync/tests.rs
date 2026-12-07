@@ -489,7 +489,7 @@ async fn a_concurrent_install_of_the_same_file_counts_as_installed() {
         .unwrap();
     let path = dir.path().join(resource.local_path.as_ref().unwrap());
     let policy = Robots::parse(&Url::parse(PNG_URL).unwrap(), "User-agent: *\nAllow: /\n").unwrap();
-    let races: [(&str, bool, fn(&Path) -> std::io::Result<()>); 2] = [
+    let races: [(&str, bool, resources::InstallRace); 2] = [
         // The other writer removed the corrupt copy before replacing it.
         ("removed", true, |destination| {
             std::fs::remove_file(destination)
