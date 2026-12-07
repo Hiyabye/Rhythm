@@ -100,7 +100,7 @@ pub(crate) enum PaneEvent {
 impl EventEmitter<PaneEvent> for ProactivePane {}
 
 /// The OS notification permission: core's states, with the three that
-/// deliver folded into one.
+/// deliver folded into one, and the wait for an answer to a request.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Status {
     Granted,
@@ -108,6 +108,9 @@ enum Status {
     NotDetermined,
     Unknown,
     Unavailable,
+    /// macOS did not answer an explicit request in time; its prompt may
+    /// still be open.
+    Waiting,
 }
 
 /// A failed authorization read (`None`) maps to `Unavailable`.
@@ -132,6 +135,7 @@ fn status_label(status: Status, windows: bool) -> &'static str {
         Status::NotDetermined => "아직 결정되지 않음",
         Status::Unknown => "확인할 수 없음",
         Status::Unavailable => "이 환경에서 사용할 수 없음",
+        Status::Waiting => "응답 기다리는 중",
     }
 }
 
@@ -149,6 +153,9 @@ fn status_detail(status: Status, windows: bool) -> Option<&'static str> {
         }
         (Status::Unavailable, false) => Some("이 환경에서는 권한을 확인할 수 없습니다."),
         (Status::Unknown, _) => Some("운영체제가 상태를 알려 주지 않았습니다."),
+        (Status::Waiting, _) => {
+            Some("시스템 창에서 알림 허용 여부를 선택하세요. 창이 보이지 않으면 다시 요청하세요.")
+        }
         _ => None,
     }
 }
@@ -362,6 +369,9 @@ pub(crate) struct ProactivePane {
     /// The status the permission row shows; `None` when it could not be
     /// read.
     authorization: Option<Authorization>,
+    /// An explicit request timed out with the prompt possibly still open.
+    /// Reads that still find the permission not determined keep it.
+    awaiting_answer: bool,
     /// Availability as of the last read (`capabilities`), which a
     /// permission request leaves as it is.
     delivers: Option<bool>,
@@ -401,6 +411,7 @@ impl ProactivePane {
             lifecycle: None,
             history: Vec::new(),
             authorization: None,
+            awaiting_answer: false,
             delivers: None,
             interval: None,
             sensitivity: None,
@@ -469,13 +480,54 @@ impl ProactivePane {
                 match result {
                     Ok((snapshot, lifecycle, history, authorization)) => {
                         this.lifecycle = Some(lifecycle);
-                        this.authorization = authorization;
-                        this.delivers = delivers(authorization);
+                        this.read_authorization(authorization);
                         this.adopt(snapshot, Some(history), cx);
                     }
                     Err(error) => this.error = Some(archive_error(&error).into()),
                 }
                 cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Takes an authorization read: the permission row and availability.
+    /// A pending request keeps waiting while the permission is still not
+    /// determined.
+    fn read_authorization(&mut self, authorization: Option<Authorization>) {
+        self.authorization = authorization;
+        self.delivers = delivers(authorization);
+        self.awaiting_answer &= authorization == Some(Authorization::NotDetermined);
+    }
+
+    /// The state the permission row shows.
+    fn permission_status(&self) -> Status {
+        if self.awaiting_answer {
+            Status::Waiting
+        } else {
+            status(self.authorization)
+        }
+    }
+
+    /// The main window became active again: the notifications part reads the
+    /// authorization once, so an answer given in a system prompt or in the
+    /// system settings shows without a refresh. It never requests.
+    pub(crate) fn window_activated(&mut self, cx: &mut Context<Self>) {
+        if self.part != Part::Notifications || self.loading || self.busy || self.data.is_none() {
+            return;
+        }
+        let task = cx
+            .global::<Backend>()
+            .run(|app| async move { app.proactive().authorization().await });
+        cx.spawn(async move |this, cx| {
+            // A failed read shows as unavailable, as on load.
+            let authorization = task.await.ok();
+            let _ = this.update(cx, |this, cx| {
+                // A change that started meanwhile brings its own answer.
+                if !this.busy && !this.loading {
+                    this.read_authorization(authorization);
+                    cx.notify();
+                }
             });
         })
         .detach();
@@ -614,13 +666,18 @@ impl ProactivePane {
             let _ = this.update(cx, |this, cx| {
                 this.busy = false;
                 match result {
+                    // The prompt may still be open: the status stays as last
+                    // read, and the next read shows the answer.
+                    Ok(result) if result.answer_pending() => this.awaiting_answer = true,
                     Ok(result) => {
+                        this.awaiting_answer = false;
                         this.authorization = Some(result.status());
                         if status(this.authorization) == Status::Granted {
                             cx.emit(PaneEvent::Notice(Some(PERMISSION_GRANTED.into())));
                         }
                     }
                     Err(error) => {
+                        this.awaiting_answer = false;
                         this.authorization = Some(Authorization::Unavailable);
                         this.fail(&error);
                     }
@@ -995,8 +1052,7 @@ impl ProactivePane {
         let [start, end] = self.quiet_fields(&quiet, window, cx);
         let palette = *theme::palette(cx);
         let busy = self.busy;
-        let authorization = self.authorization;
-        let status = status(authorization);
+        let status = self.permission_status();
         let Some(data) = &self.data else {
             return div();
         };
@@ -1414,6 +1470,11 @@ mod tests {
             );
             assert_eq!(status_detail(Status::Granted, windows), None);
             assert_eq!(status_detail(Status::NotDetermined, windows), None);
+            assert_eq!(status_label(Status::Waiting, windows), "응답 기다리는 중");
+            assert_eq!(
+                status_detail(Status::Waiting, windows),
+                Some("시스템 창에서 알림 허용 여부를 선택하세요. 창이 보이지 않으면 다시 요청하세요.")
+            );
         }
     }
 

@@ -552,6 +552,18 @@ impl MainWindow {
                 if let Some((page, _)) = &this.studium {
                     page.update(cx, |page, cx| page.tick(cx));
                 }
+                // The open notifications part rereads the OS permission,
+                // which may have been answered outside the window.
+                let setup = this.setup.as_ref().and_then(Setup::notifications_pane);
+                for pane in this
+                    .proactive
+                    .as_ref()
+                    .map(|panes| &panes.notifications)
+                    .into_iter()
+                    .chain(setup)
+                {
+                    pane.update(cx, |pane, cx| pane.window_activated(cx));
+                }
             }
         });
         let scroll = ScrollHandle::new();

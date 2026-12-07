@@ -370,6 +370,14 @@ pub(crate) struct Setup {
 }
 
 impl Setup {
+    /// The notifications step's pane while that step shows.
+    pub(crate) fn notifications_pane(&self) -> Option<&Entity<ProactivePane>> {
+        self.proactive
+            .as_ref()
+            .filter(|_| self.current == StepId::Notifications)
+            .map(|(pane, _)| pane)
+    }
+
     pub(crate) fn new(cx: &mut App) -> Self {
         Self {
             current: StepId::Start,

@@ -50,14 +50,17 @@ mod macos {
         receiver
     }
 
-    pub(super) async fn request_permission() -> Authorization {
+    /// The authorization after the system answered, or `None` when it did
+    /// not answer within `CALLBACK_TIMEOUT`: its prompt may still be open.
+    pub(super) async fn request_permission() -> Option<Authorization> {
         if !has_bundle() {
-            return Authorization::Unavailable;
+            return Some(Authorization::Unavailable);
         }
         let receiver = request_permission_receiver();
         match await_status(receiver, "알림 권한 요청").await {
-            Some(true) => authorization_status().await,
-            Some(false) | None => Authorization::Unavailable,
+            Ok(true) => Some(authorization_status().await),
+            Ok(false) | Err(Unanswered::Closed) => Some(Authorization::Unavailable),
+            Err(Unanswered::TimedOut) => None,
         }
     }
 
@@ -84,17 +87,29 @@ mod macos {
         receiver
     }
 
-    /// The callback's answer, or `None` when it timed out or never came.
-    async fn await_status<T>(receiver: oneshot::Receiver<T>, operation: &str) -> Option<T> {
+    /// Why a callback brought no answer.
+    #[derive(Debug, PartialEq, Eq)]
+    enum Unanswered {
+        /// The callback was dropped without answering.
+        Closed,
+        /// No answer within `CALLBACK_TIMEOUT`; it may still come.
+        TimedOut,
+    }
+
+    /// The callback's answer.
+    async fn await_status<T>(
+        receiver: oneshot::Receiver<T>,
+        operation: &str,
+    ) -> Result<T, Unanswered> {
         match tokio::time::timeout(CALLBACK_TIMEOUT, receiver).await {
-            Ok(Ok(status)) => Some(status),
+            Ok(Ok(status)) => Ok(status),
             Ok(Err(_)) => {
                 eprintln!("{operation} 응답 채널이 종료되었습니다.");
-                None
+                Err(Unanswered::Closed)
             }
             Err(_) => {
                 eprintln!("{operation} 시간이 초과되었습니다.");
-                None
+                Err(Unanswered::TimedOut)
             }
         }
     }
@@ -117,7 +132,8 @@ mod macos {
 
     #[cfg(test)]
     mod tests {
-        use super::{authorization_status_name, Authorization};
+        use super::{authorization_status_name, await_status, Authorization, Unanswered};
+        use tokio::sync::oneshot;
 
         #[test]
         fn maps_all_known_authorization_statuses() {
@@ -140,8 +156,29 @@ mod macos {
             );
             assert_eq!(
                 super::request_permission().await,
-                Authorization::Unavailable
+                Some(Authorization::Unavailable)
             );
+        }
+
+        /// A prompt still open when the wait ends is told apart from a
+        /// callback that went away without an answer.
+        #[tokio::test(start_paused = true)]
+        async fn an_unanswered_callback_is_timed_out_or_closed() {
+            let (sender, receiver) = oneshot::channel::<bool>();
+            assert_eq!(
+                await_status(receiver, "test").await,
+                Err(Unanswered::TimedOut)
+            );
+            drop(sender);
+            let (sender, receiver) = oneshot::channel::<bool>();
+            drop(sender);
+            assert_eq!(
+                await_status(receiver, "test").await,
+                Err(Unanswered::Closed)
+            );
+            let (sender, receiver) = oneshot::channel();
+            sender.send(true).unwrap();
+            assert_eq!(await_status(receiver, "test").await, Ok(true));
         }
     }
 }
@@ -190,6 +227,7 @@ pub async fn notification_authorization_status() -> Authorization {
 pub struct NotificationConnectionResult {
     status: Authorization,
     test_notification_requested: bool,
+    answer_pending: bool,
 }
 
 impl NotificationConnectionResult {
@@ -199,12 +237,31 @@ impl NotificationConnectionResult {
         Self {
             status,
             test_notification_requested,
+            answer_pending: false,
         }
     }
 
-    /// The authorization after the request.
+    /// A request the system has not answered in time, scripted by a test in
+    /// place of the OS.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn pending_for_test() -> Self {
+        Self {
+            status: Authorization::Unavailable,
+            test_notification_requested: false,
+            answer_pending: true,
+        }
+    }
+
+    /// The authorization after the request; `unavailable` while the answer
+    /// is pending.
     pub fn status(&self) -> Authorization {
         self.status
+    }
+
+    /// The macOS prompt did not answer within the wait and may still be
+    /// open, so a later authorization read can show the user's answer.
+    pub fn answer_pending(&self) -> bool {
+        self.answer_pending
     }
 
     /// Windows sent its one test notification (never true on macOS).
@@ -218,20 +275,26 @@ impl NotificationConnectionResult {
 /// test notification without changing Windows settings.
 pub async fn request_permission() -> Result<NotificationConnectionResult, String> {
     #[cfg(target_os = "macos")]
-    let (status, test_notification_requested) = (macos::request_permission().await, false);
+    let (status, test_notification_requested, answer_pending) =
+        match macos::request_permission().await {
+            Some(status) => (status, false, false),
+            None => (Authorization::Unavailable, false, true),
+        };
     #[cfg(windows)]
-    let (status, test_notification_requested) = {
+    let (status, test_notification_requested, answer_pending) = {
         let (status, requested) =
             tokio::task::spawn_blocking(super::windows::request_connection_test)
                 .await
                 .map_err(|_| "알림 연결을 확인하지 못했습니다.".to_string())??;
-        (status, requested)
+        (status, requested, false)
     };
     #[cfg(not(any(target_os = "macos", windows)))]
-    let (status, test_notification_requested) = (Authorization::Unavailable, false);
+    let (status, test_notification_requested, answer_pending) =
+        (Authorization::Unavailable, false, false);
     Ok(NotificationConnectionResult {
         status,
         test_notification_requested,
+        answer_pending,
     })
 }
 
@@ -248,5 +311,6 @@ mod tests {
         let result = super::request_permission().await.unwrap();
         assert_eq!(result.status, Authorization::Unavailable);
         assert!(!result.test_notification_requested);
+        assert!(!result.answer_pending);
     }
 }

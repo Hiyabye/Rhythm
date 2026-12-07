@@ -567,6 +567,76 @@ async fn an_unavailable_request_answer_does_not_claim_permission(cx: &mut TestAp
     harness.finish(cx).await;
 }
 
+#[cfg(not(windows))]
+const WAITING: &str = "응답 기다리는 중";
+
+/// Makes the main window inactive, then active again.
+#[cfg(not(windows))]
+fn refocus(harness: &Harness, cx: &mut TestAppContext) {
+    gpui_kit::VisualTestContext::from_window(harness.window, cx).deactivate_window();
+    harness.read(cx, |window, _| window.activate_window());
+}
+
+#[cfg(not(windows))]
+#[gpui_kit::test]
+async fn an_unanswered_request_waits_and_shows_the_answer_when_the_window_is_active_again(
+    cx: &mut TestAppContext,
+) {
+    let harness = notifications(cx, Authorization::NotDetermined, &[], None).await;
+    harness.app.script_permission_request_pending_for_test();
+    harness
+        .until(cx, |window, _| enabled(window, REQUEST))
+        .await;
+    request(&harness, cx).await;
+    harness.read(cx, |window, _| {
+        assert!(has_label_text(window, WAITING));
+        assert!(has_label_text(
+            window,
+            "시스템 창에서 알림 허용 여부를 선택하세요. 창이 보이지 않으면 다시 요청하세요."
+        ));
+        assert!(!has_label_text(window, "이 환경에서 사용할 수 없음"));
+        assert!(!has_label_text(window, "아직 결정되지 않음"));
+        // The prompt may be gone: both a new request and a refresh work.
+        assert_eq!(window.find_by_label(REQUEST).role(), Some(Role::Button));
+        assert!(enabled(window, REQUEST));
+        assert!(enabled(window, "알림 권한 상태 새로고침"));
+    });
+
+    // A read that finds the permission still not determined keeps waiting.
+    harness.read(cx, |window, cx| {
+        click_in(window, "page", "알림 권한 상태 새로고침", cx)
+    });
+    harness
+        .until(cx, |window, _| {
+            has_label_text(window, WAITING) && enabled(window, REQUEST)
+        })
+        .await;
+
+    // The person answers in the system prompt, outside the window; coming
+    // back reads the permission once, without another request.
+    let reads = harness
+        .app
+        .calls_for_test(TestCall::NotificationAuthorization);
+    harness
+        .app
+        .script_permission_for_test(Authorization::Authorized);
+    refocus(&harness, cx);
+    harness
+        .until(cx, |window, _| has_label_text(window, "허용됨"))
+        .await;
+    harness.read(cx, |window, _| {
+        assert!(!has_label_text(window, WAITING));
+    });
+    assert_eq!(
+        harness
+            .app
+            .calls_for_test(TestCall::NotificationAuthorization),
+        reads + 1
+    );
+    assert_eq!(harness.app.calls_for_test(TestCall::NotificationRequest), 1);
+    harness.finish(cx).await;
+}
+
 fn proactive_error(window: &mut Window) -> Option<(Option<Role>, String)> {
     window
         .find_all_by_role(Role::Alert)

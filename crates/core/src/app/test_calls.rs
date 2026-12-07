@@ -5,7 +5,7 @@
 //! feature.
 
 use super::App;
-use crate::notification::permission::Authorization;
+use crate::notification::permission::{Authorization, NotificationConnectionResult};
 use std::{collections::HashMap, sync::Mutex};
 
 /// An app call a test can count or make fail.
@@ -47,7 +47,15 @@ struct State {
     counts: HashMap<TestCall, u32>,
     failing: HashMap<TestCall, String>,
     permission: Option<Authorization>,
-    request: Option<Authorization>,
+    request: Option<Request>,
+}
+
+/// How a scripted explicit permission request answers.
+#[derive(Clone, Copy)]
+enum Request {
+    Answered(Authorization),
+    /// The system's wait ran out with its prompt still open.
+    Pending,
 }
 
 impl App {
@@ -76,7 +84,15 @@ impl App {
     /// place of the OS, which the authorization read then reports too, as
     /// the OS would after its prompt.
     pub fn script_permission_request_for_test(&self, status: Authorization) {
-        self.test_calls.0.lock().expect("test calls").request = Some(status);
+        self.test_calls.0.lock().expect("test calls").request = Some(Request::Answered(status));
+    }
+
+    /// Answers an explicit notification permission request as macOS does
+    /// when its prompt is still open after the wait: pending, with the
+    /// authorization read left as it is until a test scripts the user's
+    /// answer with [`Self::script_permission_for_test`].
+    pub fn script_permission_request_pending_for_test(&self) {
+        self.test_calls.0.lock().expect("test calls").request = Some(Request::Pending);
     }
 
     /// Records `call`, and fails it when a test asked for that.
@@ -89,13 +105,17 @@ impl App {
         }
     }
 
-    /// The scripted request answer, if a test set one, which also becomes
-    /// the scripted authorization.
-    pub(super) fn scripted_request(&self) -> Option<Authorization> {
+    /// The scripted request result, if a test set one. An answer also
+    /// becomes the scripted authorization.
+    pub(super) fn scripted_request(&self) -> Option<NotificationConnectionResult> {
         let mut state = self.test_calls.0.lock().expect("test calls");
-        let status = state.request?;
-        state.permission = Some(status);
-        Some(status)
+        match state.request? {
+            Request::Answered(status) => {
+                state.permission = Some(status);
+                Some(NotificationConnectionResult::for_test(status, false))
+            }
+            Request::Pending => Some(NotificationConnectionResult::pending_for_test()),
+        }
     }
 
     /// The scripted authorization, if a test set one.
