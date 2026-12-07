@@ -87,6 +87,19 @@ pub fn fake_engine(directory: &Path, mode: &str) -> (PathBuf, PathBuf) {
     (executable, model)
 }
 
+/// The fake server process last launched from `directory` (its `pid` file)
+/// has exited and been reaped: `ps` lists a zombie too.
+#[cfg(unix)]
+pub fn reaped(directory: &Path) -> bool {
+    let pid = std::fs::read_to_string(directory.join("pid")).unwrap();
+    !Command::new("/bin/ps")
+        .args(["-p", pid.trim()])
+        .stdout(Stdio::null())
+        .status()
+        .unwrap()
+        .success()
+}
+
 /// Modes: `ok`, `exit` (fails to load), `gpu-fails` (fails only with GPU
 /// layers), `bad-json`, `crash-on-embed`. A launch without the embedding flags exits.
 /// Control files: `load-delay`/`embed-delay` hang only the first load/request;

@@ -679,6 +679,49 @@ mod tests {
         assert!(worker.process_id().is_none());
     }
 
+    /// An interrupt during the CPU retry after a failed GPU load ends that
+    /// load too, reaps it and is not reported as an engine failure.
+    #[tokio::test]
+    async fn an_interrupt_ends_the_cpu_fallback_load() {
+        let directory = tempfile::tempdir().unwrap();
+        let (executable, model) = test_worker::fake_engine(directory.path(), "gpu-fails");
+        // The GPU launch exits before the delay; the CPU launch hangs in it.
+        std::fs::write(directory.path().join("load-delay"), b"").unwrap();
+        let launch = |backend| Launch {
+            executable: executable.clone(),
+            backend,
+            context: 4096,
+            pooling: "last".into(),
+        };
+        let mut worker =
+            Worker::with_launches(Some(launch("metal")), launch("cpu"), &test_runtime());
+        let notify = tokio::sync::Notify::new();
+        let interrupt = notify.notified();
+        tokio::pin!(interrupt);
+        let inputs = one();
+        let (result, ()) = tokio::join!(
+            timeout(
+                Duration::from_secs(10),
+                worker.embed_until(&model, &inputs, &mut interrupt)
+            ),
+            async {
+                while !directory.path().join("entered").exists() {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+                notify.notify_waiters();
+            }
+        );
+        let error = result
+            .expect("the interrupt did not end the CPU load")
+            .unwrap_err();
+        assert_eq!(error, INTERRUPTED);
+        assert!(!worker.active_gpu, "the GPU load had failed first");
+        assert!(worker.process_id().is_none());
+        #[cfg(unix)]
+        assert!(test_worker::reaped(directory.path()));
+        assert_ne!(worker.status().state, "failed");
+    }
+
     // macOS ships one Metal-capable build, reported as the build even when it
     // runs on CPU.
     #[cfg(not(windows))]

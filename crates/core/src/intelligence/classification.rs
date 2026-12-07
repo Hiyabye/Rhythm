@@ -427,6 +427,10 @@ impl Controller {
         let Some((mut worker, path)) = self.local_engine(data_root, &model, &identity).await else {
             return;
         };
+        // The file check can take seconds; a halt meanwhile starts no server.
+        if self.halted() || shutdown.load(Ordering::Acquire) {
+            return;
+        }
         // Prototype vectors depend on the embedding model, not on the scoring
         // config, but a config change reuses them while reclassifying. The key
         // only changes when the model changes.
@@ -691,6 +695,9 @@ impl Controller {
             return None;
         }
         let (mut worker, path) = self.local_engine(data_root, model, identity).await?;
+        if self.halted() {
+            return None;
+        }
         let vector = match worker
             .embed_until(
                 &path,
@@ -1162,22 +1169,56 @@ mod tests {
         controller.shutdown().await;
     }
 
-    /// The fake server process recorded in `pid` has exited and been reaped:
-    /// `ps` lists a zombie too.
-    #[cfg(unix)]
-    fn engine_reaped(directory: &Path) -> bool {
-        let pid = std::fs::read_to_string(directory.join("pid")).unwrap();
-        !std::process::Command::new("/bin/ps")
-            .args(["-p", pid.trim()])
-            .stdout(std::process::Stdio::null())
-            .status()
-            .unwrap()
-            .success()
+    /// Waits until the fake server reaches its first load or request.
+    async fn entered(directory: &Path) {
+        tokio::time::timeout(Duration::from_secs(20), async {
+            while !directory.join("entered").exists() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("the fake server never received a load or request");
     }
 
-    async fn entered(directory: &Path) {
-        while !directory.join("entered").exists() {
-            tokio::time::sleep(Duration::from_millis(10)).await;
+    /// A halt while a batch or search waits in `local_engine` (the worker
+    /// lock here, the file check in production) must not start a server.
+    #[tokio::test]
+    async fn a_halt_before_the_load_starts_no_server() {
+        for search in [false, true] {
+            let (directory, controller, model) = fake_controller();
+            let identity = model.sha256.clone().unwrap();
+            *controller.verified.lock().unwrap() = Some(identity.clone());
+            let (_data, store) = store_with_notice(&model);
+            let models = models::Controller::new("Rhythm/test");
+            let shutdown = AtomicBool::new(false);
+            seed_prototypes(&controller, &identity).await;
+            // On this single-threaded runtime the call runs past its halt
+            // check until it waits for the worker lock held here.
+            let held = controller.worker.lock().await;
+            let halt = async {
+                controller.halt();
+                drop(held);
+            };
+            if search {
+                let (answer, ()) = tokio::join!(
+                    controller.embed_query(directory.path(), &model, &identity, "장학"),
+                    halt
+                );
+                assert!(answer.is_none());
+            } else {
+                tokio::join!(
+                    controller.advance(&store, &models, directory.path(), &shutdown),
+                    halt
+                );
+            }
+            // `Server::start` creates the runtime directory before it spawns.
+            assert!(
+                !controller.worker.lock().await.runtime.exists(),
+                "a server start began after the halt (search: {search})"
+            );
+            assert!(!engine_loaded(&controller).await);
+            controller.resume();
+            controller.shutdown().await;
         }
     }
 
@@ -1186,16 +1227,23 @@ mod tests {
     /// maintenance: both interrupt it, reap the process and store nothing.
     #[tokio::test]
     async fn shutdown_and_quiesce_interrupt_a_stuck_batch() {
-        for control in ["load-delay", "embed-delay"] {
+        // Unseeded, the hang hits the first prototype chunk.
+        for (control, seeded) in [
+            ("load-delay", true),
+            ("embed-delay", true),
+            ("embed-delay", false),
+        ] {
             for exiting in [false, true] {
-                let case = format!("{control}, exiting: {exiting}");
+                let case = format!("{control}, prototypes seeded: {seeded}, exiting: {exiting}");
                 let (directory, controller, model) = fake_controller();
                 let identity = model.sha256.clone().unwrap();
                 *controller.verified.lock().unwrap() = Some(identity.clone());
                 let (_data, store) = store_with_notice(&model);
                 let models = models::Controller::new("Rhythm/test");
                 let shutdown = AtomicBool::new(false);
-                seed_prototypes(&controller, &identity).await;
+                if seeded {
+                    seed_prototypes(&controller, &identity).await;
+                }
                 let controller = Arc::new(controller);
                 std::fs::write(directory.path().join(control), b"").unwrap();
                 let end = async {
@@ -1218,7 +1266,10 @@ mod tests {
                     end
                 );
                 #[cfg(unix)]
-                assert!(engine_reaped(directory.path()), "{case}");
+                assert!(
+                    super::super::test_worker::reaped(directory.path()),
+                    "{case}"
+                );
                 assert!(!engine_loaded(&controller).await, "{case}");
                 assert_eq!(controller.status().processed, 0, "{case}");
                 assert_ne!(controller.status().state, "failed", "{case}");
@@ -1232,6 +1283,13 @@ mod tests {
                         .len()
                 };
                 assert_eq!(waiting(&store), 1, "nothing was stored: {case}");
+                if !seeded {
+                    // The fake cannot answer a full prototype chunk, so stop here.
+                    assert!(controller.prototypes.lock().await.is_none(), "{case}");
+                    drop(pause);
+                    controller.shutdown().await;
+                    continue;
+                }
 
                 // After a pause the controller starts a fresh server; after
                 // exit it stays closed.
@@ -1279,9 +1337,7 @@ mod tests {
         let stop = Arc::new(AtomicBool::new(false));
         let task = start(&stop);
         controller.wake();
-        tokio::time::timeout(Duration::from_secs(20), entered(directory.path()))
-            .await
-            .expect("the loop never started a batch");
+        entered(directory.path()).await;
         stop.store(true, Ordering::Release);
         controller.wake();
         tokio::time::timeout(Duration::from_secs(5), task)
@@ -1289,7 +1345,7 @@ mod tests {
             .expect("the stop waited for the batch")
             .unwrap();
         #[cfg(unix)]
-        assert!(engine_reaped(directory.path()));
+        assert!(super::super::test_worker::reaped(directory.path()));
         assert!(!engine_loaded(&controller).await);
         assert_eq!(controller.status().processed, 0);
         assert!(!controller.paused.load(Ordering::Acquire));
@@ -1346,7 +1402,10 @@ mod tests {
                 );
                 assert!(answer.is_none(), "{case}");
                 #[cfg(unix)]
-                assert!(engine_reaped(directory.path()), "{case}");
+                assert!(
+                    super::super::test_worker::reaped(directory.path()),
+                    "{case}"
+                );
                 assert!(!engine_loaded(&controller).await, "{case}");
                 assert!(controller.backoff.lock().unwrap().is_none(), "{case}");
                 assert!(controller.last_query.lock().unwrap().is_none(), "{case}");
