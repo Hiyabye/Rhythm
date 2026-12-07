@@ -26,6 +26,8 @@ pub enum TestCall {
     AiInstall,
     AiSetModelDirectory,
     CompleteOnboarding,
+    /// `Settings::snapshot`, the read behind every settings load.
+    SettingsSnapshot,
     SaveInterest,
     SaveProfile,
     ProactiveSave,

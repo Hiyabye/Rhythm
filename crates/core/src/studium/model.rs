@@ -125,4 +125,3 @@ pub struct Snapshot {
     pub alert_rules: std::collections::BTreeMap<String, AlertRule>,
     pub alert_error: Option<String>,
 }
-

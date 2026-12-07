@@ -42,6 +42,48 @@ fn has_label_text(window: &mut Window, text: &str) -> bool {
 }
 
 #[gpui_kit::test]
+async fn a_failed_settings_read_shows_the_error_and_loads_on_retry(cx: &mut TestAppContext) {
+    let refused = "설정을 읽지 못했습니다.";
+    let start = Start {
+        page: Page::Settings(Pane::General),
+        ..Start::default()
+    };
+    let (profile, backend, commands) = test_profile(&start, true);
+    backend
+        .app
+        .fail_for_test(TestCall::SettingsSnapshot, Some(refused));
+    let harness = Harness::open_unloaded(cx, start.page, profile, backend, commands);
+    harness
+        .until(cx, |window, _| window.try_find("shell-error").is_some())
+        .await;
+    harness.read(cx, |window, _| {
+        let banner = window.find("shell-error");
+        assert_eq!(banner.role(), Some(Role::Alert));
+        assert!(banner.label().unwrap().contains(refused));
+        assert_eq!(window.find("shell-error-retry").label(), Some("다시 시도"));
+        // The failed read ends the loading status instead of leaving it on.
+        assert!(window.try_find("settings-loading").is_none());
+        assert!(!enabled(window, "라이트"));
+    });
+    let reads = harness.app.calls_for_test(TestCall::SettingsSnapshot);
+    harness.app.fail_for_test(TestCall::SettingsSnapshot, None);
+    harness.read(cx, |window, cx| click(window, "다시 시도", cx));
+    harness.wait_for_snapshot(cx).await;
+    harness
+        .until(cx, |window, _| enabled(window, "라이트"))
+        .await;
+    harness.read(cx, |window, _| {
+        assert!(window.try_find("shell-error").is_none());
+        assert!(window.try_find("settings-loading").is_none());
+    });
+    assert_eq!(
+        harness.app.calls_for_test(TestCall::SettingsSnapshot),
+        reads + 1
+    );
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
 async fn a_rejected_picker_save_shows_the_error_and_leaves_the_chip_unselected(
     cx: &mut TestAppContext,
 ) {
