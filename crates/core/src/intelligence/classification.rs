@@ -9,7 +9,7 @@ use crate::{
     intelligence::{
         model_storage::resolve_model_path,
         models::{self, catalog, verify_file},
-        Worker,
+        Worker, INTERRUPTED,
     },
     storage::{
         intelligence::{AiModel, AiPreferences},
@@ -119,6 +119,12 @@ pub struct Controller {
     /// through results does not embed the same query again.
     last_query: Mutex<Option<(String, String, Vec<f32>)>>,
     wake: Notify,
+    /// Raised by `halt` after it sets `paused`: a batch or search holding the
+    /// batch guard abandons its model load or embedding request at once
+    /// instead of running into the load and request deadlines. A holder takes
+    /// `notified()` before it checks `halted`, so every interrupt either shows
+    /// in the flags or completes that future.
+    interrupt: Notify,
 }
 
 type LocalEngine<'a> = (tokio::sync::MutexGuard<'a, Worker>, std::path::PathBuf);
@@ -175,6 +181,7 @@ impl Controller {
             prototypes_sha: Mutex::new(None),
             last_query: Mutex::new(None),
             wake: Notify::new(),
+            interrupt: Notify::new(),
         }
     }
 
@@ -209,14 +216,22 @@ impl Controller {
         self.wake();
     }
 
-    /// Blocks new batches and waits for one in flight. The guard keeps
-    /// classification paused; dropping it resumes work.
+    /// Blocks new batches and interrupts one in flight: its load or request
+    /// is abandoned and the process reaped, and nothing of it is stored. The
+    /// guard keeps classification paused; dropping it resumes work.
     pub async fn quiesce(self: &Arc<Self>) -> PauseGuard {
-        self.paused.store(true, Ordering::Release);
+        self.halt();
         PauseGuard {
             controller: self.clone(),
             guard: Some(self.batch.clone().lock_owned().await),
         }
+    }
+
+    /// Pauses and interrupts a batch or search in flight without waiting for
+    /// it. The caller resumes (a `PauseGuard`) or closes for exit.
+    fn halt(&self) {
+        self.paused.store(true, Ordering::Release);
+        self.interrupt.notify_waiters();
     }
 
     /// Paused, or shut down for exit: no batch or search may use the engine.
@@ -240,7 +255,7 @@ impl Controller {
 
     pub async fn shutdown(&self) {
         self.closed.store(true, Ordering::Release);
-        self.paused.store(true, Ordering::Release);
+        self.halt();
         let _guard = self.batch.clone().lock_owned().await;
         self.worker.lock().await.shutdown().await;
     }
@@ -404,6 +419,8 @@ impl Controller {
         let Ok(_batch) = self.batch.try_lock() else {
             return;
         };
+        let interrupted = self.interrupt.notified();
+        tokio::pin!(interrupted);
         if self.halted() || shutdown.load(Ordering::Acquire) {
             return;
         }
@@ -434,8 +451,9 @@ impl Controller {
                     let (owners, texts): (Vec<_>, Vec<_>) = prototype_inputs().into_iter().unzip();
                     let mut vectors = Vec::new();
                     for chunk in texts.chunks(crate::intelligence::MAX_EMBED_BATCH) {
-                        match worker.embed(&path, chunk).await {
+                        match worker.embed_until(&path, chunk, &mut interrupted).await {
                             Ok(values) => vectors.extend(values),
+                            Err(error) if error == INTERRUPTED => return,
                             Err(error) => {
                                 eprintln!("Classification prototypes: {error}");
                                 self.embed_failed(&identity, &error, Instant::now());
@@ -494,13 +512,14 @@ impl Controller {
             }
         }
         if !inputs.is_empty() {
-            match worker.embed(&path, &inputs).await {
+            match worker.embed_until(&path, &inputs, &mut interrupted).await {
                 Ok(vectors) => {
                     results.extend(targets.into_iter().zip(vectors).map(
                         |((document_id, revision_id), vector)| (document_id, revision_id, vector),
                     ));
                     embedded = true;
                 }
+                Err(error) if error == INTERRUPTED => return,
                 Err(error) => {
                     eprintln!("Classification embedding: {error}");
                     self.embed_failed(&identity, &error, Instant::now());
@@ -666,16 +685,23 @@ impl Controller {
             return None;
         }
         let _batch = self.batch.lock().await;
+        let interrupted = self.interrupt.notified();
+        tokio::pin!(interrupted);
         if self.halted() {
             return None;
         }
         let (mut worker, path) = self.local_engine(data_root, model, identity).await?;
         let vector = match worker
-            .embed(&path, &[format!("{SEARCH_INSTRUCTION}{query}")])
+            .embed_until(
+                &path,
+                &[format!("{SEARCH_INSTRUCTION}{query}")],
+                &mut interrupted,
+            )
             .await
         {
             Ok(mut vectors) if vectors.len() == 1 => vectors.pop()?,
             Ok(_) => return None,
+            Err(error) if error == INTERRUPTED => return None,
             Err(error) => {
                 eprintln!("Search embedding: {error}");
                 drop(worker);
@@ -697,9 +723,9 @@ impl Controller {
 
 /// The background loop: one bounded batch at a time, woken by new work or
 /// every five seconds. `shutdown` (exit) ends it and stops the engine for
-/// good. `stop` (its extension turned off) ends it after a batch or search in
+/// good. `stop` (its extension turned off) interrupts a batch or search in
 /// flight, releases the engine and leaves the controller ready for a later
-/// loop.
+/// loop. Both are signalled with `wake`.
 pub async fn run(
     classifier: Arc<Controller>,
     store: Arc<Mutex<Store>>,
@@ -728,9 +754,26 @@ pub async fn run(
         if stop.load(Ordering::Acquire) {
             break;
         }
-        classifier
-            .advance(&store, &models, &data_root, &shutdown)
-            .await;
+        let advance = classifier.advance(&store, &models, &data_root, &shutdown);
+        tokio::pin!(advance);
+        // An end signalled during the batch interrupts it; the pause this
+        // leaves is lifted by the `quiesce` guard below or kept by shutdown.
+        let interrupt_on_end = async {
+            loop {
+                let woken = classifier.wake.notified();
+                tokio::pin!(woken);
+                woken.as_mut().enable();
+                if ending() {
+                    classifier.halt();
+                    return;
+                }
+                woken.await;
+            }
+        };
+        tokio::select! {
+            () = &mut advance => {}
+            () = interrupt_on_end => advance.await,
+        }
     }
     let _paused = classifier.quiesce().await;
     classifier.unload_if_idle(true).await;
@@ -1117,6 +1160,207 @@ mod tests {
             assert_eq!(waiting.len(), 1, "nothing was stored for the notice");
         }
         controller.shutdown().await;
+    }
+
+    /// The fake server process recorded in `pid` has exited and been reaped:
+    /// `ps` lists a zombie too.
+    #[cfg(unix)]
+    fn engine_reaped(directory: &Path) -> bool {
+        let pid = std::fs::read_to_string(directory.join("pid")).unwrap();
+        !std::process::Command::new("/bin/ps")
+            .args(["-p", pid.trim()])
+            .stdout(std::process::Stdio::null())
+            .status()
+            .unwrap()
+            .success()
+    }
+
+    async fn entered(directory: &Path) {
+        while !directory.join("entered").exists() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }
+
+    /// A model load or embedding request that hangs (the fake sleeps 60 s,
+    /// the real deadlines are 180 s and 120 s) must not hold up exit or
+    /// maintenance: both interrupt it, reap the process and store nothing.
+    #[tokio::test]
+    async fn shutdown_and_quiesce_interrupt_a_stuck_batch() {
+        for control in ["load-delay", "embed-delay"] {
+            for exiting in [false, true] {
+                let case = format!("{control}, exiting: {exiting}");
+                let (directory, controller, model) = fake_controller();
+                let identity = model.sha256.clone().unwrap();
+                *controller.verified.lock().unwrap() = Some(identity.clone());
+                let (_data, store) = store_with_notice(&model);
+                let models = models::Controller::new("Rhythm/test");
+                let shutdown = AtomicBool::new(false);
+                seed_prototypes(&controller, &identity).await;
+                let controller = Arc::new(controller);
+                std::fs::write(directory.path().join(control), b"").unwrap();
+                let end = async {
+                    entered(directory.path()).await;
+                    if exiting {
+                        tokio::time::timeout(Duration::from_secs(5), controller.shutdown())
+                            .await
+                            .unwrap_or_else(|_| panic!("shutdown waited for the batch: {case}"));
+                        None
+                    } else {
+                        Some(
+                            tokio::time::timeout(Duration::from_secs(5), controller.quiesce())
+                                .await
+                                .unwrap_or_else(|_| panic!("quiesce waited for the batch: {case}")),
+                        )
+                    }
+                };
+                let ((), pause) = tokio::join!(
+                    controller.advance(&store, &models, directory.path(), &shutdown),
+                    end
+                );
+                #[cfg(unix)]
+                assert!(engine_reaped(directory.path()), "{case}");
+                assert!(!engine_loaded(&controller).await, "{case}");
+                assert_eq!(controller.status().processed, 0, "{case}");
+                assert_ne!(controller.status().state, "failed", "{case}");
+                assert!(controller.backoff.lock().unwrap().is_none(), "{case}");
+                let waiting = |store: &Mutex<Store>| {
+                    store
+                        .lock()
+                        .unwrap()
+                        .ai_embedding_candidates(&identity, config_hash(), BATCH)
+                        .unwrap()
+                        .len()
+                };
+                assert_eq!(waiting(&store), 1, "nothing was stored: {case}");
+
+                // After a pause the controller starts a fresh server; after
+                // exit it stays closed.
+                drop(pause);
+                tokio::time::timeout(
+                    Duration::from_secs(20),
+                    controller.advance(&store, &models, directory.path(), &shutdown),
+                )
+                .await
+                .unwrap_or_else(|_| panic!("the next batch hung: {case}"));
+                if exiting {
+                    assert_eq!(waiting(&store), 1, "{case}");
+                    assert!(!engine_loaded(&controller).await, "{case}");
+                } else {
+                    assert_eq!(controller.status().processed, 1, "{case}");
+                    assert_eq!(waiting(&store), 0, "{case}");
+                    controller.shutdown().await;
+                }
+            }
+        }
+    }
+
+    /// Turning the extension off (the loop's `stop`) interrupts a stuck
+    /// batch too, and a later loop classifies with a fresh server.
+    #[tokio::test]
+    async fn a_stopped_loop_interrupts_a_stuck_batch() {
+        let (directory, controller, model) = fake_controller();
+        let identity = model.sha256.clone().unwrap();
+        *controller.verified.lock().unwrap() = Some(identity.clone());
+        let (_data, store) = store_with_notice(&model);
+        seed_prototypes(&controller, &identity).await;
+        let (controller, store) = (Arc::new(controller), Arc::new(store));
+        let shutdown = Arc::new(AtomicBool::new(false));
+        let start = |stop: &Arc<AtomicBool>| {
+            tokio::spawn(run(
+                controller.clone(),
+                store.clone(),
+                models::Controller::new("Rhythm/test"),
+                directory.path().to_owned(),
+                shutdown.clone(),
+                stop.clone(),
+            ))
+        };
+        std::fs::write(directory.path().join("load-delay"), b"").unwrap();
+        let stop = Arc::new(AtomicBool::new(false));
+        let task = start(&stop);
+        controller.wake();
+        tokio::time::timeout(Duration::from_secs(20), entered(directory.path()))
+            .await
+            .expect("the loop never started a batch");
+        stop.store(true, Ordering::Release);
+        controller.wake();
+        tokio::time::timeout(Duration::from_secs(5), task)
+            .await
+            .expect("the stop waited for the batch")
+            .unwrap();
+        #[cfg(unix)]
+        assert!(engine_reaped(directory.path()));
+        assert!(!engine_loaded(&controller).await);
+        assert_eq!(controller.status().processed, 0);
+        assert!(!controller.paused.load(Ordering::Acquire));
+
+        let stop = Arc::new(AtomicBool::new(false));
+        let task = start(&stop);
+        tokio::time::timeout(Duration::from_secs(20), async {
+            while controller.status().processed < 1 {
+                controller.wake();
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("a later loop never classified the notice");
+        stop.store(true, Ordering::Release);
+        controller.wake();
+        tokio::time::timeout(Duration::from_secs(10), task)
+            .await
+            .unwrap()
+            .unwrap();
+        controller.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn shutdown_and_quiesce_interrupt_a_stuck_search() {
+        for control in ["load-delay", "embed-delay"] {
+            for exiting in [false, true] {
+                let case = format!("{control}, exiting: {exiting}");
+                let (directory, controller, model) = fake_controller();
+                let identity = model.sha256.clone().unwrap();
+                *controller.verified.lock().unwrap() = Some(identity.clone());
+                let controller = Arc::new(controller);
+                std::fs::write(directory.path().join(control), b"").unwrap();
+                let end = async {
+                    entered(directory.path()).await;
+                    if exiting {
+                        tokio::time::timeout(Duration::from_secs(5), controller.shutdown())
+                            .await
+                            .unwrap_or_else(|_| panic!("shutdown waited for the search: {case}"));
+                        None
+                    } else {
+                        Some(
+                            tokio::time::timeout(Duration::from_secs(5), controller.quiesce())
+                                .await
+                                .unwrap_or_else(|_| {
+                                    panic!("quiesce waited for the search: {case}")
+                                }),
+                        )
+                    }
+                };
+                let (answer, pause) = tokio::join!(
+                    controller.embed_query(directory.path(), &model, &identity, "장학"),
+                    end
+                );
+                assert!(answer.is_none(), "{case}");
+                #[cfg(unix)]
+                assert!(engine_reaped(directory.path()), "{case}");
+                assert!(!engine_loaded(&controller).await, "{case}");
+                assert!(controller.backoff.lock().unwrap().is_none(), "{case}");
+                assert!(controller.last_query.lock().unwrap().is_none(), "{case}");
+                drop(pause);
+                let answer = tokio::time::timeout(
+                    Duration::from_secs(20),
+                    controller.embed_query(directory.path(), &model, &identity, "장학"),
+                )
+                .await
+                .unwrap_or_else(|_| panic!("the next search hung: {case}"));
+                assert_eq!(answer.is_some(), !exiting, "{case}");
+                controller.shutdown().await;
+            }
+        }
     }
 
     async fn engine_loaded(controller: &Controller) -> bool {
