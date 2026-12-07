@@ -978,7 +978,6 @@ impl SourcesPane {
                     .ml(px(6.))
                     .text_size(px(12.))
                     .text_color(palette.secondary)
-                    .font_features(FontFeatures(Arc::new(vec![("tnum".into(), 1)])))
                     .when(running.is_some(), |line| {
                         line.child(Spinner::new().xsmall())
                     })
@@ -1301,7 +1300,6 @@ impl SourcesPane {
                                         .as_ref()
                                         .map_or(palette.secondary, |colors| colors.count),
                                 )
-                                .font_features(FontFeatures(Arc::new(vec![("tnum".into(), 1)])))
                                 .child(format!("{}/{}", node.on(), node.total.len())),
                         )
                         .child(
@@ -1491,8 +1489,7 @@ impl SourcesPane {
                         .ml_auto()
                         .text_size(px(12.))
                         .text_color(palette.secondary)
-                        .whitespace_nowrap()
-                        .font_features(FontFeatures(Arc::new(vec![("tnum".into(), 1)]))),
+                        .whitespace_nowrap(),
                     )
                     .child(
                         Switch::new(SharedString::from(format!(
@@ -1660,11 +1657,7 @@ fn facts(rows: Vec<(&'static str, String)>, palette: &Palette) -> Div {
                 .justify_between()
                 .gap(px(12.))
                 .child(div().text_color(palette.secondary).child(term))
-                .child(
-                    div()
-                        .font_features(FontFeatures(Arc::new(vec![("tnum".into(), 1)])))
-                        .child(value),
-                )
+                .child(div().child(value))
         }))
 }
 

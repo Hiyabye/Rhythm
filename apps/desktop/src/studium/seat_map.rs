@@ -14,11 +14,7 @@ use crate::{
 use chrono::{DateTime, FixedOffset, Utc};
 use gpui_kit::{base::Disableable as _, component::StyledExt as _, prelude::FluentBuilder as _, *};
 use rhythm_core::studium::model::{RoomState, SeatData, SeatLayout, SeatPoint};
-use std::{
-    collections::HashSet,
-    rc::Rc,
-    sync::{Arc, LazyLock},
-};
+use std::{collections::HashSet, rc::Rc};
 
 const MAX_SEATS: u32 = 311;
 const MAX_EXTENT: u32 = 8_192_000;
@@ -31,8 +27,6 @@ const DEFAULT_ZOOM: u16 = 100;
 const MAP_HELP: &str = "번호의 상대 위치만 보여 줍니다. 실제 좌석 크기나 모양, 벽, 문은 나타내지 않습니다. 번호 목록도 함께 볼 수 있습니다.";
 const SCROLL_HELP: &str =
     "배치도를 선택하고 방향키나 스크롤로 이동합니다. 확대, 이동, 검색은 새로 조회하지 않습니다.";
-static TABULAR: LazyLock<FontFeatures> =
-    LazyLock::new(|| FontFeatures(Arc::new(vec![("tnum".into(), 1)])));
 
 #[derive(Default)]
 struct ViewState {
@@ -538,7 +532,6 @@ impl Render for SeatMap {
                                 .min_w(px(40.))
                                 .text_center()
                                 .text_size(px(12.))
-                                .font_features(TABULAR.clone())
                                 .child(format!("{}%", zoom.0)),
                         )
                         .child(
@@ -633,7 +626,7 @@ impl Drawing {
                 let mut font = font(fonts::FAMILY);
                 font.weight = fonts::weight(weight);
                 if number {
-                    font.features = TABULAR.clone();
+                    font.features = theme::text::tabular();
                 }
                 let run = TextRun {
                     len: value.len(),

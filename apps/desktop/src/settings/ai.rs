@@ -39,7 +39,7 @@ use rhythm_core::{
     },
     storage::intelligence::AiModel,
 };
-use std::{sync::Arc, time::Duration};
+use std::time::Duration;
 
 const LOADING: &str = "모델 정보를 불러오는 중입니다…";
 const NO_MODEL: &str = "분류 모델을 제공하지 않는 빌드입니다.";
@@ -646,13 +646,7 @@ impl AiPane {
                                 model.downloaded_bytes as f64,
                                 model.expected_bytes.unwrap_or(0) as f64,
                             ))
-                            .child(
-                                a11y::label("ai-download-line", download_line(model))
-                                    .font_features(FontFeatures(Arc::new(vec![(
-                                        "tnum".into(),
-                                        1,
-                                    )]))),
-                            ),
+                            .child(a11y::label("ai-download-line", download_line(model))),
                     )
                     .control(leading(
                         Button::new("ai-cancel-download")
