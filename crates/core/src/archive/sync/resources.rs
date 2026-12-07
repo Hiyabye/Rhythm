@@ -204,9 +204,7 @@ pub(in crate::archive) async fn install_resource(
         .map_err(|_| "첨부 저장 폴더를 만들지 못했습니다. 저장 공간과 권한을 확인해 주세요.")?;
     // A notice opened while a sync downloads the same file installs it
     // concurrently, so each download writes its own partial file.
-    static PARTS: AtomicU64 = AtomicU64::new(0);
-    let part = PARTS.fetch_add(1, Ordering::Relaxed);
-    let temporary = root.join(format!("resources/{hash}.{part}.part"));
+    let temporary = partial(root, &hash);
     let destination = root.join(&relative);
     let installed: Result<(), String> = async {
         tokio::fs::write(&temporary, &bytes).await.map_err(|_| {
@@ -258,15 +256,11 @@ async fn restore_if_missing(
     bytes: &[u8],
     hash: &str,
 ) -> Result<(), String> {
-    static PARTS: AtomicU64 = AtomicU64::new(0);
     let destination = root.join(relative);
     if tokio::fs::try_exists(&destination).await.unwrap_or(true) {
         return Ok(());
     }
-    let temporary = root.join(format!(
-        "resources/{hash}.{}.part",
-        PARTS.fetch_add(1, Ordering::Relaxed)
-    ));
+    let temporary = partial(root, hash);
     let restored = async {
         tokio::fs::write(&temporary, bytes).await?;
         tokio::fs::rename(&temporary, &destination).await
@@ -280,6 +274,15 @@ async fn restore_if_missing(
         }
     }
     Ok(())
+}
+/// A partial-file path no other install or restore in this process uses, so
+/// one never removes another's partial file.
+fn partial(root: &Path, hash: &str) -> PathBuf {
+    static PARTS: AtomicU64 = AtomicU64::new(0);
+    root.join(format!(
+        "resources/{hash}.{}.part",
+        PARTS.fetch_add(1, Ordering::Relaxed)
+    ))
 }
 /// Whether `destination` is a file holding exactly the bytes with this SHA-256.
 async fn holds(destination: &Path, hash: &str) -> bool {
