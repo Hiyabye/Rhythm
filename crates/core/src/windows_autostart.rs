@@ -1,5 +1,5 @@
 //! Per-user Windows login entry. Never touches machine-wide startup entries.
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use windows::{
     core::{w, PCWSTR},
     Win32::{
@@ -216,20 +216,62 @@ fn approval_state(name: &ValueName) -> Result<bool, String> {
     }
 }
 
-fn expected() -> Result<String, String> {
-    executable_command(&std::env::current_exe().map_err(|e| e.to_string())?)
+fn current_exe() -> Result<PathBuf, String> {
+    std::env::current_exe().map_err(|e| e.to_string())
 }
 
-fn checked_registration(name: &ValueName, expected: &str) -> Result<bool, String> {
-    match registered_command(name)? {
-        None => Ok(false),
-        Some(command) if command.eq_ignore_ascii_case(expected) => Ok(true),
-        Some(_) => Err("다른 실행 파일이 이 자동 시작 항목을 사용하고 있습니다. Windows 시작 앱 설정을 확인해 주세요.".into()),
+/// Who a `Run` value under this build's name belongs to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Owner {
+    /// It starts this executable.
+    Ours,
+    /// It starts an executable of the same file name at another absolute
+    /// path: this app moved, was reinstalled elsewhere or left a v2.x entry.
+    /// It does not start this executable, so it reads as off, and a change
+    /// takes it over.
+    StaleOurs,
+    /// Anything else, which is never read as ours or overwritten.
+    Foreign,
+}
+
+/// Classifies a registered `Run` command against the current executable.
+/// Only the exact form this module writes, `"<absolute path>" --autostart`,
+/// can be ours; the comparison ignores ASCII case as Windows paths do.
+fn owner(command: &str, current_exe: &Path) -> Owner {
+    if executable_command(current_exe).is_ok_and(|current| command.eq_ignore_ascii_case(&current)) {
+        return Owner::Ours;
+    }
+    let Some(path) = command
+        .strip_prefix('"')
+        .and_then(|rest| rest.strip_suffix("\" --autostart"))
+    else {
+        return Owner::Foreign;
+    };
+    fn file_name(path: &Path) -> Option<&str> {
+        path.file_name().and_then(|name| name.to_str())
+    }
+    let same_name = file_name(Path::new(path))
+        .zip(file_name(current_exe))
+        .is_some_and(|(registered, current)| registered.eq_ignore_ascii_case(current));
+    if !path.contains('"') && Path::new(path).is_absolute() && same_name {
+        Owner::StaleOurs
+    } else {
+        Owner::Foreign
+    }
+}
+
+/// The owner of the registered entry, or `None` without one. Another
+/// program's entry under this name is an error: Rhythm neither reports it as
+/// its own nor takes it over.
+fn registration(name: &ValueName, current_exe: &Path) -> Result<Option<Owner>, String> {
+    match registered_command(name)?.map(|command| owner(&command, current_exe)) {
+        Some(Owner::Foreign) => Err("다른 실행 파일이 이 자동 시작 항목을 사용하고 있습니다. Windows 시작 앱 설정을 확인해 주세요.".into()),
+        owner => Ok(owner),
     }
 }
 
 fn status_of(name: &ValueName) -> Result<bool, String> {
-    if !checked_registration(name, &expected()?)? {
+    if registration(name, &current_exe()?)? != Some(Owner::Ours) {
         return Ok(false);
     }
     approval_state(name)
@@ -240,8 +282,9 @@ pub fn status(name: &str) -> Result<bool, String> {
 }
 
 fn snapshot_of(name: &ValueName) -> Result<Snapshot, String> {
-    // Do not take ownership of another executable's entry.
-    checked_registration(name, &expected()?)?;
+    // Do not take over another program's entry; a stale one of ours is
+    // recorded as it is, so a rollback writes it back.
+    registration(name, &current_exe()?)?;
     approval_entry(name)?;
     Ok(Snapshot {
         run: read_path(RUN, name)?,
@@ -270,7 +313,7 @@ fn restore_value(
 
 pub fn restore(snapshot: &Snapshot) -> Result<(), String> {
     // A third party may have taken the name since snapshot; never overwrite it.
-    checked_registration(&snapshot.name, &expected()?)?;
+    registration(&snapshot.name, &current_exe()?)?;
     let run_result = restore_value(RUN, &snapshot.name, &snapshot.run);
     let approval_result = restore_value(APPROVED, &snapshot.name, &snapshot.approved);
     run_result?;
@@ -285,7 +328,7 @@ pub fn restore(snapshot: &Snapshot) -> Result<(), String> {
 
 pub fn set(name: &str, enabled: bool) -> Result<bool, String> {
     let name = ValueName::new(name);
-    let command = expected()?;
+    let command = executable_command(&current_exe()?)?;
     let before = snapshot_of(&name)?;
     let existed = before.run.is_some();
     if !enabled && !existed {
@@ -346,6 +389,51 @@ mod tests {
         assert_eq!(registry_string(&command_bytes(&command)), Some(command));
         assert!(registry_string(&[0, 1, 0]).is_none());
         assert!(executable_command(Path::new("bad\"path")).is_err());
+    }
+
+    #[test]
+    fn a_run_value_is_ours_stale_ours_or_foreign() {
+        let current = Path::new(r"C:\Users\이름\AppData\Local\Rhythm\rhythm.exe");
+        for (command, expected) in [
+            (
+                r#""C:\Users\이름\AppData\Local\Rhythm\rhythm.exe" --autostart"#,
+                Owner::Ours,
+            ),
+            (
+                r#""c:\users\이름\appdata\local\rhythm\RHYTHM.EXE" --autostart"#,
+                Owner::Ours,
+            ),
+            // Moved, reinstalled elsewhere or left by a v2.x install.
+            (
+                r#""D:\Apps\Rhythm\rhythm.exe" --autostart"#,
+                Owner::StaleOurs,
+            ),
+            (r#""C:\Old\Rhythm.EXE" --autostart"#, Owner::StaleOurs),
+            (
+                r#""\\server\share\rhythm.exe" --autostart"#,
+                Owner::StaleOurs,
+            ),
+            // Another program, or not the exact form Rhythm writes.
+            (r#""C:\Tools\other.exe" --autostart"#, Owner::Foreign),
+            (r#""C:\Tools\rhythm.exe.bak" --autostart"#, Owner::Foreign),
+            (r#""rhythm.exe" --autostart"#, Owner::Foreign),
+            (r#""Apps\rhythm.exe" --autostart"#, Owner::Foreign),
+            (r#""C:rhythm.exe" --autostart"#, Owner::Foreign),
+            (r#"C:\Apps\rhythm.exe --autostart"#, Owner::Foreign),
+            (r#""C:\Apps\rhythm.exe""#, Owner::Foreign),
+            (
+                r#""C:\Apps\rhythm.exe" --autostart --hidden"#,
+                Owner::Foreign,
+            ),
+            (r#""C:\Apps\rhythm.exe" --hidden"#, Owner::Foreign),
+            (r#""C:\Apps\rhythm.exe"  --autostart"#, Owner::Foreign),
+            (r#""C:\Apps\rhythm.exe" --AUTOSTART"#, Owner::Foreign),
+            (r#""C:\A" "B\rhythm.exe" --autostart"#, Owner::Foreign),
+            (r#""C:\Apps\" --autostart"#, Owner::Foreign),
+            ("", Owner::Foreign),
+        ] {
+            assert_eq!(owner(command, current), expected, "{command}");
+        }
     }
 
     #[test]
