@@ -445,6 +445,44 @@ async fn a_file_that_does_not_match_its_manifest_stops_before_it() {
     assert_eq!(status(&store).result.as_deref(), Some("failed"));
 }
 
+#[tokio::test]
+async fn a_first_sync_that_stopped_after_the_snapshot_finishes_without_notifying() {
+    let (directory, store) = store();
+    store.lock().unwrap().subscribe("one", true).unwrap();
+    let fake = Fake::default();
+    first_feed(&fake);
+    let url = format!("{BASE}segments/run-3-4.jsonl.zst");
+    let bytes = fake.files.lock().unwrap()[&url].clone().unwrap();
+    fake.fail(&url, FetchError::Offline);
+    let controller = Controller::default();
+    run(&controller, &store, directory.path(), &fake).await;
+    assert_eq!(store.lock().unwrap().feed_cursor().unwrap(), Some(2));
+    assert_eq!(status(&store).result.as_deref(), Some("offline"));
+
+    // The retry has a cursor, but no sync has finished, so no board is known
+    // yet: every board is backfilled quietly from the snapshot path before
+    // the cursor path, which then skips them.
+    fake.put(&url, bytes);
+    fake.take_requests();
+    run(&controller, &store, directory.path(), &fake).await;
+    assert_eq!(
+        fake.take_requests(),
+        [
+            format!("{BASE}manifest.json"),
+            format!("{BASE}manifest.json.sig"),
+            format!("{BASE}{SNAPSHOT}"),
+            url.clone(),
+            url,
+        ]
+    );
+    assert_eq!(status(&store).result.as_deref(), Some("ok"));
+    assert_eq!(titles(&store), ["둘째 공지", "셋째 공지"]);
+    assert!(unread_titles(&store).is_empty());
+    let guard = store.lock().unwrap();
+    assert_eq!(guard.feed_cursor().unwrap(), Some(4));
+    assert!(guard.proactive_candidates(10).unwrap().is_empty());
+}
+
 /// Sets the sync's cancel flag while the last download is in flight, as a
 /// disable or maintenance can after the last check and before the apply.
 struct CancelDuringDownload<'a> {
@@ -566,29 +604,35 @@ async fn run_slow(
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_fetch_that_never_ends_fails_offline_after_its_deadline_and_retries_soon() {
+async fn a_fetch_that_never_ends_fails_offline_at_the_cap_and_the_next_sync_gets_its_own() {
     let (directory, store) = store();
     let fake = Fake::default();
     first_feed(&fake);
     let controller = Controller::default();
-    let transport = Slow {
+    let hung = Slow {
         fake: &fake,
         delay: Duration::ZERO,
         hang: true,
     };
-    let elapsed = run_slow(&controller, &store, directory.path(), &transport).await;
-    // The manifest's own deadline (a minute plus 1 MiB at 256 KiB/s), long
-    // before the sync's cap.
-    assert_eq!(
-        elapsed,
-        transport::fetch_deadline(transport::MANIFEST_LIMIT)
-    );
-    assert_eq!(elapsed, Duration::from_secs(64));
+    let elapsed = run_slow(&controller, &store, directory.path(), &hung).await;
+    assert_eq!(elapsed, transport::SYNC_LIMIT);
     assert_eq!(status(&store).result.as_deref(), Some("offline"));
     assert!(titles(&store).is_empty());
     assert!(!controller.due());
     let next = controller.next.lock().unwrap().unwrap();
     assert!(next <= Instant::now() + RETRY);
+
+    // The cap counts from each sync's start, not from the first one's.
+    let steady = Slow {
+        fake: &fake,
+        delay: Duration::from_secs(55),
+        hang: false,
+    };
+    let elapsed = run_slow(&controller, &store, directory.path(), &steady).await;
+    // The manifest, its signature, the snapshot and the segment.
+    assert_eq!(elapsed, Duration::from_secs(4 * 55));
+    assert_eq!(status(&store).result.as_deref(), Some("ok"));
+    assert_eq!(titles(&store), ["둘째 공지", "셋째 공지"]);
 }
 
 #[tokio::test(start_paused = true)]
