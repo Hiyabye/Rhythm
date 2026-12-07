@@ -528,6 +528,113 @@ async fn an_offline_feed_is_recorded_quietly_and_retried_soon() {
     assert!(next > Instant::now() + Duration::from_secs(19 * 60));
 }
 
+/// Answers as the fake does after `delay`, or never for `hang`, as a server
+/// trickling bytes keeps a read alive.
+struct Slow<'a> {
+    fake: &'a Fake,
+    delay: Duration,
+    hang: bool,
+}
+impl Transport for Slow<'_> {
+    async fn get(&self, url: &Url, limit: u64, cancel: &AtomicBool) -> Result<Vec<u8>, FetchError> {
+        if self.hang {
+            std::future::pending::<()>().await;
+        }
+        tokio::time::sleep(self.delay).await;
+        self.fake.get(url, limit, cancel).await
+    }
+}
+
+/// Runs the sync under a far outer bound, so a sync without its own deadline
+/// fails the test instead of hanging it.
+async fn run_slow(
+    controller: &Controller,
+    store: &SharedStore,
+    root: &Path,
+    transport: &Slow<'_>,
+) -> Duration {
+    let start = tokio::time::Instant::now();
+    let ran = tokio::time::timeout(
+        Duration::from_secs(24 * 60 * 60),
+        controller.run_with(store, root, transport, &[signer().public_key()]),
+    )
+    .await
+    .expect("the sync ended by its deadline")
+    .unwrap();
+    assert!(ran);
+    start.elapsed()
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_fetch_that_never_ends_fails_offline_after_its_deadline_and_retries_soon() {
+    let (directory, store) = store();
+    let fake = Fake::default();
+    first_feed(&fake);
+    let controller = Controller::default();
+    let transport = Slow {
+        fake: &fake,
+        delay: Duration::ZERO,
+        hang: true,
+    };
+    let elapsed = run_slow(&controller, &store, directory.path(), &transport).await;
+    // The manifest's own deadline (a minute plus 1 MiB at 256 KiB/s), long
+    // before the sync's cap.
+    assert_eq!(
+        elapsed,
+        transport::fetch_deadline(transport::MANIFEST_LIMIT)
+    );
+    assert_eq!(elapsed, Duration::from_secs(64));
+    assert_eq!(status(&store).result.as_deref(), Some("offline"));
+    assert!(titles(&store).is_empty());
+    assert!(!controller.due());
+    let next = controller.next.lock().unwrap().unwrap();
+    assert!(next <= Instant::now() + RETRY);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_sync_stops_at_its_time_cap_and_keeps_what_it_applied() {
+    let (directory, store) = store();
+    let fake = Fake::default();
+    let feed = Feed {
+        fake: &fake,
+        base: BASE.into(),
+    };
+    let snapshot = Snapshot {
+        through_seq: 1,
+        records: feed.records(SNAPSHOT, &[(1, notice("1", "공지 1"))]),
+        vectors: None,
+    };
+    // Every fetch stays within its own deadline, but 2 + 40 of them do not
+    // fit in 30 minutes.
+    let segments = (2..=41)
+        .map(|seq| {
+            segment(
+                &feed,
+                seq,
+                seq,
+                &[(seq, notice(&seq.to_string(), &format!("공지 {seq}")))],
+            )
+        })
+        .collect();
+    feed.publish(
+        &manifest("2026-11-18T12:00:00.000Z", snapshot, segments),
+        &signer(),
+    );
+    let controller = Controller::default();
+    let transport = Slow {
+        fake: &fake,
+        delay: Duration::from_secs(55),
+        hang: false,
+    };
+    let elapsed = run_slow(&controller, &store, directory.path(), &transport).await;
+    assert_eq!(elapsed, transport::SYNC_LIMIT);
+    assert_eq!(status(&store).result.as_deref(), Some("offline"));
+    // 32 fetches end within the cap: the manifest, its signature, the
+    // snapshot and 29 segments, each applied as it arrived.
+    assert_eq!(store.lock().unwrap().feed_cursor().unwrap(), Some(30));
+    assert!(!controller.due());
+}
+
 #[test]
 fn the_compiled_key_is_the_production_feed_key() {
     assert_eq!(

@@ -279,6 +279,7 @@ pub(crate) async fn sync(
     trusted: &[[u8; 32]],
     cancel: &AtomicBool,
 ) -> Result<Summary, Failure> {
+    let transport = &transport::Bounded::new(transport);
     let state = with_store(store, |s| s.feed_state())?;
     // A first sync takes the snapshot path, which covers every board, every
     // calendar event and every menu week.

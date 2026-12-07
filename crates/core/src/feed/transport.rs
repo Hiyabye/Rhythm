@@ -125,6 +125,46 @@ impl Transport for HttpsTransport {
     }
 }
 
+/// One sync's fetches end by this long after it starts.
+pub(crate) const SYNC_LIMIT: Duration = Duration::from_secs(30 * 60);
+/// A fetch of `limit` bytes gets a minute plus the time to receive them at
+/// this rate. The client's read timeout restarts with every chunk, so without
+/// these a server trickling bytes could keep a sync, and with it every later
+/// one, waiting for days.
+const FETCH_GRACE: Duration = Duration::from_secs(60);
+const FETCH_RATE: u64 = 256 << 10;
+
+/// Wraps a sync's transport with the deadlines above. A fetch past either
+/// ends as [`FetchError::Offline`], as a read timeout does.
+pub(crate) struct Bounded<'a, T> {
+    inner: &'a T,
+    end: tokio::time::Instant,
+}
+
+impl<'a, T: Transport> Bounded<'a, T> {
+    pub(crate) fn new(inner: &'a T) -> Self {
+        Self {
+            inner,
+            end: tokio::time::Instant::now() + SYNC_LIMIT,
+        }
+    }
+}
+
+pub(crate) fn fetch_deadline(limit: u64) -> Duration {
+    FETCH_GRACE + Duration::from_secs_f64(limit as f64 / FETCH_RATE as f64)
+}
+
+impl<T: Transport> Transport for Bounded<'_, T> {
+    async fn get(&self, url: &Url, limit: u64, cancel: &AtomicBool) -> Result<Vec<u8>, FetchError> {
+        let end = tokio::time::Instant::now()
+            .checked_add(fetch_deadline(limit))
+            .map_or(self.end, |end| end.min(self.end));
+        tokio::time::timeout_at(end, self.inner.get(url, limit, cancel))
+            .await
+            .unwrap_or(Err(FetchError::Offline))
+    }
+}
+
 const CLIENT_FAILED: &str = "공지 피드 HTTPS 연결을 준비하지 못했습니다.";
 
 /// The client builder of one request, pinned to the public `addresses` just
