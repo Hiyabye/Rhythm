@@ -325,6 +325,22 @@ fn classify_notice(store: &Store, document: i64) {
         .unwrap();
 }
 
+/// Every row of `table`, sorted by all of its columns so rows that share a
+/// prefix still compare in one order.
+fn ordered_rows<'c>(connection: &'c rusqlite::Connection, table: &str) -> rusqlite::Statement<'c> {
+    let columns = connection
+        .prepare(&format!("SELECT * FROM \"{table}\""))
+        .unwrap()
+        .column_count();
+    let order = (1..=columns)
+        .map(|c| c.to_string())
+        .collect::<Vec<_>>()
+        .join(",");
+    connection
+        .prepare(&format!("SELECT * FROM \"{table}\" ORDER BY {order}"))
+        .unwrap()
+}
+
 /// Every user table, row by row, in a stable order.
 fn table_rows(path: &Path) -> std::collections::BTreeMap<String, Vec<String>> {
     let connection =
@@ -340,10 +356,7 @@ fn table_rows(path: &Path) -> std::collections::BTreeMap<String, Vec<String>> {
     tables
         .into_iter()
         .map(|table| {
-            let mut statement = connection
-                .prepare(&format!("SELECT * FROM \"{table}\" ORDER BY 1,2"))
-                .or_else(|_| connection.prepare(&format!("SELECT * FROM \"{table}\" ORDER BY 1")))
-                .unwrap();
+            let mut statement = ordered_rows(&connection, &table);
             let columns = statement.column_count();
             let rows = statement
                 .query_map([], |row| {
@@ -1250,10 +1263,7 @@ fn table_digests(path: &Path) -> std::collections::BTreeMap<String, (u64, String
     tables
         .into_iter()
         .map(|table| {
-            let mut statement = connection
-                .prepare(&format!("SELECT * FROM \"{table}\" ORDER BY 1,2"))
-                .or_else(|_| connection.prepare(&format!("SELECT * FROM \"{table}\" ORDER BY 1")))
-                .unwrap();
+            let mut statement = ordered_rows(&connection, &table);
             let columns = statement.column_count();
             let mut rows = statement.query([]).unwrap();
             let (mut count, mut hash) = (0u64, Sha256::new());
