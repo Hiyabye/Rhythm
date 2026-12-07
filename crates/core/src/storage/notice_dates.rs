@@ -220,7 +220,7 @@ impl Store {
                 .prepare(
                     "SELECT calendar_id,uid,title,start_day,end_day FROM calendar_events
                      WHERE start_day<=?2 AND end_day>=?1
-                     ORDER BY start_day,end_day,title,uid LIMIT ?3",
+                     ORDER BY start_day,end_day,title,uid,calendar_id LIMIT ?3",
                 )
                 .and_then(|mut statement| {
                     statement

@@ -347,7 +347,7 @@ impl Store {
                 "SELECT t.course_key,c.name,t.category,t.item_id,t.label,t.title,t.week,t.opens_at,
                    t.due_at,t.late_due_at,t.status,t.submitted_at,t.pending,t.updated_at
                  FROM cybercampus_tasks t JOIN cybercampus_courses c ON c.course_key=t.course_key
-                 ORDER BY t.due_at IS NULL, t.due_at, c.name, t.title
+                 ORDER BY t.due_at IS NULL, t.due_at, c.name, t.title, t.course_key, t.category, t.item_id
                  LIMIT 1000",
             )
             .map_err(|e| e.to_string())?;
@@ -467,6 +467,29 @@ mod tests {
         let reopened = Store::open(&path).unwrap();
         assert_eq!(ids(&reopened), ["2"]);
         assert_eq!(reopened.cybercampus_stored_tasks("K1").unwrap().len(), 1);
+    }
+
+    #[test]
+    fn tasks_that_tie_on_deadline_course_and_title_keep_one_order() {
+        let (_directory, store) = crate::storage::temp_store();
+        store
+            .cybercampus_set_courses(2026, "3", &[course("K1", "운영체제")])
+            .unwrap();
+        let same = |item: &str| TaskInput {
+            title: "출석".into(),
+            ..task(item, None)
+        };
+        // Stored in the reverse of the key order a sync could produce.
+        store
+            .cybercampus_replace_tasks("K1", &[same("b"), same("a")])
+            .unwrap();
+        let ids = store
+            .cybercampus_tasks()
+            .unwrap()
+            .into_iter()
+            .map(|t| t.item_id)
+            .collect::<Vec<_>>();
+        assert_eq!(ids, ["a", "b"]);
     }
 
     #[test]
