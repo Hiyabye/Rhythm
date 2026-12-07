@@ -568,7 +568,7 @@ async fn an_unavailable_request_answer_does_not_claim_permission(cx: &mut TestAp
 }
 
 #[cfg(not(windows))]
-const WAITING: &str = "응답 기다리는 중";
+const WAITING: &str = "응답을 기다리는 중";
 
 /// Makes the main window inactive, then active again.
 #[cfg(not(windows))]
@@ -582,14 +582,8 @@ fn refocus(harness: &Harness, cx: &mut TestAppContext) {
 async fn an_unanswered_request_waits_and_shows_the_answer_when_the_window_is_active_again(
     cx: &mut TestAppContext,
 ) {
-    let harness = notifications(cx, Authorization::NotDetermined, &[], None).await;
-    harness.app.script_permission_request_pending_for_test();
-    harness
-        .until(cx, |window, _| enabled(window, REQUEST))
-        .await;
-    request(&harness, cx).await;
+    let harness = waiting(cx).await;
     harness.read(cx, |window, _| {
-        assert!(has_label_text(window, WAITING));
         assert!(has_label_text(
             window,
             "시스템 창에서 알림 허용 여부를 선택하세요. 창이 보이지 않으면 다시 요청하세요."
@@ -634,6 +628,124 @@ async fn an_unanswered_request_waits_and_shows_the_answer_when_the_window_is_act
         reads + 1
     );
     assert_eq!(harness.app.calls_for_test(TestCall::NotificationRequest), 1);
+    harness.finish(cx).await;
+}
+
+/// Opens 알림·백그라운드 with the permission not determined and makes an
+/// explicit request that macOS leaves unanswered, so the row waits.
+#[cfg(not(windows))]
+async fn waiting(cx: &mut TestAppContext) -> Harness {
+    let harness = notifications(cx, Authorization::NotDetermined, &[], None).await;
+    harness.app.script_permission_request_pending_for_test();
+    harness
+        .until(cx, |window, _| enabled(window, REQUEST))
+        .await;
+    request(&harness, cx).await;
+    harness.read(cx, |window, _| assert!(has_label_text(window, WAITING)));
+    harness
+}
+
+#[cfg(not(windows))]
+#[gpui_kit::test]
+async fn a_denied_read_ends_the_wait(cx: &mut TestAppContext) {
+    let harness = waiting(cx).await;
+    harness
+        .app
+        .script_permission_for_test(Authorization::Denied);
+    refocus(&harness, cx);
+    harness
+        .until(cx, |window, _| has_label_text(window, "거부됨"))
+        .await;
+    harness.read(cx, |window, _| {
+        assert!(!has_label_text(window, WAITING));
+    });
+    harness.finish(cx).await;
+}
+
+#[cfg(not(windows))]
+#[gpui_kit::test]
+async fn a_failed_request_ends_the_wait(cx: &mut TestAppContext) {
+    let harness = waiting(cx).await;
+    let refused = "알림 권한을 요청하지 못했습니다.";
+    harness
+        .app
+        .fail_for_test(TestCall::NotificationRequest, Some(refused));
+    harness.read(cx, |window, cx| click_in(window, "page", REQUEST, cx));
+    harness
+        .until(cx, |window, _| proactive_error(window).is_some())
+        .await;
+    harness.read(cx, |window, _| {
+        assert!(!has_label_text(window, WAITING));
+        assert!(has_label_text(window, "이 환경에서 사용할 수 없음"));
+    });
+    harness.finish(cx).await;
+}
+
+#[cfg(not(windows))]
+#[gpui_kit::test]
+async fn activation_during_a_request_reads_nothing(cx: &mut TestAppContext) {
+    let harness = requesting(cx, Authorization::NotDetermined, Authorization::Authorized).await;
+    let pane = notifications_pane(&harness, cx);
+    let reads = harness
+        .app
+        .calls_for_test(TestCall::NotificationAuthorization);
+    // The press starts the request; the window becomes active while it runs.
+    // The test platform delivers activation later, so the pane is told
+    // directly, in the same update as the press.
+    harness.read(cx, |window, cx| {
+        click_in(window, "page", REQUEST, cx);
+        pane.update(cx, |pane, cx| pane.window_activated(cx));
+    });
+    harness
+        .until(cx, |window, _| {
+            has_label_text(window, "허용됨") && enabled(window, REQUEST)
+        })
+        .await;
+    assert_eq!(harness.app.calls_for_test(TestCall::NotificationRequest), 1);
+    assert_eq!(
+        harness
+            .app
+            .calls_for_test(TestCall::NotificationAuthorization),
+        reads
+    );
+    harness.finish(cx).await;
+}
+
+/// The open notifications part of 알림·백그라운드.
+#[cfg(not(windows))]
+fn notifications_pane(
+    harness: &Harness,
+    cx: &mut TestAppContext,
+) -> gpui_kit::Entity<crate::settings::proactive::ProactivePane> {
+    cx.update(|cx| {
+        harness
+            .view
+            .upgrade()
+            .and_then(|view| view.read(cx).notifications_pane_for_test())
+    })
+    .expect("the notifications part is open")
+}
+
+#[cfg(not(windows))]
+#[gpui_kit::test]
+async fn an_activation_read_overtaken_by_a_request_is_dropped(cx: &mut TestAppContext) {
+    let harness = requesting(cx, Authorization::NotDetermined, Authorization::Authorized).await;
+    let pane = notifications_pane(&harness, cx);
+    // A read starts, then the request answers before the read does.
+    let read = cx.update(|cx| pane.update(cx, |pane, _| pane.start_activation_read_for_test()));
+    request(&harness, cx).await;
+    harness
+        .until(cx, |window, _| has_label_text(window, "허용됨"))
+        .await;
+    cx.update(|cx| {
+        pane.update(cx, |pane, cx| {
+            pane.activation_read_for_test(read, Some(Authorization::NotDetermined), cx)
+        })
+    });
+    harness.read(cx, |window, _| {
+        assert!(has_label_text(window, "허용됨"));
+        assert!(!has_label_text(window, "아직 결정되지 않음"));
+    });
     harness.finish(cx).await;
 }
 
