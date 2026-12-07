@@ -541,6 +541,113 @@ async fn a_concurrent_install_of_the_same_file_counts_as_installed() {
     }
 }
 
+#[tokio::test]
+async fn a_failed_rename_over_a_corrupt_copy_is_a_failure() {
+    let (dir, store) = setup();
+    let fake = Fake::new();
+    fake.resources.store(true, Ordering::Release);
+    let id = opened(&store, dir.path(), &fake, 2).await;
+    let resource = with_store(&store, |s| s.document(id, None))
+        .unwrap()
+        .resources
+        .into_iter()
+        .find(|r| r.kind == "image")
+        .unwrap();
+    let relative = resource.local_path.clone().unwrap();
+    let path = dir.path().join(&relative);
+    let policy = Robots::parse(&Url::parse(PNG_URL).unwrap(), "User-agent: *\nAllow: /\n").unwrap();
+    let download = || async {
+        // A reader holds the corrupt copy open, so the rename fails and the
+        // bytes there stay wrong.
+        resources::INSTALL_RACE.set(Some(|_| Err(std::io::Error::other("sharing violation"))));
+        download_resource(
+            &store,
+            dir.path(),
+            &fake,
+            &AtomicBool::new(false),
+            &policy,
+            &RobotsCache::default(),
+            &resource,
+            &AtomicU64::new(0),
+        )
+        .await
+        .unwrap()
+        .into_result()
+    };
+    let partials = || {
+        std::fs::read_dir(path.parent().unwrap())
+            .unwrap()
+            .filter(|entry| {
+                entry
+                    .as_ref()
+                    .unwrap()
+                    .file_name()
+                    .to_string_lossy()
+                    .ends_with(".part")
+            })
+            .count()
+    };
+    std::fs::write(&path, b"corrupt").unwrap();
+
+    // A last-good copy at another path keeps its committed reference.
+    let good = [png(), vec![0]].concat();
+    let good_hash = crate::sha256_hex(sha2::Sha256::digest(&good));
+    let good_relative = format!("resources/{good_hash}.png");
+    std::fs::write(dir.path().join(&good_relative), &good).unwrap();
+    with_store(&store, |s| {
+        s.resource_result(
+            resource.id,
+            "downloaded",
+            Some("image/png"),
+            Some(good.len() as u64),
+            Some(&good_relative),
+            Some(&good_hash),
+            None,
+        )
+    })
+    .unwrap();
+    let error = download().await.unwrap_err();
+    assert!(error.contains("저장된 자료는 그대로"), "{error}");
+    let kept = with_store(&store, |s| s.resource(resource.id)).unwrap();
+    assert_eq!(
+        (
+            kept.status.as_str(),
+            kept.local_path.as_deref(),
+            kept.sha256.as_deref()
+        ),
+        (
+            "downloaded",
+            Some(good_relative.as_str()),
+            Some(good_hash.as_str())
+        )
+    );
+    assert_eq!(std::fs::read(&path).unwrap(), b"corrupt");
+    assert_eq!(partials(), 0);
+
+    // Without a good copy the download is recorded as failed.
+    with_store(&store, |s| {
+        s.resource_result(
+            resource.id,
+            "downloaded",
+            resource.mime.as_deref(),
+            resource.bytes,
+            Some(&relative),
+            resource.sha256.as_deref(),
+            None,
+        )
+    })
+    .unwrap();
+    download().await.unwrap_err();
+    assert_eq!(
+        with_store(&store, |s| s.resource(resource.id))
+            .unwrap()
+            .status,
+        "failed"
+    );
+    assert_eq!(std::fs::read(&path).unwrap(), b"corrupt");
+    assert_eq!(partials(), 0);
+}
+
 #[cfg(windows)]
 #[tokio::test]
 async fn unicode_data_path_recovers_a_temporarily_locked_resource() {
