@@ -526,3 +526,40 @@ fn a_compound_word_keeps_its_last_syllable() {
         assert_eq!(label(before), expected, "{before}");
     }
 }
+
+#[test]
+fn weekdays_of_another_year_drop_the_year_less_dates() {
+    // A 2021 notice the board re-dated to 2026: 8.11 was a Wednesday and 11.30
+    // a Tuesday in 2021, not in 2026.
+    let old = "가. 사 업 명: 2021년 교·강사 연수 나. 신청기간 8. 11.(수) ~ 11. 30.(화)";
+    assert!(extract(old, "2026-09-16").is_empty(), "{old}");
+    // A written year keeps its date even then.
+    let written = "연수 2021. 8. 11.(수) ~ 2021. 11. 30.(화) 신청기간 9. 15.(월) ~ 9. 22.(월)";
+    let kept = extract(written, "2026-09-16");
+    assert_eq!(all_days(written, "2026-09-16"), ["2021-08-11"], "{kept:?}");
+    assert_eq!(kept[0].end_day.as_deref(), Some("2021-11-30"), "{kept:?}");
+    // One disagreeing weekday is a typo, and one agreeing weekday is enough.
+    assert_eq!(all_days("마감 9. 15.(월)", "2026-09-01"), ["2026-09-15"]);
+    let mixed = "신청 9. 15.(화) ~ 9. 22.(월)";
+    assert_eq!(all_days(mixed, "2026-09-01"), ["2026-09-15", "2026-09-22"]);
+}
+
+#[test]
+fn an_eligibility_phrase_is_not_an_application() {
+    // `지원 자격` says who may apply; the dates after it are the event's.
+    let text = "✏️ 지원 자격 만 19~34세 청년 누구나 온라인 교육 자율 수강 가능한 분 \
+                11월 28일~29일 해커톤 일정에 참여 가능한 분";
+    let found = extract(text, "2026-09-29");
+    assert_eq!(
+        days(&found, Kind::Deadline),
+        Vec::<String>::new(),
+        "{found:?}"
+    );
+    assert_eq!(found[0].end_day.as_deref(), Some("2026-11-29"), "{found:?}");
+    // An application word outside the phrase still makes a deadline.
+    let apply = "지원 자격 확인 후 신청 11월 28일~29일";
+    assert_eq!(
+        days(&extract(apply, "2026-09-29"), Kind::Deadline),
+        ["2026-11-29"]
+    );
+}

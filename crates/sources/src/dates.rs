@@ -1,7 +1,8 @@
 //! Deterministic notice date extraction for the calendar (#226).
 //!
 //! Every date is a literal match in the notice text. A missing year comes from the
-//! publication date; a written weekday only marks a bare `9.15`/`9/15` as a date.
+//! publication date; a written weekday marks a bare `9.15`/`9/15` as a date, and
+//! weekdays that all disagree with that year mark an older, re-dated notice.
 //! Classification is lexical: it decides deadline vs. other date from nearby
 //! Korean keywords, not from meaning. A range that ends in a deadline is a start
 //! and a deadline; any other range is one multi-day date.
@@ -92,6 +93,10 @@ pub fn extract_notice(title: &str, body: &str, published: &str) -> Vec<Found> {
 pub fn extract(text: &str, published: &str) -> Vec<Found> {
     let published = published.get(..10).and_then(parse_iso);
     let mut found: Vec<Found> = Vec::new();
+    // Whether each found row's date came without a written year, and how many
+    // such dates carry a weekday and how many of those weekdays agree.
+    let mut yearless: Vec<bool> = Vec::new();
+    let (mut weekdays, mut agreeing) = (0, 0);
     for (offset, clause) in clauses(text) {
         if SUPERSEDED.iter().any(|word| clause.contains(word)) {
             continue;
@@ -125,12 +130,16 @@ pub fn extract(text: &str, published: &str) -> Vec<Found> {
             // `교육기간` after an earlier `지원방법` is still a period: a label
             // naming a period or an action outweighs the wider context.
             let labelled = label.contains("기간")
-                || DUE.iter().chain(&ACTION).any(|word| label.contains(word));
-            let context = if labelled {
+                || DUE
+                    .iter()
+                    .chain(&ACTION)
+                    .any(|word| without_eligibility(&label).contains(word));
+            // `지원 자격` names who may apply, not an application.
+            let context = without_eligibility(&if labelled {
                 label.clone()
             } else {
                 format!("{before}{after}")
-            };
+            });
             let action = ACTION.iter().any(|word| context.contains(word));
             let period = PERIOD.iter().any(|word| context.contains(word));
             let due_after = after.trim_start().starts_with("마감")
@@ -165,6 +174,16 @@ pub fn extract(text: &str, published: &str) -> Vec<Found> {
             }
             first_at.get_or_insert(at);
             last_at = at;
+            let start_yearless = expression.start.year.is_none();
+            let mut count_weekday = |written: &Written, date: (u32, u32, u32)| {
+                if let Some(weekday) = written.weekday {
+                    weekdays += 1;
+                    agreeing += usize::from(weekday_of(date) == weekday);
+                }
+            };
+            if start_yearless {
+                count_weekday(&expression.start, start);
+            }
             // Nothing published after a date can still be due on it.
             let due_on = |date: (u32, u32, u32), deadline: bool| {
                 if deadline && published.is_none_or(|p| date >= p) {
@@ -174,6 +193,7 @@ pub fn extract(text: &str, published: &str) -> Vec<Found> {
                 }
             };
             let mut push = |date: (u32, u32, u32), time: &Option<String>, kind: Kind| {
+                yearless.push(start_yearless);
                 found.push(Found {
                     day: iso(date),
                     time: time.clone(),
@@ -185,7 +205,13 @@ pub fn extract(text: &str, published: &str) -> Vec<Found> {
             };
             match &expression.end_date {
                 Some(end) => {
-                    let Some(end_date) = resolve(end, Some(start), published) else {
+                    let end_date = resolve(end, Some(start), published);
+                    if let Some(end_date) =
+                        end_date.filter(|_| start_yearless && end.year.is_none())
+                    {
+                        count_weekday(end, end_date);
+                    }
+                    let Some(end_date) = end_date else {
                         // `1월 31일 ~ 29일` in a year without February 29 has
                         // no end, so its start is a single date.
                         let kind = if expression.next_month {
@@ -253,7 +279,35 @@ pub fn extract(text: &str, published: &str) -> Vec<Found> {
             }
         }
     }
+    // A board can re-date an old notice: when two or more year-less dates
+    // name a weekday and none agrees with the year taken from publication,
+    // the notice is from another year and those dates are dropped. A single
+    // disagreeing weekday is a typo and keeps its date.
+    if weekdays >= 2 && agreeing == 0 {
+        found = found
+            .into_iter()
+            .zip(yearless)
+            .filter_map(|(item, yearless)| (!yearless).then_some(item))
+            .collect();
+    }
     deduplicate(found)
+}
+
+/// The text without phrases naming eligibility (`지원 자격`, `신청자격`), whose
+/// action word does not make a date an application deadline.
+fn without_eligibility(text: &str) -> String {
+    let mut text = text.to_owned();
+    for word in ["지원", "신청", "응시", "등록"] {
+        for phrase in [format!("{word} 자격"), format!("{word}자격")] {
+            text = text.replace(&phrase, "");
+        }
+    }
+    text
+}
+
+/// 0 = 일 … 6 = 토; 1970-01-01 was a Thursday.
+fn weekday_of(date: (u32, u32, u32)) -> u32 {
+    (day_number(date) + 4).rem_euclid(7) as u32
 }
 
 #[derive(PartialEq)]
@@ -491,6 +545,8 @@ struct Written {
     year: Option<u32>,
     month: Option<u32>,
     day: u32,
+    /// The written weekday, 0 = 일 … 6 = 토.
+    weekday: Option<u32>,
     time: Option<String>,
 }
 
@@ -592,6 +648,11 @@ fn date_at(text: &str, index: usize, range_end: bool) -> Option<(Written, usize)
         return None;
     };
     if let Some(after) = weekday_at(text, cursor) {
+        let name = text[cursor..after]
+            .chars()
+            .find(|c| WEEKDAYS.contains(c))
+            .expect("weekday_at matched a weekday name");
+        written.weekday = WEEKDAYS.iter().position(|&c| c == name).map(|i| i as u32);
         cursor = after;
     }
     if let Some((time, after)) = time_at(text, skip_space(text, cursor)) {
@@ -627,6 +688,7 @@ fn full_date(text: &str, year: u32, after_year: usize) -> Option<(Written, usize
             year: Some(year),
             month: Some(month),
             day,
+            weekday: None,
             time: None,
         },
         end,
@@ -646,6 +708,7 @@ fn short_date(
                 year: None,
                 month: Some(month),
                 day,
+                weekday: None,
                 time: None,
             },
             end,
@@ -680,6 +743,7 @@ fn short_date(
                     year: None,
                     month: None,
                     day: first,
+                    weekday: None,
                     time: None,
                 },
                 after_dot,
@@ -701,6 +765,7 @@ fn short_date(
                         year: Some(2000 + first),
                         month: Some(day),
                         day: third,
+                        weekday: None,
                         time: None,
                     },
                     end,
@@ -729,6 +794,7 @@ fn short_date(
                 year: None,
                 month: None,
                 day: first,
+                weekday: None,
                 time: None,
             },
             end,
@@ -872,8 +938,9 @@ fn resolve(
     if !valid(date) {
         return None;
     }
-    // A written weekday that disagrees is a typo in the notice; the date number
-    // is what readers act on, so it is kept.
+    // A single written weekday that disagrees is a typo; the date number is
+    // what readers act on, so it is kept here (`extract` drops a notice's
+    // year-less dates only when all of their weekdays disagree).
     Some(date)
 }
 
