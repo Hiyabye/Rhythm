@@ -55,6 +55,8 @@ pub struct Fake {
     pub failing: Mutex<Vec<&'static str>>,
     /// Replaces the TODO list page.
     pub todo: Mutex<Option<String>>,
+    /// Replaces the open assignment's detail page.
+    pub open_report: Mutex<Option<String>>,
 }
 impl Fake {
     pub fn requests(&self) -> Vec<Recorded> {
@@ -231,7 +233,13 @@ impl client::Http for Fake {
             }
             "/ilos/cls/st/report/report_view_form.acl" => match url.query() {
                 Some("RT_SEQ=7000010") => page(fixture("report_submitted.html")),
-                Some("RT_SEQ=7000020") => page(fixture("report_open.html")),
+                Some("RT_SEQ=7000020") => page(
+                    self.open_report
+                        .lock()
+                        .unwrap()
+                        .clone()
+                        .unwrap_or_else(|| fixture("report_open.html")),
+                ),
                 _ => page(""),
             },
             "/ilos/mp/todo_list.acl" => page(
