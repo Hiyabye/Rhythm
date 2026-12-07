@@ -14,7 +14,10 @@ mod test_worker;
 use serde::Serialize;
 use serde_json::{json, Value};
 use server::{Launch, Server};
-use std::path::{Path, PathBuf};
+use std::{
+    future::Future,
+    path::{Path, PathBuf},
+};
 #[cfg(windows)]
 use tokio::process::Child;
 use tokio::time::Duration;
@@ -162,6 +165,9 @@ const MAX_EMBED_BATCH: usize = 32;
 const MAX_EMBED_INPUT_BYTES: usize = 8 * 1024;
 const MAX_EMBED_DIM: usize = 8192;
 const STOPPED: &str = "AI 엔진이 중지되었습니다. 다음 요청 때 다시 시작합니다.";
+/// The error of a load or request that `embed_until`'s interrupt ended. Not an
+/// engine failure: no CPU fallback and no failed status.
+const INTERRUPTED: &str = "AI 작업이 중단되었습니다.";
 /// Classification input is bounded, so a large context only reserves memory.
 /// 8K matches the pinned embedding model's trained context.
 const EMBED_CONTEXT: u32 = 8192;
@@ -254,7 +260,11 @@ impl Worker {
     }
 
     /// Starts the server for `path` unless it is already running.
-    async fn ensure_server(&mut self, path: &Path) -> Result<(), String> {
+    async fn ensure_server(
+        &mut self,
+        path: &Path,
+        interrupt: &mut (impl Future<Output = ()> + Unpin),
+    ) -> Result<(), String> {
         if !path.is_file()
             || path
                 .extension()
@@ -273,14 +283,16 @@ impl Worker {
         }
         self.stop_server().await;
         let launch = self.selected_launch()?;
-        let server = match Server::start(&launch, path, &self.runtime, LOAD_DEADLINE).await {
-            Ok(server) => server,
-            Err(error) if self.can_fall_back() => {
-                self.fall_back_to_cpu(&error);
-                Server::start(&self.cpu.clone(), path, &self.runtime, LOAD_DEADLINE).await?
-            }
-            Err(error) => return Err(error),
-        };
+        let server =
+            match Server::start(&launch, path, &self.runtime, LOAD_DEADLINE, interrupt).await {
+                Ok(server) => server,
+                Err(error) if error != INTERRUPTED && self.can_fall_back() => {
+                    self.fall_back_to_cpu(&error);
+                    let cpu = self.cpu.clone();
+                    Server::start(&cpu, path, &self.runtime, LOAD_DEADLINE, interrupt).await?
+                }
+                Err(error) => return Err(error),
+            };
         self.server = Some(server);
         Ok(())
     }
@@ -298,10 +310,24 @@ impl Worker {
         self.status.detail = Some(error.to_owned());
     }
 
-    /// Embeds a bounded batch in order. Vectors are unit length, so callers
-    /// only need a dot product. Owner contract: on cancellation, drop the
-    /// future, then call `shutdown`.
+    /// `embed_until` that is never interrupted.
+    #[cfg(test)]
     pub async fn embed(&mut self, path: &Path, inputs: &[String]) -> Result<Vec<Vec<f32>>, String> {
+        self.embed_until(path, inputs, &mut std::future::pending())
+            .await
+    }
+
+    /// Embeds a bounded batch in order. Vectors are unit length, so callers
+    /// only need a dot product. When `interrupt` completes first, a model
+    /// load or request in flight is abandoned, the process is reaped before
+    /// this returns, and the result is `Err(INTERRUPTED)`. Owner contract on
+    /// other cancellation: drop the future, then call `shutdown`.
+    pub async fn embed_until(
+        &mut self,
+        path: &Path,
+        inputs: &[String],
+        interrupt: &mut (impl Future<Output = ()> + Unpin),
+    ) -> Result<Vec<Vec<f32>>, String> {
         if inputs.is_empty()
             || inputs.len() > MAX_EMBED_BATCH
             || inputs
@@ -312,13 +338,13 @@ impl Worker {
         }
         let body = json!({"input": inputs, "model": "rhythm-embedding"}).to_string();
         self.status.state = "busy".into();
-        let mut result = self.embed_once(path, &body, inputs.len()).await;
+        let mut result = self.embed_once(path, &body, inputs.len(), interrupt).await;
         if let Err(error) = &result {
-            if self.can_fall_back() {
+            if error != INTERRUPTED && self.can_fall_back() {
                 let error = error.clone();
                 self.stop_server().await;
                 self.fall_back_to_cpu(&error);
-                result = self.embed_once(path, &body, inputs.len()).await;
+                result = self.embed_once(path, &body, inputs.len(), interrupt).await;
             }
         }
         match &result {
@@ -335,6 +361,7 @@ impl Worker {
                 };
                 self.add_fallback_detail();
             }
+            Err(error) if error == INTERRUPTED => self.shutdown().await,
             Err(error) => self.fail(error).await,
         }
         result
@@ -345,13 +372,18 @@ impl Worker {
         path: &Path,
         body: &str,
         count: usize,
+        interrupt: &mut (impl Future<Output = ()> + Unpin),
     ) -> Result<Vec<Vec<f32>>, String> {
-        self.ensure_server(path).await?;
+        self.ensure_server(path, interrupt).await?;
         let server = self
             .server
             .as_mut()
             .ok_or("AI 엔진이 실행 중이 아닙니다.")?;
-        let response = server.embeddings(body, EMBED_DEADLINE).await?;
+        // An abandoned request leaves the server in place for the caller to reap.
+        let response = tokio::select! {
+            response = server.embeddings(body, EMBED_DEADLINE) => response?,
+            () = &mut *interrupt => return Err(INTERRUPTED.into()),
+        };
         parse_embeddings(&response, count)
     }
 
@@ -645,6 +677,49 @@ mod tests {
         assert_eq!(worker.embed(&model, &one()).await.unwrap().len(), 1);
         worker.shutdown().await;
         assert!(worker.process_id().is_none());
+    }
+
+    /// An interrupt during the CPU retry after a failed GPU load ends that
+    /// load too, reaps it and is not reported as an engine failure.
+    #[tokio::test]
+    async fn an_interrupt_ends_the_cpu_fallback_load() {
+        let directory = tempfile::tempdir().unwrap();
+        let (executable, model) = test_worker::fake_engine(directory.path(), "gpu-fails");
+        // The GPU launch exits before the delay; the CPU launch hangs in it.
+        std::fs::write(directory.path().join("load-delay"), b"").unwrap();
+        let launch = |backend| Launch {
+            executable: executable.clone(),
+            backend,
+            context: 4096,
+            pooling: "last".into(),
+        };
+        let mut worker =
+            Worker::with_launches(Some(launch("metal")), launch("cpu"), &test_runtime());
+        let notify = tokio::sync::Notify::new();
+        let interrupt = notify.notified();
+        tokio::pin!(interrupt);
+        let inputs = one();
+        let (result, ()) = tokio::join!(
+            timeout(
+                Duration::from_secs(10),
+                worker.embed_until(&model, &inputs, &mut interrupt)
+            ),
+            async {
+                while !directory.path().join("entered").exists() {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+                notify.notify_waiters();
+            }
+        );
+        let error = result
+            .expect("the interrupt did not end the CPU load")
+            .unwrap_err();
+        assert_eq!(error, INTERRUPTED);
+        assert!(!worker.active_gpu, "the GPU load had failed first");
+        assert!(worker.process_id().is_none());
+        #[cfg(unix)]
+        assert!(test_worker::reaped(directory.path()));
+        assert_ne!(worker.status().state, "failed");
     }
 
     // macOS ships one Metal-capable build, reported as the build even when it

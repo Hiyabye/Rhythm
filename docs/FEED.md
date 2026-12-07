@@ -175,4 +175,5 @@ Further rules:
 - **Menu weeks** are never removed by a record. A client drops weeks that ended more than 7 days ago (Korean dates), so a week a snapshot no longer holds is not a removal.
 - **Notifications:** a first sync, a new board's backfill, and any notice marked `historical`, never notify.
 - **Removals:** a removal deletes the notice and everything derived from it. A saved notice keeps its row with a "원문 삭제됨" note (#166 client behavior).
+- **Invalid records:** a client skips a record it cannot store safely and moves on, since refusing a signed file would stall the mirror. The app skips a notice whose `published_at` is not a real `YYYY-MM-DD` day. It drops only the bad entries of `dates[]` and keeps the notice: an entry needs a real `YYYY-MM-DD` `day`, an `end_day` (if any) of the same form on or after it, a `time` and `end_time` (if any) of `HH:MM` before `24:00` or exactly `24:00` (the extractor's end of day, `밤 12시`), and a `label` of at most 512 bytes.
 - **Plain text:** all text in the feed is plain text. The app escapes it and never renders it as HTML.

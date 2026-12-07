@@ -730,6 +730,147 @@ fn a_snapshot_never_becomes_notifications_and_keeps_the_feed_dates() {
     assert_eq!(store.notice_dates(document(&store, "1")).unwrap().len(), 1);
 }
 
+fn feed_date(
+    day: &str,
+    time: Option<&str>,
+    end_day: Option<&str>,
+    end_time: Option<&str>,
+) -> NoticeDate {
+    NoticeDate {
+        day: day.into(),
+        time: time.map(Into::into),
+        end_day: end_day.map(Into::into),
+        end_time: end_time.map(Into::into),
+        label: "신청".into(),
+        kind: DateKind::Date,
+    }
+}
+/// A date's day, time, end day and end time.
+type Span = (String, Option<String>, Option<String>, Option<String>);
+fn stored_dates(store: &Store, id: &str) -> Vec<Span> {
+    store
+        .notice_dates(document(store, id))
+        .unwrap()
+        .into_iter()
+        .map(|d| (d.day, d.time, d.end_day, d.end_time))
+        .collect()
+}
+
+#[test]
+fn malformed_feed_dates_are_dropped_alone_and_extractor_dates_are_kept() {
+    let (_directory, store) = database();
+    // What the extractor finds in a real notice, `밤 12시` (24:00) included.
+    let body = "신청 기간: 2026. 11. 20.(금) 09:00 ~ 11. 27.(금) 밤 12시\n행사일: 12월 3일 14:30";
+    let found = crate::archive::dates::extract_notice("행사 안내", body, "2026-11-02");
+    let extracted: Vec<NoticeDate> = found
+        .iter()
+        .map(|f| NoticeDate {
+            day: f.day.clone(),
+            time: f.time.clone(),
+            end_day: f.end_day.clone(),
+            end_time: f.end_time.clone(),
+            label: f.label.clone(),
+            kind: match f.kind {
+                crate::archive::dates::Kind::Deadline => DateKind::Deadline,
+                crate::archive::dates::Kind::Start => DateKind::Start,
+                crate::archive::dates::Kind::Date => DateKind::Date,
+            },
+        })
+        .collect();
+    assert!(
+        extracted
+            .iter()
+            .any(|d| d.end_time.as_deref() == Some("24:00") || d.time.as_deref() == Some("24:00")),
+        "{extracted:?}"
+    );
+    assert!(extracted.len() >= 2, "{extracted:?}");
+    let mut real = feed_notice("real", body);
+    real.dates = extracted.clone();
+
+    let mut mixed = feed_notice("mixed", "본문");
+    mixed.dates = vec![
+        feed_date(
+            "2026-11-20",
+            Some("09:00"),
+            Some("2026-11-27"),
+            Some("24:00"),
+        ),
+        // Not a day, or not a real one.
+        feed_date("2026-13-01", None, None, None),
+        feed_date("2026-02-30", None, None, None),
+        feed_date("20261120", None, None, None),
+        feed_date("2026-11-20 ", None, None, None),
+        // Ends before it starts, or ends on no day.
+        feed_date("2026-11-20", None, Some("2026-11-19"), None),
+        feed_date("2026-11-20", None, Some("soon"), None),
+        // Times out of range or not `HH:MM`.
+        feed_date("2026-11-21", Some("24:01"), None, None),
+        feed_date("2026-11-21", Some("25:00"), None, None),
+        feed_date("2026-11-21", Some("09:60"), None, None),
+        feed_date("2026-11-21", Some("9:00"), None, None),
+        feed_date("2026-11-21", Some("+9:00"), None, None),
+        feed_date("2026-11-21", None, Some("2026-11-22"), Some("오후 3시")),
+        // The same day as the start is a valid end.
+        feed_date(
+            "2026-11-22",
+            Some("00:00"),
+            Some("2026-11-22"),
+            Some("23:59"),
+        ),
+    ];
+    let applied = store
+        .feed_apply_snapshot(2, &[upsert(1, &real), upsert(2, &mixed)], &[])
+        .unwrap();
+    assert_eq!((applied.revised, applied.skipped), (2, 0));
+    assert_eq!(
+        stored_dates(&store, "real"),
+        extracted
+            .iter()
+            .map(|d| (
+                d.day.clone(),
+                d.time.clone(),
+                d.end_day.clone(),
+                d.end_time.clone()
+            ))
+            .collect::<Vec<_>>()
+    );
+    let some = |text: &str| Some(text.to_owned());
+    assert_eq!(
+        stored_dates(&store, "mixed"),
+        [
+            (
+                "2026-11-20".into(),
+                some("09:00"),
+                some("2026-11-27"),
+                some("24:00")
+            ),
+            (
+                "2026-11-22".into(),
+                some("00:00"),
+                some("2026-11-22"),
+                some("23:59")
+            ),
+        ]
+    );
+}
+
+#[test]
+fn a_notice_published_on_no_day_is_skipped() {
+    let (_directory, store) = database();
+    let notices: Vec<Entry> = ["2026-11-31", "2026-11-02T09:00:00", "2026.11.02", "어제"]
+        .into_iter()
+        .enumerate()
+        .map(|(index, published_at)| {
+            let mut notice = feed_notice(&index.to_string(), "본문");
+            notice.published_at = published_at.into();
+            upsert(index as u64 + 1, &notice)
+        })
+        .collect();
+    let applied = store.feed_apply_snapshot(4, &notices, &[]).unwrap();
+    assert_eq!((applied.revised, applied.skipped), (0, 4));
+    assert_eq!(count(&store, "SELECT COUNT(*) FROM documents"), 0);
+}
+
 #[test]
 fn a_populated_profile_upgrades_and_a_failed_upgrade_rolls_back() {
     let directory = tempfile::tempdir().unwrap();

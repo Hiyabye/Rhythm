@@ -73,13 +73,15 @@ pub(super) struct Server {
 }
 
 impl Server {
-    /// Starts `launch` with `model`, then waits until it serves requests.
-    /// Every failure path kills and reaps the child.
+    /// Starts `launch` with `model`, then waits until it serves requests or
+    /// `interrupt` completes (`Err(INTERRUPTED)`). Every failure path kills
+    /// and reaps the child.
     pub async fn start(
         launch: &Launch,
         model: &Path,
         runtime: &Path,
         deadline: Duration,
+        interrupt: &mut (impl std::future::Future<Output = ()> + Unpin),
     ) -> Result<Self, String> {
         prepare_runtime(runtime)?;
         let socket = runtime.join("llama.sock");
@@ -146,8 +148,10 @@ impl Server {
                 eprintln!("AI engine: could not record the server pid");
             }
         }
-        let ready =
-            wait_until_ready(&mut child, key.as_deref(), &socket, &observed, deadline).await;
+        let ready = tokio::select! {
+            ready = wait_until_ready(&mut child, key.as_deref(), &socket, &observed, deadline) => ready,
+            () = &mut *interrupt => Err(super::INTERRUPTED.into()),
+        };
         let _ = std::fs::remove_file(&key_file);
         let endpoint = match ready {
             Ok(endpoint) => endpoint,
@@ -705,6 +709,7 @@ mod tests {
             Path::new("model.gguf"),
             &runtime,
             Duration::from_secs(20),
+            &mut std::future::pending(),
         )
         .await
         .err()
@@ -725,9 +730,15 @@ mod tests {
             context: 1024,
             pooling: "last".into(),
         };
-        let server = Server::start(&launch, &model, &runtime, Duration::from_secs(20))
-            .await
-            .unwrap();
+        let server = Server::start(
+            &launch,
+            &model,
+            &runtime,
+            Duration::from_secs(20),
+            &mut std::future::pending(),
+        )
+        .await
+        .unwrap();
         (server, runtime)
     }
 

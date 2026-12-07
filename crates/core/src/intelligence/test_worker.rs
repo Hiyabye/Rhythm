@@ -87,12 +87,26 @@ pub fn fake_engine(directory: &Path, mode: &str) -> (PathBuf, PathBuf) {
     (executable, model)
 }
 
+/// The fake server process last launched from `directory` (its `pid` file)
+/// has exited and been reaped: `ps` lists a zombie too.
+#[cfg(unix)]
+pub fn reaped(directory: &Path) -> bool {
+    let pid = std::fs::read_to_string(directory.join("pid")).unwrap();
+    !Command::new("/bin/ps")
+        .args(["-p", pid.trim()])
+        .stdout(Stdio::null())
+        .status()
+        .unwrap()
+        .success()
+}
+
 /// Modes: `ok`, `exit` (fails to load), `gpu-fails` (fails only with GPU
 /// layers), `bad-json`, `crash-on-embed`. A launch without the embedding flags exits.
 /// Control files: `load-delay`/`embed-delay` hang only the first load/request;
 /// `delay` hangs every request while it exists; each request writes `entered`
 /// and appends a line to `requests` and its body to `embedding-bodies`;
-/// `embed-one` returns one vector.
+/// `embed-one` returns one vector; each embedding launch writes its process
+/// id to `pid`.
 const FAKE_SERVER: &str = r####"
 use std::io::{BufRead, BufReader, Read, Write};
 trait Stream: Read + Write {}
@@ -107,6 +121,7 @@ fn main() {
         eprintln!("error: not an embedding launch");
         std::process::exit(2);
     }
+    std::fs::write(dir.join("pid"), std::process::id().to_string()).unwrap();
     let gpu = value("-ngl").as_deref() != Some("0");
     if mode == "exit" || (mode == "gpu-fails" && gpu) { eprintln!("error: failed to load model"); std::process::exit(1); }
     eprintln!("I llama_prepare_model_devices: using device MTL0 (Fake) - 4096 MiB free");

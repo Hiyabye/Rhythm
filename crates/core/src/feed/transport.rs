@@ -125,6 +125,79 @@ impl Transport for HttpsTransport {
     }
 }
 
+/// A sync's fetches end this long after the sync starts, however steadily
+/// bytes arrive.
+pub(crate) const SYNC_LIMIT: Duration = Duration::from_secs(30 * 60);
+
+/// Wraps a sync's transport with [`SYNC_LIMIT`], counted from when the sync
+/// starts. A fetch still running then ends as [`FetchError::Offline`], as a
+/// stalled download does.
+pub(crate) struct Bounded<'a, T> {
+    inner: &'a T,
+    end: tokio::time::Instant,
+}
+
+impl<'a, T: Transport> Bounded<'a, T> {
+    pub(crate) fn new(inner: &'a T) -> Self {
+        Self {
+            inner,
+            end: tokio::time::Instant::now() + SYNC_LIMIT,
+        }
+    }
+}
+
+impl<T: Transport> Transport for Bounded<'_, T> {
+    async fn get(&self, url: &Url, limit: u64, cancel: &AtomicBool) -> Result<Vec<u8>, FetchError> {
+        tokio::time::timeout_at(self.end, self.inner.get(url, limit, cancel))
+            .await
+            .unwrap_or(Err(FetchError::Offline))
+    }
+}
+
+/// A response body must bring at least this many bytes in every window. The
+/// client's read timeout restarts with every chunk, so a server trickling
+/// bytes would otherwise hold a sync, and every later one, for days; a slow
+/// but working line still passes.
+const PROGRESS_BYTES: u64 = 16 << 10;
+const PROGRESS_WINDOW: Duration = Duration::from_secs(60);
+
+/// Tracks a body's progress: each [`PROGRESS_BYTES`] must arrive within
+/// [`PROGRESS_WINDOW`] of the last time that many had arrived (or of the
+/// start).
+#[derive(Debug)]
+struct Progress {
+    since: tokio::time::Instant,
+    received: u64,
+}
+
+impl Progress {
+    fn new(now: tokio::time::Instant) -> Self {
+        Self {
+            since: now,
+            received: 0,
+        }
+    }
+
+    /// When the current window ends without enough bytes.
+    fn deadline(&self) -> tokio::time::Instant {
+        self.since + PROGRESS_WINDOW
+    }
+
+    /// Counts `bytes` that arrived at `now`; `false` when they came after
+    /// the window ended, so the body stalled.
+    fn record(&mut self, bytes: u64, now: tokio::time::Instant) -> bool {
+        if now > self.deadline() {
+            return false;
+        }
+        self.received += bytes;
+        if self.received >= PROGRESS_BYTES {
+            self.since = now;
+            self.received = 0;
+        }
+        true
+    }
+}
+
 const CLIENT_FAILED: &str = "공지 피드 HTTPS 연결을 준비하지 못했습니다.";
 
 /// The client builder of one request, pinned to the public `addresses` just
@@ -207,7 +280,18 @@ async fn fetch(
         return Err(too_large());
     }
     let mut bytes = Vec::new();
-    while let Some(chunk) = response.chunk().await.map_err(|_| FetchError::Offline)? {
+    let mut progress = Progress::new(tokio::time::Instant::now());
+    loop {
+        let chunk = tokio::time::timeout_at(progress.deadline(), response.chunk())
+            .await
+            .map_err(|_| FetchError::Offline)?
+            .map_err(|_| FetchError::Offline)?;
+        let Some(chunk) = chunk else {
+            break;
+        };
+        if !progress.record(chunk.len() as u64, tokio::time::Instant::now()) {
+            return Err(FetchError::Offline);
+        }
         if bytes.len() as u64 + chunk.len() as u64 > limit {
             return Err(too_large());
         }
@@ -297,6 +381,51 @@ mod tests {
         ] {
             assert!(base.file(escape).is_err(), "{escape}");
         }
+    }
+
+    #[test]
+    fn a_body_passes_with_exactly_the_minimum_progress() {
+        let start = tokio::time::Instant::now();
+        let at = |seconds: u64| start + Duration::from_secs(seconds);
+        let mut progress = Progress::new(start);
+        assert!(progress.record(PROGRESS_BYTES - 1, at(30)));
+        assert_eq!(progress.deadline(), at(60));
+        // The last byte of the window, at its very end.
+        assert!(progress.record(1, at(60)));
+        assert_eq!(progress.deadline(), at(120));
+        assert!(progress.record(PROGRESS_BYTES, at(120)));
+        assert_eq!(progress.deadline(), at(180));
+    }
+
+    #[test]
+    fn a_slow_but_steady_body_passes() {
+        // 300 bytes a second (about 2.3 kbit/s) for ten minutes.
+        let start = tokio::time::Instant::now();
+        let mut progress = Progress::new(start);
+        for second in 1..=600 {
+            assert!(
+                progress.record(300, start + Duration::from_secs(second)),
+                "second {second}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_stalled_or_trickling_body_fails() {
+        let start = tokio::time::Instant::now();
+        let at = |seconds: u64| start + Duration::from_secs(seconds);
+        // One byte short when the window ends.
+        let mut progress = Progress::new(start);
+        assert!(progress.record(PROGRESS_BYTES - 1, at(59)));
+        assert!(!progress.record(1, at(61)));
+        // Nothing for a whole window after a good one.
+        let mut progress = Progress::new(start);
+        assert!(progress.record(PROGRESS_BYTES, at(10)));
+        assert!(!progress.record(PROGRESS_BYTES, at(71)));
+        // A byte every 44 s keeps the client's read timeout alive, not this.
+        let mut progress = Progress::new(start);
+        assert!(progress.record(1, at(44)));
+        assert!(!progress.record(1, at(88)));
     }
 
     #[test]

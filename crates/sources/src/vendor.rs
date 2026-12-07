@@ -271,6 +271,18 @@ fn scec_listing(board: &VendorBoard, page: u32, body: &str) -> Result<ListingPag
         return invalid();
     }
     if total == 0 {
+        // An empty board shows no article row; rows under a zero count are a
+        // broken page, not an empty board (it would end the board's backfill).
+        // A row without a number or link (an empty-state message) is allowed.
+        if list
+            .select(selector(
+                "table.bbs-table tbody tr td.numb, table.bbs-table tbody tr a",
+            ))
+            .next()
+            .is_some()
+        {
+            return invalid();
+        }
         return Ok(ListingPage {
             entries: vec![],
             has_next: false,

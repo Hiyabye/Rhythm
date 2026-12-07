@@ -213,6 +213,7 @@ fn link_post(href: &str) -> bool {
     let Some(url) = safe_url(&format!("https://{HOST}"), href) else {
         return false;
     };
+    // Lenient about extra slashes: a link post is skipped, never fetched.
     let parts: Vec<_> = url.path().trim_start_matches('/').split('/').collect();
     let pairs: Vec<_> = url.query_pairs().collect();
     url.scheme() == "https"
@@ -251,6 +252,17 @@ fn article_link(board: &K2webBoard, href: &str) -> Result<(String, Url), String>
 }
 /// The label of a pin the site shows on every board of the site.
 const SITE_WIDE_PIN: &str = "전체게시판공지";
+/// Whether a table row is another board's site-wide pin: a pin labelled
+/// `SITE_WIDE_PIN` that links to another board of the same site. It is not
+/// this board's notice and not in its total.
+fn site_wide_pin(board: &K2webBoard, row: ElementRef<'_>) -> bool {
+    row.value().classes().any(|class| class == "notice")
+        && one(row, "td.td-num span.notice-title").is_ok_and(|label| text(label) == SITE_WIDE_PIN)
+        && one(row, "td.td-title a")
+            .ok()
+            .and_then(|anchor| anchor.value().attr("href"))
+            .is_some_and(|href| other_board_article(board, href))
+}
 /// Whether `href` is an article of another board of this board's site
 /// (`/bbs/<site>/<other bbs>/<id>/artclView.do` on the CMS host). A site-wide
 /// pin links there; that board owns the notice (gscom 2712 shows one of 2710).
@@ -258,6 +270,7 @@ fn other_board_article(board: &K2webBoard, href: &str) -> bool {
     let Some(url) = safe_url(&format!("https://{HOST}"), href) else {
         return false;
     };
+    // Lenient about extra slashes: such a pin is skipped, never fetched.
     let parts: Vec<_> = url.path().trim_start_matches('/').split('/').collect();
     url.scheme() == "https"
         && url.host_str() == Some(HOST)
@@ -414,10 +427,7 @@ fn table_rows(list: ElementRef<'_>, rows: &mut Rows<'_>) -> Result<(), String> {
         let pinned = row.value().classes().any(|class| class == "notice");
         // Another board's site-wide pin is not this board's notice and takes
         // no ordinal; any other foreign link still fails the page.
-        if pinned
-            && text(one(number, "span.notice-title")?) == SITE_WIDE_PIN
-            && other_board_article(rows.board, href)
-        {
+        if site_wide_pin(rows.board, row) {
             continue;
         }
         if !pinned && link_post(href) {
@@ -520,6 +530,23 @@ pub(super) fn listing(board: &K2webBoard, page: u32, body: &str) -> Result<Listi
         return invalid();
     }
     if total == 0 {
+        // An empty board shows no article row; rows under a zero count are a
+        // broken page, not an empty board (it would end the board's backfill).
+        // A row without a number or link (an empty-state message) and another
+        // board's site-wide pin are allowed.
+        let has_rows = match board.skin {
+            Skin::Table => list
+                .select(selector("table.board-table tbody tr"))
+                .filter(|row| !site_wide_pin(board, *row))
+                .any(|row| row.select(selector("td.td-num, a")).next().is_some()),
+            Skin::Gallery => list
+                .select(selector(".albumWrap li a, .thumnailWrap li a"))
+                .next()
+                .is_some(),
+        };
+        if has_rows {
+            return invalid();
+        }
         return Ok(ListingPage {
             entries: vec![],
             has_next: false,

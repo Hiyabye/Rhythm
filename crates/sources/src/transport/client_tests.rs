@@ -19,6 +19,12 @@ enum Reply {
         chunks: usize,
         every: Duration,
     },
+    /// A `Trickle` whose headers arrive only after `wait`.
+    Late {
+        wait: Duration,
+        chunks: usize,
+        every: Duration,
+    },
 }
 
 static CHUNK: [u8; 64 * 1024] = [b'a'; 64 * 1024];
@@ -84,6 +90,17 @@ impl Script {
             .unwrap()
             .pop_front()
             .expect("Client made an unexpected extra attempt");
+        let reply = match reply {
+            Reply::Late {
+                wait,
+                chunks,
+                every,
+            } => {
+                tokio::time::sleep(wait).await;
+                Reply::Trickle { chunks, every }
+            }
+            reply => reply,
+        };
         match reply {
             Reply::Http(status) => Ok(http::Response::builder()
                 .status(status)
@@ -108,6 +125,7 @@ impl Script {
             Reply::ConnectionFailure => Err(Failure::Retry(CONNECTION_FAILED.into())),
             #[cfg(feature = "studium")]
             Reply::Pending => std::future::pending().await,
+            Reply::Late { .. } => unreachable!("converted to a trickle above"),
             Reply::Trickle { chunks, every } => Ok(http::Response::builder()
                 .status(200)
                 .header("Content-Type", "text/html")
@@ -483,6 +501,36 @@ async fn a_body_over_the_callers_limit_is_refused_without_a_retry() {
         .unwrap_err();
     assert_eq!(error.message, TOO_LARGE);
     assert_eq!(script.requests.lock().unwrap().len(), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn waiting_for_the_pacing_gate_does_not_shorten_a_requests_deadlines() {
+    // Three workers on one server: each holds the gate for 19 s until its
+    // headers arrive, then streams 1.25 MB over 80 s. The third starts its
+    // request after 38 s in the queue and finishes over 137 s after it asked,
+    // still inside its own `HEADER_WAIT` and `BODY_WAIT`.
+    let late = || Reply::Late {
+        wait: Duration::from_secs(19),
+        chunks: 20,
+        every: Duration::from_secs(4),
+    };
+    // Spare replies a retry would take.
+    let mut replies = vec![late(), late(), late()];
+    replies.extend((0..6).map(|_| Reply::Http(503)));
+    let (client, script) = Script::client(school_addresses(), replies);
+    let fetch = || fetch(&client, PAGE, None, 4 << 20, Access::Source);
+    let started = tokio::time::Instant::now();
+    let results = tokio::join!(fetch(), fetch(), fetch());
+    for result in [results.0, results.1, results.2] {
+        match result {
+            Ok(Fetch::Body { bytes, .. }) => assert_eq!(bytes.len(), 20 * CHUNK.len()),
+            other => panic!("each slow body must arrive: {other:?}"),
+        }
+    }
+    // Past the old 120 s bound on a whole attempt (pacing adds up to 650 ms
+    // per request on the real clock).
+    assert!(started.elapsed() >= Duration::from_secs(137));
+    assert_eq!(script.requests.lock().unwrap().len(), 3);
 }
 
 #[tokio::test(start_paused = true)]

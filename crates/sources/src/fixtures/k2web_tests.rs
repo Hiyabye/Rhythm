@@ -251,6 +251,16 @@ fn a_site_wide_pin_of_another_board_is_left_to_that_board() {
         assert_ne!(changed, list);
         assert!(listing(board("gscom-alumni"), 1, &changed).is_err());
     }
+    // A doubled slash still names that board's article: the pin is skipped,
+    // never fetched, so the page does not fail on it.
+    let doubled = list.replacen(
+        foreign,
+        "https://new-cms.sogang.ac.kr//bbs/gscom/2710/345497/artclView.do",
+        1,
+    );
+    assert_ne!(doubled, list);
+    let page = listing(board("gscom-alumni"), 1, &doubled).unwrap();
+    assert_eq!((pins(&page), page.entries.len()), (5, 7));
 }
 
 #[test]
@@ -736,17 +746,20 @@ fn a_link_post_keeps_its_ordinal_but_is_not_this_boards_notice() {
     let original = "/bbs/liberalarts/1722/423617/artclView.do";
     assert_eq!(list.matches(original).count(), 1);
     let linked = |href: &str| list.replace(original, href);
-    let page = listing(
-        board("liberalarts-posters"),
-        1,
-        &linked("https://oisa.sogang.ac.kr/oisa/1386/subview.do?enc=Zm5jdDF8QEB8"),
-    )
-    .unwrap();
-    assert_eq!(page.entries.len(), 11);
-    assert!(page
-        .entries
-        .iter()
-        .all(|entry| entry.external_id != "423617"));
+    // A doubled slash is still a link post: it is skipped, never fetched.
+    for href in [
+        "https://oisa.sogang.ac.kr/oisa/1386/subview.do?enc=Zm5jdDF8QEB8",
+        "https://oisa.sogang.ac.kr//oisa/1386/subview.do?enc=Zm5jdDF8QEB8",
+    ] {
+        let page = listing(board("liberalarts-posters"), 1, &linked(href)).unwrap();
+        assert_eq!(page.entries.len(), 11, "{href}");
+        assert!(
+            page.entries
+                .iter()
+                .all(|entry| entry.external_id != "423617"),
+            "{href}"
+        );
+    }
     for href in [
         "https://example.com/oisa/1386/subview.do?enc=Zm5jdDF8QEB8",
         "https://oisa.sogang.ac.kr/oisa/1386/subview.do?enc=Zm5j&x=1",
@@ -963,4 +976,69 @@ fn a_title_saved_with_markup_parses_on_the_list_and_the_article() {
     let renamed = detail.replacen(shown, "<strong>다른 제목</strong>", 1);
     assert_ne!(renamed, detail);
     assert!(article(board, &entry, &renamed).is_err());
+}
+
+/// The page with every row of its list table replaced by `rows`.
+fn with_rows(page: &str, rows: &str) -> String {
+    let start = page.find("<tbody>").unwrap() + "<tbody>".len();
+    let end = page.find("</tbody>").unwrap();
+    format!("{}{rows}{}", &page[..start], &page[end..])
+}
+#[test]
+fn a_zero_count_with_rows_is_a_broken_page_not_an_empty_board() {
+    let table = include_str!("k2web-gsot-list.html");
+    let gallery = include_str!("k2web-liberalarts-list.html");
+    for (id, list, declared) in [
+        ("gsot-notice", table, "<strong>1129</strong>"),
+        ("liberalarts-posters", gallery, "<strong>287</strong>"),
+    ] {
+        let zero = list.replacen(declared, "<strong>0</strong>", 1);
+        assert_ne!(zero, list, "{id}");
+        assert!(listing(board(id), 1, &zero).is_err(), "{id}");
+    }
+    let is_empty = |page: ListingPage| {
+        assert_eq!(
+            (page.entries.len(), page.has_next, page.total_pages),
+            (0, false, 1)
+        );
+    };
+    // A board without rows (with or without an empty-state row) is empty.
+    let zero = table.replacen("<strong>1129</strong>", "<strong>0</strong>", 1);
+    for rows in ["", "<tr><td colspan=\"5\">등록된 글이 없습니다.</td></tr>"] {
+        is_empty(listing(board("gsot-notice"), 1, &with_rows(&zero, rows)).unwrap());
+    }
+    // A gallery without cards is empty.
+    let zero = gallery.replacen("<strong>287</strong>", "<strong>0</strong>", 1);
+    let start = zero.find("<ul class=\"boxtype4\">").unwrap() + "<ul class=\"boxtype4\">".len();
+    let form = zero.find("<form name=\"pageForm\"").unwrap();
+    let end = zero[..form].rfind("</ul>").unwrap();
+    let cardless = format!("{}{}", &zero[..start], &zero[end..]);
+    is_empty(listing(board("liberalarts-posters"), 1, &cardless).unwrap());
+}
+
+#[test]
+fn another_boards_site_wide_pin_is_not_a_row_of_an_empty_board() {
+    // An empty board still shows the site's site-wide pin (gscom-notice's
+    // 345497 on gscom-alumni), which is not in its total.
+    let list = include_str!("k2web-gscom-alumni-list.html");
+    let row = |marker: &str, open: &str| {
+        let at = list.find(marker).unwrap();
+        let start = list[..at].rfind(open).unwrap();
+        let end = at + list[at..].find("</tr>").unwrap() + "</tr>".len();
+        list[start..end].to_string()
+    };
+    let foreign = row("전체게시판공지", "<tr class=\"notice\">");
+    let own = row("/bbs/gscom/2712/386514/artclView.do", "<tr");
+    assert!(foreign.contains("/bbs/gscom/2710/345497/artclView.do"));
+    let zero = list.replacen("<strong>124</strong>", "<strong>0</strong>", 1);
+    assert_ne!(zero, list);
+    let page = listing(board("gscom-alumni"), 1, &with_rows(&zero, &foreign)).unwrap();
+    assert_eq!(
+        (page.entries.len(), page.has_next, page.total_pages),
+        (0, false, 1)
+    );
+    // This board's own row under a zero count still fails the page.
+    for rows in [own.clone(), format!("{foreign}{own}")] {
+        assert!(listing(board("gscom-alumni"), 1, &with_rows(&zero, &rows)).is_err());
+    }
 }

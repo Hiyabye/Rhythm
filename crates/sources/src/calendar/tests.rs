@@ -171,3 +171,42 @@ fn only_the_calendar_and_its_robots_are_reachable() {
         );
     }
 }
+
+#[test]
+fn a_timed_end_at_midnight_closes_the_day_before() {
+    let parsed = parse(&with_filler(&[
+        "UID:local\nSUMMARY:로컬\nDTSTART:20260301T090000\nDTEND:20260302T000000",
+        // 15:00 UTC is 00:00 of the next Seoul day.
+        "UID:utc\nSUMMARY:협정\nDTSTART:20260301T000000Z\nDTEND:20260301T150000Z",
+        "UID:days\nSUMMARY:여러 날\nDTSTART;TZID=Korea Standard Time:20260301T090000\nDTEND;TZID=Korea Standard Time:20260304T000000",
+        // A zero-length event at midnight keeps its day.
+        "UID:zero\nSUMMARY:순간\nDTSTART:20260302T000000\nDTEND:20260302T000000",
+        "UID:timed\nSUMMARY:시간\nDTSTART:20260301T090000\nDTEND:20260302T100000",
+    ]))
+    .unwrap();
+    let span = |uid: &str| {
+        let event = parsed.events.iter().find(|e| e.uid == uid).unwrap();
+        (event.start_day.as_str(), event.end_day.as_str())
+    };
+    assert_eq!(span("local"), ("2026-03-01", "2026-03-01"));
+    assert_eq!(span("utc"), ("2026-03-01", "2026-03-01"));
+    assert_eq!(span("days"), ("2026-03-01", "2026-03-03"));
+    assert_eq!(span("zero"), ("2026-03-02", "2026-03-02"));
+    assert_eq!(span("timed"), ("2026-03-01", "2026-03-02"));
+}
+
+#[test]
+fn a_utc_time_at_seoul_midnight_starts_that_day() {
+    let parsed = parse(&with_filler(&[
+        // 15:00 UTC is 00:00 of the next Seoul day, as a start and as an end.
+        "UID:zero\nSUMMARY:순간\nDTSTART:20260301T150000Z\nDTEND:20260301T150000Z",
+        "UID:start\nSUMMARY:자정\nDTSTART:20260301T150000Z\nDTEND:20260302T010000Z",
+    ]))
+    .unwrap();
+    let span = |uid: &str| {
+        let event = parsed.events.iter().find(|e| e.uid == uid).unwrap();
+        (event.start_day.as_str(), event.end_day.as_str())
+    };
+    assert_eq!(span("zero"), ("2026-03-02", "2026-03-02"));
+    assert_eq!(span("start"), ("2026-03-02", "2026-03-02"));
+}

@@ -679,7 +679,8 @@ impl App {
         };
         preparation.armed = false;
         // A classification batch writes SQLite; exclude it from backup/restore
-        // snapshots and wait for one already in flight before returning.
+        // snapshots. One already in flight is interrupted (its model load or
+        // request ends and nothing is stored) and waited for before returning.
         guard.classifier_guard = Some(self.classifier.quiesce().await);
         Ok(guard)
     }

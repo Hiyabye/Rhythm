@@ -482,3 +482,32 @@ fn a_klec_link_block_joins_the_body_and_keeps_the_files() {
     assert_ne!(unknown, KLEC_LINK);
     assert!(article(&klec, &klec_entry("2757", "00010"), &unknown).is_err());
 }
+
+/// The page with every row of its list table replaced by `rows`.
+fn with_rows(page: &str, rows: &str) -> String {
+    let start = page.find("<tbody>").unwrap() + "<tbody>".len();
+    let end = page.find("</tbody>").unwrap();
+    format!("{}{rows}{}", &page[..start], &page[end..])
+}
+#[test]
+fn a_zero_count_with_rows_is_a_broken_page_not_an_empty_board() {
+    let scec = source("scec-notice");
+    let zero = SCEC_LIST.replacen(
+        "<span class=\"total-numb\">383</span>",
+        "<span class=\"total-numb\">0</span>",
+        1,
+    );
+    assert_ne!(zero, SCEC_LIST);
+    assert!(listing(&scec, 1, &zero).is_err());
+    // A board without rows (with or without an empty-state row) is empty.
+    for rows in [
+        "",
+        "<tr><td colspan=\"5\">등록된 게시물이 없습니다.</td></tr>",
+    ] {
+        let empty = listing(&scec, 1, &with_rows(&zero, rows)).unwrap();
+        assert_eq!(
+            (empty.entries.len(), empty.has_next, empty.total_pages),
+            (0, false, 1)
+        );
+    }
+}
