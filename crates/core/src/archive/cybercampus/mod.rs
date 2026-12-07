@@ -293,7 +293,7 @@ pub async fn sync<H: Http>(
     )
     .await
     .and_then(|page| text(&page))
-    .map(|page| parser::todo(&page));
+    .and_then(|page| parser::todo(&page));
     // Whether `tasks` holds everything the TODO list would have said: a failed
     // request says nothing, and a full page may have more rows behind it.
     let mut todo_complete = false;
@@ -622,7 +622,7 @@ async fn assignments<H: Http>(
             cancel,
         )
         .await?;
-    let rows = parser::assignments(&text(&list)?);
+    let rows = parser::assignments(&text(&list)?)?;
     let stored = with_store(store, |s| s.cybercampus_stored_tasks(&course.key))?;
     let mut result = Vec::new();
     for row in rows {
