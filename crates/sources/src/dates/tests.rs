@@ -460,3 +460,63 @@ fn a_particle_is_stripped_only_from_a_longer_word() {
         assert_eq!(label(before), expected, "{before}");
     }
 }
+
+#[test]
+fn a_next_month_end_on_a_missing_day_leaves_a_single_date() {
+    for (text, published, day) in [
+        ("신청기간 1월 31일 ~ 29일", "2027-01-10", "2027-01-31"),
+        ("신청기간 2027. 1. 30. ~ 29일", "2027-01-10", "2027-01-30"),
+    ] {
+        let found = extract(text, published);
+        assert_eq!(days(&found, Kind::Date), [day], "{text}");
+        assert_eq!(found.len(), 1, "{text}");
+        assert_eq!(found[0].end_day, None, "{text}");
+    }
+    // February 29 exists in a leap year.
+    let found = extract("신청기간 2028. 1. 30. ~ 29일", "2028-01-10");
+    assert_eq!(days(&found, Kind::Start), ["2028-01-30"]);
+    assert_eq!(days(&found, Kind::Deadline), ["2028-02-29"]);
+}
+
+#[test]
+fn a_dotted_day_end_with_a_weekday_may_be_in_the_next_month() {
+    let found = extract("신청 9. 28.(월) ~ 2.(금)", "2026-09-01");
+    assert_eq!(days(&found, Kind::Start), ["2026-09-28"]);
+    assert_eq!(days(&found, Kind::Deadline), ["2026-10-02"]);
+}
+
+#[test]
+fn a_count_of_days_is_not_a_range_end() {
+    for (text, start) in [
+        ("행사 9월 28일 ~ 2일차 진행", "2026-09-28"),
+        ("일정 9월 28일 - 1일차 개강", "2026-09-28"),
+        ("면접 9월 28일 ~ 3일 전 통보", "2026-09-28"),
+        ("행사 9월 1일 ~ 2일차 진행", "2026-09-01"),
+        ("면접 9월 1일 ~ 3일 전 통보", "2026-09-01"),
+        ("면접 9월 1일 ~ 3일 전까지 통보", "2026-09-01"),
+    ] {
+        let found = extract(text, "2026-08-20");
+        assert_eq!(all_days(text, "2026-08-20"), [start], "{text}");
+        assert_eq!(found[0].end_day, None, "{text}");
+    }
+}
+
+#[test]
+fn a_compound_word_keeps_its_last_syllable() {
+    let label = |before: &str| {
+        let found = extract(&format!("{before} 2026.09.10 진행"), "2026-09-01");
+        assert_eq!(found.len(), 1, "{before}");
+        found[0].label.clone()
+    };
+    for (before, expected) in [
+        ("서류평가", "서류평가"),
+        ("면접평가", "면접평가"),
+        ("강의평가", "강의평가"),
+        ("하계휴가", "하계휴가"),
+        ("커리어데이", "커리어데이"),
+        ("서류평가가", "서류평가"),
+        ("행사 날에는", "행사 날에는"),
+    ] {
+        assert_eq!(label(before), expected, "{before}");
+    }
+}

@@ -70,6 +70,9 @@ const BULLETS: [char; 27] = [
 ];
 /// A multi-day date spans at most a year; a longer one is two separate dates.
 pub const MAX_SPAN_DAYS: i64 = 366;
+/// Label endings that look like a particle but end a word (`서류평가`,
+/// `하계휴가`, `커리어데이`).
+const WHOLE_WORDS: [&str; 5] = ["평가", "참가", "추가", "휴가", "데이"];
 /// A dated line this close to the end of the text is a sign-off (`2026. 9. 11. 관리처장`).
 const SIGNATURE_TAIL: usize = 20;
 const RANGE: [&str; 6] = ["부터", "~", "∼", "〜", "–", "-"];
@@ -183,7 +186,14 @@ pub fn extract(text: &str, published: &str) -> Vec<Found> {
             match &expression.end_date {
                 Some(end) => {
                     let Some(end_date) = resolve(end, Some(start), published) else {
-                        push(start, &expression.start.time, Kind::Start);
+                        // `1월 31일 ~ 29일` in a year without February 29 has
+                        // no end, so its start is a single date.
+                        let kind = if expression.next_month {
+                            Kind::Date
+                        } else {
+                            Kind::Start
+                        };
+                        push(start, &expression.start.time, kind);
                         continue;
                     };
                     let deadline = due || action || expression.until && !period;
@@ -419,16 +429,17 @@ fn label(before: &str) -> String {
         words = &words[1..];
     }
     let joined = words.join(" ");
-    // A particle is stripped only when its word keeps two letters: `접수가` is
-    // `접수`, but `평가`, `참가` and `추가` are whole words.
+    // A particle is stripped only when its word keeps two letters and does
+    // not end a whole word: `접수가` is `접수`, but `평가` and `서류평가` stay.
+    // When the longest particle may not go (`날에는`), no shorter one does.
     let label = ["에는", "은", "는", "이", "가", "을", "를", "에"]
         .iter()
-        .find_map(|particle| {
-            joined.strip_suffix(particle).filter(|rest| {
-                rest.rsplit(' ')
-                    .next()
-                    .is_some_and(|word| word.chars().count() >= 2)
-            })
+        .find_map(|particle| joined.strip_suffix(particle))
+        .filter(|rest| {
+            rest.rsplit(' ')
+                .next()
+                .is_some_and(|word| word.chars().count() >= 2)
+                && !WHOLE_WORDS.iter().any(|word| joined.ends_with(word))
         })
         .unwrap_or(&joined)
         .trim_end();
@@ -486,6 +497,8 @@ struct Written {
 struct Expression {
     start: Written,
     end_date: Option<Written>,
+    /// The day-only end is in the month after the start's ([`end_month`]).
+    next_month: bool,
     /// `까지` follows the last date (not a clock-time range end).
     until: bool,
     end: usize,
@@ -502,6 +515,7 @@ fn expression_at(text: &str, index: usize) -> Option<Expression> {
     }
     let (start, mut cursor) = date_at(text, index, false)?;
     let mut end_date = None;
+    let mut next_month = false;
     let mut time_range = false;
     // Without a following date or time (`9월 21일부터 발급`) the date is an open
     // start and the cursor stays at the date.
@@ -509,9 +523,13 @@ fn expression_at(text: &str, index: usize) -> Option<Expression> {
         let next = skip_space(text, after_marker);
         // `부터 3일` may still be a count of days; `~` or a dash always marks an end.
         let explicit = !text[skip_space(text, cursor)..].starts_with("부터");
-        if let Some((end, after)) = date_at(text, next, true)
-            .and_then(|(end, after)| Some((end_month(&start, end, explicit)?, after)))
-        {
+        if let Some((end, after, rolled)) = date_at(text, next, true).and_then(|(end, after)| {
+            let day_only = end.month.is_none();
+            let end = end_month(&start, end, explicit)?;
+            let rolled = day_only && end.month != start.month;
+            Some((end, after, rolled))
+        }) {
+            next_month = rolled;
             end_date = Some(end);
             cursor = after;
         } else if let Some((_, after)) = time_at(text, next).filter(|_| start.time.is_some()) {
@@ -523,6 +541,7 @@ fn expression_at(text: &str, index: usize) -> Option<Expression> {
     Some(Expression {
         start,
         end_date,
+        next_month,
         until,
         end: cursor,
     })
@@ -541,9 +560,9 @@ fn end_month(start: &Written, mut end: Written, explicit: bool) -> Option<Writte
         end.month = Some(month);
     } else if explicit && end.day < start.day {
         let next = month % 12 + 1;
-        // 2000 is a leap year, so February allows the 29th here; `resolve`
-        // rejects it in other years.
-        (end.day <= month_days(2000, next)).then_some(())?;
+        // Without a written year, February allows the 29th here (2000 is a
+        // leap year) and `resolve` rejects it in other years.
+        (end.day <= month_days(start.year.unwrap_or(2000), next)).then_some(())?;
         end.month = Some(next);
     } else {
         return None;
@@ -718,11 +737,11 @@ fn short_date(
     None
 }
 
-/// Whether the text after `N일` makes it a length of days: `간` attached, or
-/// one of the words below (the short ones only as a whole word, so `7일 내용`
-/// stays a date).
+/// Whether the text after `N일` makes it a length or count of days: `간` or
+/// `차` attached (`3일간`, `2일차`), or one of the words below (the short ones
+/// only as a whole word, so `7일 내용` stays a date).
 fn duration_follows(rest: &str) -> bool {
-    if rest.starts_with('간') {
+    if rest.starts_with(['간', '차']) {
         return true;
     }
     let rest = rest.trim_start();
@@ -730,7 +749,7 @@ fn duration_follows(rest: &str) -> bool {
     ["이내", "동안", "안에", "내에"]
         .iter()
         .any(|long| rest.starts_with(long))
-        || ["내", "안", "후", "뒤"].contains(&word.as_str())
+        || ["내", "안", "후", "뒤", "전", "전에", "전까지"].contains(&word.as_str())
 }
 
 /// `(목)`, `(목요일)`, `(목)요일` or `목요일`, optionally after one space;

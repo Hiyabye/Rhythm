@@ -194,3 +194,19 @@ fn a_timed_end_at_midnight_closes_the_day_before() {
     assert_eq!(span("zero"), ("2026-03-02", "2026-03-02"));
     assert_eq!(span("timed"), ("2026-03-01", "2026-03-02"));
 }
+
+#[test]
+fn a_utc_time_at_seoul_midnight_starts_that_day() {
+    let parsed = parse(&with_filler(&[
+        // 15:00 UTC is 00:00 of the next Seoul day, as a start and as an end.
+        "UID:zero\nSUMMARY:순간\nDTSTART:20260301T150000Z\nDTEND:20260301T150000Z",
+        "UID:start\nSUMMARY:자정\nDTSTART:20260301T150000Z\nDTEND:20260302T010000Z",
+    ]))
+    .unwrap();
+    let span = |uid: &str| {
+        let event = parsed.events.iter().find(|e| e.uid == uid).unwrap();
+        (event.start_day.as_str(), event.end_day.as_str())
+    };
+    assert_eq!(span("zero"), ("2026-03-02", "2026-03-02"));
+    assert_eq!(span("start"), ("2026-03-02", "2026-03-02"));
+}
