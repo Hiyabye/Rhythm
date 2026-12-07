@@ -49,6 +49,12 @@ fn writes(previous: bool, enabled: bool) -> bool {
     !enabled || !previous
 }
 
+/// Whether a failed save has an OS change to undo: the state changed, or a
+/// stale Windows entry (`registered` while reading as off) was removed.
+fn undoes(previous: bool, enabled: bool, registered: bool) -> bool {
+    previous != enabled || registered
+}
+
 /// One change at a time, so a rollback never undoes a newer change.
 static CHANGING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
@@ -70,7 +76,13 @@ pub(crate) async fn change(app: &Rhythm, enabled: bool) -> Result<(), String> {
     let Err(saved) = app.settings().set_launch_at_login(enabled).await else {
         return Ok(());
     };
-    if !written {
+    #[cfg(windows)]
+    let registered = snapshot
+        .as_ref()
+        .is_some_and(rhythm_core::windows_autostart::Snapshot::registered);
+    #[cfg(not(windows))]
+    let registered = false;
+    if !undoes(previous, enabled, registered) {
         return Err(saved);
     }
     #[cfg(windows)]
@@ -182,7 +194,7 @@ mod platform {
 
 #[cfg(test)]
 mod decision_tests {
-    use super::writes;
+    use super::{undoes, writes};
 
     #[test]
     fn turning_off_always_writes_and_turning_on_only_from_off() {
@@ -192,6 +204,17 @@ mod decision_tests {
         assert!(writes(true, false));
         // Reads as off, yet a stale entry may be there to remove.
         assert!(writes(false, false));
+    }
+
+    #[test]
+    fn only_a_real_change_is_rolled_back() {
+        // (previous, enabled, registered) -> undoes
+        assert!(undoes(false, true, false));
+        assert!(undoes(true, false, true));
+        // A stale entry was removed although the state read off before.
+        assert!(undoes(false, false, true));
+        // Nothing was there: nothing to undo or to claim as undone.
+        assert!(!undoes(false, false, false));
     }
 }
 

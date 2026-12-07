@@ -283,14 +283,22 @@ pub fn status(name: &str) -> Result<bool, String> {
 
 fn snapshot_of(name: &ValueName) -> Result<Snapshot, String> {
     // Do not take over another program's entry; a stale one of ours is
-    // recorded as it is, so a rollback writes it back.
+    // recorded as it is, so a rollback writes it back. The StartupApproved
+    // value is recorded as raw bytes and checked only when turning on, so a
+    // leftover value Windows wrote in another form never blocks a removal.
     registration(name, &current_exe()?)?;
-    approval_entry(name)?;
     Ok(Snapshot {
         run: read_path(RUN, name)?,
         approved: read_path(APPROVED, name)?,
         name: ValueName(name.0.clone()),
     })
+}
+
+impl Snapshot {
+    /// Whether a `Run` value of this app (current or stale) was there.
+    pub fn registered(&self) -> bool {
+        self.run.is_some()
+    }
 }
 
 pub fn snapshot(name: &str) -> Result<Snapshot, String> {
@@ -335,11 +343,8 @@ pub fn set(name: &str, enabled: bool) -> Result<bool, String> {
         return Ok(false);
     }
     // Read and validate the OS override before changing anything.
-    let approval_disabled = enabled
-        && before
-            .approved
-            .as_ref()
-            .is_some_and(|(_, entry)| matches!(entry[0], 3 | 7));
+    let approval_disabled =
+        enabled && approval_entry(&name)?.is_some_and(|entry| matches!(entry[0], 3 | 7));
     let run = open(RUN, KEY_QUERY_VALUE | KEY_SET_VALUE, enabled)?
         .ok_or("자동 시작 설정을 열지 못했습니다.")?;
     if enabled {
