@@ -20,6 +20,7 @@ pub use rhythm_embed::config_hash;
 use rhythm_embed::{classify_with, input, prototype_inputs, SEARCH_INSTRUCTION};
 use serde::Serialize;
 use std::{
+    future::Future,
     path::Path,
     sync::{
         atomic::{AtomicBool, AtomicU64, Ordering},
@@ -424,10 +425,14 @@ impl Controller {
         if self.halted() || shutdown.load(Ordering::Acquire) {
             return;
         }
-        let Some((mut worker, path)) = self.local_engine(data_root, &model, &identity).await else {
+        let Some((mut worker, path)) = self
+            .local_engine(data_root, &model, &identity, &mut interrupted)
+            .await
+        else {
             return;
         };
-        // The file check can take seconds; a halt meanwhile starts no server.
+        // A halt during the file check ends it above; one just after it starts
+        // no server.
         if self.halted() || shutdown.load(Ordering::Acquire) {
             return;
         }
@@ -587,12 +592,14 @@ impl Controller {
     }
 
     /// The local worker and model path, verifying the file once per identity.
-    /// A failed check marks the identity failed until invalidated.
+    /// A failed check marks the identity failed until invalidated; an
+    /// `interrupted` one (a halt) returns `None` and leaves it unverified.
     async fn local_engine(
         &self,
         data_root: &Path,
         model: &AiModel,
         identity: &str,
+        interrupted: &mut (impl Future<Output = ()> + Unpin),
     ) -> Option<LocalEngine<'_>> {
         let Ok(path) = resolve_model_path(data_root, model) else {
             self.fail(identity);
@@ -608,11 +615,23 @@ impl Controller {
         if needs_verify {
             let copy = path.clone();
             let expected = identity.to_owned();
-            let verified = tokio::task::spawn_blocking(move || {
-                verify_file(&copy, Some((&expected, bytes)), &AtomicBool::new(false))
-                    .map_err(|_| "분류 모델 파일을 확인하지 못했습니다.".to_owned())
-            })
-            .await;
+            let cancel = Arc::new(AtomicBool::new(false));
+            let flag = cancel.clone();
+            let mut check = tokio::task::spawn_blocking(move || {
+                verify_file(&copy, Some((&expected, bytes)), &flag)
+            });
+            let verified = tokio::select! {
+                verified = &mut check => verified,
+                () = &mut *interrupted => {
+                    // Hashing the whole model takes seconds, which exit and
+                    // maintenance must not wait for. The check stops within
+                    // one read; it is awaited so the file is closed before
+                    // maintenance removes or replaces it.
+                    cancel.store(true, Ordering::Release);
+                    let _ = check.await;
+                    return None;
+                }
+            };
             if !matches!(verified, Ok(Ok(_))) {
                 worker.shutdown().await;
                 self.fail(identity);
@@ -694,7 +713,9 @@ impl Controller {
         if self.halted() {
             return None;
         }
-        let (mut worker, path) = self.local_engine(data_root, model, identity).await?;
+        let (mut worker, path) = self
+            .local_engine(data_root, model, identity, &mut interrupted)
+            .await?;
         if self.halted() {
             return None;
         }
@@ -1220,6 +1241,61 @@ mod tests {
             controller.resume();
             controller.shutdown().await;
         }
+    }
+
+    /// Hashing the model file before first use takes seconds for a real
+    /// model; a halt (exit, maintenance, AI off) must end it at once and must
+    /// not mark the model failed. Unix only: the sparse test file would
+    /// allocate its full size on NTFS.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_halt_ends_the_model_file_check_without_failing_the_model() {
+        let (directory, controller, mut model) = fake_controller();
+        let identity = model.sha256.clone().unwrap();
+        // A valid header, then sparse zeros: the full check reads every byte.
+        let path = directory.path().join("large.gguf");
+        let mut header = b"GGUF".to_vec();
+        header.extend(3u32.to_le_bytes());
+        header.extend(1u64.to_le_bytes());
+        header.extend(1u64.to_le_bytes());
+        header.extend(20u64.to_le_bytes());
+        header.extend(b"general.architecture");
+        header.extend(8u32.to_le_bytes());
+        header.extend(5u64.to_le_bytes());
+        header.extend(b"qwen3");
+        std::fs::write(&path, header).unwrap();
+        let size = 8 * 1024 * 1024 * 1024;
+        std::fs::File::options()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_len(size)
+            .unwrap();
+        model.path = path.to_string_lossy().into_owned();
+        model.bytes = size;
+        let started = Instant::now();
+        let halt = async {
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            controller.halt();
+        };
+        let (answer, ()) = tokio::join!(
+            controller.embed_query(directory.path(), &model, &identity, "장학"),
+            halt
+        );
+        let elapsed = started.elapsed();
+        assert!(answer.is_none());
+        assert!(
+            elapsed < Duration::from_secs(3),
+            "the search ended after {elapsed:?}"
+        );
+        assert!(
+            !controller.is_failed(&identity),
+            "an interrupted check is no failure"
+        );
+        assert!(controller.verified.lock().unwrap().is_none());
+        assert!(!controller.worker.lock().await.runtime.exists());
+        controller.resume();
+        controller.shutdown().await;
     }
 
     /// A model load or embedding request that hangs (the fake sleeps 60 s,
