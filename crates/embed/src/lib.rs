@@ -6,10 +6,10 @@
 //!
 //! Each category has authored Korean prototypes, embedded with the same
 //! instruction prefix as the notices; the nearest prototype wins. A score
-//! below [`MIN_SCORE`] becomes `기타` with a low-confidence marker. Prototype
-//! text, scoring and threshold are part of [`config_hash`], so changing them
-//! reclassifies stored vectors without re-embedding and leaves old rows as
-//! history.
+//! below [`MIN_SCORE`] becomes `기타` with a low-confidence marker. The strings,
+//! constants and prototypes that decide the category and score are part of
+//! [`config_hash`], so changing them reclassifies stored vectors without
+//! re-embedding and leaves old rows as history. The margin is not part of it.
 use sha2::{Digest, Sha256};
 use std::sync::LazyLock;
 
