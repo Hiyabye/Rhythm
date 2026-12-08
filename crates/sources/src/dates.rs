@@ -282,7 +282,11 @@ pub fn extract(text: &str, published: &str) -> Vec<Found> {
     // A board can re-date an old notice: when two or more year-less dates
     // name a weekday and none agrees with the year taken from publication,
     // the notice is from another year and those dates are dropped. A single
-    // disagreeing weekday is a typo and keeps its date.
+    // disagreeing weekday is a typo and keeps its date. Occurrences are
+    // counted, not distinct dates, on purpose: a re-dated notice usually
+    // repeats its one date in the title and body. On the whole archive
+    // (2026-12-08) counting distinct dates restored 14 wrong dates of re-dated
+    // notices and fixed none.
     if weekdays >= 2 && agreeing == 0 {
         found = found
             .into_iter()

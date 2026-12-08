@@ -610,6 +610,8 @@ mod parsing {
         // Zero rows are an empty list only on a page with the list's template.
         assert_eq!(assignments(&fixture("activity_empty.html")), Ok(vec![]));
         assert!(assignments("<div>점검 중입니다</div>").is_err());
+        // The empty-state element must say so; the class alone is not enough.
+        assert!(assignments(r#"<div class="error_message">권한이 없습니다.</div>"#).is_err());
         assert_eq!(todo(&fixture("todo_empty.html")), Ok(vec![]));
         assert!(todo("<div>점검 중입니다</div>").is_err());
 
@@ -1030,12 +1032,33 @@ async fn an_assignment_without_a_deadline_keeps_its_course_syncing() {
 }
 
 #[tokio::test]
-async fn a_closed_assignment_without_a_deadline_is_read_once() {
+async fn a_closed_assignment_read_from_its_page_is_read_once() {
+    // Without a 마감일 row, and without any submit status on the page.
+    let pages = [
+        (
+            without_deadline("report_submitted.html"),
+            None,
+            Some("정상제출"),
+        ),
+        (
+            fixture("report_submitted.html").replace("submit_info_box", "other_box"),
+            Some("2026-09-15T23:59"),
+            None,
+        ),
+    ];
+    for (page, due_at, status) in pages {
+        closed_assignment_is_read_once(page, due_at, status).await;
+    }
+}
+
+async fn closed_assignment_is_read_once(page: String, due_at: Option<&str>, status: Option<&str>) {
     let setup = setup(Some("right"));
-    setup.fake.reports.lock().unwrap().insert(
-        "RT_SEQ=7000010".into(),
-        without_deadline("report_submitted.html"),
-    );
+    setup
+        .fake
+        .reports
+        .lock()
+        .unwrap()
+        .insert("RT_SEQ=7000010".into(), page);
     let closed_reads = |setup: &Setup| {
         setup
             .fake
@@ -1052,8 +1075,8 @@ async fn a_closed_assignment_without_a_deadline_is_read_once() {
     {
         let tasks = setup.store.lock().unwrap().cybercampus_tasks().unwrap();
         let closed = tasks.iter().find(|t| t.item_id == "7000010").unwrap();
-        assert_eq!(closed.due_at, None);
-        assert_eq!(closed.status.as_deref(), Some("정상제출"));
+        assert_eq!(closed.due_at.as_deref(), due_at);
+        assert_eq!(closed.status.as_deref(), status);
     }
     setup.fake.clear();
     run(&setup).await.unwrap();
