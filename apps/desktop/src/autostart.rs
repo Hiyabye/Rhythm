@@ -49,6 +49,18 @@ fn writes(previous: bool, enabled: bool) -> bool {
     !enabled || !previous
 }
 
+/// The state `change` starts from. Turning off needs no readable state: a
+/// Windows entry of this app whose StartupApproved value is in a form this
+/// build cannot read still has to come off. `set` snapshots the raw entry
+/// first, still refuses another program's, and reads the removal back; the
+/// state counts as on, so a failed save restores the snapshot.
+fn before(status: Result<bool, String>, enabled: bool) -> Result<bool, String> {
+    match status {
+        Err(_) if !enabled => Ok(true),
+        status => status,
+    }
+}
+
 /// Whether a failed save has an OS change to undo: the state changed, or a
 /// stale Windows entry (`registered` while reading as off) was removed.
 fn undoes(previous: bool, enabled: bool, registered: bool) -> bool {
@@ -62,7 +74,7 @@ static CHANGING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 /// state back when the preference cannot be saved.
 pub(crate) async fn change(app: &Rhythm, enabled: bool) -> Result<(), String> {
     let _changing = CHANGING.lock().await;
-    let previous = status()?;
+    let previous = before(status(), enabled)?;
     let written = writes(previous, enabled);
     #[cfg(windows)]
     let snapshot = if written {
@@ -194,7 +206,17 @@ mod platform {
 
 #[cfg(test)]
 mod decision_tests {
-    use super::{undoes, writes};
+    use super::{before, undoes, writes};
+
+    #[test]
+    fn an_unreadable_state_blocks_only_turning_on() {
+        let unreadable = || Err::<bool, String>("unreadable".into());
+        assert_eq!(before(unreadable(), false), Ok(true));
+        assert!(before(unreadable(), true).is_err());
+        for (state, enabled) in [(false, false), (true, true), (true, false)] {
+            assert_eq!(before(Ok(state), enabled), Ok(state));
+        }
+    }
 
     #[test]
     fn turning_off_always_writes_and_turning_on_only_from_off() {

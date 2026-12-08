@@ -319,10 +319,8 @@ pub fn assignments(body: &str) -> Result<Vec<AssignmentRow>, String> {
         });
     }
     if result.is_empty()
-        && document
-            .select(selector("div.error_message"))
-            .next()
-            .is_none()
+        && first_text(document.root_element(), "div.error_message").as_deref()
+            != Some("조회할 자료가 없습니다.")
     {
         return Err(PAGE_ERROR.into());
     }
