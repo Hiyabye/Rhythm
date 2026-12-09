@@ -138,22 +138,22 @@ test('Windows rejects unsupported modes and flags before starting tools', async 
 });
 
 test('distribution requires both updater keys or neither and drops obsolete files before preflight', async (t) => {
-  for (const key of ['TAURI_SIGNING_PRIVATE_KEY', 'RHYTHM_UPDATER_PUBKEY']) {
+  for (const key of ['RHYTHM_UPDATER_PRIVATE_KEY', 'RHYTHM_UPDATER_PUBKEY']) {
     const build = fixture(t, { env: { [key]: 'available' } });
     write(join(build.distribution, 'old.exe'), 'obsolete');
-    await assert.rejects(build.run, /Set both TAURI_SIGNING_PRIVATE_KEY and RHYTHM_UPDATER_PUBKEY/);
+    await assert.rejects(build.run, /Set both RHYTHM_UPDATER_PRIVATE_KEY and RHYTHM_UPDATER_PUBKEY/);
     assert.deepEqual(build.calls, []);
     assert.equal(existsSync(build.distribution), false);
   }
 });
 
 test('a keyed distribution publishes the installer, checksum and updater signature', async (t) => {
-  const build = fixture(t, { env: { ...signingEnv, tauri_signing_private_key: 'disposable alias' } });
+  const build = fixture(t, { env: { ...signingEnv, rhythm_updater_private_key: 'disposable alias' } });
   await build.run();
   const childEnvs = build.calls.filter(([, , , options]) => options)
     .map(([step, , , options]) => [step, options.env]);
   for (const [step, env] of [...childEnvs, ['nsis', build.stageEnv]]) {
-    assert.ok(!Object.keys(env).some((name) => /^TAURI_SIGNING_PRIVATE_KEY(_PASSWORD)?$/i.test(name)), step);
+    assert.ok(!Object.keys(env).some((name) => /^RHYTHM_UPDATER_PRIVATE_KEY(_PASSWORD)?$/i.test(name)), step);
     assert.equal(env.RHYTHM_UPDATER_PUBKEY, signingEnv.RHYTHM_UPDATER_PUBKEY);
   }
   const { distribution } = build;
@@ -164,7 +164,7 @@ test('a keyed distribution publishes the installer, checksum and updater signatu
     publicKey: signingEnv.RHYTHM_UPDATER_PUBKEY, version,
   });
 
-  const invalid = fixture(t, { env: { ...signingEnv, TAURI_SIGNING_PRIVATE_KEY_PASSWORD: 'wrong' } });
+  const invalid = fixture(t, { env: { ...signingEnv, RHYTHM_UPDATER_PRIVATE_KEY_PASSWORD: 'wrong' } });
   await assert.rejects(invalid.run, /Check the password and key/);
   assert.deepEqual(invalid.calls.map(([step]) => step), stageOrder);
   assert.ok(!readdirSync(join(invalid.target, 'release')).some((name) => name.startsWith('distribution')));
@@ -319,7 +319,7 @@ test('debug and no-bundle builds leave release distribution alone', async (t) =>
     [['--no-bundle'], ['--release'], false],
     [['--debug', '--no-bundle'], [], false],
   ]) {
-    const build = fixture(t, { args: ['build', ...flags], env: { TAURI_SIGNING_PRIVATE_KEY: 'ignored' } });
+    const build = fixture(t, { args: ['build', ...flags], env: { RHYTHM_UPDATER_PRIVATE_KEY: 'ignored' } });
     await build.run();
     assert.deepEqual(build.calls.map(([step]) => step), hasInstaller ? stageOrder : stageOrder.slice(0, 5));
     assert.deepEqual(build.calls[4][2], ['build', '--locked', ...cargoFlags, '-p', 'rhythm']);

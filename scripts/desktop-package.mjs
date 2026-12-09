@@ -71,16 +71,16 @@ export function requireTargetDir(targetDir, expectedTargetDir, platform) {
 }
 
 export function hasUpdaterKeys(env) {
-  const privateKey = Boolean(env.TAURI_SIGNING_PRIVATE_KEY);
+  const privateKey = Boolean(env.RHYTHM_UPDATER_PRIVATE_KEY);
   const publicKey = Boolean(env.RHYTHM_UPDATER_PUBKEY);
   if (privateKey !== publicKey) {
-    throw new Error('Set both TAURI_SIGNING_PRIVATE_KEY and RHYTHM_UPDATER_PUBKEY, or leave both unset.');
+    throw new Error('Set both RHYTHM_UPDATER_PRIVATE_KEY and RHYTHM_UPDATER_PUBKEY, or leave both unset.');
   }
   return privateKey;
 }
 
 export function withoutUpdaterSecrets(env) {
   // Windows environment names are case-insensitive.
-  const privateSigningVars = /^TAURI_SIGNING_PRIVATE_KEY(?:_PASSWORD)?$/i;
+  const privateSigningVars = /^RHYTHM_UPDATER_PRIVATE_KEY(?:_PASSWORD)?$/i;
   return Object.fromEntries(Object.entries(env).filter(([name]) => !privateSigningVars.test(name)));
 }

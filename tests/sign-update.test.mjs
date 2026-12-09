@@ -17,7 +17,7 @@ test('the Node signer matches the committed Tauri signature layout and both sign
   const timestamp = signatureTimestamp(tauriSignature);
   const signature = signArtifact({
     bytes, fileName, version, timestamp,
-    privateKey: signingEnv.TAURI_SIGNING_PRIVATE_KEY, password: signingEnv.TAURI_SIGNING_PRIVATE_KEY_PASSWORD,
+    privateKey: signingEnv.RHYTHM_UPDATER_PRIVATE_KEY, password: signingEnv.RHYTHM_UPDATER_PRIVATE_KEY_PASSWORD,
   });
   assert.equal(signatureLayout(signature), signatureLayout(tauriSignature));
   const verify = (signature) => verifyArtifact({
@@ -64,7 +64,7 @@ test('the CLI hides accidentally pasted credentials in file and version argument
 
 test('decrypted seed and public half must agree independently of the checksum field', async () => {
   const { signArtifact } = await import('../scripts/sign-update.mjs');
-  const [comment, encoded] = Buffer.from(signingEnv.TAURI_SIGNING_PRIVATE_KEY, 'base64').toString('utf8').split('\n');
+  const [comment, encoded] = Buffer.from(signingEnv.RHYTHM_UPDATER_PRIVATE_KEY, 'base64').toString('utf8').split('\n');
   const key = Buffer.from(encoded, 'base64');
   function signWithFlippedByte(offset) {
     const changed = Buffer.from(key);
@@ -72,7 +72,7 @@ test('decrypted seed and public half must agree independently of the checksum fi
     const privateKey = Buffer.from(comment + '\n' + changed.toString('base64') + '\n').toString('base64');
     return signArtifact({
       bytes: Buffer.from('test artifact'), fileName: 'payload.txt', version: '9.9.9',
-      privateKey, password: signingEnv.TAURI_SIGNING_PRIVATE_KEY_PASSWORD,
+      privateKey, password: signingEnv.RHYTHM_UPDATER_PRIVATE_KEY_PASSWORD,
     });
   }
   assert.throws(() => signWithFlippedByte(54 + 40), /Check the password and key/);
@@ -87,7 +87,7 @@ test('the byte signer validates semver and accepts prerelease and build identifi
   const { signArtifact } = await import('../scripts/sign-update.mjs');
   const args = {
     bytes: Buffer.from('test artifact'), fileName: 'payload.txt',
-    privateKey: signingEnv.TAURI_SIGNING_PRIVATE_KEY, password: signingEnv.TAURI_SIGNING_PRIVATE_KEY_PASSWORD,
+    privateKey: signingEnv.RHYTHM_UPDATER_PRIVATE_KEY, password: signingEnv.RHYTHM_UPDATER_PRIVATE_KEY_PASSWORD,
   };
   for (const version of ['disposable-secret-marker', '01.0.0', '1.0.0-01', '1.0.0\n']) {
     assert.throws(() => signArtifact({ ...args, version }), /Invalid updater version/);
