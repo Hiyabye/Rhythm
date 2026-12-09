@@ -4,6 +4,7 @@
 //! Header: Transferring Payload in a Single Chunk" (GET Object, PUT Object,
 //! List Objects).
 use super::*;
+use std::time::UNIX_EPOCH;
 
 const SUITE_DATE: &str = "20150830T123600Z";
 

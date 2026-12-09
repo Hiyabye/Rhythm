@@ -4,7 +4,6 @@ use crate::storage::personalization::{
     topics, PersonalInterest, PersonalInterestInput, PersonalizationProfile,
 };
 use rusqlite::Connection;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 fn source_definition() -> SourceDefinition {
     SourceDefinition {
@@ -95,23 +94,9 @@ fn store() -> (tempfile::TempDir, Store) {
 }
 
 fn date_offset(days_ago: i64) -> String {
-    let today = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .as_secs() as i64
-        / 86_400;
-    let z = today - days_ago + 719_468;
-    let era = (if z >= 0 { z } else { z - 146_096 }) / 146_097;
-    let day_of_era = z - era * 146_097;
-    let year_of_era =
-        (day_of_era - day_of_era / 1_460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
-    let mut year = year_of_era + era * 400;
-    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
-    let month_part = (5 * day_of_year + 2) / 153;
-    let day = day_of_year - (153 * month_part + 2) / 5 + 1;
-    let month = month_part + if month_part < 10 { 3 } else { -9 };
-    year += if month <= 2 { 1 } else { 0 };
-    format!("{year:04}-{month:02}-{day:02}")
+    (chrono::Utc::now().date_naive() - chrono::TimeDelta::days(days_ago))
+        .format("%Y-%m-%d")
+        .to_string()
 }
 
 fn save_interest(store: &Store, name: &str, priority: u8) -> PersonalInterest {

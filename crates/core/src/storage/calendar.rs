@@ -71,26 +71,14 @@ pub(super) fn day_number(value: &str) -> Option<i64> {
             .all(|b| b.is_ascii_digit())
             .then(|| part.parse().ok())?
     };
-    let (year, month, day) = (digits(0..4)?, digits(5..7)?, digits(8..10)?);
-    let leap = (year % 4 == 0 && year % 100 != 0) || year % 400 == 0;
-    let length = match month {
-        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
-        4 | 6 | 9 | 11 => 30,
-        2 if leap => 29,
-        2 => 28,
-        _ => return None,
-    };
-    if year < 1970 || !(1..=length).contains(&day) {
-        return None;
-    }
-    // Howard Hinnant's days_from_civil.
-    let y = if month <= 2 { year - 1 } else { year };
-    let era = y.div_euclid(400);
-    let yoe = y - era * 400;
-    let mp = (month + 9) % 12;
-    let doy = (153 * mp + 2) / 5 + day - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    Some(era * 146097 + doe - 719468)
+    let date = NaiveDate::from_ymd_opt(
+        digits(0..4)?.try_into().ok()?,
+        digits(5..7)?.try_into().ok()?,
+        digits(8..10)?.try_into().ok()?,
+    )?;
+    // `NaiveDate::default()` is 1970-01-01.
+    let days = date.signed_duration_since(NaiveDate::default()).num_days();
+    (days >= 0).then_some(days)
 }
 fn valid_time(value: &str) -> bool {
     let bytes = value.as_bytes();

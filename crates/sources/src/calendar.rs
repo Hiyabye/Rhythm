@@ -2,6 +2,7 @@
 //! ICS the collector fetches (`transport::Access::Calendar`) and its parser.
 //! The collector publishes the events through the feed; the app never fetches
 //! this URL.
+use chrono::{Datelike, NaiveDate};
 use url::Url;
 
 /// The feed's identity of this calendar (`event.upsert` `calendar_id`).
@@ -178,15 +179,15 @@ fn event(properties: &[(String, String)]) -> Option<Event> {
         },
         None => start,
     };
-    let span = days(end) - days(start);
+    let span = end.signed_duration_since(start).num_days();
     if !(0..MAX_SPAN_DAYS).contains(&span) {
         return None;
     }
     Some(Event {
         uid: uid.to_owned(),
         title,
-        start_day: iso(start),
-        end_day: iso(end),
+        start_day: start.to_string(),
+        end_day: end.to_string(),
     })
 }
 
@@ -199,16 +200,17 @@ fn is_date(head: &str) -> bool {
 /// The day of a `DATE` or local `DATE-TIME` value, and whether it is a time
 /// of exactly 00:00:00 there. A UTC time (`Z`) is a Seoul day: the school's
 /// calendar is in Korea (UTC+9, no daylight saving).
-fn day(head: &str, value: &str) -> Option<((u32, u32, u32), bool)> {
+fn day(head: &str, value: &str) -> Option<(NaiveDate, bool)> {
     let value = value.trim();
-    let date = (
-        value.get(0..4)?.parse().ok()?,
-        value.get(4..6)?.parse().ok()?,
-        value.get(6..8)?.parse().ok()?,
-    );
-    if !value.get(0..8)?.bytes().all(|b| b.is_ascii_digit()) || !valid(date) {
+    if !value.get(0..8)?.bytes().all(|b| b.is_ascii_digit()) {
         return None;
     }
+    let date = NaiveDate::from_ymd_opt(
+        value[0..4].parse().ok()?,
+        value[4..6].parse().ok()?,
+        value[6..8].parse().ok()?,
+    )
+    .filter(in_range)?;
     if is_date(head) {
         return (value.len() == 8).then_some((date, false));
     }
@@ -224,60 +226,17 @@ fn day(head: &str, value: &str) -> Option<((u32, u32, u32), bool)> {
     // 15:00 UTC is 00:00 of the next Seoul day.
     let midnight = &clock[2..] == "0000" && hour == if utc { 15 } else { 0 };
     if utc && hour + 9 >= 24 {
-        return Some((next_day(date)?, midnight));
+        return Some((date.succ_opt().filter(in_range)?, midnight));
     }
     Some((date, midnight))
 }
 
-fn valid((year, month, day): (u32, u32, u32)) -> bool {
-    (1900..=2200).contains(&year)
-        && (1..=12).contains(&month)
-        && (1..=month_days(year, month)).contains(&day)
+fn in_range(date: &NaiveDate) -> bool {
+    (1900..=2200).contains(&date.year())
 }
 
-fn month_days(year: u32, month: u32) -> u32 {
-    match month {
-        2 if year.is_multiple_of(4) && (!year.is_multiple_of(100) || year.is_multiple_of(400)) => {
-            29
-        }
-        2 => 28,
-        4 | 6 | 9 | 11 => 30,
-        _ => 31,
-    }
-}
-
-fn previous_day((year, month, day): (u32, u32, u32)) -> Option<(u32, u32, u32)> {
-    let date = match (month, day) {
-        (1, 1) => (year - 1, 12, 31),
-        (_, 1) => (year, month - 1, month_days(year, month - 1)),
-        _ => (year, month, day - 1),
-    };
-    valid(date).then_some(date)
-}
-
-fn next_day((year, month, day): (u32, u32, u32)) -> Option<(u32, u32, u32)> {
-    let date = if day < month_days(year, month) {
-        (year, month, day + 1)
-    } else if month < 12 {
-        (year, month + 1, 1)
-    } else {
-        (year + 1, 1, 1)
-    };
-    valid(date).then_some(date)
-}
-
-/// Days since 1970-01-01 (Howard Hinnant's `days_from_civil`).
-fn days((year, month, day): (u32, u32, u32)) -> i64 {
-    let year = i64::from(year) - i64::from(month <= 2);
-    let era = year.div_euclid(400);
-    let year_of_era = year - era * 400;
-    let month = i64::from(month);
-    let day_of_year = (153 * (month + if month > 2 { -3 } else { 9 }) + 2) / 5 + i64::from(day) - 1;
-    era * 146_097 + year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year - 719_468
-}
-
-fn iso((year, month, day): (u32, u32, u32)) -> String {
-    format!("{year:04}-{month:02}-{day:02}")
+fn previous_day(date: NaiveDate) -> Option<NaiveDate> {
+    date.pred_opt().filter(in_range)
 }
 
 /// RFC 5545 TEXT escapes: `\\`, `\;`, `\,` and `\n`/`\N`.
