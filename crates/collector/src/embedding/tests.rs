@@ -516,14 +516,18 @@ fn f16_matches_ieee_binary16() {
         (1.0 + 3.0 * 2f32.powi(-11), 0x3c02),
         (0.031249, 0x2800),
     ] {
-        assert_eq!(f16_bits(value), bits, "{value}");
+        assert_eq!(encode(&[value]), bits.to_le_bytes(), "{value}");
     }
-    assert_eq!(f16_bits(65520.0), 0x7c00);
-    assert_eq!(f16_bits(f32::INFINITY), 0x7c00);
-    assert!(f16_value(f16_bits(f32::NAN)).is_nan());
-    assert_eq!(f16_value(0x2e66), 1638.0 / 16384.0);
-    assert_eq!(f16_value(0x0001), 2f32.powi(-24));
-    assert_eq!(f16_value(0xc000), -2.0);
+    assert_eq!(encode(&[65520.0, f32::INFINITY]), [0x00, 0x7c, 0x00, 0x7c]);
+    let mut bytes = vec![0u8; DIMENSIONS * 2];
+    for (index, bits) in [0x2e66u16, 0x0001, 0xc000, 0x7e00].into_iter().enumerate() {
+        bytes[index * 2..index * 2 + 2].copy_from_slice(&bits.to_le_bytes());
+    }
+    let decoded = decode(&bytes);
+    assert_eq!(decoded[0], 1638.0 / 16384.0);
+    assert_eq!(decoded[1], 2f32.powi(-24));
+    assert_eq!(decoded[2], -2.0);
+    assert!(decoded[3].is_nan());
     // A unit vector survives the round trip.
     let vector: Vec<f32> = direction("round trip").iter().map(|x| *x as f32).collect();
     let decoded = decode(&encode(&vector));

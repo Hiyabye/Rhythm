@@ -31,6 +31,7 @@ use rhythm_feed::{
     record::{self, EventRemoval, Record, Removal},
     vector, FileRef, Manifest, Signer, DIMENSIONS, FORMAT, VECTOR_BYTES,
 };
+use rustls_pki_types::{pem::PemObject, PrivatePkcs8KeyDer};
 use std::{
     collections::{BTreeMap, HashSet},
     time::{Duration, SystemTime, UNIX_EPOCH},
@@ -664,39 +665,8 @@ pub fn signer_from_env() -> Result<Signer, String> {
 /// A PEM `PRIVATE KEY` block, as `openssl genpkey -algorithm ed25519` prints it.
 pub fn signer_from_pem(pem: &str) -> Result<Signer, String> {
     let invalid = || "the feed signing key is not a PEM Ed25519 private key".to_string();
-    let body = pem
-        .split_once("-----BEGIN PRIVATE KEY-----")
-        .and_then(|(_, rest)| rest.split_once("-----END PRIVATE KEY-----"))
-        .map(|(body, _)| body)
-        .ok_or_else(invalid)?;
-    let der = base64(body).ok_or_else(invalid)?;
-    Signer::from_pkcs8(&der).map_err(|_| invalid())
-}
-
-/// Standard base64, ignoring whitespace and padding.
-fn base64(text: &str) -> Option<Vec<u8>> {
-    let mut out = Vec::new();
-    let (mut bits, mut count) = (0u32, 0);
-    for byte in text
-        .bytes()
-        .filter(|b| !b.is_ascii_whitespace() && *b != b'=')
-    {
-        let value = match byte {
-            b'A'..=b'Z' => byte - b'A',
-            b'a'..=b'z' => byte - b'a' + 26,
-            b'0'..=b'9' => byte - b'0' + 52,
-            b'+' => 62,
-            b'/' => 63,
-            _ => return None,
-        };
-        bits = (bits << 6 | u32::from(value)) & 0xffff;
-        count += 6;
-        if count >= 8 {
-            count -= 8;
-            out.push((bits >> count) as u8);
-        }
-    }
-    Some(out)
+    let der = PrivatePkcs8KeyDer::from_pem_slice(pem.as_bytes()).map_err(|_| invalid())?;
+    Signer::from_pkcs8(der.secret_pkcs8_der()).map_err(|_| invalid())
 }
 
 /// The run log line.

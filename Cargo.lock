@@ -6604,12 +6604,14 @@ dependencies = [
 name = "rhythm-collector"
 version = "0.1.2"
 dependencies = [
+ "half",
  "hmac 0.13.0",
  "reqwest",
  "rhythm-embed",
  "rhythm-feed",
  "rhythm-sources",
  "rusqlite",
+ "rustls-pki-types",
  "serde",
  "serde_json",
  "sha2 0.11.3",
@@ -6671,7 +6673,6 @@ dependencies = [
 name = "rhythm-sources"
 version = "0.0.0"
 dependencies = [
- "base64 0.23.1",
  "http",
  "http-body",
  "pdf-extract",

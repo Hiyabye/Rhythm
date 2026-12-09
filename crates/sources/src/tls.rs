@@ -1,11 +1,10 @@
 //! Complete a known missing server chain without adding certificate trust anchors.
-use base64::{engine::general_purpose::STANDARD, Engine};
 use rustls::{
     client::{
         danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier},
         WebPkiServerVerifier,
     },
-    pki_types::{CertificateDer, ServerName, UnixTime},
+    pki_types::{pem::PemObject, CertificateDer, ServerName, UnixTime},
     ClientConfig, ConfigBuilder, DigitallySignedStruct, Error, RootCertStore, SignatureScheme,
     WantsVerifier,
 };
@@ -153,29 +152,9 @@ pub fn public_config() -> Result<ClientConfig, String> {
 }
 
 pub(crate) fn decode_pem(pem: &str) -> Result<Vec<CertificateDer<'static>>, String> {
-    if pem.len() > 32 * 1024 {
-        return Err("중간 인증서 파일이 너무 큽니다.".into());
-    }
-    let mut certificates = Vec::new();
-    let mut rest = pem.trim();
-    while !rest.is_empty() {
-        let body = rest
-            .strip_prefix("-----BEGIN CERTIFICATE-----")
-            .ok_or("중간 인증서 형식이 올바르지 않습니다.")?;
-        let (body, remaining) = body
-            .split_once("-----END CERTIFICATE-----")
-            .ok_or("중간 인증서가 완전하지 않습니다.")?;
-        let encoded: String = body.chars().filter(|c| !c.is_whitespace()).collect();
-        let der = STANDARD
-            .decode(encoded)
-            .map_err(|_| "중간 인증서 인코딩이 올바르지 않습니다.".to_string())?;
-        if der.is_empty() || certificates.len() >= 8 {
-            return Err("중간 인증서 구성이 올바르지 않습니다.".into());
-        }
-        certificates.push(CertificateDer::from(der));
-        rest = remaining.trim();
-    }
-    Ok(certificates)
+    CertificateDer::pem_slice_iter(pem.as_bytes())
+        .collect::<Result<_, _>>()
+        .map_err(|_| "중간 인증서 형식이 올바르지 않습니다.".into())
 }
 
 #[cfg(test)]
