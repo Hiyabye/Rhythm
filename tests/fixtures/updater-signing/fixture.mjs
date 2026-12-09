@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 
 export const readFixture = (name) => readFileSync(new URL(name, import.meta.url), 'utf8');
 export const signingEnv = {
-  TAURI_SIGNING_PRIVATE_KEY: readFixture('disposable.key').trim(),
-  TAURI_SIGNING_PRIVATE_KEY_PASSWORD: readFixture('password.txt').trim(),
+  RHYTHM_UPDATER_PRIVATE_KEY: readFixture('disposable.key').trim(),
+  RHYTHM_UPDATER_PRIVATE_KEY_PASSWORD: readFixture('password.txt').trim(),
   RHYTHM_UPDATER_PUBKEY: readFixture('disposable.key.pub').trim(),
 };
 

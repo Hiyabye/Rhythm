@@ -28,8 +28,8 @@ function generate(name) {
 
 function generatedSigningEnv() {
   return {
-    TAURI_SIGNING_PRIVATE_KEY: readFileSync(join(root, 'release.key'), 'utf8'),
-    TAURI_SIGNING_PRIVATE_KEY_PASSWORD: 'disposable',
+    RHYTHM_UPDATER_PRIVATE_KEY: readFileSync(join(root, 'release.key'), 'utf8'),
+    RHYTHM_UPDATER_PRIVATE_KEY_PASSWORD: 'disposable',
     RHYTHM_UPDATER_PUBKEY: publicKey,
   };
 }
@@ -87,12 +87,12 @@ function checkSecretKeyChecksum(privateKey, password) {
 }
 
 test('the minisign checksum matches the decrypted Tauri fixture key', () => {
-  checkSecretKeyChecksum(signingEnv.TAURI_SIGNING_PRIVATE_KEY, signingEnv.TAURI_SIGNING_PRIVATE_KEY_PASSWORD);
+  checkSecretKeyChecksum(signingEnv.RHYTHM_UPDATER_PRIVATE_KEY, signingEnv.RHYTHM_UPDATER_PRIVATE_KEY_PASSWORD);
 });
 
 test('the minisign checksum matches a generated password-protected key', () => {
   const env = generatedSigningEnv();
-  checkSecretKeyChecksum(env.TAURI_SIGNING_PRIVATE_KEY, env.TAURI_SIGNING_PRIVATE_KEY_PASSWORD);
+  checkSecretKeyChecksum(env.RHYTHM_UPDATER_PRIVATE_KEY, env.RHYTHM_UPDATER_PRIVATE_KEY_PASSWORD);
 });
 
 test('the signer decrypts a generated key only with the correct password', () => {
@@ -102,9 +102,9 @@ test('the signer decrypts a generated key only with the correct password', () =>
   const env = generatedSigningEnv();
   const signature = sign(file, version, timestamp);
   const wrongPassword = 'incorrect-disposable-password';
-  assert.throws(() => signUpdateFile(file, version, { ...env, TAURI_SIGNING_PRIVATE_KEY_PASSWORD: wrongPassword }, timestamp),
+  assert.throws(() => signUpdateFile(file, version, { ...env, RHYTHM_UPDATER_PRIVATE_KEY_PASSWORD: wrongPassword }, timestamp),
     ({ message }) => /password/.test(message) && !message.includes(wrongPassword) &&
-      !message.includes(env.TAURI_SIGNING_PRIVATE_KEY.trim()));
+      !message.includes(env.RHYTHM_UPDATER_PRIVATE_KEY.trim()));
   assert.throws(() => signUpdateFile(file, version, { ...env, RHYTHM_UPDATER_PUBKEY: otherPublicKey }, timestamp),
     /different key/);
   assert.equal(readFileSync(file + '.sig', 'utf8'), signature);
@@ -145,8 +145,8 @@ test('the Node CLI signs with a key generated with an empty password', () => {
     fileURLToPath(new URL('../scripts/sign-update.mjs', import.meta.url)), '--file', file, '--version', version,
   ], {
     env: {
-      ...process.env, TAURI_SIGNING_PRIVATE_KEY: privateKey,
-      TAURI_SIGNING_PRIVATE_KEY_PASSWORD: '', RHYTHM_UPDATER_PUBKEY: publicKey,
+      ...process.env, RHYTHM_UPDATER_PRIVATE_KEY: privateKey,
+      RHYTHM_UPDATER_PRIVATE_KEY_PASSWORD: '', RHYTHM_UPDATER_PUBKEY: publicKey,
     },
     encoding: 'utf8', windowsHide: true,
   });

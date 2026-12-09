@@ -110,10 +110,10 @@ export function signArtifact({ bytes, fileName, version, privateKey, password = 
 
 export function signUpdateFile(file, version, env = process.env, timestamp) {
   requireVersion(version);
-  const privateKey = env.TAURI_SIGNING_PRIVATE_KEY;
+  const privateKey = env.RHYTHM_UPDATER_PRIVATE_KEY;
   const publicKey = env.RHYTHM_UPDATER_PUBKEY;
   if (!privateKey || !publicKey) {
-    throw new SigningError('Set both TAURI_SIGNING_PRIVATE_KEY and RHYTHM_UPDATER_PUBKEY to sign an updater package.');
+    throw new SigningError('Set both RHYTHM_UPDATER_PRIVATE_KEY and RHYTHM_UPDATER_PUBKEY to sign an updater package.');
   }
   const fileName = basename(file);
   let bytes;
@@ -123,7 +123,7 @@ export function signUpdateFile(file, version, env = process.env, timestamp) {
     throw new SigningError('Could not read updater package.');
   }
   const signature = signArtifact({
-    bytes, fileName, version, privateKey, password: env.TAURI_SIGNING_PRIVATE_KEY_PASSWORD, timestamp,
+    bytes, fileName, version, privateKey, password: env.RHYTHM_UPDATER_PRIVATE_KEY_PASSWORD, timestamp,
   });
   verifyArtifact({ bytes, fileName, signature, publicKey, version });
   try {
