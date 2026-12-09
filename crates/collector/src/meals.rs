@@ -14,6 +14,7 @@
 //! results is read back: what an image is (post, week, hash) comes from the
 //! state.
 use crate::{crawl, sha256_hex, state::Offered, state::State};
+use chrono::{Datelike, Days, NaiveDate, Weekday};
 use rhythm_feed::record::{Meal, MealCell, MealDay, MealStatus, MealWeek};
 use rhythm_sources::{
     robots::Robots,
@@ -32,7 +33,7 @@ pub const OCR_VERSION: &str = "meal-ocr-2";
 const MAX_IMAGE_BYTES: usize = 5 * 1024 * 1024;
 const MAX_RESULT_BYTES: u64 = 256 * 1024;
 /// Weeks are offered from the one that holds today to this many days ahead.
-const AHEAD_DAYS: i64 = 28;
+const AHEAD_DAYS: Days = Days::new(28);
 /// A title's week lies this close to the post's publication.
 const NEAR_PUBLICATION_DAYS: i64 = 45;
 /// Narrower menu images (the board's inline PNGs, about 1,088 px) are read
@@ -88,7 +89,7 @@ pub async fn offer<T: Transport>(
         else {
             continue;
         };
-        if week + 6 < today || week > today + AHEAD_DAYS || weeks.contains(&week) {
+        if week + Days::new(6) < today || week > today + AHEAD_DAYS || weeks.contains(&week) {
             continue;
         }
         weeks.push(week);
@@ -208,7 +209,7 @@ pub fn applied_summary(applied: &Applied) -> String {
 /// The week a title like `11월 23일 ~ 11월 29일 식단` or `3월 12일~18일 식단`
 /// names: its Monday, in the year that puts it nearest to the post's
 /// publication day `published`, when the named end is that Monday's Sunday.
-fn title_week(title: &str, published: i64) -> Option<i64> {
+fn title_week(title: &str, published: NaiveDate) -> Option<NaiveDate> {
     let compact: String = title.split_whitespace().collect();
     let (left, right) = compact.split_once('~')?;
     let (_, after_month) = left.rsplit_once('월')?;
@@ -225,14 +226,16 @@ fn title_week(title: &str, published: i64) -> Option<i64> {
     if !rest.starts_with('일') {
         return None;
     }
-    let (year, _, _) = civil(published);
+    let year = published.year();
+    let distance = |date: NaiveDate| date.signed_duration_since(published).num_days().abs();
     let start = [year - 1, year, year + 1]
         .into_iter()
-        .filter_map(|year| days(year, month, day))
-        .min_by_key(|candidate| (candidate - published).abs())?;
-    let (_, sunday_month, sunday_day) = civil(start + 6);
-    let named_end = end_day == sunday_day && end_month.is_none_or(|month| month == sunday_month);
-    (weekday(start) == 0 && named_end && (start - published).abs() <= NEAR_PUBLICATION_DAYS)
+        .filter_map(|year| NaiveDate::from_ymd_opt(year, month, day))
+        .min_by_key(|candidate| distance(*candidate))?;
+    let sunday = start + Days::new(6);
+    let named_end =
+        end_day == sunday.day() && end_month.is_none_or(|month| month == sunday.month());
+    (start.weekday() == Weekday::Mon && named_end && distance(start) <= NEAR_PUBLICATION_DAYS)
         .then_some(start)
 }
 
@@ -361,8 +364,8 @@ fn validate(result: OcrResult, image: &Offered) -> Option<MealWeek> {
     }
     let mut days = Vec::new();
     for (index, (header, cells)) in result.headers.iter().zip(result.days).enumerate() {
-        let date = start + index as i64;
-        let (_, month, day) = civil(date);
+        let date = start + Days::new(index as u64);
+        let (month, day) = (date.month(), date.day());
         let header: String = header.concat().split_whitespace().collect();
         let named = number_before(&header, month, "월")
             && number_before(&header, day, "일")
@@ -440,11 +443,12 @@ fn clock(text: &str) -> bool {
 /// Whether the banner writes the week's first day with its year and its last
 /// day, as the OCR step requires: `2026.11.23 ~ 11.29`. Month and day may
 /// each be zero-padded or not (`2026.3.02`).
-fn banner_names_week(banner: &str, start: i64) -> bool {
+fn banner_names_week(banner: &str, start: NaiveDate) -> bool {
     let banner: String = banner.split_whitespace().collect();
     let banner = banner.replace([',', '/', '-'], ".");
-    let (year, month, day) = civil(start);
-    let (_, end_month, end_day) = civil(start + 6);
+    let (year, month, day) = (start.year(), start.month(), start.day());
+    let end = start + Days::new(6);
+    let (end_month, end_day) = (end.month(), end.day());
     let named = |prefix: &str, month: u32, day: u32| {
         [format!("{month}"), format!("{month:02}")]
             .iter()
@@ -484,64 +488,23 @@ fn number_before(text: &str, value: u32, unit: &str) -> bool {
 pub fn korean_day(now: &str) -> Option<String> {
     let day = parse_day(now.get(..10)?)?;
     let hour: i64 = now.get(11..13)?.parse().ok()?;
-    Some(format_day(day + i64::from(hour >= 15)))
+    Some(format_day(if hour >= 15 { day.succ_opt()? } else { day }))
 }
 
-// Proleptic Gregorian days since 1970-01-01 (Howard Hinnant's algorithms).
-fn days(year: i64, month: u32, day: u32) -> Option<i64> {
-    let month = i64::from(month);
-    let day = i64::from(day);
-    let length = match month {
-        2 if year % 4 == 0 && (year % 100 != 0 || year % 400 == 0) => 29,
-        2 => 28,
-        4 | 6 | 9 | 11 => 30,
-        1..=12 => 31,
-        _ => return None,
-    };
-    if !(1..=length).contains(&day) {
-        return None;
-    }
-    let year = if month <= 2 { year - 1 } else { year };
-    let era = year.div_euclid(400);
-    let of_era = year - era * 400;
-    let of_year = (153 * ((month + 9) % 12) + 2) / 5 + day - 1;
-    let of_era_days = of_era * 365 + of_era / 4 - of_era / 100 + of_year;
-    Some(era * 146_097 + of_era_days - 719_468)
-}
-
-fn civil(days: i64) -> (i64, u32, u32) {
-    let z = days + 719_468;
-    let era = z.div_euclid(146_097);
-    let of_era = z - era * 146_097;
-    let year_of_era = (of_era - of_era / 1460 + of_era / 36_524 - of_era / 146_096) / 365;
-    let of_year = of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
-    let mp = (5 * of_year + 2) / 153;
-    let day = (of_year - (153 * mp + 2) / 5 + 1) as u32;
-    let month = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
-    let year = year_of_era + era * 400 + i64::from(month <= 2);
-    (year, month, day)
-}
-
-/// 0 for Monday.
-fn weekday(days: i64) -> i64 {
-    (days + 3).rem_euclid(7)
-}
-
-fn parse_day(text: &str) -> Option<i64> {
+fn parse_day(text: &str) -> Option<NaiveDate> {
     let bytes = text.as_bytes();
     if bytes.len() != 10 || bytes[4] != b'-' || bytes[7] != b'-' {
         return None;
     }
-    days(
+    NaiveDate::from_ymd_opt(
         text[..4].parse().ok()?,
         text[5..7].parse().ok()?,
         text[8..].parse().ok()?,
     )
 }
 
-fn format_day(days: i64) -> String {
-    let (year, month, day) = civil(days);
-    format!("{year:04}-{month:02}-{day:02}")
+fn format_day(date: NaiveDate) -> String {
+    date.format("%Y-%m-%d").to_string()
 }
 
 #[cfg(test)]

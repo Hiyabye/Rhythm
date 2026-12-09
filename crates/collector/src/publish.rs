@@ -19,13 +19,14 @@
 //!    see seqs an uploaded state knows.
 use crate::{
     embedding,
-    r2::{self, ObjectStore},
+    r2::ObjectStore,
     sha256_hex,
     state::{
         Commit, FileRow, Published, PublishedEvent, Scanned, ScannedEvent, ScannedMeal, State,
     },
     workers_ai::MODEL,
 };
+use chrono::{DateTime, Utc};
 use rhythm_feed::{
     manifest::{EmbeddingInfo, Segment, Snapshot},
     record::{self, EventRemoval, Record, Removal},
@@ -34,7 +35,7 @@ use rhythm_feed::{
 use rustls_pki_types::{pem::PemObject, PrivatePkcs8KeyDer};
 use std::{
     collections::{BTreeMap, HashSet},
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::{Duration, SystemTime},
 };
 
 pub const BUCKET: &str = "rhythm-feed";
@@ -640,20 +641,9 @@ fn build(
 
 /// RFC 3339 UTC with milliseconds, the form every stored time takes.
 pub fn timestamp(time: SystemTime) -> String {
-    let stamp = r2::amz_date(time);
-    let millis = time
-        .duration_since(UNIX_EPOCH)
-        .map(|elapsed| elapsed.subsec_millis())
-        .unwrap_or_default();
-    format!(
-        "{}-{}-{}T{}:{}:{}.{millis:03}Z",
-        &stamp[..4],
-        &stamp[4..6],
-        &stamp[6..8],
-        &stamp[9..11],
-        &stamp[11..13],
-        &stamp[13..15]
-    )
+    DateTime::<Utc>::from(time)
+        .format("%Y-%m-%dT%H:%M:%S%.3fZ")
+        .to_string()
 }
 
 /// The signing key from `KEY_VARIABLE`.

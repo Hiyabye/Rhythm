@@ -9,6 +9,7 @@ use rhythm_feed::{
     test_keys::{other_signer, signer},
 };
 use rhythm_sources::model::ArticleInput;
+use std::time::UNIX_EPOCH;
 use std::{collections::BTreeMap, sync::Mutex, time::Duration};
 
 const PREFIX: &str = "feed/";

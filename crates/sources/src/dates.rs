@@ -6,6 +6,7 @@
 //! Classification is lexical: it decides deadline vs. other date from nearby
 //! Korean keywords, not from meaning. A range that ends in a deadline is a start
 //! and a deadline; any other range is one multi-day date.
+use chrono::{Datelike, NaiveDate};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
@@ -309,9 +310,9 @@ fn without_eligibility(text: &str) -> String {
     text
 }
 
-/// 0 = 일 … 6 = 토; 1970-01-01 was a Thursday.
+/// 0 = 일 … 6 = 토, of a date `valid` accepted.
 fn weekday_of(date: (u32, u32, u32)) -> u32 {
-    (day_number(date) + 4).rem_euclid(7) as u32
+    civil(date).map_or(0, |date| date.weekday().num_days_from_sunday())
 }
 
 #[derive(PartialEq)]
@@ -948,10 +949,12 @@ fn resolve(
     Some(date)
 }
 
-fn valid((year, month, day): (u32, u32, u32)) -> bool {
-    (1900..=2200).contains(&year)
-        && (1..=12).contains(&month)
-        && (1..=month_days(year, month)).contains(&day)
+fn civil((year, month, day): (u32, u32, u32)) -> Option<NaiveDate> {
+    NaiveDate::from_ymd_opt(year.try_into().ok()?, month, day)
+}
+
+fn valid(date: (u32, u32, u32)) -> bool {
+    (1900..=2200).contains(&date.0) && civil(date).is_some()
 }
 
 fn month_days(year: u32, month: u32) -> u32 {
@@ -965,15 +968,12 @@ fn month_days(year: u32, month: u32) -> u32 {
     }
 }
 
-/// Days since 1970-01-01 (Howard Hinnant's `days_from_civil`).
-fn day_number((year, month, day): (u32, u32, u32)) -> i64 {
-    let year = i64::from(year) - i64::from(month <= 2);
-    let era = year.div_euclid(400);
-    let year_of_era = year - era * 400;
-    let month = i64::from(month);
-    let day_of_year = (153 * (month + if month > 2 { -3 } else { 9 }) + 2) / 5 + i64::from(day) - 1;
-    let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
-    era * 146_097 + day_of_era - 719_468
+/// Days since 1970-01-01 of a date `valid` accepted.
+fn day_number(date: (u32, u32, u32)) -> i64 {
+    civil(date).map_or(0, |date| {
+        // `NaiveDate::default()` is 1970-01-01.
+        date.signed_duration_since(NaiveDate::default()).num_days()
+    })
 }
 
 fn parse_iso(value: &str) -> Option<(u32, u32, u32)> {

@@ -15,6 +15,8 @@ rhythm-sources = { path = "../sources" }
 rhythm-embed = { path = "../embed" }
 # The signed feed format the publisher writes (docs/FEED.md).
 rhythm-feed = { path = "../feed" }
+# Calendar days for meal weeks and SigV4/feed timestamps.
+chrono = { version = "0.4", default-features = false, features = ["std"] }
 # f16 vector storage (O19b).
 half = "2"
 # The R2 S3 API is signed by hand (SigV4, `r2.rs`); `hmac` 0.13 pairs with `sha2` 0.11.

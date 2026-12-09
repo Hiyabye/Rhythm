@@ -153,8 +153,6 @@ fn dates_round_trip_and_korea_is_nine_hours_ahead() {
     ] {
         assert_eq!(format_day(parse_day(text).unwrap()), text);
     }
-    assert_eq!(weekday(parse_day("2026-11-23").unwrap()), 0);
-    assert_eq!(weekday(parse_day("2026-11-29").unwrap()), 6);
     assert_eq!(parse_day("2026-02-29"), None);
     assert_eq!(
         korean_day("2026-11-25T14:59:59.999Z").as_deref(),

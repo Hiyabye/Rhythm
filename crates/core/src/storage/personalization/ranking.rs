@@ -28,40 +28,24 @@ pub(super) fn matches_folded(document: &str, term: &str) -> bool {
     })
 }
 
+/// Whole days from `date` (`YYYY-MM-DD…`) to today in UTC.
 pub(super) fn date_days(date: &str) -> Option<i64> {
-    let date = date.get(..10)?;
-    let mut parts = date.split('-');
-    let year = parts.next()?.parse::<i64>().ok()?;
-    let month = parts.next()?.parse::<i64>().ok()?;
-    let day = parts.next()?.parse::<i64>().ok()?;
-    if parts.next().is_some() || !(1..=12).contains(&month) {
+    let mut parts = date.get(..10)?.split('-');
+    let (year, month, day) = (
+        parts.next()?.parse().ok()?,
+        parts.next()?.parse().ok()?,
+        parts.next()?.parse().ok()?,
+    );
+    if parts.next().is_some() {
         return None;
     }
-    let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
-    let days_in_month = match month {
-        2 if leap => 29,
-        2 => 28,
-        4 | 6 | 9 | 11 => 30,
-        _ => 31,
-    };
-    if !(1..=days_in_month).contains(&day) {
-        return None;
-    }
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .ok()?
-        .as_secs()
-        / 86_400;
-    Some(now as i64 - days_from_civil(year, month, day))
-}
-
-pub(super) fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
-    let year = year - if month <= 2 { 1 } else { 0 };
-    let era = (if year >= 0 { year } else { year - 399 }) / 400;
-    let year_of_era = year - era * 400;
-    let day_of_year = (153 * (month + if month > 2 { -3 } else { 9 }) + 2) / 5 + day - 1;
-    let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
-    era * 146_097 + day_of_era - 719_468
+    let date = chrono::NaiveDate::from_ymd_opt(year, month, day)?;
+    Some(
+        chrono::Utc::now()
+            .date_naive()
+            .signed_duration_since(date)
+            .num_days(),
+    )
 }
 
 pub(super) struct Candidate {

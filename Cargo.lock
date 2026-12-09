@@ -6604,6 +6604,7 @@ dependencies = [
 name = "rhythm-collector"
 version = "0.1.2"
 dependencies = [
+ "chrono",
  "half",
  "hmac 0.13.0",
  "reqwest",
@@ -6673,6 +6674,7 @@ dependencies = [
 name = "rhythm-sources"
 version = "0.0.0"
 dependencies = [
+ "chrono",
  "http",
  "http-body",
  "pdf-extract",
