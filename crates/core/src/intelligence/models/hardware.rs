@@ -56,38 +56,14 @@ pub(super) fn ram_bytes() -> u64 {
 pub(super) fn ram_bytes() -> u64 {
     0
 }
+/// Bytes this user may still write on the volume holding the folder `root`.
 pub fn available_space(root: &Path) -> Result<u64, String> {
-    #[cfg(windows)]
-    {
-        use std::os::windows::ffi::OsStrExt;
-        use windows::{core::PCWSTR, Win32::Storage::FileSystem::GetDiskFreeSpaceExW};
-        let wide: Vec<u16> = root.as_os_str().encode_wide().chain(Some(0)).collect();
-        let mut available = 0u64;
-        // SAFETY: wide is NUL-terminated and available is a valid output pointer.
-        unsafe { GetDiskFreeSpaceExW(PCWSTR(wide.as_ptr()), Some(&mut available), None, None) }
-            .map_err(|_| "사용 가능한 저장 공간을 확인하지 못했습니다.")?;
-        Ok(available)
+    let failed = || "사용 가능한 저장 공간을 확인하지 못했습니다.".to_string();
+    // On Windows fs4 resolves the volume even for a missing folder.
+    if !root.is_dir() {
+        return Err(failed());
     }
-    #[cfg(not(windows))]
-    {
-        let output = std::process::Command::new("df")
-            .arg("-Pk")
-            .arg(root)
-            .output()
-            .map_err(|_| "사용 가능한 저장 공간을 확인하지 못했습니다.")?;
-        if !output.status.success() {
-            return Err("저장 공간을 확인하지 못했습니다.".into());
-        }
-        let text =
-            String::from_utf8(output.stdout).map_err(|_| "저장 공간 응답이 올바르지 않습니다.")?;
-        let bytes = text
-            .lines()
-            .last()
-            .and_then(|s| s.split_whitespace().nth(3))
-            .and_then(|s| s.parse::<u64>().ok())
-            .and_then(|v| v.checked_mul(1024));
-        bytes.ok_or_else(|| "사용 가능한 저장 공간을 읽지 못했습니다.".into())
-    }
+    fs4::available_space(root).map_err(|_| failed())
 }
 pub(super) fn require_space(free: u64, remaining: u64) -> Result<(), String> {
     // Leave room for SQLite/WAL and the OS; never consume the last free bytes.

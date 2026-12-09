@@ -1,29 +1,11 @@
 //! Reveal one verified archive item through the documented single-item Shell API.
 use std::{
-    ffi::{c_void, OsString},
+    ffi::OsString,
     os::windows::ffi::{OsStrExt, OsStringExt},
     path::{Path, PathBuf},
 };
 
 const ERROR: &str = "저장 폴더를 열지 못했습니다. 데이터 저장 위치를 확인해 주세요.";
-
-#[link(name = "shell32")]
-extern "system" {
-    fn SHParseDisplayName(
-        name: *const u16,
-        context: *mut c_void,
-        item: *mut *mut c_void,
-        attributes: u32,
-        result: *mut u32,
-    ) -> i32;
-    fn SHOpenFolderAndSelectItems(
-        item: *const c_void,
-        count: u32,
-        children: *const *const c_void,
-        flags: u32,
-    ) -> i32;
-    fn ILFree(item: *const c_void);
-}
 
 pub fn resource_path(root: &Path, relative: &str) -> Result<PathBuf, String> {
     let mut pieces = relative.split('/');
@@ -89,17 +71,25 @@ pub fn reveal(root: &Path, path: &Path) -> Result<(), String> {
 }
 
 fn reveal_on_thread(path: &Path) -> Result<(), String> {
-    use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED};
+    use windows::{
+        core::PCWSTR,
+        Win32::{
+            System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED},
+            UI::Shell::{
+                Common::ITEMIDLIST, ILFree, SHOpenFolderAndSelectItems, SHParseDisplayName,
+            },
+        },
+    };
     struct Com;
     impl Drop for Com {
         fn drop(&mut self) {
             unsafe { CoUninitialize() };
         }
     }
-    struct Pidl(*mut c_void);
+    struct Pidl(*mut ITEMIDLIST);
     impl Drop for Pidl {
         fn drop(&mut self) {
-            unsafe { ILFree(self.0) };
+            unsafe { ILFree(Some(self.0)) };
         }
     }
     // SAFETY: this is a new thread; success is balanced by the guard.
@@ -114,25 +104,14 @@ fn reveal_on_thread(path: &Path) -> Result<(), String> {
         .collect();
     let mut item = std::ptr::null_mut();
     // SAFETY: the terminated path and out pointer remain live throughout parsing.
-    if unsafe {
-        SHParseDisplayName(
-            name.as_ptr(),
-            std::ptr::null_mut(),
-            &mut item,
-            0,
-            std::ptr::null_mut(),
-        )
-    } < 0
-        || item.is_null()
-    {
+    unsafe { SHParseDisplayName(PCWSTR(name.as_ptr()), None, &mut item, 0, None) }
+        .map_err(|_| ERROR.to_string())?;
+    if item.is_null() {
         return Err(ERROR.into());
     }
     let item = Pidl(item);
-    // SAFETY: count zero and a null child array select this fully qualified item.
-    if unsafe { SHOpenFolderAndSelectItems(item.0, 0, std::ptr::null(), 0) } < 0 {
-        return Err(ERROR.into());
-    }
-    Ok(())
+    // SAFETY: no child array selects this fully qualified item itself.
+    unsafe { SHOpenFolderAndSelectItems(item.0, None, 0) }.map_err(|_| ERROR.to_string())
 }
 
 #[cfg(test)]
