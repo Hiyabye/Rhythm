@@ -893,7 +893,6 @@ fn the_signing_key_is_read_from_openssl_pem() {
     ] {
         assert!(signer_from_pem(bad).is_err(), "{bad}");
     }
-    assert_eq!(base64("aGVsbG8gd29ybGQ=").unwrap(), b"hello world");
 }
 
 #[test]

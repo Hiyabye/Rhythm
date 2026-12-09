@@ -13,7 +13,6 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 url = "2"
 pdf-extract = "0.12"
-base64 = "0.23"
 # Rustls is the backend of every client; only the `studium` feature adds OS TLS.
 # `rustls-no-provider`: each Rustls client passes its own ring config from
 # `tls.rs`, so no aws-lc-rs and no process-wide crypto provider; reqwest's

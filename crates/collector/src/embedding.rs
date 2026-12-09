@@ -20,6 +20,7 @@ use crate::{
     state::{State, Unclassified, Unembedded},
     workers_ai::{Embedder, Failed, BATCH, DIMENSIONS, MODEL},
 };
+use half::f16;
 
 pub const BACKFILL_PER_RUN: usize = 1_000;
 pub const BACKFILL_NEURONS: f64 = 9_000.0;
@@ -322,11 +323,12 @@ fn cosine(a: &[f32], b: &[f32]) -> f64 {
     dot / (norm(a) * norm(b))
 }
 
-/// A vector as little-endian f16 values (O19b).
+/// A vector as little-endian IEEE 754 binary16 values, rounded to nearest
+/// even (O19b).
 pub fn encode(vector: &[f32]) -> Vec<u8> {
     vector
         .iter()
-        .flat_map(|x| f16_bits(*x).to_le_bytes())
+        .flat_map(|x| f16::from_f32(*x).to_le_bytes())
         .collect()
 }
 pub fn decode(bytes: &[u8]) -> Vec<f32> {
@@ -335,49 +337,8 @@ pub fn decode(bytes: &[u8]) -> Vec<f32> {
         .as_chunks::<2>()
         .0
         .iter()
-        .map(|pair| f16_value(u16::from_le_bytes(*pair)))
+        .map(|pair| f16::from_le_bytes(*pair).to_f32())
         .collect()
-}
-
-/// IEEE 754 binary16, rounding to nearest even.
-fn f16_bits(value: f32) -> u16 {
-    let bits = value.to_bits();
-    let sign = ((bits >> 16) & 0x8000) as u16;
-    let exponent = ((bits >> 23) & 0xff) as i32;
-    let mantissa = bits & 0x7f_ffff;
-    if exponent == 0xff {
-        return sign | 0x7c00 | if mantissa == 0 { 0 } else { 0x200 };
-    }
-    let half_exponent = exponent - 127 + 15;
-    if half_exponent >= 0x1f {
-        return sign | 0x7c00;
-    }
-    // The significand with its implicit bit, and how far it is shifted out.
-    let (significand, shift, base) = if half_exponent > 0 {
-        (mantissa, 13, (half_exponent as u32) << 10)
-    } else if half_exponent >= -10 {
-        (mantissa | 0x80_0000, (14 - half_exponent) as u32, 0)
-    } else {
-        return sign;
-    };
-    let kept = significand >> shift;
-    let rest = significand & ((1 << shift) - 1);
-    let halfway = 1 << (shift - 1);
-    let round = rest > halfway || (rest == halfway && kept & 1 == 1);
-    // A carry out of the mantissa moves into the exponent, which is correct.
-    sign | (base + kept + u32::from(round)) as u16
-}
-
-fn f16_value(bits: u16) -> f32 {
-    let sign = if bits & 0x8000 == 0 { 1.0 } else { -1.0 };
-    let exponent = i32::from((bits >> 10) & 0x1f);
-    let mantissa = f32::from(bits & 0x3ff);
-    sign * match exponent {
-        0 => mantissa * 2f32.powi(-24),
-        0x1f if mantissa == 0.0 => f32::INFINITY,
-        0x1f => f32::NAN,
-        _ => (1.0 + mantissa / 1024.0) * 2f32.powi(exponent - 15),
-    }
 }
 
 #[cfg(test)]
