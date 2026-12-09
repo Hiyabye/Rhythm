@@ -166,15 +166,16 @@ test('the tag release workflow creates a draft from distribution files only', ()
   assert.doesNotMatch(workflow, /APPLE_|codesign|notarytool|signtool/);
   // Updater signing secrets reach only the two build steps, in jobs gated
   // by the reviewer-approved `release` environment.
-  assert.equal(workflow.match(/secrets\.RHYTHM_UPDATER_PRIVATE_KEY }}/g)?.length, 2);
-  assert.equal(workflow.match(/secrets\.RHYTHM_UPDATER_PRIVATE_KEY_PASSWORD }}/g)?.length, 2);
+  // The stored secrets keep their v2.x names (#559 renamed only the variables).
+  assert.equal(workflow.match(/RHYTHM_UPDATER_PRIVATE_KEY: \$\{\{ secrets\.TAURI_SIGNING_PRIVATE_KEY }}/g)?.length, 2);
+  assert.equal(workflow.match(/RHYTHM_UPDATER_PRIVATE_KEY_PASSWORD: \$\{\{ secrets\.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}/g)?.length, 2);
   assert.equal(workflow.match(/secrets\./g)?.length, 4);
   assert.equal(workflow.match(/environment: release/g)?.length, 2);
   for (const job of ['desktop', 'windows']) {
     assert.match(workflow, new RegExp(`\\n  ${job}:\\n(    .*\\n)*?    environment: release\\n`), job);
   }
   // Missing secrets fail the release instead of dropping updater files.
-  assert.equal(workflow.match(/RHYTHM_UPDATER_PRIVATE_KEY is not configured/g)?.length, 2);
+  assert.equal(workflow.match(/TAURI_SIGNING_PRIVATE_KEY secret is not configured/g)?.length, 2);
   // Write access only in the job that creates the release.
   assert.equal(workflow.match(/contents: write/g)?.length, 1);
   assert.match(workflow, /draft-release:[\s\S]*permissions:\s*\n\s*contents: write/);
