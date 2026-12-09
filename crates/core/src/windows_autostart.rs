@@ -1,139 +1,76 @@
 //! Per-user Windows login entry. Never touches machine-wide startup entries.
 use std::path::{Path, PathBuf};
-use windows::{
-    core::{w, PCWSTR},
-    Win32::{
-        Foundation::{ERROR_FILE_NOT_FOUND, ERROR_SUCCESS},
-        System::Registry::{
-            RegCloseKey, RegCreateKeyExW, RegDeleteValueW, RegOpenKeyExW, RegQueryValueExW,
-            RegSetValueExW, HKEY, HKEY_CURRENT_USER, KEY_QUERY_VALUE, KEY_SET_VALUE, REG_BINARY,
-            REG_OPTION_NON_VOLATILE, REG_SAM_FLAGS, REG_SZ, REG_VALUE_TYPE,
-        },
-    },
+use windows::Win32::{
+    Foundation::ERROR_FILE_NOT_FOUND,
+    System::Registry::{KEY_QUERY_VALUE, KEY_SET_VALUE},
 };
+use windows_registry::{Key, Type, CURRENT_USER};
 
-const RUN: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
-const APPROVED: PCWSTR =
-    w!("Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run");
+const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
+const APPROVED: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
 
-/// Null-terminated UTF-16 name of this build's `Run` and `StartupApproved`
-/// value. `core::lifecycle` decides the name from the bundle identifier so a
-/// validation build cannot touch the installed app's entry.
-struct ValueName(Vec<u16>);
-
-impl ValueName {
-    fn new(name: &str) -> Self {
-        Self(name.encode_utf16().chain(std::iter::once(0)).collect())
-    }
-
-    fn as_pcwstr(&self) -> PCWSTR {
-        PCWSTR::from_raw(self.0.as_ptr())
-    }
-}
+/// A value's type and exact bytes.
+type Raw = Option<(Type, Vec<u8>)>;
 
 /// Exact per-user values, including a registered but Windows-disabled entry.
+/// `core::lifecycle` decides the value name from the bundle identifier so a
+/// validation build cannot touch the installed app's entry.
 pub struct Snapshot {
-    name: ValueName,
-    run: Option<(REG_VALUE_TYPE, Vec<u8>)>,
-    approved: Option<(REG_VALUE_TYPE, Vec<u8>)>,
+    name: String,
+    run: Raw,
+    approved: Raw,
 }
 
-struct Key(HKEY);
-impl Drop for Key {
-    fn drop(&mut self) {
-        unsafe {
-            let _ = RegCloseKey(self.0);
-        }
-    }
+fn not_found(error: &windows::core::Error) -> bool {
+    error.code() == ERROR_FILE_NOT_FOUND.to_hresult()
 }
 
-fn open(path: PCWSTR, access: REG_SAM_FLAGS, create: bool) -> Result<Option<Key>, String> {
-    let mut key = HKEY::default();
-    let code = unsafe {
-        if create {
-            RegCreateKeyExW(
-                HKEY_CURRENT_USER,
-                path,
-                None,
-                PCWSTR::null(),
-                REG_OPTION_NON_VOLATILE,
-                access,
-                None,
-                &mut key,
-                None,
-            )
-        } else {
-            RegOpenKeyExW(HKEY_CURRENT_USER, path, None, access, &mut key)
-        }
+fn os_error(error: windows::core::Error) -> String {
+    format!("Windows 설정 오류 {}", error.code())
+}
+
+fn open(path: &str, write: bool, create: bool) -> Result<Option<Key>, String> {
+    let mut options = CURRENT_USER.options();
+    let access = if write {
+        KEY_QUERY_VALUE | KEY_SET_VALUE
+    } else {
+        KEY_QUERY_VALUE
     };
-    if code == ERROR_FILE_NOT_FOUND {
-        return Ok(None);
+    options.access(access.0);
+    if create {
+        options.create();
     }
-    if code != ERROR_SUCCESS {
-        return Err(format!("Windows 설정 오류 {}", code.0));
+    match options.open(path) {
+        Ok(key) => Ok(Some(key)),
+        Err(error) if not_found(&error) => Ok(None),
+        Err(error) => Err(os_error(error)),
     }
-    Ok(Some(Key(key)))
 }
 
-fn read(key: &Key, name: &ValueName) -> Result<Option<(REG_VALUE_TYPE, Vec<u8>)>, String> {
-    let mut size = 0u32;
-    let mut kind = REG_VALUE_TYPE::default();
-    let code = unsafe {
-        RegQueryValueExW(
-            key.0,
-            name.as_pcwstr(),
-            None,
-            Some(&mut kind),
-            None,
-            Some(&mut size),
-        )
-    };
-    if code == ERROR_FILE_NOT_FOUND {
-        return Ok(None);
+fn read(key: &Key, name: &str) -> Result<Raw, String> {
+    match key.get_value(name) {
+        Ok(value) => Ok(Some((value.ty(), value.to_vec()))),
+        Err(error) if not_found(&error) => Ok(None),
+        Err(_) => Err("자동 시작 설정을 읽지 못했습니다.".into()),
     }
-    if code != ERROR_SUCCESS || size > 65536 {
-        return Err("자동 시작 설정을 읽지 못했습니다.".into());
-    }
-    let mut bytes = vec![0u8; size as usize];
-    let code = unsafe {
-        RegQueryValueExW(
-            key.0,
-            name.as_pcwstr(),
-            None,
-            Some(&mut kind),
-            Some(bytes.as_mut_ptr()),
-            Some(&mut size),
-        )
-    };
-    if code != ERROR_SUCCESS || size as usize > bytes.len() {
-        return Err("자동 시작 설정을 읽지 못했습니다.".into());
-    }
-    bytes.truncate(size as usize);
-    Ok(Some((kind, bytes)))
 }
 
-fn read_path(path: PCWSTR, name: &ValueName) -> Result<Option<(REG_VALUE_TYPE, Vec<u8>)>, String> {
-    match open(path, KEY_QUERY_VALUE, false)? {
+fn read_path(path: &str, name: &str) -> Result<Raw, String> {
+    match open(path, false, false)? {
         Some(key) => read(&key, name),
         None => Ok(None),
     }
 }
 
-fn write(key: &Key, name: &ValueName, kind: REG_VALUE_TYPE, bytes: &[u8]) -> Result<(), String> {
-    let code = unsafe { RegSetValueExW(key.0, name.as_pcwstr(), None, kind, Some(bytes)) };
-    if code == ERROR_SUCCESS {
-        Ok(())
-    } else {
-        Err(format!("Windows 설정 오류 {}", code.0))
-    }
+fn write(key: &Key, name: &str, kind: Type, bytes: &[u8]) -> Result<(), String> {
+    key.set_bytes(name, kind, bytes).map_err(os_error)
 }
 
-fn delete(key: &Key, name: &ValueName) -> Result<(), String> {
-    let code = unsafe { RegDeleteValueW(key.0, name.as_pcwstr()) };
-    if code == ERROR_SUCCESS || code == ERROR_FILE_NOT_FOUND {
-        Ok(())
-    } else {
-        Err(format!("Windows 설정 오류 {}", code.0))
+fn delete(key: &Key, name: &str) -> Result<(), String> {
+    match key.remove_value(name) {
+        Ok(()) => Ok(()),
+        Err(error) if not_found(&error) => Ok(()),
+        Err(error) => Err(os_error(error)),
     }
 }
 
@@ -145,7 +82,8 @@ fn executable_command(path: &Path) -> Result<String, String> {
     Ok(format!("\"{path}\" --autostart"))
 }
 
-fn registry_string(bytes: &[u8]) -> Option<String> {
+/// A `REG_SZ` value: UTF-16LE with exactly one terminating NUL.
+pub(crate) fn registry_string(bytes: &[u8]) -> Option<String> {
     if bytes.len() < 2 || !bytes.len().is_multiple_of(2) {
         return None;
     }
@@ -169,14 +107,14 @@ fn command_bytes(command: &str) -> Vec<u8> {
         .collect()
 }
 
-fn registered_command(name: &ValueName) -> Result<Option<String>, String> {
-    let Some(key) = open(RUN, KEY_QUERY_VALUE, false)? else {
+fn registered_command(name: &str) -> Result<Option<String>, String> {
+    let Some(key) = open(RUN, false, false)? else {
         return Ok(None);
     };
     let Some((kind, data)) = read(&key, name)? else {
         return Ok(None);
     };
-    if kind != REG_SZ {
+    if kind != Type::String {
         return Err("자동 시작 항목의 형식이 올바르지 않습니다.".into());
     }
     registry_string(&data)
@@ -184,14 +122,14 @@ fn registered_command(name: &ValueName) -> Result<Option<String>, String> {
         .ok_or_else(|| "자동 시작 항목의 형식이 올바르지 않습니다.".into())
 }
 
-fn approval_entry(name: &ValueName) -> Result<Option<Vec<u8>>, String> {
-    let Some(key) = open(APPROVED, KEY_QUERY_VALUE, false)? else {
+fn approval_entry(name: &str) -> Result<Option<Vec<u8>>, String> {
+    let Some(key) = open(APPROVED, false, false)? else {
         return Ok(None);
     };
     let Some((kind, bytes)) = read(&key, name)? else {
         return Ok(None);
     };
-    if kind != REG_BINARY {
+    if kind != Type::Bytes {
         return Err("Windows 시작 앱 상태를 확인하지 못했습니다.".into());
     }
     approval_flag(&bytes)?;
@@ -209,7 +147,7 @@ fn approval_flag(bytes: &[u8]) -> Result<bool, String> {
     }
 }
 
-fn approval_state(name: &ValueName) -> Result<bool, String> {
+fn approval_state(name: &str) -> Result<bool, String> {
     match approval_entry(name)? {
         None => Ok(true),
         Some(bytes) => approval_flag(&bytes),
@@ -263,14 +201,14 @@ fn owner(command: &str, current_exe: &Path) -> Owner {
 /// The owner of the registered entry, or `None` without one. Another
 /// program's entry under this name is an error: Rhythm neither reports it as
 /// its own nor takes it over.
-fn registration(name: &ValueName, current_exe: &Path) -> Result<Option<Owner>, String> {
+fn registration(name: &str, current_exe: &Path) -> Result<Option<Owner>, String> {
     match registered_command(name)?.map(|command| owner(&command, current_exe)) {
         Some(Owner::Foreign) => Err("다른 실행 파일이 이 자동 시작 항목을 사용하고 있습니다. Windows 시작 앱 설정을 확인해 주세요.".into()),
         owner => Ok(owner),
     }
 }
 
-fn status_of(name: &ValueName) -> Result<bool, String> {
+fn status_of(name: &str) -> Result<bool, String> {
     if registration(name, &current_exe()?)? != Some(Owner::Ours) {
         return Ok(false);
     }
@@ -278,10 +216,10 @@ fn status_of(name: &ValueName) -> Result<bool, String> {
 }
 
 pub fn status(name: &str) -> Result<bool, String> {
-    status_of(&ValueName::new(name))
+    status_of(name)
 }
 
-fn snapshot_of(name: &ValueName) -> Result<Snapshot, String> {
+fn snapshot_of(name: &str) -> Result<Snapshot, String> {
     // Do not take over another program's entry; a stale one of ours is
     // recorded as it is, so a rollback writes it back. The StartupApproved
     // value is recorded as raw bytes and checked only when turning on, so a
@@ -290,7 +228,7 @@ fn snapshot_of(name: &ValueName) -> Result<Snapshot, String> {
     Ok(Snapshot {
         run: read_path(RUN, name)?,
         approved: read_path(APPROVED, name)?,
-        name: ValueName(name.0.clone()),
+        name: name.to_owned(),
     })
 }
 
@@ -302,15 +240,11 @@ impl Snapshot {
 }
 
 pub fn snapshot(name: &str) -> Result<Snapshot, String> {
-    snapshot_of(&ValueName::new(name))
+    snapshot_of(name)
 }
 
-fn restore_value(
-    path: PCWSTR,
-    name: &ValueName,
-    value: &Option<(REG_VALUE_TYPE, Vec<u8>)>,
-) -> Result<(), String> {
-    let Some(key) = open(path, KEY_QUERY_VALUE | KEY_SET_VALUE, value.is_some())? else {
+fn restore_value(path: &str, name: &str, value: &Raw) -> Result<(), String> {
+    let Some(key) = open(path, true, value.is_some())? else {
         return Ok(());
     };
     match value {
@@ -335,37 +269,35 @@ pub fn restore(snapshot: &Snapshot) -> Result<(), String> {
 }
 
 pub fn set(name: &str, enabled: bool) -> Result<bool, String> {
-    let name = ValueName::new(name);
     let command = executable_command(&current_exe()?)?;
-    let before = snapshot_of(&name)?;
+    let before = snapshot_of(name)?;
     let existed = before.run.is_some();
     if !enabled && !existed {
         return Ok(false);
     }
     // Read and validate the OS override before changing anything.
     let approval_disabled =
-        enabled && approval_entry(&name)?.is_some_and(|entry| matches!(entry[0], 3 | 7));
-    let run = open(RUN, KEY_QUERY_VALUE | KEY_SET_VALUE, enabled)?
-        .ok_or("자동 시작 설정을 열지 못했습니다.")?;
+        enabled && approval_entry(name)?.is_some_and(|entry| matches!(entry[0], 3 | 7));
+    let run = open(RUN, true, enabled)?.ok_or("자동 시작 설정을 열지 못했습니다.")?;
     if enabled {
-        write(&run, &name, REG_SZ, &command_bytes(&command))?;
+        write(&run, name, Type::String, &command_bytes(&command))?;
     } else {
-        delete(&run, &name)?;
+        delete(&run, name)?;
     }
     let operation = (|| -> Result<bool, String> {
         if approval_disabled {
             // This per-user encoding matches the previous auto-launch library.
             // It is changed only for this entry after the user turns it on.
-            let key = open(APPROVED, KEY_QUERY_VALUE | KEY_SET_VALUE, false)?
-                .ok_or("Windows 시작 앱 상태를 열지 못했습니다.")?;
+            let key =
+                open(APPROVED, true, false)?.ok_or("Windows 시작 앱 상태를 열지 못했습니다.")?;
             write(
                 &key,
-                &name,
-                REG_BINARY,
+                name,
+                Type::Bytes,
                 &[2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
             )?;
         }
-        let actual = status_of(&name)?;
+        let actual = status_of(name)?;
         if actual != enabled {
             return Err("Windows가 자동 시작 변경을 반영하지 않았습니다.".into());
         }

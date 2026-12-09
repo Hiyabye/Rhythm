@@ -35,6 +35,8 @@ scraper = { version = "0.29", default-features = false }
 encoding_rs = "0.8"
 sha2 = "0.11"
 zip = { version = "9.2.2", default-features = false, features = ["deflate"] }
+# Free disk space for model downloads and backups.
+fs4 = "1"
 
 # The retired remote AI key is deleted from the OS credential store on upgrade.
 [target.'cfg(target_os = "macos")'.dependencies]
@@ -46,8 +48,10 @@ keyring = { version = "4.2", default-features = false, features = ["v1", "apple-
 [target.'cfg(windows)'.dependencies]
 # Job objects tie the embedding server to Rhythm; disk and memory checks; the
 # WinRT toast sender with its shortcut, protocol and settings checks.
-windows = { version = "0.62", features = ["Data_Xml_Dom", "UI_Notifications", "Foundation", "Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_SystemInformation", "Win32_System_Threading", "Win32_System_ProcessStatus", "Win32_UI_Shell", "Win32_UI_Shell_PropertiesSystem", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Variant", "Win32_System_Registry", "Win32_System_WinRT", "Win32_System_JobObjects", "Win32_Security"] }
+windows = { version = "0.62", features = ["Data_Xml_Dom", "UI_Notifications", "Foundation", "Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_SystemInformation", "Win32_System_Threading", "Win32_System_ProcessStatus", "Win32_UI_Shell", "Win32_UI_Shell_Common", "Win32_UI_Shell_PropertiesSystem", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Variant", "Win32_System_Registry", "Win32_System_WinRT", "Win32_System_JobObjects", "Win32_Security"] }
 keyring = { version = "4.2", default-features = false, features = ["v1", "windows-native-keyring-store"] }
+# The per-user Run/StartupApproved values and the protocol check.
+windows-registry = "0.6"
 
 [dev-dependencies]
 rhythm-sources = { path = "../sources", features = ["test-support"] }

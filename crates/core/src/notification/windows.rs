@@ -1,19 +1,15 @@
 //! Windows toast handoff. Activation is delivered separately through the
 //! installed `rhythm-win:` protocol handler, including after process exit.
 use windows::{
-    core::{w, Interface, GUID, HSTRING, PCWSTR},
+    core::{Interface, GUID, HSTRING, PCWSTR},
     Data::Xml::Dom::XmlDocument,
     Win32::{
-        Foundation::{ERROR_SUCCESS, PROPERTYKEY},
+        Foundation::PROPERTYKEY,
         System::{
             Com::{
                 CoCreateInstance, CoTaskMemFree, IPersistFile,
                 StructuredStorage::{PropVariantClear, PropVariantToGUID, PropVariantToString},
                 CLSCTX_INPROC_SERVER, STGM_READ,
-            },
-            Registry::{
-                RegCloseKey, RegOpenKeyExW, RegQueryValueExW, HKEY, HKEY_CURRENT_USER,
-                KEY_QUERY_VALUE, REG_SZ, REG_VALUE_TYPE,
             },
             WinRT::{RoInitialize, RoUninitialize, RO_INIT_MULTITHREADED, RO_INIT_SINGLETHREADED},
         },
@@ -202,104 +198,24 @@ fn protocol_registered_to_current_exe() -> bool {
 }
 
 fn protocol_registered_to_exe(executable: &std::path::Path) -> bool {
+    use windows_registry::{Type, CURRENT_USER};
     let identity = windows_identity::current();
-    let scheme_path = to_wide(&identity.protocol_reg_key);
-    let mut scheme_key = HKEY::default();
-    let opened = unsafe {
-        RegOpenKeyExW(
-            HKEY_CURRENT_USER,
-            PCWSTR::from_raw(scheme_path.as_ptr()),
-            None,
-            KEY_QUERY_VALUE,
-            &mut scheme_key,
-        )
-    };
-    if opened != ERROR_SUCCESS {
+    let flagged = CURRENT_USER
+        .open(&identity.protocol_reg_key)
+        .and_then(|scheme| scheme.get_type("URL Protocol"));
+    if !matches!(flagged, Ok(Type::String)) {
         return false;
     }
-    let mut scheme_type = REG_VALUE_TYPE::default();
-    let flag = unsafe {
-        RegQueryValueExW(
-            scheme_key,
-            w!("URL Protocol"),
-            None,
-            Some(&mut scheme_type),
-            None,
-            None,
-        )
-    };
-    unsafe {
-        let _ = RegCloseKey(scheme_key);
-    }
-    if flag != ERROR_SUCCESS || scheme_type != REG_SZ {
+    // The empty name is the key's default value.
+    let Ok(command) = CURRENT_USER
+        .open(&identity.protocol_command_reg_key)
+        .and_then(|key| key.get_value(""))
+    else {
         return false;
-    }
-    let command_path = to_wide(&identity.protocol_command_reg_key);
-    let mut key = HKEY::default();
-    let opened = unsafe {
-        RegOpenKeyExW(
-            HKEY_CURRENT_USER,
-            PCWSTR::from_raw(command_path.as_ptr()),
-            None,
-            KEY_QUERY_VALUE,
-            &mut key,
-        )
     };
-    if opened != ERROR_SUCCESS {
-        return false;
-    }
-    let result = (|| {
-        let mut size = 0u32;
-        let mut value_type = REG_VALUE_TYPE::default();
-        let status = unsafe {
-            RegQueryValueExW(
-                key,
-                PCWSTR::null(),
-                None,
-                Some(&mut value_type),
-                None,
-                Some(&mut size),
-            )
-        };
-        if status != ERROR_SUCCESS
-            || value_type != REG_SZ
-            || !(2..=65536).contains(&size)
-            || !size.is_multiple_of(2)
-        {
-            return false;
-        }
-        let mut data = vec![0u16; (size / 2) as usize];
-        let status = unsafe {
-            RegQueryValueExW(
-                key,
-                PCWSTR::null(),
-                None,
-                Some(&mut value_type),
-                Some(data.as_mut_ptr().cast()),
-                Some(&mut size),
-            )
-        };
-        if status != ERROR_SUCCESS
-            || value_type != REG_SZ
-            || size < 2
-            || size as usize > data.len() * 2
-            || !size.is_multiple_of(2)
-        {
-            return false;
-        }
-        data.truncate((size / 2) as usize);
-        if data.pop() != Some(0) || data.contains(&0) {
-            return false;
-        }
-        let Ok(command) = String::from_utf16(&data) else {
-            return false;
-        };
-        command_matches_executable(&command, executable)
-    })();
-    unsafe {
-        let _ = RegCloseKey(key);
-    }
-    result
+    command.ty() == Type::String
+        && crate::windows_autostart::registry_string(&command)
+            .is_some_and(|command| command_matches_executable(&command, executable))
 }
 
 struct RuntimeGuard;
