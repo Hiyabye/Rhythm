@@ -407,11 +407,12 @@ test('NSIS stage rejects invalid size, same-size wrong hash and a missing pinned
   for (const [content, message] of [
     ['too short', /pinned size and SHA-256/],
     ['fake pinned ziq', /pinned size and SHA-256/],
-    ['too much content for the pinned zip', /exceeds its pinned size/],
+    ['too much content for the pinned zip', /larger than the pinned/],
   ]) {
     const stage = nsisFixture(t, content);
     await assert.rejects(stage.run, message);
     assert.equal(existsSync(stage.archive), false);
+    assert.equal(existsSync(stage.archive + '.part'), false);
     assert.deepEqual(stage.commands, []);
   }
   const stage = nsisFixture(t, undefined, { missing: true });
