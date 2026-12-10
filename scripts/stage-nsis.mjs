@@ -1,7 +1,7 @@
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { sha256Hex } from './release-common.mjs';
-import { fetchWithRetry } from './stage-llama.mjs';
+import { downloadPinned } from './stage-llama.mjs';
 
 export const nsisPin = {
   version: '3.13',
@@ -14,29 +14,12 @@ export async function stageNsis({ cwd, extractDir, env, run, pin = nsisPin, fetc
   const name = 'nsis-' + pin.version;
   const cache = join(cwd, 'target', 'nsis-cache');
   const archive = join(cache, name + '.zip');
-  const matchesPin = (bytes) => bytes.length === pin.bytes && sha256Hex(bytes) === pin.sha256;
   mkdirSync(cache, { recursive: true });
-  if (!existsSync(archive) || !matchesPin(readFileSync(archive))) {
-    const response = await fetchWithRetry(pin.url, fetchImpl, wait, log);
-    const chunks = [];
-    let received = 0;
-    for await (const chunk of response.body) {
-      received += chunk.length;
-      if (received > pin.bytes) throw new Error('NSIS archive exceeds its pinned size.');
-      chunks.push(chunk);
-    }
-    const bytes = Buffer.concat(chunks, received);
-    if (!matchesPin(bytes)) throw new Error('NSIS archive does not match its pinned size and SHA-256.');
-
-    // Only a validated archive is published to the shared cache.
-    const partial = join(extractDir, name + '.zip.part');
-    try {
-      writeFileSync(partial, bytes);
-      renameSync(partial, archive);
-    } finally {
-      rmSync(partial, { force: true });
-    }
+  if (existsSync(archive)) {
+    const cached = readFileSync(archive);
+    if (cached.length !== pin.bytes || sha256Hex(cached) !== pin.sha256) rmSync(archive);
   }
+  if (!existsSync(archive)) await downloadPinned(pin.url, archive, pin, fetchImpl, wait, log);
   // Git's tar earlier on PATH may be unable to extract ZIP files.
   const tar = join(env.SystemRoot ?? 'C:\\Windows', 'System32', 'tar.exe');
   run(tar, ['-xf', archive, '-C', extractDir]);

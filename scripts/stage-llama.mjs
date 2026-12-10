@@ -31,7 +31,7 @@ const sha256 = (file) => sha256Hex(readFileSync(file));
 const DOWNLOAD_ATTEMPTS = 5;
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-export async function fetchWithRetry(url, fetchImpl = fetch, wait = sleep, log = console.log) {
+async function fetchWithRetry(url, fetchImpl = fetch, wait = sleep, log = console.log) {
   for (let attempt = 1; ; attempt += 1) {
     let failure;
     try {
@@ -50,7 +50,9 @@ export async function fetchWithRetry(url, fetchImpl = fetch, wait = sleep, log =
   }
 }
 
-async function download(url, destination, { bytes, sha256: expected }, fetchImpl, wait, log) {
+// Streams `url` into `destination` through a `.part` file, published only when
+// it matches the pinned size and SHA-256. Shared with stage-nsis.mjs.
+export async function downloadPinned(url, destination, { bytes, sha256: expected }, fetchImpl = fetch, wait = sleep, log = console.log) {
   const response = await fetchWithRetry(url, fetchImpl, wait, log);
   const partial = `${destination}.part`;
   const hash = createHash('sha256');
@@ -129,7 +131,7 @@ export async function stageLlama({ cwd = process.cwd(), platform = process.platf
     if (existsSync(archive) && sha256(archive) !== pin.sha256) rmSync(archive);
     if (!existsSync(archive)) {
       log(`Downloading llama.cpp ${pins.build} (${variant}).`);
-      await download(`https://github.com/ggml-org/llama.cpp/releases/download/${pins.build}/${pin.file}`, archive, pin, fetchImpl, wait, log);
+      await downloadPinned(`https://github.com/ggml-org/llama.cpp/releases/download/${pins.build}/${pin.file}`, archive, pin, fetchImpl, wait, log);
     }
     const unpacked = join(cache, `${pins.build}-${variant}`);
     rmSync(unpacked, { recursive: true, force: true });

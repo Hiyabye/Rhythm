@@ -16,16 +16,9 @@ pub mod remote;
 pub mod state;
 pub mod workers_ai;
 
-use sha2::{Digest, Sha256};
+/// Lowercase hex, the form every stored and signed hash takes: the feed's own
+/// helpers, so collector hashes match the records they end up in.
+pub use rhythm_feed::manifest::{hex, sha256_hex};
 
 /// The collector's version; skipped notices get fresh attempts when it changes.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
-
-/// Lowercase hex SHA-256, the form every stored and signed hash takes.
-pub fn sha256_hex(bytes: impl AsRef<[u8]>) -> String {
-    hex(&Sha256::digest(bytes))
-}
-
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
-}

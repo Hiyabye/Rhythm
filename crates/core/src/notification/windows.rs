@@ -247,9 +247,7 @@ pub fn token_from_uri(uri: &str) -> Option<&str> {
 }
 
 pub fn new_token() -> Result<String, String> {
-    let mut bytes = [0u8; 32];
-    getrandom::fill(&mut bytes).map_err(|_| "알림 보안 토큰을 만들지 못했습니다.".to_string())?;
-    Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
+    crate::random_hex::<32>().map_err(|_| "알림 보안 토큰을 만들지 못했습니다.".to_string())
 }
 
 pub fn authorization() -> Authorization {
