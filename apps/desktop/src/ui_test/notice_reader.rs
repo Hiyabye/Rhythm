@@ -76,6 +76,50 @@ async fn a_clicked_row_opens_the_reader_with_focus_on_its_title(cx: &mut TestApp
 }
 
 #[gpui_kit::test]
+async fn the_reader_drills_in_from_the_right_and_the_list_returns_from_the_left(
+    cx: &mut TestAppContext,
+) {
+    let harness = Harness::open(
+        cx,
+        Start {
+            page: Page::Inbox,
+            extensions: &[extensions::NOTICES],
+            notices: &NOTICES,
+            ..Start::default()
+        },
+    )
+    .await;
+    harness
+        .until(cx, |window, _| row_titles(window) == NOTICES)
+        .await;
+    harness.settle_motion(cx);
+    let resting_row = harness.read(cx, |window, _| row(window, NOTICES[1]).bounds().origin.x);
+    open_row(&harness, cx, NOTICES[1]).await;
+    let arriving = harness.read(cx, |window, _| {
+        window.find("reader-title").bounds().origin.x
+    });
+    harness.settle_motion(cx);
+    let resting = harness.read(cx, |window, _| {
+        window.find("reader-title").bounds().origin.x
+    });
+    assert!(arriving > resting, "{arriving:?} then {resting:?}");
+    harness.read(cx, |window, cx| click(window, "← 목록으로 돌아가기", cx));
+    harness
+        .until(cx, |window, _| row_titles(window) == NOTICES)
+        .await;
+    let returning = harness.read(cx, |window, _| row(window, NOTICES[1]).bounds().origin.x);
+    assert!(
+        returning < resting_row,
+        "{returning:?} then {resting_row:?}"
+    );
+    harness.settle_motion(cx);
+    harness.read(cx, |window, _| {
+        assert_eq!(row(window, NOTICES[1]).bounds().origin.x, resting_row)
+    });
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
 async fn the_back_control_returns_focus_to_the_row_in_view(cx: &mut TestAppContext) {
     let titles: Vec<String> = (1..=30).map(|n| format!("학사 공지 {n:02}")).collect();
     let notices: Vec<&str> = titles.iter().map(String::as_str).collect();

@@ -26,6 +26,15 @@ pub(crate) const ENTRY_FADE: u64 = 140;
 /// The save notice rising into place and setup steps entering from the side.
 pub(crate) const FLY: u64 = 180;
 
+/// Opening a notice: the reader drills in from the right, and 뒤로 brings
+/// the page back from the left.
+pub(crate) const DRILL: u64 = 200;
+pub(crate) const DRILL_SHIFT: f32 = 24.;
+
+/// How far a month, a meal week or a list page enters from the side it
+/// comes from, over [`FLY`].
+pub(crate) const STEP_SHIFT: f32 = 12.;
+
 /// An inserted picker chip growing in; GPUI has no element scale, so it
 /// only fades.
 pub(crate) const POP: u64 = 160;

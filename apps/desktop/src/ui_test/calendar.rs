@@ -226,6 +226,33 @@ async fn arrow_and_page_keys_cross_months_and_keep_grid_focus(cx: &mut TestAppCo
 }
 
 #[gpui_kit::test]
+async fn a_later_month_enters_from_the_right_and_an_earlier_one_from_the_left(
+    cx: &mut TestAppContext,
+) {
+    let harness = calendar(cx, None).await;
+    let now = today().with_day(15).unwrap();
+    let next = now.checked_add_months(chrono::Months::new(1)).unwrap();
+    for (button, day, later) in [("다음 달", next, true), ("이전 달", now, false)] {
+        harness.settle_motion(cx);
+        harness.read(cx, |window, cx| click_in(window, "page", button, cx));
+        let arriving = harness.read(cx, |window, _| {
+            window.find(day.to_string()).bounds().origin.x
+        });
+        harness.settle_motion(cx);
+        let resting = harness.read(cx, |window, _| {
+            window.find(day.to_string()).bounds().origin.x
+        });
+        assert_eq!(
+            arriving > resting,
+            later,
+            "{button}: {arriving:?} then {resting:?}"
+        );
+        assert_ne!(arriving, resting, "{button}");
+    }
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
 async fn changing_the_month_discards_the_open_todo_form(cx: &mut TestAppContext) {
     let harness = calendar(cx, None).await;
     add_form(&harness, cx).await;

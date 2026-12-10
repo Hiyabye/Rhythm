@@ -13,6 +13,7 @@ use crate::{
     backend::Backend,
     clock::ClockFormat,
     dialog,
+    motion::{self, Enter},
     nav::{Page, Pane},
     reader::archive_error,
 };
@@ -137,6 +138,12 @@ pub(crate) struct ArchiveList {
     sort: Sort,
     offset: u32,
     result: ArchivePage,
+    /// The side 이전 or 다음 asked the next rows to enter from, until they
+    /// arrive; any other fetch drops it.
+    page_turn: Option<f32>,
+    /// Turns of the page shown so far and how the rows last entered: the
+    /// rows enter again only when a turned page arrives.
+    rows_entrance: (u64, Enter),
     /// 휴지통's size, which 휴지통 비우기 names whatever the filters.
     trashed: u64,
     sources: Vec<SourceInfo>,
@@ -243,6 +250,8 @@ impl ArchiveList {
             },
             offset: 0,
             result: empty_page(),
+            page_turn: None,
+            rows_entrance: (0, Enter::fade(motion::ENTRY_FADE)),
             trashed: 0,
             sources: Vec::new(),
             groups: Vec::new(),
@@ -411,6 +420,7 @@ impl ArchiveList {
         let generation = self.generation;
         self.loading = true;
         self.error = None;
+        self.page_turn = None;
         let (query, ranked) = self.archive_query();
         let requested = query.offset;
         let ai = self.ai_on();
@@ -458,7 +468,9 @@ impl ArchiveList {
                         let last = format::last_offset(page.total);
                         if requested > last {
                             this.offset = last;
+                            let turn = this.page_turn;
                             this.fetch(cx);
+                            this.page_turn = turn;
                             return;
                         }
                         this.loading = false;
@@ -487,6 +499,11 @@ impl ArchiveList {
                             .map(|row| (row.document_id, row.duplicates))
                             .collect();
                         this.result = page;
+                        if let Some(shift) = this.page_turn.take() {
+                            let (turns, _) = this.rows_entrance;
+                            this.rows_entrance =
+                                (turns + 1, Enter::fade(motion::FLY).from(shift, 0.));
+                        }
                         let listed = this.listed();
                         if let Some(after) = Removal::settle(&mut this.removal, generation, &listed)
                         {
@@ -583,6 +600,8 @@ impl ArchiveList {
         let next = i64::from(self.offset) + delta * i64::from(PAGE_SIZE);
         self.offset = u32::try_from(next.max(0)).unwrap_or(0);
         self.fetch(cx);
+        // 다음 brings the rows in from the right, 이전 from the left.
+        self.page_turn = Some(motion::STEP_SHIFT * delta.signum() as f32);
         cx.emit(ListEvent::Paged);
         a11y::focus(&self.heading_focus, window, cx);
     }
