@@ -9,7 +9,6 @@ use crate::a11y::RevealExt as _;
 use crate::{a11y, icon::beat, reader::tenths, theme, window::MainWindow};
 use gpui_kit::{
     component::{
-        collapsible::Collapsible,
         select::{SelectEvent, SelectState},
         StyledExt as _,
     },
@@ -94,7 +93,7 @@ fn about_detail() -> String {
 }
 
 /// The steps and footnote for this platform.
-fn update_steps() -> (&'static [Step], &'static str) {
+pub(crate) fn update_steps() -> (&'static [Step], &'static str) {
     if cfg!(windows) {
         (&WINDOWS_STEPS, WINDOWS_FOOTNOTE)
     } else {
@@ -161,6 +160,13 @@ impl MainWindow {
             None => Hint::new("로컬 데이터", LOCAL_DATA_HINT),
         };
         let open = self.update_steps_open;
+        // Built only while open or folding away.
+        let steps_shown = crate::motion::presence(
+            "manual-update-steps-presence",
+            open.then_some(()),
+            window,
+            cx,
+        );
         let updater_opened = !std::mem::replace(&mut self.update_pane_open, true);
         let (steps, steps_footnote) = update_steps();
         // Every part is scrolled into view as keyboard focus reaches it.
@@ -232,8 +238,8 @@ impl MainWindow {
                                             )
                                             .test_support(),
                                         )
-                                        .child(
-                                            Collapsible::new().open(open).content(
+                                        .children(steps_shown.map(|shown| {
+                                            shown.reveal(
                                                 div()
                                                     .v_flex()
                                                     .child(
@@ -251,8 +257,9 @@ impl MainWindow {
                                                             ),
                                                     )
                                                     .child(footnote(steps_footnote, cx)),
-                                            ),
-                                        ),
+                                                px(0.),
+                                            )
+                                        })),
                                 ),
                         )
                         .into_any_element(),

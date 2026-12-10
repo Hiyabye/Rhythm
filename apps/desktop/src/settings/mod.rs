@@ -10,6 +10,8 @@ pub(crate) mod boards;
 mod cybercampus;
 mod data;
 mod update;
+#[cfg(test)]
+pub(crate) use data::update_steps;
 pub(crate) use update::available as update_available;
 pub(crate) use update::SetupUpdatePreference;
 #[cfg(test)]

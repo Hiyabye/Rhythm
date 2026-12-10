@@ -315,14 +315,11 @@ pub(crate) fn disclosure(
         .text_color(palette.secondary)
         .hover(|summary| summary.text_color(palette.text))
         .focus_visible(|summary| a11y::focus_ring(summary, palette.accent).text_color(palette.text))
-        .child(
-            icon(if open {
-                Name::DisclosureOpen
-            } else {
-                Name::DisclosureClosed
-            })
-            .size(px(10.)),
-        )
+        .child(motion::turning(
+            "disclosure-marker",
+            icon(Name::DisclosureClosed).size(px(10.)),
+            open,
+        ))
         .child(label)
         .on_press(on_toggle)
 }

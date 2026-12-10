@@ -548,8 +548,8 @@
       },
       {
         "name": "state-presence",
-        "value": "banners: grow and fade in 180ms, fold and fade out 120ms, cubicOut; save notice fades out 120ms",
-        "purpose": "The window's error, restore and update banners and the feed banner move the page with their height instead of jumping it, and take no clicks while leaving; the save notice fades out when a change of page clears it."
+        "value": "banners: grow and fade in 180ms, fold and fade out 120ms, cubicOut; save notice fades out 120ms; disclosure content the same; chevron turns 90deg in 160ms",
+        "purpose": "The window's error, restore and update banners and the feed banner move the page with their height instead of jumping it, and take no clicks while leaving; the save notice fades out when a change of page clears it. Disclosures (고급, 설치 방법, task history, 미지원 게시판) unfold and fold their content and turn their chevron."
       },
       {
         "name": "control-hover",
@@ -573,7 +573,7 @@
       },
       {
         "name": "reduced-motion",
-        "value": "Movement stops, fades stay: entrances fade in place, banners fade without growing or folding, travel, selection glides, spins, sheens and sweeps draw their end state (an indeterminate bar shows a faint full track).",
+        "value": "Movement stops, fades stay: entrances fade in place, banners and disclosures fade without growing or folding, chevrons point at once, travel, selection glides, spins, sheens and sweeps draw their end state (an indeterminate bar shows a faint full track).",
         "purpose": "Accessibility, as macOS Reduce Motion does."
       }
     ],

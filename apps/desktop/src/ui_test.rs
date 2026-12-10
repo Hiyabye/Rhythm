@@ -588,6 +588,25 @@ async fn keyless_data_settings_only_offer_manual_update_steps(cx: &mut TestAppCo
         assert!(!shown(window, "업데이트 확인"));
         assert!(!shown(window, "자동으로 업데이트 확인"));
     });
+    // The steps unfold, then fold away and leave the tree once closed.
+    let (_, footnote) = crate::settings::update_steps();
+    harness.read(cx, |window, _| assert!(window.try_find(footnote).is_none()));
+    harness.read(cx, |window, cx| click(window, "설치 방법", cx));
+    harness.settle_motion(cx);
+    harness.read(cx, |window, cx| {
+        assert_eq!(window.find_by_label("설치 방법").expanded(), Some(true));
+        assert!(window.try_find(footnote).is_some());
+        click(window, "설치 방법", cx);
+    });
+    harness.read(cx, |window, _| {
+        assert_eq!(window.find_by_label("설치 방법").expanded(), Some(false));
+        assert!(
+            window.try_find(footnote).is_some(),
+            "the steps stay while they fold"
+        );
+    });
+    harness.settle_motion(cx);
+    harness.read(cx, |window, _| assert!(window.try_find(footnote).is_none()));
     harness.finish(cx).await;
 }
 
