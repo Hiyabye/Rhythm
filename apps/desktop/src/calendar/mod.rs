@@ -11,7 +11,7 @@ use crate::{
     a11y::{self, Opener},
     backend::Backend,
     clock::ClockFormat,
-    dialog,
+    dialog, motion,
     reader::archive_error,
 };
 use chrono::{Datelike as _, Local, NaiveDate, Utc};
@@ -80,6 +80,9 @@ enum Activity {
 pub(crate) struct Calendar {
     active: bool,
     selected: NaiveDate,
+    /// Which side the shown month entered from: later months from the
+    /// right, earlier ones from the left.
+    month_shift: f32,
     today: NaiveDate,
     grid_focus: FocusHandle,
     clock: ClockFormat,
@@ -127,6 +130,7 @@ impl Calendar {
         Self {
             active: false,
             selected: today,
+            month_shift: 0.,
             today,
             grid_focus: cx.focus_handle().tab_stop(true),
             clock: ClockFormat::Twelve,
@@ -216,6 +220,8 @@ impl Calendar {
                 self.reload(cx);
             } else {
                 self.generation += 1;
+                // The month shows in place when the page opens again.
+                self.month_shift = 0.;
                 self.close_form();
                 self.reveal_day = false;
                 self.feedback = None;
@@ -296,8 +302,18 @@ impl Calendar {
     }
 
     fn select(&mut self, day: NaiveDate, cx: &mut Context<Self>) {
-        let range_changed =
-            (self.selected.year(), self.selected.month()) != (day.year(), day.month());
+        let (from, to) = (
+            (self.selected.year(), self.selected.month()),
+            (day.year(), day.month()),
+        );
+        let range_changed = from != to;
+        if range_changed {
+            self.month_shift = if to > from {
+                motion::STEP_SHIFT
+            } else {
+                -motion::STEP_SHIFT
+            };
+        }
         self.selected = day;
         self.close_form();
         self.reveal_day = false;

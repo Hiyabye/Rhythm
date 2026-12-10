@@ -14,7 +14,7 @@ use crate::{
     clock::{wall_time, ClockFormat},
     dialog, fonts,
     icon::{icon, Name},
-    motion::{self, GlideTargetExt as _},
+    motion::{self, Enter, EnterExt as _, GlideTargetExt as _},
     reader::archive_error,
     settings::widgets::{error_line, segmented, Segment},
     theme::{self, radius, Palette},
@@ -72,6 +72,8 @@ pub(crate) struct MealsPage {
     show_next: bool,
     /// The selected day, Monday 0.
     selected: usize,
+    /// The day panel last drawn (week, day) and how it entered.
+    panel: Option<((bool, usize), Enter)>,
     /// Whether 서강대학교 공지 is on; the feed that carries the menu syncs
     /// only then.
     notices: bool,
@@ -109,6 +111,7 @@ impl MealsPage {
             open_error: None,
             show_next: false,
             selected: 0,
+            panel: None,
             notices,
             clock,
             tabs: cx.focus_handle().tab_stop(true),
@@ -127,6 +130,29 @@ impl MealsPage {
             self.clock = clock;
             cx.notify();
         }
+    }
+
+    /// How the day panel enters: a later day (or the next week) from the
+    /// right, an earlier one from the left; the first one shown fades in
+    /// with the page. Kept per day, so a running entrance never changes
+    /// course.
+    fn panel_entrance(&mut self) -> Enter {
+        let key = (self.show_next, self.selected);
+        let position = |(next, day): (bool, usize)| usize::from(next) * 7 + day;
+        let enter = match self.panel {
+            Some((last, enter)) if last == key => return enter,
+            Some((last, _)) => Enter::fade(motion::FLY).from(
+                if position(key) > position(last) {
+                    motion::STEP_SHIFT
+                } else {
+                    -motion::STEP_SHIFT
+                },
+                0.,
+            ),
+            None => Enter::fade(motion::ENTRY_FADE),
+        };
+        self.panel = Some((key, enter));
+        enter
     }
 
     fn show_week(&mut self, next: bool, cx: &mut Context<Self>) {
@@ -187,6 +213,7 @@ impl MealsPage {
     fn loaded(
         &self,
         loaded: &Loaded,
+        entrance: Enter,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Vec<a11y::Reveal> {
@@ -274,6 +301,13 @@ impl MealsPage {
                                         rows(day, week).iter().enumerate().map(|(index, row)| {
                                             self.row(index, row, narrow, palette)
                                         }),
+                                    )
+                                    .enter(
+                                        SharedString::from(format!(
+                                            "meal-rows-{}-{}",
+                                            self.show_next, self.selected
+                                        )),
+                                        entrance,
                                     ),
                             ),
                     ));
@@ -473,6 +507,13 @@ impl MealsPage {
 impl Render for MealsPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = theme::palette(cx);
+        // Only a shown week counts: the day picked while loading is not
+        // where the panel came from.
+        let entrance = if matches!(self.result, Some(Ok(_))) {
+            self.panel_entrance()
+        } else {
+            Enter::fade(motion::ENTRY_FADE)
+        };
         let error = match &self.result {
             Some(Err(error)) => Some(error.clone()),
             _ => self.open_error.clone(),
@@ -502,7 +543,7 @@ impl Render for MealsPage {
                 )
             }
             Some(Err(_)) => {}
-            Some(Ok(loaded)) => page = page.children(self.loaded(loaded, window, cx)),
+            Some(Ok(loaded)) => page = page.children(self.loaded(loaded, entrance, window, cx)),
         }
         page
     }

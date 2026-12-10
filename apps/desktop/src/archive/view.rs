@@ -11,7 +11,7 @@ use super::{
 use crate::{
     a11y::{self, LiveRegion as _, Press as _},
     icon::{icon, Name},
-    motion::{self, HoverOpacityExt as _},
+    motion::{self, EnterExt as _, HoverOpacityExt as _},
     nav::{Page, Pane},
     theme::{self, radius, text, Palette},
 };
@@ -1163,7 +1163,11 @@ impl Render for ArchiveList {
                         "rows-unit",
                         div()
                             .v_flex()
-                            .children(self.rows(window, cx)),
+                            .children(self.rows(window, cx))
+                            .enter(
+                                ("rows-turn", self.rows_entrance.0),
+                                self.rows_entrance.1,
+                            ),
                     ))
                     .child(a11y::reveal("pagination-unit", self.pagination(cx)))
                 } else if !self.loading && self.error.is_none() {

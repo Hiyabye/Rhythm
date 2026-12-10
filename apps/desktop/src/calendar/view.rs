@@ -35,8 +35,12 @@ use rhythm_core::storage::calendar::CalendarTodo;
 
 const CELL_LIMIT: usize = 3;
 
-/// The selection indicator gliding between the days of the grid.
-const DAY_GLIDE: &str = "calendar-day-glide";
+/// The selection indicator gliding between the days of a month; each month
+/// has its own, so a new month slides in with the selection already on its
+/// day.
+fn day_glide(day: NaiveDate) -> SharedString {
+    format!("calendar-day-glide-{}-{}", day.year(), day.month()).into()
+}
 
 impl Calendar {
     fn toolbar(&self, cx: &mut Context<Self>) -> Div {
@@ -157,7 +161,7 @@ impl Calendar {
             .border_color(palette.line)
             .rounded(radius::PANEL)
             .overflow_hidden()
-            .child(motion::glide(DAY_GLIDE).bg(palette.soft))
+            .child(motion::glide(day_glide(self.selected)).bg(palette.soft))
             .child(
                 div()
                     .id("calendar-weekdays")
@@ -178,30 +182,43 @@ impl Calendar {
                     })),
             )
             // Each week row is scrolled into view as the grid's roving
-            // focus reaches it.
-            .children(
-                month_weeks(self.selected)
-                    .into_iter()
-                    .enumerate()
-                    .map(|(i, week)| {
-                        let start = week[0];
-                        let row = div()
-                            .id(("calendar-week", i))
-                            .role(Role::Row)
-                            .flex()
-                            .items_stretch()
-                            .border_t_1()
-                            .border_color(palette.line)
-                            .children(week.into_iter().enumerate().map(|(j, day)| {
-                                self.cell(day, j > 0, narrow, palette, cx).glide_target(
-                                    DAY_GLIDE,
-                                    SharedString::from(day.to_string()),
-                                    day == self.selected,
-                                )
-                            }));
-                        a11y::reveal(format!("calendar-week-{start}"), row)
-                    })
-                    .collect::<Vec<_>>(),
+            // focus reaches it. A new month enters from the side it lies
+            // on, within the grid's frame.
+            .child(
+                div()
+                    .v_flex()
+                    .children(
+                        month_weeks(self.selected)
+                            .into_iter()
+                            .enumerate()
+                            .map(|(i, week)| {
+                                let start = week[0];
+                                let row = div()
+                                    .id(("calendar-week", i))
+                                    .role(Role::Row)
+                                    .flex()
+                                    .items_stretch()
+                                    .border_t_1()
+                                    .border_color(palette.line)
+                                    .children(week.into_iter().enumerate().map(|(j, day)| {
+                                        self.cell(day, j > 0, narrow, palette, cx).glide_target(
+                                            day_glide(self.selected),
+                                            SharedString::from(day.to_string()),
+                                            day == self.selected,
+                                        )
+                                    }));
+                                a11y::reveal(format!("calendar-week-{start}"), row)
+                            })
+                            .collect::<Vec<_>>(),
+                    )
+                    .enter(
+                        SharedString::from(format!(
+                            "calendar-month-{}-{}",
+                            self.selected.year(),
+                            self.selected.month()
+                        )),
+                        Enter::fade(motion::FLY).from(self.month_shift, 0.),
+                    ),
             )
     }
 
@@ -271,7 +288,7 @@ impl Calendar {
             .flex_1()
             .min_h(px(if narrow { 64. } else { 92. }))
             .when(border, |cell| cell.border_l_1().border_color(palette.line))
-            // The `DAY_GLIDE` indicator paints the selected day.
+            // The `day_glide` indicator paints the selected day.
             .when(!selected, |cell| {
                 cell.relative()
                     .child(motion::hover_layer("hover", palette.hover, px(0.)))

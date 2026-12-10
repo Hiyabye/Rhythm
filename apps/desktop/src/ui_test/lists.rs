@@ -477,3 +477,39 @@ async fn a_fresh_feed_shows_no_banner(cx: &mut TestAppContext) {
     harness.read(cx, |window, _| assert_eq!(banner(window), None));
     harness.finish(cx).await;
 }
+
+#[gpui_kit::test]
+async fn a_turned_page_of_rows_enters_from_the_side_it_comes_from(cx: &mut TestAppContext) {
+    let titles = titles(35);
+    let notices: Vec<&str> = titles.iter().map(String::as_str).collect();
+    let harness = Harness::open(
+        cx,
+        Start {
+            page: Page::Inbox,
+            extensions: &[extensions::NOTICES],
+            notices: &notices,
+            ..Start::default()
+        },
+    )
+    .await;
+    harness
+        .until(cx, |window, _| rows(window).len() == 30)
+        .await;
+    for (button, count, later) in [("다음", 5, true), ("이전", 30, false)] {
+        harness.settle_motion(cx);
+        harness.read(cx, |window, cx| click_in(window, "page", button, cx));
+        harness
+            .until(cx, |window, _| rows(window).len() == count)
+            .await;
+        let arriving = harness.read(cx, |window, _| rows(window)[0].bounds().origin.x);
+        harness.settle_motion(cx);
+        let resting = harness.read(cx, |window, _| rows(window)[0].bounds().origin.x);
+        assert_ne!(arriving, resting, "{button}");
+        assert_eq!(
+            arriving > resting,
+            later,
+            "{button}: {arriving:?} then {resting:?}"
+        );
+    }
+    harness.finish(cx).await;
+}

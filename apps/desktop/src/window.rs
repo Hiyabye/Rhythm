@@ -520,6 +520,9 @@ pub(crate) struct MainWindow {
     /// The element that opened the reader and the notice it shows: focus
     /// returns there when the reader closes.
     reader_return: Option<(a11y::Opener, i64)>,
+    /// The body last drawn (its entrance key and the page under it) and
+    /// how it entered, so the next swap knows which way it goes.
+    body: (String, Page, Enter),
     _appearance: Subscription,
     _activation: Subscription,
     /// Moves focus to the page column when the focused element stops
@@ -644,6 +647,7 @@ impl MainWindow {
             about_focus: cx.focus_handle(),
             focus_to: None,
             reader_return: None,
+            body: (String::new(), Page::Today, Enter::fade(motion::ENTRY_FADE)),
             _appearance: appearance,
             _activation: activation,
             _focus_lost: a11y::keep_focus_drawn(window, cx, |this: &Self, cx| {
@@ -2079,6 +2083,28 @@ impl MainWindow {
         .live(accesskit::Live::Polite)
     }
 
+    /// How the body with entrance `key` enters. Opening a notice (or a
+    /// related one from the reader) drills in from the right; closing the
+    /// reader brings the page it covered back from the left; any other
+    /// swap, a change of page included, fades in place. Kept per key, so a
+    /// running entrance never changes course.
+    fn entrance(&mut self, key: &str) -> Enter {
+        let (last, under, enter) = &self.body;
+        if last == key {
+            return *enter;
+        }
+        let reader = |key: &str| key.starts_with("reader-");
+        let enter = if reader(key) {
+            Enter::fade(motion::DRILL).from(motion::DRILL_SHIFT, 0.)
+        } else if reader(last) && *under == self.page {
+            Enter::fade(motion::DRILL).from(-motion::DRILL_SHIFT, 0.)
+        } else {
+            Enter::fade(motion::ENTRY_FADE)
+        };
+        self.body = (key.to_owned(), self.page, enter);
+        enter
+    }
+
     /// The save notice, kept while it fades out after a change of page.
     fn save_notice(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<impl IntoElement> {
         let notice = self.notice.clone().map(|notice| (notice, self.notice_key));
@@ -2628,6 +2654,7 @@ impl Render for MainWindow {
             (None, Page::Settings(_)) => "page-settings".into(),
             (None, page) => format!("page-{page:?}"),
         };
+        let entrance = self.entrance(&key);
         self.sidebar_focus.prune(window);
         let save_notice = self.save_notice(window, cx);
         // Banners grow in and fold away; the page column's gap goes with them.
@@ -2703,11 +2730,7 @@ impl Render for MainWindow {
                         page.section("update-banner-unit", banner)
                     })
                     // Page swaps animate entry only, so two pages never coexist.
-                    .child(
-                        div()
-                            .child(body)
-                            .enter(SharedString::from(key), Enter::fade(motion::ENTRY_FADE)),
-                    ),
+                    .child(div().child(body).enter(SharedString::from(key), entrance)),
             ))
             .children(week)
             .when_some(save_notice, |root, notice| root.child(notice))

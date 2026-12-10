@@ -547,6 +547,11 @@
         "purpose": "Page and pane swaps, the week pane beside 오늘 and the AI removal confirm fade in; setup steps enter from the side the user moves towards and the save notice rises; chips inserted into a picker fade in. Entry only, so two copies of a view never coexist."
       },
       {
+        "name": "navigation",
+        "value": "reader drill 200ms from 24px, cubicOut; month, meal day or week and list page 180ms from 12px",
+        "purpose": "Opening a notice brings the reader in from the right and 뒤로 brings the page back from the left; a later month, day, week or page enters from the right and an earlier one from the left. Entry only, like every page swap."
+      },
+      {
         "name": "state-presence",
         "value": "banners: grow and fade in 180ms, fold and fade out 120ms, cubicOut; save notice fades out 120ms; disclosure content the same; chevron turns 90deg in 160ms",
         "purpose": "The window's error, restore and update banners and the feed banner move the page with their height instead of jumping it, and take no clicks while leaving; the save notice fades out when a change of page clears it. Disclosures (고급, 설치 방법, task history, 미지원 게시판) and the calendar's add form unfold and fold their content; disclosures turn their chevron."
