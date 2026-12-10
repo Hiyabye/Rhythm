@@ -207,7 +207,7 @@ pub(in crate::archive) async fn install_resource(
     let temporary = partial(root, &hash);
     let destination = root.join(&relative);
     let installed: Result<(), String> = async {
-        tokio::fs::write(&temporary, &bytes).await.map_err(|_| {
+        crate::write_synced(&temporary, &bytes).await.map_err(|_| {
             "첨부 파일을 저장하지 못했습니다. 남은 저장 공간과 권한을 확인해 주세요."
         })?;
         // Generated hash paths never contain a remote filename. A completed file
@@ -224,7 +224,9 @@ pub(in crate::archive) async fn install_resource(
         if replace(&temporary, &destination).await.is_err() && !holds(&destination, &hash).await {
             return Err("첨부 파일 저장을 완료하지 못했습니다.".into());
         }
-        Ok(())
+        sync_directory(&root.join("resources"))
+            .await
+            .map_err(|_| "첨부 파일 저장을 완료하지 못했습니다.".into())
     }
     .await;
     // A successful rename consumed the partial file; nothing else may leave it behind.
@@ -262,8 +264,9 @@ async fn restore_if_missing(
     }
     let temporary = partial(root, hash);
     let restored = async {
-        tokio::fs::write(&temporary, bytes).await?;
-        tokio::fs::rename(&temporary, &destination).await
+        crate::write_synced(&temporary, bytes).await?;
+        tokio::fs::rename(&temporary, &destination).await?;
+        sync_directory(&root.join("resources")).await
     }
     .await;
     if restored.is_err() {
@@ -283,6 +286,17 @@ fn partial(root: &Path, hash: &str) -> PathBuf {
         "resources/{hash}.{}.part",
         PARTS.fetch_add(1, Ordering::Relaxed)
     ))
+}
+/// Makes the renames into `resources/` durable. SQLite commits are synced
+/// (WAL), so without this a power loss could keep the reference to a file
+/// whose rename was lost, and every later backup would refuse the profile.
+/// On Windows, as in the backup restore, only the files are flushed.
+async fn sync_directory(path: &Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    tokio::fs::File::open(path).await?.sync_all().await?;
+    #[cfg(not(unix))]
+    let _ = path;
+    Ok(())
 }
 /// Whether `destination` is a file holding exactly the bytes with this SHA-256.
 async fn holds(destination: &Path, hash: &str) -> bool {
