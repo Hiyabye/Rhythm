@@ -341,8 +341,10 @@ fn seed(store: &Store) -> Result<(), String> {
     .map(|(key, name)| CourseInput {
         key: key.into(),
         name: name.into(),
+        year: 2026,
+        term: "2".into(),
     });
-    store.cybercampus_set_courses(2026, "2", &courses)?;
+    store.cybercampus_set_courses(&courses)?;
     let due = |day: NaiveDate, hour| format!("{day}T{hour:02}:59");
     let assignment = |id: &str, title: &str, offset, hour| TaskInput {
         category: "report".into(),

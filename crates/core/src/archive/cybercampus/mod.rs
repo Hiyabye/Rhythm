@@ -1,5 +1,5 @@
 //! Cybercampus (eClass) connector (#86). It reads the logged-in user's own
-//! courses of the current term: course notices become archive documents of the
+//! courses of the current terms: course notices become archive documents of the
 //! `cybercampus` source, assignments and other deadlines go to
 //! `cybercampus_tasks`. Read-only: it never submits, posts or confirms anything,
 //! although opening a notice counts as a view on eClass, as in a browser.
@@ -174,10 +174,7 @@ pub async fn sync<H: Http>(
     let terms = parser::terms(&text(
         &request("/ilos/main/rg/regular_register_list_form.acl", None).await?,
     )?);
-    // The newest term with courses; a term opened early for registration can
-    // be listed before it has any.
-    let mut selected = None;
-    for term in terms.iter().take(3) {
+    let term_courses = |term: parser::Term| async move {
         let page = request(
             "/ilos/main/rg/regular_register_list.acl",
             Some(vec![
@@ -187,39 +184,59 @@ pub async fn sync<H: Http>(
             ]),
         )
         .await?;
-        let courses = parser::courses(&text(&page)?);
+        let year: i32 = term
+            .year
+            .parse()
+            .map_err(|_| "학기 정보를 확인하지 못했습니다.")?;
+        Ok::<_, String>(
+            parser::courses(&text(&page)?)
+                .into_iter()
+                .map(|course| (year, term.term.clone(), course))
+                .collect::<Vec<_>>(),
+        )
+    };
+    // The newest term with courses; a term opened early for registration can
+    // be listed before it has any.
+    let mut newest = None;
+    for term in terms.iter().take(3) {
+        let courses = term_courses(term.clone()).await?;
         if !courses.is_empty() {
-            selected = Some((term.clone(), courses));
+            newest = Some((term, courses));
             break;
         }
     }
-    let Some((term, courses)) = selected else {
+    let Some((newest, mut courses)) = newest else {
         return Err("이번 학기 사이버캠퍼스 강좌를 찾지 못했습니다.".into());
     };
-    let year: i32 = term
-        .year
-        .parse()
-        .map_err(|_| "학기 정보를 확인하지 못했습니다.")?;
+    // Seasonal courses are registered while the regular term still runs, so a
+    // seasonal term also keeps the regular term before it.
+    if let Some(regular) = parser::regular_before(newest).filter(|term| terms.contains(term)) {
+        courses.extend(term_courses(regular).await?);
+    }
     with_store(store, |s| {
         sync::ensure_active(cancel)?;
         s.cybercampus_set_courses(
-            year,
-            &term.term,
             &courses
                 .iter()
-                .map(|course| CourseInput {
+                .map(|(year, term, course)| CourseInput {
                     key: course.key.clone(),
                     name: course.name.clone(),
+                    year: *year,
+                    term: term.clone(),
                 })
                 .collect::<Vec<_>>(),
         )
     })?;
+    let years: HashMap<&str, i32> = courses
+        .iter()
+        .map(|(year, _, course)| (course.key.as_str(), *year))
+        .collect();
     // The first sync archives what is already there as history, so it does not
     // announce every existing notice as new.
     let historical = !with_store(store, |s| s.seed_complete(SOURCE_ID))?;
     let mut failures = Vec::new();
     let mut tasks: HashMap<String, Vec<TaskInput>> = HashMap::new();
-    for (index, course) in courses.iter().enumerate() {
+    for (index, (year, _, course)) in courses.iter().enumerate() {
         sync::active(cancel)?;
         (progress.report)(&format!(
             "{} 강좌를 확인하고 있습니다. ({}/{})",
@@ -248,7 +265,7 @@ pub async fn sync<H: Http>(
                 cancel,
                 current,
                 course,
-                year,
+                *year,
                 historical,
                 resource_bytes,
             )
@@ -279,7 +296,7 @@ pub async fn sync<H: Http>(
     // deadline kinds (quizzes, lectures) that are not assignments.
     let keys = courses
         .iter()
-        .map(|course| course.key.as_str())
+        .map(|(_, _, course)| course.key.as_str())
         .collect::<Vec<_>>()
         .join(",");
     let todo = request(
@@ -316,7 +333,7 @@ pub async fn sync<H: Http>(
                     item_id: item.item_id,
                     label: item.label,
                     title: item.title,
-                    due_at: parser::month_day(&item.due, year),
+                    due_at: parser::month_day(&item.due, years[item.course_key.as_str()]),
                     pending: true,
                     ..TaskInput::default()
                 });
