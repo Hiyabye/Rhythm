@@ -27,6 +27,11 @@ async fn open_row(harness: &Harness, cx: &mut TestAppContext, title: &str) {
         let target = row(window, title);
         click_on(window, &target, cx);
     });
+    until_reader_shows(harness, cx, title).await;
+}
+
+/// Waits until the reader shows the notice titled `title`.
+async fn until_reader_shows(harness: &Harness, cx: &mut TestAppContext, title: &str) {
     harness
         .until(cx, |window, _| {
             window
@@ -94,20 +99,40 @@ async fn the_reader_drills_in_from_the_right_and_the_list_returns_from_the_left(
         .await;
     harness.settle_motion(cx);
     let resting_row = harness.read(cx, |window, _| row(window, NOTICES[1]).bounds().origin.x);
-    open_row(&harness, cx, NOTICES[1]).await;
-    let arriving = harness.read(cx, |window, _| {
-        window.find("reader-title").bounds().origin.x
+    // The drill starts on the reader's first frame, while core still loads
+    // the notice, and each wait moves the test clock on: measure the back
+    // link, drawn from that first frame, on that frame.
+    let back = |window: &mut Window| {
+        window
+            .try_find_by_label("← 목록으로 돌아가기")
+            .map(|back| back.bounds().origin.x)
+    };
+    harness.read(cx, |window, cx| {
+        let target = row(window, NOTICES[1]);
+        click_on(window, &target, cx);
     });
+    let mut arriving = None;
+    harness
+        .until(cx, |window, _| {
+            arriving = back(window);
+            arriving.is_some()
+        })
+        .await;
+    until_reader_shows(&harness, cx, NOTICES[1]).await;
     harness.settle_motion(cx);
-    let resting = harness.read(cx, |window, _| {
-        window.find("reader-title").bounds().origin.x
-    });
+    let resting = harness.read(cx, |window, _| back(window)).unwrap();
+    let arriving = arriving.unwrap();
     assert!(arriving > resting, "{arriving:?} then {resting:?}");
     harness.read(cx, |window, cx| click(window, "← 목록으로 돌아가기", cx));
+    let mut returning = None;
     harness
-        .until(cx, |window, _| row_titles(window) == NOTICES)
+        .until(cx, |window, _| {
+            returning =
+                (row_titles(window) == NOTICES).then(|| row(window, NOTICES[1]).bounds().origin.x);
+            returning.is_some()
+        })
         .await;
-    let returning = harness.read(cx, |window, _| row(window, NOTICES[1]).bounds().origin.x);
+    let returning = returning.unwrap();
     assert!(
         returning < resting_row,
         "{returning:?} then {resting_row:?}"
