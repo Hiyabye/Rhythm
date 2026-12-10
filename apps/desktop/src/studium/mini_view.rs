@@ -687,7 +687,7 @@ impl Render for MiniView {
                 .into_any_element(),
             Phase::Disabled => status(
                 "mini-disabled",
-                "Studium 확장 기능이 꺼져 있습니다. 기본 창에서 켜 주세요.",
+                "열람실 확장 기능이 꺼져 있습니다. 기본 창에서 켜 주세요.",
                 palette,
             )
             .into_any_element(),
@@ -944,12 +944,8 @@ mod tests {
             (false, Some("항상 위 표시를 바꾸지 못했습니다.".into()))
         );
         assert_eq!(
-            on_top_after(
-                false,
-                true,
-                Err("Studium 확장 기능이 꺼져 있습니다.".into())
-            ),
-            (false, Some("Studium 확장 기능이 꺼져 있습니다.".into()))
+            on_top_after(false, true, Err("열람실 확장 기능이 꺼져 있습니다.".into())),
+            (false, Some("열람실 확장 기능이 꺼져 있습니다.".into()))
         );
     }
 

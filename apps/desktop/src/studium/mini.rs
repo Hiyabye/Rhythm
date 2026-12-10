@@ -204,7 +204,7 @@ pub(crate) fn check_enabled(cx: &App) -> impl std::future::Future<Output = Resul
             .map_err(|_| "설정에 접근하지 못했습니다.")?;
         parts.gate.ensure_open()?;
         if !store.enabled(STUDIUM)? {
-            return Err("Studium 확장 기능이 꺼져 있습니다.".into());
+            return Err("열람실 확장 기능이 꺼져 있습니다.".into());
         }
         Ok(())
     })
@@ -227,7 +227,7 @@ pub(crate) fn open(cx: &mut App) -> Task<Result<(), String>> {
             .map_err(|_| "설정에 접근하지 못했습니다.")?;
         parts.gate.ensure_open()?;
         if !store.enabled(STUDIUM)? {
-            return Err("Studium 확장 기능이 꺼져 있습니다.".into());
+            return Err("열람실 확장 기능이 꺼져 있습니다.".into());
         }
         let geometry = store.studium_mini_geometry()?;
         let generation = views.windows()?.reserve_open()?;
