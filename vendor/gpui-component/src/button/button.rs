@@ -14,13 +14,86 @@ use crate::{
 use gpui::{
     AnyElement, App, Background, ClickEvent, Corners, Edges, ElementId, FocusHandle, Hsla,
     InteractiveElement, Interactivity, IntoElement, MouseButton, ParentElement, Pixels, RenderOnce,
-    Role, SharedString, StatefulInteractiveElement as _, StyleRefinement, Styled, Window, div,
+    Rgba, Role, SharedString, StatefulInteractiveElement as _, StyleRefinement, Styled, Window, div,
     prelude::FluentBuilder as _, relative, transparent_white,
 };
 
 /// Ink of the focus line a filled button draws inside its fill: its own
 /// foreground, which the theme already keeps legible against that fill.
 const FOCUS_LINE_OPACITY: f32 = 0.6;
+
+/// Rhythm (rhythm#570): how long the hover colors take to ease in and out,
+/// matching `HOVER_IN` and `HOVER_OUT` in Rhythm's `motion.rs`.
+const RHYTHM_HOVER_IN_MS: u64 = 80;
+const RHYTHM_HOVER_OUT_MS: u64 = 180;
+
+/// Rhythm (rhythm#570): the normal colors mixed towards the hover colors by
+/// `level`. A gradient background switches at the midpoint.
+fn eased_colors(
+    normal: &ButtonVariantStyle,
+    hover: &ButtonVariantStyle,
+    level: f32,
+) -> (Background, Hsla, Hsla) {
+    let bg = match (normal.bg.as_solid(), hover.bg.as_solid()) {
+        (Some(from), Some(to)) => mix(from, to, level).into(),
+        _ if level < 0.5 => normal.bg,
+        _ => hover.bg,
+    };
+    (
+        bg,
+        mix(normal.border, hover.border, level),
+        mix(normal.fg, hover.fg, level),
+    )
+}
+
+/// Rhythm (rhythm#570): an invisible layer over the button that records
+/// whether the pointer is over it and draws the window again when that
+/// changes.
+fn hover_tracker(state: gpui::Entity<bool>) -> impl IntoElement {
+    gpui::canvas(
+        |bounds, window, _| window.insert_hitbox(bounds, gpui::HitboxBehavior::Normal),
+        move |_, hitbox, window, cx| {
+            let hovered = hitbox.is_hovered(window);
+            if *state.read(cx) != hovered {
+                state.update(cx, |state, _| *state = hovered);
+                window.refresh();
+            }
+            window.on_mouse_event(move |_: &gpui::MouseMoveEvent, phase, window, cx| {
+                if phase == gpui::DispatchPhase::Capture && hitbox.is_hovered(window) != hovered {
+                    state.update(cx, |state, _| *state = !hovered);
+                    window.refresh();
+                }
+            });
+        },
+    )
+    .absolute()
+    .top_0()
+    .left_0()
+    .size_full()
+}
+
+/// Rhythm (rhythm#570): `from` mixed towards `to` in RGB. A transparent end
+/// takes the other end's color, so a fade from nothing never passes through
+/// black.
+fn mix(from: Hsla, to: Hsla, level: f32) -> Hsla {
+    if level <= 0. {
+        return from;
+    }
+    if level >= 1. {
+        return to;
+    }
+    let (from, to): (Rgba, Rgba) = (from.into(), to.into());
+    let from = if from.a == 0. { Rgba { a: 0., ..to } } else { from };
+    let to = if to.a == 0. { Rgba { a: 0., ..from } } else { to };
+    let lerp = |a: f32, b: f32| a + (b - a) * level;
+    Rgba {
+        r: lerp(from.r, to.r),
+        g: lerp(from.g, to.g),
+        b: lerp(from.b, to.b),
+        a: lerp(from.a, to.a),
+    }
+    .into()
+}
 
 #[derive(Default, Clone, Copy)]
 pub enum ButtonRounded {
@@ -664,6 +737,31 @@ impl RenderOnce for Button {
         let normal_style = style.normal(self.outline, cx);
         let selected_style = style.selected(self.outline, cx);
         let disabled_style = style.disabled(self.outline, cx);
+        // Rhythm (rhythm#570): the hover colors ease in and out instead of
+        // switching. An eased value must be known while rendering, so the
+        // pointer state lives in window state that `on_hover` sets, not in a
+        // paint-time `.hover()` refinement.
+        let hover_state = window.use_keyed_state(
+            ElementId::from((self.id.clone(), "rhythm-hover")),
+            cx,
+            |_, _| false,
+        );
+        let hovered = interactive && !selected && *hover_state.read(cx);
+        let hover_level = gpui_base::motion::transition(
+            ElementId::from((self.id.clone(), "rhythm-hover-level")),
+            if hovered { 1. } else { 0. },
+            gpui_base::motion::Transition::new(Duration::from_millis(if hovered {
+                RHYTHM_HOVER_IN_MS
+            } else {
+                RHYTHM_HOVER_OUT_MS
+            }))
+            // A color change, which reduced motion keeps.
+            .reduced_motion(gpui_base::motion::ReducedMotion::Continue),
+            window,
+            cx,
+        );
+        let (shown_bg, shown_border, shown_fg) =
+            eased_colors(&normal_style, &style.hovered(self.outline, cx), hover_level);
         let icon_size = self.icon_size.unwrap_or_else(|| match self.size {
             Size::Size(v) => Size::Size(v * 0.75),
             _ => self.size,
@@ -751,9 +849,9 @@ impl RenderOnce for Button {
                     .when(border_edges.bottom, |this| this.border_b_1())
             })
             .when(!self.disabled && !selected, |this| {
-                this.border_color(normal_style.border)
-                    .bg(normal_style.bg)
-                    .text_color(normal_style.fg)
+                this.border_color(shown_border)
+                    .bg(shown_bg)
+                    .text_color(shown_fg)
                     .when(normal_style.underline, |this| this.text_decoration_1())
                     // A loading button keeps its normal colors, but must not react
                     // to the pointer, it is not waiting for another click.
@@ -770,18 +868,6 @@ impl RenderOnce for Button {
                                 .group_hover(group, |this| this.bg(idle_bg))
                         })
                     })
-            })
-            .hover(|this| {
-                // Always register the hover style: GPUI only refreshes the cached
-                // hover state while one is present. If a selected button skipped it,
-                // the stale state would keep hover colors after unselecting.
-                if !interactive || selected {
-                    return this;
-                }
-                let hover_style = style.hovered(self.outline, cx);
-                this.bg(hover_style.bg)
-                    .border_color(hover_style.border)
-                    .text_color(hover_style.fg)
             })
             .line_height(relative(1.25))
             .refine_style(&instance_style);
@@ -928,6 +1014,10 @@ impl RenderOnce for Button {
                 on_hover(hovered, window, cx);
             })
         })
+        // Rhythm (rhythm#570): tracks the pointer for the eased colors through
+        // its own hitbox, which never blocks the button's; `on_hover` is taken
+        // by tooltips and callers, and GPUI allows only one.
+        .when(interactive, |this| this.relative().child(hover_tracker(hover_state)))
         .map(|this| {
             if let Some(builder) = self.tooltip_builder {
                 this.managed_tooltip_with(

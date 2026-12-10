@@ -16,7 +16,9 @@ Rhythm uses this fixed 0.12.0 copy through its root `[patch.crates-io]` entry so
 
 **Rebuild tracking.** `build.rs` declares `cargo:rerun-if-changed=locales`, with a comment recording the local patch. Cargo therefore expands the `t!` macros again when a Korean value changes instead of leaving stale strings in an incremental build.
 
-**Vendoring metadata.** The published `README.md` was renamed to `README.upstream.md` so this file could record the patch. `Cargo.toml`, `Cargo.toml.orig`, the Rust sources under `src/`, dependencies, features and the public API are unchanged.
+**Eased button hover (Rhythm #570, user decision 2026-12-10).** `src/button/button.rs` is the only patched Rust source. A `Button` no longer switches to its hover colors through a paint-time `.hover()` refinement: an invisible `hover_tracker` child (a `canvas` with its own non-blocking hitbox, since `on_hover` is taken by tooltips and callers and GPUI allows only one) records the pointer in window state, and `eased_colors` mixes the normal colors towards the hover colors by a gpui-base `motion::transition` level (80 ms in, 180 ms out, kept under reduced motion as a color change; RGB mix where a transparent end takes the other end's color). Interactive buttons gain `.relative()` for that child. Selected, active, disabled and group-hover styling are unchanged. Every change carries a `Rhythm (rhythm#570)` comment.
+
+**Vendoring metadata.** The published `README.md` was renamed to `README.upstream.md` so this file could record the patch. `Cargo.toml`, `Cargo.toml.orig`, dependencies, features and the public API are unchanged; apart from `src/button/button.rs` above, so are the Rust sources under `src/`.
 
 **Calendar header limitation.** Korean month and weekday names come from the new locale entries, but `gpui-base` 0.12.0 owns the calendar header and appends its month button before its year button. `gpui-component` only supplies labels and item styling, so this patch does not change that order or claim a year-first `2026년 12월` header. Correcting it requires a separate base-crate change, not a locale-only patch here.
 
@@ -27,7 +29,7 @@ Rhythm's shared `init_gpui_kit` helper selects the locale with `gpui_kit::compon
 1. Identify the `gpui-component` version required by the new exact `gpui-kit` pin. Verify the cached `.crate`'s SHA-256 against that version's registry checksum in `Cargo.lock` before replacing this directory.
 2. Extract the published files, keep every upstream license and notice, and rename the new upstream README to `README.upstream.md`. Restore this README, the modification comments, the locale rebuild-tracking line in `build.rs`, and the root patch and workspace exclusion if the replacement removed them.
 3. Port every `ko` entry to the new `locales/ui.yml`, translating any newly added keys as well. Update the expected key count in `packaging_tests::every_component_locale_key_has_a_korean_translation` to the new upstream total; that test must cover every key, not only controls Rhythm uses today.
-4. Compare the new component and base calendar sources. Re-check the month/year ordering instead of assuming the limitation still applies or was fixed. Port any separately approved local source change; no Rust source under `src/` is patched in this copy.
+4. Compare the new component and base calendar sources. Re-check the month/year ordering instead of assuming the limitation still applies or was fixed. Port the eased button hover in `src/button/button.rs` (above) and any other separately approved local source change.
 5. After the `gpui-kit` upgrade has been resolved, re-applying only this patch should change only the `gpui-component` package entry in `Cargo.lock`. The upgrade itself also changes `gpui-kit` and related package entries as Cargo resolves them. Update the lockfile offline, inspect those distinctions, then run the tests below and Rhythm's `cargo fmt`, Clippy, full `rhythm` test and CI path checks before committing the upgrade.
 
 ## Testing
@@ -36,7 +38,8 @@ From Rhythm's repository root:
 
 ```sh
 cargo test --locked -p rhythm packaging_tests::every_component_locale_key_has_a_korean_translation -- --exact
+cargo test --locked -p rhythm packaging_tests::the_vendored_button_keeps_its_eased_hover -- --exact
 cargo test --locked -p rhythm ui_test::lists::a_selected_archive_filter_names_its_clear_button_in_korean -- --exact
 ```
 
-The first test parses `locales/ui.yml` line by line and rejects a missing Korean entry or an empty value, including empty quotes. The second opens the real archive filter harness and checks the selected filter clear button's accessible role and Korean name. Neither test starts the app's background loops or uses the real profile.
+The first test parses `locales/ui.yml` line by line and rejects a missing Korean entry or an empty value, including empty quotes. The second checks that the eased button hover is still in `src/button/button.rs` and its timings match Rhythm's `motion.rs`. The third opens the real archive filter harness and checks the selected filter clear button's accessible role and Korean name. Neither test starts the app's background loops or uses the real profile.

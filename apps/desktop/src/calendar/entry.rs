@@ -1,7 +1,7 @@
 //! Agenda rows shared by the calendar's day panel and Today's week pane.
 
 use crate::{
-    a11y,
+    a11y, motion,
     theme::{radius, Palette},
 };
 use gpui_kit::{component::StyledExt as _, prelude::FluentBuilder as _, *};
@@ -101,7 +101,8 @@ impl EntryRow<'_> {
                     .role(Role::Button)
                     .aria_label(label)
                     .aria_description(self.meta.clone())
-                    .hover(|button| button.bg(palette.hover))
+                    .relative()
+                    .child(motion::hover_layer("hover", palette.hover, radius::ROW))
                     .focus_visible(|button| a11y::focus_ring(button, palette.accent))
             })
             .child(self.kind.bar(palette))

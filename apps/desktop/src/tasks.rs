@@ -8,6 +8,7 @@ use crate::{
     clock::{wall_time, ClockFormat},
     fonts,
     icon::{icon, Name},
+    motion,
     reader::archive_error,
     settings::widgets::{disclosure, error_line, footnote, group_title},
     sidebar::{kst_instant, open_task},
@@ -164,7 +165,8 @@ impl TasksPage {
             .border_b_1()
             .border_color(palette.line)
             .rounded(radius::PANEL)
-            .hover(|row| row.bg(palette.hover))
+            .relative()
+            .child(motion::hover_layer("hover", palette.hover, radius::PANEL))
             .child(
                 div()
                     .h_flex()

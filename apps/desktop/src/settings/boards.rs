@@ -517,6 +517,9 @@ impl CardChips {
 }
 
 /// `filter: brightness(1.08)`, the hover of a lit tile or chip.
+/// A hover layer radius that draws a full pill, as `rounded_full` does.
+const ROUND: Pixels = px(999.);
+
 fn brighten(color: Rgba) -> Rgba {
     let channel = |value: f32| (value * 1.08).min(1.);
     Rgba {
@@ -1130,15 +1133,12 @@ impl SourcesPane {
                         .tab_index(0)
                         .cursor_pointer()
                         .map(|switch| {
-                            if on {
-                                switch.hover(|switch| {
-                                    switch
-                                        .bg(brighten(palette.accent_fill))
-                                        .border_color(brighten(palette.accent_fill))
-                                })
+                            let lit = brighten(palette.accent_fill);
+                            switch.relative().child(if on {
+                                motion::hover_layer("hover", lit, radius::CARD).border(lit)
                             } else {
-                                switch.hover(|switch| switch.border_color(palette.secondary))
-                            }
+                                motion::hover_outline("hover", palette.secondary, radius::CARD)
+                            })
                         })
                         .focus_visible(|switch| switch.border_color(palette.accent))
                         .on_press(cx.listener(move |this, _: &ClickEvent, _, cx| {
@@ -1284,7 +1284,11 @@ impl SourcesPane {
                                 // Not while locked (`:not([aria-disabled])`); an
                                 // open category keeps its depth colours.
                                 .when(!locked, |button| {
-                                    button.hover(|button| button.border_color(palette.secondary))
+                                    button.relative().child(motion::hover_outline(
+                                        "hover",
+                                        palette.secondary,
+                                        ROUND,
+                                    ))
                                 }),
                         })
                         .focus_visible(|button| button.border_color(palette.accent))
@@ -1378,16 +1382,25 @@ impl SourcesPane {
                             pill.bg(palette.accent_fill)
                                 .border_color(palette.accent_fill)
                                 .text_color(palette.accent_text)
-                                .hover(|pill| {
-                                    pill.bg(brighten(palette.accent_fill))
-                                        .border_color(brighten(palette.accent_fill))
-                                })
+                                .relative()
+                                .child(
+                                    motion::hover_layer(
+                                        "hover",
+                                        brighten(palette.accent_fill),
+                                        ROUND,
+                                    )
+                                    .border(brighten(palette.accent_fill)),
+                                )
                         } else {
                             pill.bg(palette.surface)
                                 .border_color(palette.line_strong)
                                 .text_color(palette.text_2)
                                 .when(supported && !locked, |pill| {
-                                    pill.hover(|pill| pill.border_color(palette.secondary))
+                                    pill.relative().child(motion::hover_outline(
+                                        "hover",
+                                        palette.secondary,
+                                        ROUND,
+                                    ))
                                 })
                         }
                     })

@@ -13,6 +13,7 @@ use crate::{
     a11y::{self, LiveRegion as _, Opener, Press as _},
     clock,
     icon::{icon, Name},
+    motion,
     reader::notice_date_mark,
     theme::{self, radius, Palette},
 };
@@ -265,12 +266,9 @@ impl Calendar {
             .min_h(px(if narrow { 64. } else { 92. }))
             .when(border, |cell| cell.border_l_1().border_color(palette.line))
             .when(selected, |cell| cell.bg(palette.soft))
-            .hover(|cell| {
-                cell.bg(if selected {
-                    palette.soft
-                } else {
-                    palette.hover
-                })
+            .when(!selected, |cell| {
+                cell.relative()
+                    .child(motion::hover_layer("hover", palette.hover, px(0.)))
             })
             .cursor_pointer()
             .on_press(cx.listener(move |this, _, window, cx| {
@@ -633,7 +631,8 @@ impl Calendar {
                 .gap_2()
                 .p(px(6.))
                 .rounded(radius::ROW)
-                .hover(|row| row.bg(palette.hover))
+                .relative()
+                .child(motion::hover_layer("hover", palette.hover, radius::ROW))
                 .child(done_checkbox)
                 .child(
                     div()

@@ -14,6 +14,7 @@ use crate::{
     clock::{wall_time, ClockFormat},
     dialog, fonts,
     icon::{icon, Name},
+    motion,
     reader::archive_error,
     settings::widgets::{error_line, segmented, Segment},
     theme::{self, radius, Palette},
@@ -366,7 +367,11 @@ impl MealsPage {
                         if selected {
                             tab.bg(palette.surface).shadow_xs()
                         } else {
-                            tab.hover(|tab| tab.bg(palette.hover))
+                            tab.relative().child(motion::hover_layer(
+                                "hover",
+                                palette.hover,
+                                radius::ROW,
+                            ))
                         }
                     })
                     .focus_visible(|tab| tab.border_color(palette.accent))

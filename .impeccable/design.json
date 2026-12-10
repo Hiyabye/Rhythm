@@ -547,6 +547,11 @@
         "purpose": "Page and pane swaps and the AI removal confirm fade in; setup steps enter from the side the user moves towards and the save notice rises; chips inserted into a picker fade in. Entry only, so two copies of a view never coexist."
       },
       {
+        "name": "control-hover",
+        "value": "hover fill, border and button colors: 80ms in, 180ms out, cubicOut",
+        "purpose": "Rows, cells, tabs, tiles, chips and buttons; hover-revealed row actions cross-fade with the row. Press, selection and focus stay immediate."
+      },
+      {
         "name": "spin",
         "value": "spinner turn, linear, repeating",
         "purpose": "Spinner beside busy buttons and progress lines, only while work runs."

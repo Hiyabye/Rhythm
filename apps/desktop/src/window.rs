@@ -1606,7 +1606,10 @@ impl MainWindow {
             .when(active, |item| {
                 item.bg(palette.soft).font_weight(crate::fonts::weight(600))
             })
-            .when(!active, |item| item.hover(|item| item.bg(palette.hover)))
+            .when(!active, |item| {
+                item.relative()
+                    .child(motion::hover_layer("hover", palette.hover, radius::ROW))
+            })
             .focus_visible(|item| a11y::focus_ring(item, palette.accent))
             .map(|item| match lead {
                 Lead::Icon(name) => item.child(
@@ -1967,7 +1970,8 @@ impl MainWindow {
                         .cursor_pointer()
                         .text_size(px(12.))
                         .text_color(palette.secondary)
-                        .hover(|item| item.bg(palette.hover))
+                        .relative()
+                        .child(motion::hover_layer("hover", palette.hover, radius::ROW))
                         .focus_visible(|item| a11y::focus_ring(item, palette.accent))
                         .child("구독한 게시판 없음 · 설정")
                         .on_press(cx.listener(move |this, _: &ClickEvent, _, cx| {

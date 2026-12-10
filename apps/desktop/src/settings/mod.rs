@@ -211,7 +211,13 @@ impl MainWindow {
                     .when(active, |item| {
                         item.bg(palette.soft).font_weight(crate::fonts::weight(600))
                     })
-                    .when(!active, |item| item.hover(|item| item.bg(palette.hover)))
+                    .when(!active, |item| {
+                        item.relative().child(motion::hover_layer(
+                            "hover",
+                            palette.hover,
+                            radius::ROW,
+                        ))
+                    })
                     .focus_visible(|item| a11y::focus_ring(item, palette.accent))
                     .child(
                         icon(pane_icon(item.id))

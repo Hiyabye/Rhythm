@@ -196,6 +196,32 @@ mod packaging_tests {
     use super::identity::{self, Build, Identity, Kind};
     use super::{IDENTIFIER, PRODUCT_NAME};
 
+    /// The vendored `Button` eases its hover colors (#570); re-vendoring
+    /// `gpui-component` must port that change, as its README says.
+    #[test]
+    fn the_vendored_button_keeps_its_eased_hover() {
+        let button = include_str!("../../../vendor/gpui-component/src/button/button.rs");
+        for part in [
+            "fn eased_colors(",
+            "fn hover_tracker(",
+            "ReducedMotion::Continue",
+        ] {
+            assert!(button.contains(part), "vendored Button lost `{part}`");
+        }
+        assert!(
+            !button.contains(".hover(|this| {"),
+            "vendored Button switches hover colors instantly again"
+        );
+        let motion = include_str!("motion.rs");
+        for constant in [
+            "RHYTHM_HOVER_IN_MS: u64 = 80;",
+            "RHYTHM_HOVER_OUT_MS: u64 = 180;",
+        ] {
+            assert!(button.contains(constant), "{constant}");
+        }
+        assert!(motion.contains("HOVER_IN: u64 = 80;") && motion.contains("HOVER_OUT: u64 = 180;"));
+    }
+
     #[test]
     fn every_component_locale_key_has_a_korean_translation() {
         let yaml = include_str!("../../../vendor/gpui-component/locales/ui.yml");
