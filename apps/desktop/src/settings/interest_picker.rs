@@ -5,7 +5,7 @@
 
 use crate::{
     a11y,
-    motion::{self, Enter, EnterExt as _},
+    motion::{self, Enter, EnterExt as _, FlipExt as _},
     theme,
 };
 use gpui_kit::{
@@ -291,65 +291,71 @@ pub(crate) fn picker(
     let palette = *theme::palette(cx);
     let picks = Picks::new(interests);
     let on_toggle = std::rc::Rc::new(on_toggle);
-    div()
-        .id("suggest-list")
-        .role(Role::List)
-        .aria_label("추천 관심 주제")
-        .flex_1()
-        .min_w_0()
-        .h_flex()
-        .flex_wrap()
-        .gap(px(6.))
-        .children(picks.rows().into_iter().map(|PickRow { node, depth }| {
-            let label = node.label;
-            let picked = picks.chosen(label).is_some();
-            let off = picks.blocked(label);
-            let on_toggle = on_toggle.clone();
-            let chip = Button::new(SharedString::from(format!("suggest-{label}")))
-                .custom(hover_accent(&palette, cx))
-                .small()
-                .label(label)
-                .toggled(picked)
-                .when(!node.children.is_empty(), |chip| {
-                    chip.aria_expanded(picks.is_open(node))
-                })
-                .when(off, |chip| chip.tooltip(BLOCKED_TITLE))
-                .min_h(px(26.))
-                .px(px(11.))
-                .border_1()
-                .rounded(theme::radius::PILL)
-                .text_size(px(12.))
-                .map(|chip| {
-                    if picked {
-                        chip.selected(true)
-                            .border_color(palette.accent)
-                            .bg(palette.soft)
-                            .text_color(palette.accent)
-                    } else {
-                        // Narrower chips are dashed until picked.
-                        chip.border_color(palette.line_strong)
-                            .bg(palette.surface)
-                            .text_color(palette.text)
-                            .when(depth > 0, |chip| chip.border_dashed())
-                    }
-                })
-                .when(off, |chip| chip.opacity(0.6))
-                .on_click(move |_, window, cx| on_toggle(&label, window, cx));
-            let item = div()
-                .id(SharedString::from(format!("suggest-item-{label}")))
-                .role(Role::ListItem)
-                .child(a11y::reveal("suggest-unit", chip));
-            if entering.animates(label) {
-                // `pop`: GPUI has no element scale, so it only fades.
-                item.enter(
-                    SharedString::from(format!("suggest-pop-{label}")),
-                    Enter::fade(motion::POP),
-                )
-                .into_any_element()
-            } else {
-                item.into_any_element()
-            }
-        }))
+    // A chip's subtopics arrive after it and the chips after them move
+    // aside to make room, and back when they go.
+    motion::flip_list(
+        "suggest-flip",
+        div()
+            .id("suggest-list")
+            .role(Role::List)
+            .aria_label("추천 관심 주제")
+            .flex_1()
+            .min_w_0()
+            .h_flex()
+            .flex_wrap()
+            .gap(px(6.))
+            .children(picks.rows().into_iter().map(|PickRow { node, depth }| {
+                let label = node.label;
+                let picked = picks.chosen(label).is_some();
+                let off = picks.blocked(label);
+                let on_toggle = on_toggle.clone();
+                let chip = Button::new(SharedString::from(format!("suggest-{label}")))
+                    .custom(hover_accent(&palette, cx))
+                    .small()
+                    .label(label)
+                    .toggled(picked)
+                    .when(!node.children.is_empty(), |chip| {
+                        chip.aria_expanded(picks.is_open(node))
+                    })
+                    .when(off, |chip| chip.tooltip(BLOCKED_TITLE))
+                    .min_h(px(26.))
+                    .px(px(11.))
+                    .border_1()
+                    .rounded(theme::radius::PILL)
+                    .text_size(px(12.))
+                    .map(|chip| {
+                        if picked {
+                            chip.selected(true)
+                                .border_color(palette.accent)
+                                .bg(palette.soft)
+                                .text_color(palette.accent)
+                        } else {
+                            // Narrower chips are dashed until picked.
+                            chip.border_color(palette.line_strong)
+                                .bg(palette.surface)
+                                .text_color(palette.text)
+                                .when(depth > 0, |chip| chip.border_dashed())
+                        }
+                    })
+                    .when(off, |chip| chip.opacity(0.6))
+                    .on_click(move |_, window, cx| on_toggle(&label, window, cx));
+                let item = div()
+                    .id(SharedString::from(format!("suggest-item-{label}")))
+                    .role(Role::ListItem)
+                    .child(a11y::reveal("suggest-unit", chip));
+                let item = if entering.animates(label) {
+                    // `pop`: GPUI has no element scale, so it only fades.
+                    item.enter(
+                        SharedString::from(format!("suggest-pop-{label}")),
+                        Enter::fade(motion::POP),
+                    )
+                    .into_any_element()
+                } else {
+                    item.into_any_element()
+                };
+                item.flip(SharedString::from(format!("suggest-flip-{label}")))
+            })),
+    )
 }
 
 #[cfg(test)]

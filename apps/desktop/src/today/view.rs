@@ -17,7 +17,7 @@ use crate::{
     },
     clock::ClockFormat,
     icon::{icon, Name},
-    motion::{self, Enter, EnterExt as _, HoverOpacityExt as _},
+    motion::{self, Enter, EnterExt as _, FlipExt as _, HoverOpacityExt as _},
     nav::Pane,
     reader::notice_date_mark,
     theme::{self, radius, spacing, text, Palette},
@@ -244,19 +244,24 @@ impl Today {
                         this.child(personalization_link(cx))
                     }),
             )
-            // Keyed by notice, so a dropped pick does not shift the units.
-            .children(
-                picks
-                    .items
-                    .iter()
-                    .map(|pick| {
-                        a11y::reveal(
-                            ("pick-unit", pick.item.id as u64),
-                            self.row(pick, &now, window, cx),
-                        )
-                    })
-                    .collect::<Vec<_>>(),
-            )
+            // Keyed by notice, so a dropped pick does not shift the units;
+            // the picks below it move up into its place.
+            .child(motion::flip_list(
+                "picks-flip",
+                div().v_flex().children(
+                    picks
+                        .items
+                        .iter()
+                        .map(|pick| {
+                            a11y::reveal(
+                                ("pick-unit", pick.item.id as u64),
+                                self.row(pick, &now, window, cx),
+                            )
+                            .flip(("pick-flip", pick.item.id as u64))
+                        })
+                        .collect::<Vec<_>>(),
+                ),
+            ))
     }
 
     fn row(

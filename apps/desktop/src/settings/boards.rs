@@ -27,7 +27,7 @@ use crate::{
     clock::{self, ClockFormat},
     dialog, fonts,
     icon::{icon, Name},
-    motion::{self, Enter, EnterExt as _},
+    motion::{self, Enter, EnterExt as _, FlipExt as _},
     reader::archive_error,
     sidebar,
     theme::{self, radius, Palette},
@@ -1443,7 +1443,7 @@ impl SourcesPane {
                         .flex()
                         .items_center()
                         .child(a11y::reveal("chip-unit", element));
-                    if self.entering.animates(&node.group.id, &key) {
+                    let item = if self.entering.animates(&node.group.id, &key) {
                         // `pop`: GPUI has no element scale, so it only
                         // fades.
                         item.enter(
@@ -1453,7 +1453,9 @@ impl SourcesPane {
                         .into_any_element()
                     } else {
                         item.into_any_element()
-                    }
+                    };
+                    item.flip(SharedString::from(format!("chip-flip-{key}")))
+                        .into_any_element()
                 })
                 .collect()
         } else {
@@ -1521,7 +1523,10 @@ impl SourcesPane {
                     ),
             ))
             .when(enabled, |card| {
-                card.child(
+                // An opened category's chips arrive after it and the chips
+                // after them move aside, and back when it closes.
+                card.child(motion::flip_list(
+                    SharedString::from(format!("board-chips-flip-{}", node.group.id)),
                     div()
                         .id(SharedString::from(format!("board-chips-{}", node.group.id)))
                         .role(Role::List)
@@ -1530,7 +1535,7 @@ impl SourcesPane {
                         .flex_wrap()
                         .gap(px(8.))
                         .children(items),
-                )
+                ))
             })
             .into_any_element()
     }
