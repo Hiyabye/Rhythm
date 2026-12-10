@@ -481,8 +481,13 @@ impl MainWindow {
 }
 
 /// The save notice (`.save-notice`): bottom right of the window, rising 8 px
-/// as it appears. `key` changes with every notice so each one animates.
-pub(crate) fn save_notice(notice: SharedString, key: u64, cx: &App) -> impl IntoElement {
+/// as it appears and fading out as it leaves. Its key changes with every
+/// notice so each one animates.
+pub(crate) fn save_notice(
+    shown: &motion::Presence<(SharedString, u64)>,
+    cx: &App,
+) -> impl IntoElement {
+    let (notice, key) = shown.value.clone();
     let palette = theme::palette(cx);
     // A new notice is a new node (the key is in its ID), so each one is
     // announced (`aria-live="polite"`).
@@ -507,6 +512,7 @@ pub(crate) fn save_notice(notice: SharedString, key: u64, cx: &App) -> impl Into
         .text_color(palette.accent)
         .child(icon(Name::Check).size(px(15.)))
         .child(text::META.apply(div()).child(notice))
+        .map(|notice| shown.fade_out(notice))
         .enter(("save-notice", key), Enter::fade(motion::FLY).from(0., 8.))
 }
 

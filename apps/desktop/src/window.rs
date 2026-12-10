@@ -1989,8 +1989,13 @@ impl MainWindow {
         entries
     }
 
-    fn error_banner(&self, cx: &Context<Self>) -> Option<a11y::Live> {
-        let error = self.error.as_ref()?;
+    /// The window's error and whether it offers 다시 시도 (nothing has
+    /// loaded yet).
+    fn error_banner(
+        &self,
+        (error, retry): &(SharedString, bool),
+        cx: &Context<Self>,
+    ) -> a11y::Live {
         let title = "작업을 완료하지 못했습니다";
         let palette = theme::palette(cx);
         let mut banner = banner_frame(
@@ -2005,7 +2010,7 @@ impl MainWindow {
             error.clone(),
             palette.danger,
         ));
-        if self.snapshot.is_none() {
+        if *retry {
             banner = banner.child(
                 Button::new("shell-error-retry")
                     .link()
@@ -2018,12 +2023,13 @@ impl MainWindow {
                     })),
             );
         }
-        Some(banner.live(accesskit::Live::Assertive))
+        banner.live(accesskit::Live::Assertive)
     }
 
-    fn restore_banner(&self, cx: &Context<Self>) -> Option<a11y::Live> {
+    /// What the restore banner says after its title, while a finished
+    /// restore is announced.
+    fn restore_detail(cx: &App) -> Option<String> {
         let outcome = cx.try_global::<RestoreAnnouncement>()?.0.as_ref()?;
-        let title = "백업 복원을 마쳤습니다";
         let mut detail = format!(
             "공지 {}건과 첨부 자료 {}개를 복원하고 무결성을 확인했습니다.",
             count(outcome.documents()),
@@ -2042,87 +2048,98 @@ impl MainWindow {
             ));
         }
         detail.push_str(" 이전 데이터는 복구용으로 데이터 폴더에 남아 있습니다.");
-        let palette = theme::palette(cx);
-        Some(
-            banner_frame(
-                "restore-banner",
-                Role::Status,
-                format!("{title}. {detail}"),
-                palette,
-            )
-            .child(banner_copy(
-                ["restore-banner-title", "restore-banner-detail"],
-                title,
-                detail,
-                palette.secondary,
-            ))
-            .child(
-                Button::new("restore-banner-dismiss")
-                    .link()
-                    .small()
-                    .label("닫기")
-                    .on_click(cx.listener(|_, _: &ClickEvent, _, cx| {
-                        cx.global_mut::<RestoreAnnouncement>().0 = None;
-                        cx.notify();
-                    })),
-            )
-            .live(accesskit::Live::Polite),
-        )
+        Some(detail)
     }
 
-    fn update_banner(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+    fn restore_banner(detail: String, cx: &Context<Self>) -> a11y::Live {
+        let title = "백업 복원을 마쳤습니다";
+        let palette = theme::palette(cx);
+        banner_frame(
+            "restore-banner",
+            Role::Status,
+            format!("{title}. {detail}"),
+            palette,
+        )
+        .child(banner_copy(
+            ["restore-banner-title", "restore-banner-detail"],
+            title,
+            detail,
+            palette.secondary,
+        ))
+        .child(
+            Button::new("restore-banner-dismiss")
+                .link()
+                .small()
+                .label("닫기")
+                .on_click(cx.listener(|_, _: &ClickEvent, _, cx| {
+                    cx.global_mut::<RestoreAnnouncement>().0 = None;
+                    cx.notify();
+                })),
+        )
+        .live(accesskit::Live::Polite)
+    }
+
+    /// The save notice, kept while it fades out after a change of page.
+    fn save_notice(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        let notice = self.notice.clone().map(|notice| (notice, self.notice_key));
+        motion::presence("save-notice-presence", notice, window, cx)
+            .map(|shown| settings::save_notice(&shown, cx))
+    }
+
+    /// The version the update banner offers, unless it was put off or the
+    /// page is 설정 (which has its own update section).
+    fn update_version(&self, cx: &App) -> Option<String> {
         if matches!(self.page, Page::Settings(_)) {
             return None;
         }
         let announcement = cx.try_global::<UpdateAnnouncement>()?;
         let info = announcement.available.as_ref()?;
-        if announcement.dismissed_version.as_deref() == Some(info.version.as_str()) {
-            return None;
-        }
-        let version = info.version.clone();
+        (announcement.dismissed_version.as_deref() != Some(info.version.as_str()))
+            .then(|| info.version.clone())
+    }
+
+    fn update_banner(version: String, cx: &mut Context<Self>) -> a11y::Live {
         let title = format!("Rhythm {version} 버전을 설치할 수 있습니다");
         let detail = "설정 → 데이터 및 정보에서 내려받으면 서명을 확인하고 설치 여부를 묻습니다. 그 전에는 아무것도 바뀌지 않습니다.";
         let palette = theme::palette(cx);
-        Some(
-            banner_frame(
-                "update-banner",
-                Role::Status,
-                format!("{title}. {detail}"),
-                palette,
-            )
-            .child(banner_copy(
-                ["update-banner-title", "update-banner-detail"],
-                title,
-                detail,
-                palette.secondary,
-            ))
-            .child(
-                div()
-                    .h_flex()
-                    .gap_2()
-                    .child(
-                        Button::new("update-banner-open")
-                            .link()
-                            .small()
-                            .label("업데이트 보기")
-                            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                                this.open_settings(Pane::Data, cx);
-                                this.focus_to = Some(PageFocus::About);
-                            })),
-                    )
-                    .child(
-                        Button::new("update-banner-dismiss")
-                            .link()
-                            .small()
-                            .label("나중에")
-                            .on_click(move |_, _, cx| {
-                                cx.global_mut::<UpdateAnnouncement>().dismissed_version =
-                                    Some(version.clone());
-                            }),
-                    ),
-            )
-            .live(accesskit::Live::Polite),
+        banner_frame(
+            "update-banner",
+            Role::Status,
+            format!("{title}. {detail}"),
+            palette,
         )
+        .child(banner_copy(
+            ["update-banner-title", "update-banner-detail"],
+            title,
+            detail,
+            palette.secondary,
+        ))
+        .child(
+            div()
+                .h_flex()
+                .gap_2()
+                .child(
+                    Button::new("update-banner-open")
+                        .link()
+                        .small()
+                        .label("업데이트 보기")
+                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                            this.open_settings(Pane::Data, cx);
+                            this.focus_to = Some(PageFocus::About);
+                        })),
+                )
+                .child(
+                    Button::new("update-banner-dismiss")
+                        .link()
+                        .small()
+                        .label("나중에")
+                        .on_click(move |_, _, cx| {
+                            cx.global_mut::<UpdateAnnouncement>().dismissed_version =
+                                Some(version.clone());
+                        }),
+                ),
+        )
+        .live(accesskit::Live::Polite)
     }
 
     /// The page title, and below it the scope of 받은 소식 or 오늘's date and
@@ -2190,6 +2207,9 @@ impl MainWindow {
             })
     }
 }
+
+/// The gap between the parts of the page column (`gap_4`).
+const PAGE_GAP: Pixels = px(16.);
 
 /// The selection indicator gliding between sidebar entries.
 const SIDEBAR_GLIDE: &str = "sidebar-glide";
@@ -2609,6 +2629,28 @@ impl Render for MainWindow {
             (None, page) => format!("page-{page:?}"),
         };
         self.sidebar_focus.prune(window);
+        let save_notice = self.save_notice(window, cx);
+        // Banners grow in and fold away; the page column's gap goes with them.
+        let error = self
+            .error
+            .clone()
+            .map(|error| (error, self.snapshot.is_none()));
+        let error_banner = motion::presence("shell-error-presence", error, window, cx)
+            .map(|shown| shown.reveal(self.error_banner(&shown.value, cx), PAGE_GAP));
+        let restore_banner = motion::presence(
+            "restore-banner-presence",
+            Self::restore_detail(cx),
+            window,
+            cx,
+        )
+        .map(|shown| shown.reveal(Self::restore_banner(shown.value.clone(), cx), PAGE_GAP));
+        let update_banner = motion::presence(
+            "update-banner-presence",
+            self.update_version(cx),
+            window,
+            cx,
+        )
+        .map(|shown| shown.reveal(Self::update_banner(shown.value.clone(), cx), PAGE_GAP));
         let palette = theme::palette(cx);
         let width = window.viewport_size().width;
         let icon_column = width <= spacing::NARROW_WIDTH;
@@ -2646,18 +2688,18 @@ impl Render for MainWindow {
                     .px(content_x)
                     .when(icon_column, |page| page.pt(px(22.)).pb(px(32.)))
                     .when(!icon_column, |page| page.py_6())
-                    .gap_4()
+                    .gap(PAGE_GAP)
                     // The reader shows the notice's own title instead.
                     .when(reader.is_none(), |page| {
                         page.child(a11y::reveal("header-unit", self.header(cx)))
                     })
-                    .when_some(self.error_banner(cx), |page, banner| {
+                    .when_some(error_banner, |page, banner| {
                         page.section("shell-error-unit", banner)
                     })
-                    .when_some(self.restore_banner(cx), |page, banner| {
+                    .when_some(restore_banner, |page, banner| {
                         page.section("restore-banner-unit", banner)
                     })
-                    .when_some(self.update_banner(cx), |page, banner| {
+                    .when_some(update_banner, |page, banner| {
                         page.section("update-banner-unit", banner)
                     })
                     // Page swaps animate entry only, so two pages never coexist.
@@ -2668,9 +2710,7 @@ impl Render for MainWindow {
                     ),
             ))
             .children(week)
-            .when_some(self.notice.clone(), |root, notice| {
-                root.child(settings::save_notice(notice, self.notice_key, cx))
-            })
+            .when_some(save_notice, |root, notice| root.child(notice))
             .child(self.skip_link(palette, cx))
             // Escape closes the reader from anywhere in the window; popovers,
             // selects and dialogs bind Escape in deeper contexts (or outside
@@ -2742,14 +2782,13 @@ impl MainWindow {
         });
         self.sync_setup(window, cx);
         let body = self.setup_view(window, cx);
+        let save_notice = self.save_notice(window, cx);
         div()
             .font_features(text::tabular())
             .relative()
             .size_full()
             .child(body)
-            .when_some(self.notice.clone(), |root, notice| {
-                root.child(settings::save_notice(notice, self.notice_key, cx))
-            })
+            .when_some(save_notice, |root, notice| root.child(notice))
             .into_any_element()
     }
 }

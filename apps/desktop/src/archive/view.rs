@@ -268,16 +268,17 @@ impl ArchiveList {
         )
     }
 
-    fn feed_banner(&self, cx: &mut Context<Self>) -> Option<a11y::Node> {
+    /// What the feed banner says, while 받은 소식 must say something about
+    /// the feed: whether it is an error, its title and its detail.
+    fn feed_state(&self) -> Option<(bool, String, &'static str)> {
         if self.page != Page::Inbox || !self.enabled.contains(&extensions::NOTICES) {
             return None;
         }
         let feed = self.feed.as_ref().filter(|feed| {
             !feed.running && (feed.result.as_deref() == Some("update_required") || feed.stale)
         })?;
-        let palette = theme::palette(cx);
         let when = crate::clock::archive_date(feed.generated_at.as_deref(), Some(self.clock));
-        let (error, title, detail) = match feed.result.as_deref() {
+        Some(match feed.result.as_deref() {
             Some("update_required") => (
                 true,
                 "공지 피드를 받으려면 앱을 업데이트하세요".to_owned(),
@@ -293,68 +294,74 @@ impl ArchiveList {
                 format!("공지 피드가 {when} 이후 갱신되지 않았습니다"),
                 "서버에서 3시간 넘게 새 피드를 만들지 못했습니다. 받은 공지는 그대로 볼 수 있고, 갱신되면 자동으로 받습니다.",
             ),
-        };
+        })
+    }
+
+    fn feed_banner(
+        &self,
+        (error, title, detail): &(bool, String, &'static str),
+        cx: &mut Context<Self>,
+    ) -> a11y::Node {
+        let (error, title, detail) = (*error, title.clone(), *detail);
+        let palette = theme::palette(cx);
         // `.banner` (`role="status"`): named but silent. It is the feed's
         // standing state, and accesskit_macos announces a live node each
         // time the list mounts again (after the reader, on every visit).
-        Some(
-            div()
-                .id("feed-banner")
-                .test_support()
-                .role(Role::Status)
-                .aria_label(format!("{title}. {detail}"))
-                .h_flex()
-                .items_start()
-                .gap(px(10.))
-                .px(px(14.))
-                .py(px(11.))
-                .mb(px(14.))
-                .border_1()
-                .rounded(radius::PANEL)
-                .text_size(px(13.))
-                .line_height(relative(1.6))
-                .map(|this| match error {
-                    true => this.border_color(palette.danger).text_color(palette.danger),
-                    false => this.border_color(palette.line).bg(palette.pane),
-                })
-                .child(
-                    icon(Name::Info)
-                        .size(px(20.))
-                        .mt(px(2.))
-                        .flex_shrink_0()
-                        .text_color(if error {
-                            palette.danger
-                        } else {
-                            palette.accent
-                        }),
-                )
-                .child(
-                    div()
-                        .v_flex()
-                        .flex_1()
-                        .min_w_0()
-                        .child(div().font_weight(crate::fonts::weight(600)).child(title))
-                        .child(
-                            div()
-                                .mt(px(1.))
-                                .text_color(if error {
-                                    palette.danger
-                                } else {
-                                    palette.secondary
-                                })
-                                .child(detail),
-                        ),
-                )
-                .child(
-                    Button::new("feed-status")
-                        .link()
-                        .role(Role::Button)
-                        .label("상태 보기")
-                        .on_click(cx.listener(|_, _: &ClickEvent, _, cx| {
-                            cx.emit(ListEvent::Settings(Pane::Boards))
-                        })),
-                ),
-        )
+        div()
+            .id("feed-banner")
+            .test_support()
+            .role(Role::Status)
+            .aria_label(format!("{title}. {detail}"))
+            .h_flex()
+            .items_start()
+            .gap(px(10.))
+            .px(px(14.))
+            .py(px(11.))
+            .border_1()
+            .rounded(radius::PANEL)
+            .text_size(px(13.))
+            .line_height(relative(1.6))
+            .map(|this| match error {
+                true => this.border_color(palette.danger).text_color(palette.danger),
+                false => this.border_color(palette.line).bg(palette.pane),
+            })
+            .child(
+                icon(Name::Info)
+                    .size(px(20.))
+                    .mt(px(2.))
+                    .flex_shrink_0()
+                    .text_color(if error {
+                        palette.danger
+                    } else {
+                        palette.accent
+                    }),
+            )
+            .child(
+                div()
+                    .v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .child(div().font_weight(crate::fonts::weight(600)).child(title))
+                    .child(
+                        div()
+                            .mt(px(1.))
+                            .text_color(if error {
+                                palette.danger
+                            } else {
+                                palette.secondary
+                            })
+                            .child(detail),
+                    ),
+            )
+            .child(
+                Button::new("feed-status")
+                    .link()
+                    .role(Role::Button)
+                    .label("상태 보기")
+                    .on_click(cx.listener(|_, _: &ClickEvent, _, cx| {
+                        cx.emit(ListEvent::Settings(Pane::Boards))
+                    })),
+            )
     }
 
     fn list_heading(&self, cx: &mut Context<Self>) -> Div {
@@ -1054,6 +1061,14 @@ impl Render for ArchiveList {
         self.sync_filters(window, cx);
         self.row_focus.prune(window);
         self.apply_focus(window, cx);
+        // The banner's 14 px below it is padding, so it folds away with it.
+        let feed_banner = motion::presence("feed-banner-presence", self.feed_state(), window, cx)
+            .map(|shown| {
+                shown.reveal(
+                    div().pb(px(14.)).child(self.feed_banner(&shown.value, cx)),
+                    px(0.),
+                )
+            });
         let palette = theme::palette(cx);
         let unclassified = self
             .result
@@ -1074,7 +1089,7 @@ impl Render for ArchiveList {
                 this.child(a11y::reveal("search-unit", self.search_form(cx)))
             })
             .child(a11y::reveal("toolbar-unit", self.toolbar(cx)))
-            .children(self.feed_banner(cx).map(|banner| a11y::reveal("feed-unit", banner)))
+            .children(feed_banner.map(|banner| a11y::reveal("feed-unit", banner)))
             .child(a11y::reveal("heading-unit", self.list_heading(cx)))
             .when_some(unclassified, |this, unclassified| {
                 this.child(footnote(

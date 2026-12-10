@@ -224,6 +224,15 @@ impl Harness {
             .await;
     }
 
+    /// Plays the entrances and exits a change starts (banners growing in and
+    /// folding away) to their end on GPUI's test clock: a frame starts them,
+    /// then the clock passes them all.
+    pub(crate) fn settle_motion(&self, cx: &mut TestAppContext) {
+        self.read(cx, |_, _| ());
+        cx.executor().advance_clock(Duration::from_millis(500));
+        cx.run_until_parked();
+    }
+
     /// Presses `key` in the window.
     pub(crate) fn press(&self, cx: &mut TestAppContext, key: &str) {
         self.read(cx, |window, cx| window.press(key, cx));
@@ -708,8 +717,8 @@ async fn cancelling_update_confirmation_preserves_the_staged_install_action(
 
 mod update_banner {
     use super::{
-        click, click_in, enabled, focused, open_page, settle, shown, window, App, Harness, Role,
-        Start, TestAppContext,
+        click, click_in, enabled, focused, open_page, settle, shown, title, window, App, Harness,
+        Role, Start, TestAppContext,
     };
     use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
     use rhythm_core::{app::UpdateInfo, shell::Event};
@@ -751,6 +760,7 @@ mod update_banner {
             assert!(window.try_find("update-banner").is_none());
         });
         cx.update(|cx| announce("9.9.9", cx));
+        harness.settle_motion(cx);
         harness.read(cx, |window, cx| {
             assert_eq!(
                 window
@@ -768,6 +778,7 @@ mod update_banner {
                     .is_some_and(|heading| heading.visible() && focused(heading))
             })
             .await;
+        harness.settle_motion(cx);
         harness.read(cx, |window, cx| {
             assert_eq!(
                 window.find("settings-pane-title").label(),
@@ -780,10 +791,12 @@ mod update_banner {
             assert!(window.try_find("update-banner").is_none());
             open_page(window, "오늘", cx);
         });
+        harness.settle_motion(cx);
         harness.read(cx, |window, cx| {
             assert!(enabled(window, "나중에"));
             click(window, "나중에", cx);
         });
+        harness.settle_motion(cx);
         harness.read(cx, |window, _| {
             assert!(window.try_find("update-banner").is_none());
         });
@@ -799,6 +812,38 @@ mod update_banner {
         harness.reopen(cx).await;
         harness.read(cx, |window, _| {
             assert!(shown(window, "Rhythm 9.9.10 버전을 설치할 수 있습니다"));
+        });
+        harness.finish(cx).await;
+    }
+
+    #[gpui_kit::test]
+    async fn a_dismissed_banner_folds_away_without_answering_clicks(cx: &mut TestAppContext) {
+        let harness = Harness::open(
+            cx,
+            Start {
+                updater: Some("9.9.9"),
+                ..Start::default()
+            },
+        )
+        .await;
+        cx.update(|cx| announce("9.9.9", cx));
+        harness.settle_motion(cx);
+        harness.read(cx, |window, cx| click(window, "나중에", cx));
+        harness.read(cx, |window, cx| {
+            assert!(
+                window.try_find("update-banner").is_some(),
+                "the banner stays on screen while it leaves"
+            );
+            click(window, "업데이트 보기", cx);
+        });
+        harness.settle_motion(cx);
+        harness.read(cx, |window, _| {
+            assert!(window.try_find("update-banner").is_none());
+            assert_eq!(
+                title(window).as_deref(),
+                Some("오늘"),
+                "a leaving banner's buttons no longer answer"
+            );
         });
         harness.finish(cx).await;
     }
@@ -841,6 +886,7 @@ mod update_banner {
         )
         .await;
         cx.update(|cx| announce("9.9.8", cx));
+        harness.settle_motion(cx);
         harness.read(cx, |window, cx| {
             assert!(shown(window, "Rhythm 9.9.8 버전을 설치할 수 있습니다"));
             click(window, "업데이트 보기", cx);
@@ -865,6 +911,7 @@ mod update_banner {
             .until(cx, |window, _| shown(window, "최신 버전입니다."))
             .await;
         harness.read(cx, |window, cx| open_page(window, "오늘", cx));
+        harness.settle_motion(cx);
         harness.read(cx, |window, _| {
             assert!(
                 window.try_find("update-banner").is_none(),
@@ -962,6 +1009,7 @@ mod update_banner {
             assert!(window.try_find("update-banner").is_none())
         });
         cx.update(|cx| announce("9.9.10", cx));
+        harness.settle_motion(cx);
         harness.read(cx, |window, cx| {
             assert!(shown(window, "Rhythm 9.9.10 버전을 설치할 수 있습니다"));
             click(window, "나중에", cx);
@@ -975,6 +1023,7 @@ mod update_banner {
             }
         })
         .await;
+        harness.settle_motion(cx);
         harness.read(cx, |window, _| {
             assert!(
                 window.try_find("update-banner").is_none(),
