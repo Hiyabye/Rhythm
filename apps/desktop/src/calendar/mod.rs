@@ -302,12 +302,23 @@ impl Calendar {
     }
 
     fn select(&mut self, day: NaiveDate, cx: &mut Context<Self>) {
+        let range_changed = self.move_to(day);
+        self.close_form();
+        self.reveal_day = false;
+        if range_changed {
+            self.reload(cx);
+        }
+        cx.notify();
+    }
+
+    /// Selects `day`; a month change sets the side the new month enters
+    /// from. Returns whether the month changed.
+    fn move_to(&mut self, day: NaiveDate) -> bool {
         let (from, to) = (
             (self.selected.year(), self.selected.month()),
             (day.year(), day.month()),
         );
-        let range_changed = from != to;
-        if range_changed {
+        if from != to {
             self.month_shift = if to > from {
                 motion::STEP_SHIFT
             } else {
@@ -315,12 +326,13 @@ impl Calendar {
             };
         }
         self.selected = day;
-        self.close_form();
-        self.reveal_day = false;
-        if range_changed {
-            self.reload(cx);
-        }
-        cx.notify();
+        from != to
+    }
+
+    /// The reader opened over the calendar: the month is drawn afresh when
+    /// it closes, so it shows in place rather than replaying its last turn.
+    pub(crate) fn settle_month(&mut self) {
+        self.month_shift = 0.;
     }
 
     fn close_form(&mut self) {
@@ -694,7 +706,9 @@ impl Calendar {
                             ) {
                                 let from = this.save_from.take().unwrap_or_default();
                                 this.end_form(from);
-                                this.selected = day.parse().unwrap_or(this.selected);
+                                if let Ok(day) = day.parse() {
+                                    this.move_to(day);
+                                }
                                 this.feedback = Some(message.into());
                             }
                             this.activity = Activity::Refreshing;

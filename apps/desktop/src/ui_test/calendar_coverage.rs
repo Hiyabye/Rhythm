@@ -699,6 +699,36 @@ async fn editing_a_todo_moves_it_and_keeps_the_destination_selected(cx: &mut Tes
 }
 
 #[gpui_kit::test]
+async fn a_todo_saved_into_the_next_month_brings_it_in_from_the_right(cx: &mut TestAppContext) {
+    let to = month_day(1)
+        .checked_add_months(chrono::Months::new(1))
+        .unwrap();
+    let from = to - Days::new(1);
+    let seed = |store: &Store, _: &str| seed_todo(store, "보고서 제출", from, false);
+    let harness = calendar(cx, &[extensions::CALENDAR], Some(&seed)).await;
+    harness
+        .until(cx, |window, _| cell_mentions(window, from, "할 일 1개"))
+        .await;
+    set_cell(&harness, cx, from);
+    press_button(&harness, cx, "보고서 제출 수정").await;
+    finish_prefill(&harness, cx).await;
+    harness.read(cx, |window, cx| choose_todo_date(window, cx, from, to));
+    press_button(&harness, cx, "저장").await;
+    harness
+        .until(cx, |window, _| day_selected(window, to))
+        .await;
+    let arriving = harness.read(cx, |window, _| {
+        window.find(to.to_string()).bounds().origin.x
+    });
+    harness.settle_motion(cx);
+    let resting = harness.read(cx, |window, _| {
+        window.find(to.to_string()).bounds().origin.x
+    });
+    assert!(arriving > resting, "{arriving:?} then {resting:?}");
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
 async fn reminders_open_their_todo_day_before_and_after_the_window_listens(
     cx: &mut TestAppContext,
 ) {
