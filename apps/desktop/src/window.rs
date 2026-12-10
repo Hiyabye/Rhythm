@@ -14,7 +14,7 @@ use crate::{
     clock::ClockFormat,
     icon::{beat, icon, Name},
     meals::{MealsEvent, MealsPage},
-    motion::{self, Enter, EnterExt as _},
+    motion::{self, Enter, EnterExt as _, GlideTargetExt as _},
     nav::{self, Arrival, Deferred, Page, Pane, Replay, Route, RoutedClicks},
     reader::{self, CloseReader, NoticeReader, ReaderEvent},
     settings::{
@@ -1568,7 +1568,7 @@ impl MainWindow {
         target: (Page, String, String),
         icon_column: bool,
         cx: &mut Context<Self>,
-    ) -> a11y::Node {
+    ) -> motion::GlideTarget<a11y::Node> {
         let palette = theme::palette(cx);
         let board = matches!(lead, Lead::Swatch(..));
         let label = label.into();
@@ -1580,7 +1580,7 @@ impl MainWindow {
         let id = id.into();
         let focus = self.sidebar_focus.get(id.clone(), cx);
         div()
-            .id(id)
+            .id(id.clone())
             .test_support()
             .track_focus(&focus)
             .role(Role::Button)
@@ -1603,9 +1603,8 @@ impl MainWindow {
             .rounded(radius::ROW)
             .cursor_pointer()
             .text_size(px(13.))
-            .when(active, |item| {
-                item.bg(palette.soft).font_weight(crate::fonts::weight(600))
-            })
+            // The `SIDEBAR_GLIDE` indicator paints the selected background.
+            .when(active, |item| item.font_weight(crate::fonts::weight(600)))
             .when(!active, |item| {
                 item.relative()
                     .child(motion::hover_layer("hover", palette.hover, radius::ROW))
@@ -1683,6 +1682,7 @@ impl MainWindow {
                 let (page, scope, category) = target.clone();
                 this.navigate(page, scope, category, cx)
             }))
+            .glide_target(SIDEBAR_GLIDE, id, active)
     }
 
     fn sidebar(
@@ -1738,6 +1738,12 @@ impl MainWindow {
             .border_r_1()
             .border_color(palette.line)
             .bg(palette.sidebar)
+            // First, so it paints under every entry, 설정 included.
+            .child(
+                motion::glide(SIDEBAR_GLIDE)
+                    .bg(palette.soft)
+                    .rounded(radius::ROW),
+            )
             .child(
                 // `.brand`; the Beat mark is decorative and the icon column
                 // hides the word. Wide-only margin puts the mark at 20 px
@@ -2185,6 +2191,9 @@ impl MainWindow {
     }
 }
 
+/// The selection indicator gliding between sidebar entries.
+const SIDEBAR_GLIDE: &str = "sidebar-glide";
+
 /// What leads a sidebar entry: a page's icon or a board's family swatch.
 #[derive(Clone, Copy)]
 enum Lead<'a> {
@@ -2592,9 +2601,12 @@ impl Render for MainWindow {
                 None,
             ) => div().into_any_element(),
         };
-        let key = match &reader {
-            Some(reader) => format!("reader-{}", reader.entity_id()),
-            None => format!("page-{:?}", self.page),
+        let key = match (&reader, self.page) {
+            (Some(reader), _) => format!("reader-{}", reader.entity_id()),
+            // The pane list stays while the pane changes, so its selection
+            // can glide; `settings` fades the pane in instead.
+            (None, Page::Settings(_)) => "page-settings".into(),
+            (None, page) => format!("page-{page:?}"),
         };
         self.sidebar_focus.prune(window);
         let palette = theme::palette(cx);

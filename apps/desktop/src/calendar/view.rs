@@ -13,7 +13,7 @@ use crate::{
     a11y::{self, LiveRegion as _, Opener, Press as _},
     clock,
     icon::{icon, Name},
-    motion,
+    motion::{self, GlideTargetExt as _},
     reader::notice_date_mark,
     theme::{self, radius, Palette},
 };
@@ -34,6 +34,9 @@ use gpui_kit::{
 use rhythm_core::storage::calendar::CalendarTodo;
 
 const CELL_LIMIT: usize = 3;
+
+/// The selection indicator gliding between the days of the grid.
+const DAY_GLIDE: &str = "calendar-day-glide";
 
 impl Calendar {
     fn toolbar(&self, cx: &mut Context<Self>) -> Div {
@@ -154,6 +157,7 @@ impl Calendar {
             .border_color(palette.line)
             .rounded(radius::PANEL)
             .overflow_hidden()
+            .child(motion::glide(DAY_GLIDE).bg(palette.soft))
             .child(
                 div()
                     .id("calendar-weekdays")
@@ -188,11 +192,13 @@ impl Calendar {
                             .items_stretch()
                             .border_t_1()
                             .border_color(palette.line)
-                            .children(
-                                week.into_iter()
-                                    .enumerate()
-                                    .map(|(j, day)| self.cell(day, j > 0, narrow, palette, cx)),
-                            );
+                            .children(week.into_iter().enumerate().map(|(j, day)| {
+                                self.cell(day, j > 0, narrow, palette, cx).glide_target(
+                                    DAY_GLIDE,
+                                    SharedString::from(day.to_string()),
+                                    day == self.selected,
+                                )
+                            }));
                         a11y::reveal(format!("calendar-week-{start}"), row)
                     })
                     .collect::<Vec<_>>(),
@@ -265,7 +271,7 @@ impl Calendar {
             .flex_1()
             .min_h(px(if narrow { 64. } else { 92. }))
             .when(border, |cell| cell.border_l_1().border_color(palette.line))
-            .when(selected, |cell| cell.bg(palette.soft))
+            // The `DAY_GLIDE` indicator paints the selected day.
             .when(!selected, |cell| {
                 cell.relative()
                     .child(motion::hover_layer("hover", palette.hover, px(0.)))

@@ -14,7 +14,7 @@ use crate::{
     clock::{wall_time, ClockFormat},
     dialog, fonts,
     icon::{icon, Name},
-    motion,
+    motion::{self, GlideTargetExt as _},
     reader::archive_error,
     settings::widgets::{error_line, segmented, Segment},
     theme::{self, radius, Palette},
@@ -35,6 +35,8 @@ use gpui_kit::{
 use rhythm_core::storage::meals::{MealStatus, MealWeek, Meals};
 
 const LOADING: &str = "식단을 불러오는 중입니다…";
+/// The selection indicator gliding between the day tabs.
+const DAY_GLIDE: &str = "meal-day-glide";
 const NOTE: &str =
     "식단은 서강대학교 공지와 함께 받아 옵니다. 서강대학교 공지를 끄면 새 메뉴표를 받지 않습니다.";
 const WEEK_SWITCH: [Segment<bool>; 2] = [
@@ -323,6 +325,12 @@ impl MealsPage {
             .pb(px(8.))
             .border_b_1()
             .border_color(palette.line)
+            .child(
+                motion::glide(DAY_GLIDE)
+                    .bg(palette.surface)
+                    .rounded(radius::ROW)
+                    .shadow_xs(),
+            )
             .children(week.days.iter().take(7).enumerate().map(|(index, entry)| {
                 let selected = self.selected == index;
                 let today = self.is_today(&entry.day, loaded);
@@ -363,16 +371,13 @@ impl MealsPage {
                     } else {
                         palette.secondary
                     })
-                    .map(|tab| {
-                        if selected {
-                            tab.bg(palette.surface).shadow_xs()
-                        } else {
-                            tab.relative().child(motion::hover_layer(
-                                "hover",
-                                palette.hover,
-                                radius::ROW,
-                            ))
-                        }
+                    // The `DAY_GLIDE` indicator paints the selected tab.
+                    .when(!selected, |tab| {
+                        tab.relative().child(motion::hover_layer(
+                            "hover",
+                            palette.hover,
+                            radius::ROW,
+                        ))
                     })
                     .focus_visible(|tab| tab.border_color(palette.accent))
                     .cursor_pointer()
@@ -391,6 +396,7 @@ impl MealsPage {
                             .child(WEEKDAYS[index]),
                     )
                     .child(div().child(short(&entry.day)))
+                    .glide_target(DAY_GLIDE, index, selected)
             }))
     }
 
