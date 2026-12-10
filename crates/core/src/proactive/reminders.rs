@@ -151,9 +151,7 @@ pub(super) fn activate(
 }
 
 fn token() -> Result<String, String> {
-    let mut bytes = [0_u8; 32];
-    getrandom::fill(&mut bytes).map_err(|_| "할 일 알림 보안 토큰을 만들지 못했습니다.")?;
-    Ok(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
+    crate::random_hex::<32>().map_err(|_| "할 일 알림 보안 토큰을 만들지 못했습니다.".to_string())
 }
 
 #[cfg(any(windows, test))]

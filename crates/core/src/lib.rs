@@ -35,13 +35,26 @@ async fn write_synced(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<(
     file.sync_all().await
 }
 
-/// Formats stored SHA-256 digests as 64 lowercase hexadecimal characters.
-fn sha256_hex(hash: sha2::digest::Output<sha2::Sha256>) -> String {
+/// Lowercase hexadecimal, two characters per byte.
+fn hex(bytes: &[u8]) -> String {
     use std::fmt::Write as _;
 
-    let mut hex = String::with_capacity(hash.len() * 2);
-    for byte in hash {
+    let mut hex = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
         write!(hex, "{byte:02x}").expect("writing to a String cannot fail");
     }
     hex
+}
+
+/// Formats stored SHA-256 digests as 64 lowercase hexadecimal characters.
+fn sha256_hex(hash: sha2::digest::Output<sha2::Sha256>) -> String {
+    hex(&hash)
+}
+
+/// `N` bytes from the OS random source as lowercase hex, for tokens, keys and
+/// file-name nonces.
+fn random_hex<const N: usize>() -> Result<String, getrandom::Error> {
+    let mut bytes = [0u8; N];
+    getrandom::fill(&mut bytes)?;
+    Ok(hex(&bytes))
 }

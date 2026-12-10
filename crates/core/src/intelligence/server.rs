@@ -356,9 +356,7 @@ fn socket_host(socket: &Path) -> Option<String> {
 }
 
 fn random_key() -> Result<String, String> {
-    let mut bytes = [0u8; 32];
-    getrandom::fill(&mut bytes).map_err(|_| "AI 엔진 접근 키를 만들지 못했습니다.")?;
-    Ok(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
+    crate::random_hex::<32>().map_err(|_| "AI 엔진 접근 키를 만들지 못했습니다.".to_string())
 }
 
 fn write_private(path: &Path, bytes: &[u8]) -> Result<(), String> {

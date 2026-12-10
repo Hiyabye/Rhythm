@@ -88,12 +88,8 @@ pub fn display_path(path: &Path) -> String {
 /// Selection never moves existing models. Probe only a newly created random file.
 pub fn prepare_selection(path: &Path) -> Result<String, String> {
     let directory = checked_directory(path)?;
-    let mut nonce = [0u8; 16];
-    getrandom::fill(&mut nonce).map_err(|_| "설치 폴더 쓰기 검사를 준비하지 못했습니다.")?;
-    let name = nonce
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect::<String>();
+    let name = crate::random_hex::<16>()
+        .map_err(|_| "설치 폴더 쓰기 검사를 준비하지 못했습니다.".to_string())?;
     let probe = directory.join(format!(".rhythm-write-check-{name}"));
     let mut file = fs::OpenOptions::new()
         .write(true)
