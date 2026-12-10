@@ -48,9 +48,9 @@ pub async fn export(
     Ok(summary)
 }
 
-/// Writes beside `destination` and renames over it, so a failed write leaves an
-/// existing file intact. `rename` replaces an existing file on macOS and on
-/// Windows (`MoveFileExW` with `MOVEFILE_REPLACE_EXISTING`).
+/// Writes beside `destination` and renames over it, so a failed write or a
+/// power loss leaves an existing file intact. `rename` replaces an existing
+/// file on macOS and on Windows (`MoveFileExW` with `MOVEFILE_REPLACE_EXISTING`).
 async fn write_replacing(destination: &Path, text: &str) -> std::io::Result<()> {
     let mut name = destination
         .file_name()
@@ -59,7 +59,7 @@ async fn write_replacing(destination: &Path, text: &str) -> std::io::Result<()> 
     name.push(".rhythm-export.tmp");
     let temporary = destination.with_file_name(name);
     let result = async {
-        tokio::fs::write(&temporary, text).await?;
+        crate::write_synced(&temporary, text.as_bytes()).await?;
         tokio::fs::rename(&temporary, destination).await
     }
     .await;
