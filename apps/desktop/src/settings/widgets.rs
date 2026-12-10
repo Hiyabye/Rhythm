@@ -8,6 +8,7 @@ use crate::{
     a11y::{self, Press as _},
     fonts,
     icon::{icon, Name},
+    motion::{self, GlideTargetExt as _},
     theme::{self, radius, Palette},
 };
 use gpui_kit::{
@@ -546,6 +547,7 @@ pub(crate) fn segmented<T: Copy + PartialEq + 'static>(
 ) -> impl IntoElement {
     let palette = theme::palette(cx);
     let on_pick = Rc::new(on_pick);
+    let glide = SharedString::from(format!("segmented-{id}"));
     div()
         .id(id)
         .role(Role::Group)
@@ -558,6 +560,12 @@ pub(crate) fn segmented<T: Copy + PartialEq + 'static>(
         .border_color(palette.line)
         .rounded(px(7.))
         .bg(palette.sidebar)
+        // The thumb, gliding to the current segment.
+        .child(
+            motion::glide(glide.clone())
+                .bg(palette.surface)
+                .rounded(px(5.)),
+        )
         .children(segments.iter().enumerate().map(|(index, segment)| {
             let selected = current == Some(segment.value);
             let value = segment.value;
@@ -578,12 +586,14 @@ pub(crate) fn segmented<T: Copy + PartialEq + 'static>(
                 .text_size(px(12.))
                 .map(|button| {
                     if selected {
-                        button.bg(palette.surface).text_color(palette.accent)
+                        // The thumb paints the selected background.
+                        button.bg(transparent_black()).text_color(palette.accent)
                     } else {
                         button.text_color(palette.secondary)
                     }
                 })
                 .on_click(move |_, window, cx| on_pick(&value, window, cx))
+                .glide_target(glide.clone(), index, selected)
         }))
 }
 

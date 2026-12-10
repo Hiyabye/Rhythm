@@ -26,7 +26,7 @@ use crate::{
     a11y::{self, LiveRegion as _, Press as _},
     clock::ClockFormat,
     icon::{icon, Name},
-    motion::{self, Enter, EnterExt as _},
+    motion::{self, Enter, EnterExt as _, GlideTargetExt as _},
     nav::{self, Page, Pane},
     sidebar,
     theme::{self, radius, spacing, text},
@@ -160,6 +160,9 @@ fn pane_icon(pane: Pane) -> Name {
     }
 }
 
+/// The selection indicator gliding between the settings panes.
+const PANE_GLIDE: &str = "settings-pane-glide";
+
 fn pane_label(pane: Pane) -> &'static str {
     nav::SETTINGS_PANES
         .iter()
@@ -208,9 +211,8 @@ impl MainWindow {
                     .cursor_pointer()
                     .text_size(px(13.))
                     .whitespace_nowrap()
-                    .when(active, |item| {
-                        item.bg(palette.soft).font_weight(crate::fonts::weight(600))
-                    })
+                    // The `PANE_GLIDE` indicator paints the selected background.
+                    .when(active, |item| item.font_weight(crate::fonts::weight(600)))
                     .when(!active, |item| {
                         item.relative().child(motion::hover_layer(
                             "hover",
@@ -230,7 +232,8 @@ impl MainWindow {
                     .on_press(cx.listener(move |this, _: &ClickEvent, _, cx| {
                         this.page = target;
                         cx.notify();
-                    }));
+                    }))
+                    .glide_target(PANE_GLIDE, index, active);
                 a11y::reveal(item.label, pane)
             })
             .collect();
@@ -273,6 +276,11 @@ impl MainWindow {
                             spacing::SETTINGS_NAV
                         })
                     })
+                    .child(
+                        motion::glide(PANE_GLIDE)
+                            .bg(palette.soft)
+                            .rounded(radius::ROW),
+                    )
                     .children(panes),
             )
             .child(
@@ -297,7 +305,12 @@ impl MainWindow {
                             .text_color(palette.secondary),
                         )
                     })
-                    .section("settings-body", body),
+                    .section("settings-body", body)
+                    // The page stays while the pane changes; the pane fades in.
+                    .enter(
+                        SharedString::from(format!("settings-pane-{current:?}")),
+                        Enter::fade(motion::ENTRY_FADE),
+                    ),
             )
     }
 
