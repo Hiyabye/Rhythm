@@ -120,4 +120,4 @@ Each is a future product decision, sharing the archive, search and personalizati
 - **Email:** after OAuth and provider limits are handled deliberately.
 - **Personal agent:** proposals and workflows whose consequential actions stay under user control.
 
-Platform work, also future decisions: Linux, Intel Macs, Developer ID signing and notarization. Windows builds stay unsigned by user decision (#85); SmartScreen warnings remain expected.
+**Linux** is a long-term goal (user, 2026-12-10): Rhythm on macOS, Windows and Linux alike. It is not supported today, and no issue plans it yet; the maintainer's Arch Linux desktop (GNOME on Wayland) is available as a first test machine. Other platform work, also future decisions: Intel Macs, Developer ID signing and notarization. Windows builds stay unsigned by user decision (#85); SmartScreen warnings remain expected.
