@@ -230,6 +230,7 @@ async fn restore_report_shows_on_today_and_settings_until_dismissed(cx: &mut Tes
         open_page(window, "설정", cx);
     });
     harness.read(cx, |window, cx| click(window, "데이터 및 정보", cx));
+    harness.settle_motion(cx);
     harness.read(cx, |window, cx| {
         assert_eq!(
             window.find("settings-pane-title").label(),
@@ -241,6 +242,7 @@ async fn restore_report_shows_on_today_and_settings_until_dismissed(cx: &mut Tes
             .is_none());
         click(window, "닫기", cx);
     });
+    harness.settle_motion(cx);
     harness.read(cx, |window, _| {
         assert!(window.try_find("restore-banner").is_none())
     });
@@ -489,8 +491,10 @@ async fn shell_error_retries_a_failed_first_snapshot(cx: &mut TestAppContext) {
         assert_eq!(window.find("shell-error-retry").label(), Some("다시 시도"));
     });
     drop(maintenance);
+    harness.settle_motion(cx);
     harness.read(cx, |window, cx| click(window, "다시 시도", cx));
     harness.wait_for_snapshot(cx).await;
+    harness.settle_motion(cx);
     harness.read(cx, |window, _| {
         assert!(window.try_find("shell-error").is_none())
     });

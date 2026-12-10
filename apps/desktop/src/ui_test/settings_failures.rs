@@ -67,11 +67,13 @@ async fn a_failed_settings_read_shows_the_error_and_loads_on_retry(cx: &mut Test
     });
     let reads = harness.app.calls_for_test(TestCall::SettingsSnapshot);
     harness.app.fail_for_test(TestCall::SettingsSnapshot, None);
+    harness.settle_motion(cx);
     harness.read(cx, |window, cx| click(window, "다시 시도", cx));
     harness.wait_for_snapshot(cx).await;
     harness
         .until(cx, |window, _| enabled(window, "라이트"))
         .await;
+    harness.settle_motion(cx);
     harness.read(cx, |window, _| {
         assert!(window.try_find("shell-error").is_none());
         assert!(window.try_find("settings-loading").is_none());
