@@ -88,6 +88,19 @@ pub fn terms(body: &str) -> Vec<Term> {
     }
     result
 }
+/// The regular term before a seasonal one: eClass numbers 1학기 `1`, 여름 `2`,
+/// 2학기 `3` and 겨울 `4`.
+pub fn regular_before(term: &Term) -> Option<Term> {
+    let regular = match term.term.as_str() {
+        "2" => "1",
+        "4" => "3",
+        _ => return None,
+    };
+    Some(Term {
+        year: term.year.clone(),
+        term: regular.into(),
+    })
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Course {

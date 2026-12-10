@@ -160,6 +160,47 @@ async fn sync_archives_course_notices_files_and_deadlines() {
     assert_eq!(setup.fake.logins.load(Ordering::SeqCst), 1);
 }
 
+/// Winter registration opens while 2학기 still runs: eClass lists 2026^4 first
+/// and it already has a course, but the 2학기 courses must stay.
+#[tokio::test]
+async fn a_seasonal_term_keeps_the_regular_term_before_it() {
+    let setup = setup(Some("right"));
+    *setup.fake.terms.lock().unwrap() = Some(
+        r#"<script>YearInfo[0] = "2026^4"; YearInfo[1] = "2026^3"; YearInfo[2] = "2026^2";</script>"#
+            .into(),
+    );
+    setup.fake.term_courses.lock().unwrap().insert(
+        "2026^4".into(),
+        r#"<a onclick="eclassRoom('A202641077770101'); return false;" title="미적분학II 강의실 들어가기">강의실</a>"#
+            .into(),
+    );
+    run(&setup).await.unwrap();
+
+    let store = setup.store.lock().unwrap();
+    let courses = store.cybercampus_courses().unwrap();
+    assert_eq!(
+        courses
+            .iter()
+            .map(|c| (c.name.as_str(), c.year, c.term.as_str()))
+            .collect::<Vec<_>>(),
+        [
+            ("미적분학II", 2026, "4"),
+            ("자료구조실습", 2026, "3"),
+            ("확률과통계", 2026, "3"),
+        ]
+    );
+    // The 2학기 deadlines are still synced.
+    assert_eq!(store.cybercampus_tasks().unwrap().len(), 3);
+    drop(store);
+    // The summer term is never asked for.
+    assert!(!setup
+        .fake
+        .requests()
+        .iter()
+        .any(|r| r.path == "/ilos/main/rg/regular_register_list.acl"
+            && field(&r.form, "TERM") == "2"));
+}
+
 #[tokio::test]
 async fn unchanged_notices_and_closed_assignments_are_not_fetched_again() {
     let setup = setup(Some("right"));

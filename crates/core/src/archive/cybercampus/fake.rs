@@ -60,6 +60,11 @@ pub struct Fake {
     pub activity: Mutex<Option<String>>,
     /// Replaces assignment detail pages, keyed by query (`RT_SEQ=<seq>`).
     pub reports: Mutex<HashMap<String, String>>,
+    /// Replaces the term list page.
+    pub terms: Mutex<Option<String>>,
+    /// Course list pages keyed `<year>^<term>`; without one, 2026^3 lists the
+    /// two fixture courses and every other term none.
+    pub term_courses: Mutex<HashMap<String, String>>,
 }
 impl Fake {
     pub fn requests(&self) -> Vec<Recorded> {
@@ -171,12 +176,19 @@ impl client::Http for Fake {
             });
         }
         Ok(match url.path() {
-            "/ilos/main/rg/regular_register_list_form.acl" => page(fixture("terms.html")),
+            "/ilos/main/rg/regular_register_list_form.acl" => page(
+                self.terms
+                    .lock()
+                    .unwrap()
+                    .clone()
+                    .unwrap_or_else(|| fixture("terms.html")),
+            ),
             "/ilos/main/rg/regular_register_list.acl" => {
-                if field(&form, "YEAR") == "2026" && field(&form, "TERM") == "3" {
-                    page(fixture("courses.html"))
-                } else {
-                    page("<ul></ul>")
+                let term = format!("{}^{}", field(&form, "YEAR"), field(&form, "TERM"));
+                match self.term_courses.lock().unwrap().get(&term) {
+                    Some(replaced) => page(replaced.clone()),
+                    None if term == "2026^3" => page(fixture("courses.html")),
+                    None => page("<ul></ul>"),
                 }
             }
             "/ilos/cls/st/co/eclass_room2.acl" => page(r#"{"isError":false,"message":"성공"}"#),

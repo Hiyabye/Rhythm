@@ -14,6 +14,8 @@ pub const LOGIN_UNRECOGNISED_LIMIT: i64 = 3;
 pub struct CourseInput {
     pub key: String,
     pub name: String,
+    pub year: i32,
+    pub term: String,
 }
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct TaskInput {
@@ -72,19 +74,13 @@ fn identifier(value: &str) -> bool {
 }
 
 impl Store {
-    /// Makes `courses` the course list of the synced term. Courses that are no
+    /// Makes `courses` the course list of the synced terms. Courses that are no
     /// longer listed lose their deadlines; their archived notices stay.
-    pub fn cybercampus_set_courses(
-        &self,
-        year: i32,
-        term: &str,
-        courses: &[CourseInput],
-    ) -> Result<(), String> {
+    pub fn cybercampus_set_courses(&self, courses: &[CourseInput]) -> Result<(), String> {
         if courses.len() > 64
-            || !identifier(term)
-            || courses
-                .iter()
-                .any(|course| !identifier(&course.key) || !short(&course.name, 512))
+            || courses.iter().any(|course| {
+                !identifier(&course.key) || !short(&course.name, 512) || !identifier(&course.term)
+            })
         {
             return Err("사이버캠퍼스 강좌 목록을 확인해 주세요.".into());
         }
@@ -123,7 +119,7 @@ impl Store {
                     "INSERT INTO cybercampus_courses(course_key,name,year,term) VALUES(?1,?2,?3,?4)
                      ON CONFLICT(course_key) DO UPDATE SET name=excluded.name,year=excluded.year,
                        term=excluded.term,synced_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')",
-                    params![course.key, course.name.trim(), year, term],
+                    params![course.key, course.name.trim(), course.year, course.term],
                 )
                 .map_err(|e| e.to_string())?;
         }
@@ -402,6 +398,8 @@ mod tests {
         CourseInput {
             key: key.into(),
             name: name.into(),
+            year: 2026,
+            term: "3".into(),
         }
     }
 
@@ -427,11 +425,7 @@ mod tests {
             super::super::SCHEMA_VERSION
         );
         store
-            .cybercampus_set_courses(
-                2026,
-                "3",
-                &[course("K1", "운영체제"), course("K2", "자료구조")],
-            )
+            .cybercampus_set_courses(&[course("K1", "운영체제"), course("K2", "자료구조")])
             .unwrap();
         store
             .cybercampus_replace_tasks(
@@ -459,7 +453,7 @@ mod tests {
         assert_eq!(ids(&store), ["3", "2"]);
         // A course that left the term list takes its deadlines with it.
         store
-            .cybercampus_set_courses(2026, "3", &[course("K1", "운영체제")])
+            .cybercampus_set_courses(&[course("K1", "운영체제")])
             .unwrap();
         assert_eq!(ids(&store), ["2"]);
         assert_eq!(store.cybercampus_courses().unwrap().len(), 1);
@@ -473,7 +467,7 @@ mod tests {
     fn tasks_that_tie_on_deadline_course_and_title_keep_one_order() {
         let (_directory, store) = crate::storage::temp_store();
         store
-            .cybercampus_set_courses(2026, "3", &[course("K1", "운영체제")])
+            .cybercampus_set_courses(&[course("K1", "운영체제")])
             .unwrap();
         let same = |item: &str| TaskInput {
             title: "출석".into(),
@@ -499,7 +493,7 @@ mod tests {
         {
             let store = Store::open(&path).unwrap();
             store
-                .cybercampus_set_courses(2026, "3", &[course("K1", "운영체제")])
+                .cybercampus_set_courses(&[course("K1", "운영체제")])
                 .unwrap();
             store
                 .connection
@@ -553,13 +547,13 @@ mod tests {
     fn invalid_rows_are_rejected_without_partial_writes() {
         let (_directory, store) = crate::storage::temp_store();
         assert!(store
-            .cybercampus_set_courses(2026, "3", &[course("K 1", "이름")])
+            .cybercampus_set_courses(&[course("K 1", "이름")])
             .is_err());
         assert!(store
             .cybercampus_replace_tasks("unknown", &[task("1", None)])
             .is_err());
         store
-            .cybercampus_set_courses(2026, "3", &[course("K1", "운영체제")])
+            .cybercampus_set_courses(&[course("K1", "운영체제")])
             .unwrap();
         store
             .cybercampus_replace_tasks("K1", &[task("1", None)])
@@ -577,11 +571,7 @@ mod tests {
         let (_directory, store) = crate::storage::temp_store();
         store.catalog(&crate::archive::definitions()).unwrap();
         store
-            .cybercampus_set_courses(
-                2026,
-                "3",
-                &[course("K1", "운영체제"), course("K2", "응용수학II")],
-            )
+            .cybercampus_set_courses(&[course("K1", "운영체제"), course("K2", "응용수학II")])
             .unwrap();
         let notice = |id: &str, course: &str| crate::archive::model::ArticleInput {
             external_id: id.into(),

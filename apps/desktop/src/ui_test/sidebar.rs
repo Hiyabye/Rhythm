@@ -268,14 +268,12 @@ async fn a_board_and_its_courses_can_be_opened_from_the_icon_sidebar(cx: &mut Te
 
     harness.core(async |app| {
         with_store(app.store_for_test(), |store| {
-            store.cybercampus_set_courses(
-                2026,
-                "2",
-                &[CourseInput {
-                    key: "course1".into(),
-                    name: "자료구조".into(),
-                }],
-            )
+            store.cybercampus_set_courses(&[CourseInput {
+                key: "course1".into(),
+                name: "자료구조".into(),
+                year: 2026,
+                term: "2".into(),
+            }])
         })
     });
     harness.reload(cx);
