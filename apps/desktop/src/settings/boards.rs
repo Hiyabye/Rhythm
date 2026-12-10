@@ -27,7 +27,7 @@ use crate::{
     clock::{self, ClockFormat},
     dialog, fonts,
     icon::{icon, Name},
-    motion,
+    motion::{self, Enter, EnterExt as _},
     reader::archive_error,
     sidebar,
     theme::{self, radius, Palette},
@@ -1428,11 +1428,10 @@ impl SourcesPane {
                         .child(a11y::reveal("chip-unit", element));
                     if self.entering.animates(&node.group.id, &key) {
                         // `pop`: GPUI has no element scale, so it only
-                        // fades; reduced motion draws the end state.
-                        item.with_animation(
+                        // fades.
+                        item.enter(
                             SharedString::from(format!("chip-pop-{key}")),
-                            motion::ease_out(motion::POP),
-                            |item, delta| item.opacity(delta),
+                            Enter::fade(motion::POP),
                         )
                         .into_any_element()
                     } else {

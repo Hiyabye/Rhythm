@@ -15,7 +15,8 @@ use crate::{
     a11y,
     archive::count,
     backend::Backend,
-    dialog, fonts, motion,
+    dialog, fonts,
+    motion::{self, Enter, EnterExt as _},
     progress::Progress,
     reader::{archive_error, archive_size},
     theme::{self, radius, Palette},
@@ -790,10 +791,9 @@ impl AiPane {
                             })),
                     ),
             )
-            .with_animation(
+            .enter(
                 SharedString::from(format!("ai-confirm-fade-{id}")),
-                motion::ease_out(motion::ENTRY_FADE),
-                |confirm, delta| confirm.opacity(delta),
+                Enter::fade(motion::ENTRY_FADE),
             )
     }
 

@@ -14,7 +14,7 @@ use crate::{
     clock::ClockFormat,
     icon::{beat, icon, Name},
     meals::{MealsEvent, MealsPage},
-    motion,
+    motion::{self, Enter, EnterExt as _},
     nav::{self, Arrival, Deferred, Page, Pane, Replay, Route, RoutedClicks},
     reader::{self, CloseReader, NoticeReader, ReaderEvent},
     settings::{
@@ -2645,11 +2645,11 @@ impl Render for MainWindow {
                         page.section("update-banner-unit", banner)
                     })
                     // Page swaps animate entry only, so two pages never coexist.
-                    .child(div().child(body).with_animation(
-                        SharedString::from(key),
-                        motion::ease_out(motion::ENTRY_FADE),
-                        |page, delta| page.opacity(delta),
-                    )),
+                    .child(
+                        div()
+                            .child(body)
+                            .enter(SharedString::from(key), Enter::fade(motion::ENTRY_FADE)),
+                    ),
             ))
             .children(week)
             .when_some(self.notice.clone(), |root, notice| {

@@ -542,44 +542,24 @@
     ],
     "motion": [
       {
-        "name": "control-fade",
-        "value": "background .15s, color .15s, border-color .15s",
-        "purpose": "Button and row hover/selection."
-      },
-      {
-        "name": "chip-reveal",
-        "value": "opacity .14s, background .14s, color .14s",
-        "purpose": "Feedback chips appearing on row hover/focus."
+        "name": "state-entry",
+        "value": "fade 140ms; fly 180ms from 8-12px; pop 160ms fade; cubicOut",
+        "purpose": "Page and pane swaps and the AI removal confirm fade in; setup steps enter from the side the user moves towards and the save notice rises; chips inserted into a picker fade in. Entry only, so two copies of a view never coexist."
       },
       {
         "name": "spin",
-        "value": "spin .8s linear infinite",
+        "value": "spinner turn, linear, repeating",
         "purpose": "Spinner beside busy buttons and progress lines, only while work runs."
       },
       {
-        "name": "state-entry",
-        "value": "fade/fly/slide 140-200ms cubicOut; fly 4-12px",
-        "purpose": "Views, panes, reader, setup steps, banners, save notice, AI results; page and step swaps animate entry only."
-      },
-      {
-        "name": "popover-entry",
-        "value": "opacity .14s, translate .14s via @starting-style",
-        "purpose": "Popovers drop 4px into place; no exit animation."
-      },
-      {
-        "name": "list-flip",
-        "value": "flip 200ms cubicOut",
-        "purpose": "Notice and recommendation rows moving after save, feedback or duplicate expansion."
-      },
-      {
         "name": "progress-tween",
-        "value": "Tween 400ms cubicOut",
-        "purpose": "Download bars easing between status polls."
+        "value": "400ms cubicOut; sheen 1800ms and sweep 1300ms repeating",
+        "purpose": "Download bars easing between status polls, a sheen until complete, an indeterminate sweep."
       },
       {
         "name": "reduced-motion",
-        "value": "The system reduced-motion setting makes animations and transitions draw their end state.",
-        "purpose": "Accessibility."
+        "value": "Movement stops, fades stay: entrances fade in place, travel, spins, sheens and sweeps draw their end state (an indeterminate bar shows a faint full track).",
+        "purpose": "Accessibility, as macOS Reduce Motion does."
       }
     ],
     "breakpoints": [

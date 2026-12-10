@@ -3,7 +3,11 @@
 //! open right after it. Openness comes from the interests, so nothing else
 //! is stored.
 
-use crate::{a11y, motion, theme};
+use crate::{
+    a11y,
+    motion::{self, Enter, EnterExt as _},
+    theme,
+};
 use gpui_kit::{
     component::{
         button::{Button, ButtonCustomVariant, ButtonVariants as _},
@@ -336,12 +340,10 @@ pub(crate) fn picker(
                 .role(Role::ListItem)
                 .child(a11y::reveal("suggest-unit", chip));
             if entering.animates(label) {
-                // `pop`: GPUI has no element scale, so it only fades;
-                // reduced motion draws the end state.
-                item.with_animation(
+                // `pop`: GPUI has no element scale, so it only fades.
+                item.enter(
                     SharedString::from(format!("suggest-pop-{label}")),
-                    motion::ease_out(motion::POP),
-                    |chip, delta| chip.opacity(delta),
+                    Enter::fade(motion::POP),
                 )
                 .into_any_element()
             } else {
