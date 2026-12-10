@@ -11,7 +11,7 @@ use super::{
 use crate::{
     a11y::{self, LiveRegion as _, Press as _},
     icon::{icon, Name},
-    motion::{self, EnterExt as _, HoverOpacityExt as _},
+    motion::{self, EnterExt as _, FlipExt as _, HoverOpacityExt as _},
     nav::{Page, Pane},
     theme::{self, radius, text, Palette},
 };
@@ -575,6 +575,7 @@ impl ArchiveList {
                         ("notice-unit", row.id as u64),
                         self.row(item, &folded, row.member, today, window, cx),
                     )
+                    .flip(("notice-flip", row.id as u64))
                     .into_any_element(),
                 )
             })
@@ -1069,6 +1070,23 @@ impl Render for ArchiveList {
                     px(0.),
                 )
             });
+        // The feedback line grows in and folds away, so the rows below
+        // move with it rather than jumping; its 8 px above and below are
+        // padding, so they fold with it.
+        let feedback =
+            motion::presence("list-feedback-presence", self.feedback.clone(), window, cx).map(
+                |shown| {
+                    shown.reveal(
+                        div().py(px(8.)).child(
+                            a11y::live_status("list-feedback", shown.value.clone())
+                                .text_size(px(12.))
+                                .line_height(relative(1.6))
+                                .text_color(theme::palette(cx).secondary),
+                        ),
+                        px(0.),
+                    )
+                },
+            );
         let palette = theme::palette(cx);
         let unclassified = self
             .result
@@ -1140,36 +1158,48 @@ impl Render for ArchiveList {
                         ),
                 ))
             })
-            .when_some(self.feedback.clone(), |this, feedback| {
-                this.child(
-                    a11y::live_status("list-feedback", feedback)
-                        .my(px(8.))
-                        .text_size(px(12.))
-                        .line_height(relative(1.6))
-                        .text_color(palette.secondary),
-                )
-            })
+            .children(feedback)
             .when(self.loading, |this| {
-                this.child(
-                    a11y::live_status("list-loading", "로컬 공지를 불러오는 중입니다…")
-                        .pb(px(25.))
-                        .text_size(px(12.))
-                        .text_color(palette.secondary),
-                )
+                let status = a11y::live_status("list-loading", "로컬 공지를 불러오는 중입니다…")
+                    .text_size(px(12.))
+                    .text_color(palette.secondary);
+                // While rows show, a refresh keeps them in place: the
+                // status is still announced but takes no room, so a quick
+                // local query does not push the rows down for a frame.
+                this.child(if has_rows {
+                    status.h(px(0.)).overflow_hidden()
+                } else {
+                    status.pb(px(25.))
+                })
             })
             .map(|this| {
                 if has_rows {
-                    this.child(a11y::reveal(
-                        "rows-unit",
+                    // Rows below a removed or arriving notice move to their
+                    // new places, and the pagination with them. The rows'
+                    // frame sits inside the page turn's entrance, so the
+                    // entrance itself is not a move.
+                    // A turned page is a new list: its frame starts afresh.
+                    this.child(motion::flip_list(
+                        ("list-flip", self.rows_entrance.0),
                         div()
                             .v_flex()
-                            .children(self.rows(window, cx))
-                            .enter(
-                                ("rows-turn", self.rows_entrance.0),
-                                self.rows_entrance.1,
+                            .child(a11y::reveal(
+                                "rows-unit",
+                                div()
+                                    .child(motion::flip_list(
+                                        "rows-flip",
+                                        div().v_flex().children(self.rows(window, cx)),
+                                    ))
+                                    .enter(
+                                        ("rows-turn", self.rows_entrance.0),
+                                        self.rows_entrance.1,
+                                    ),
+                            ))
+                            .child(
+                                a11y::reveal("pagination-unit", self.pagination(cx))
+                                    .flip("pagination-flip"),
                             ),
                     ))
-                    .child(a11y::reveal("pagination-unit", self.pagination(cx)))
                 } else if !self.loading && self.error.is_none() {
                     this.child(a11y::reveal("empty-unit", self.empty(cx)))
                 } else {

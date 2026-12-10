@@ -577,6 +577,11 @@
         "purpose": "A check mark that turns on settles: a board tile's mark, a board chip's plus becoming a check, a finished setup step. The only overshoot in the app; marks already on when drawn stay still."
       },
       {
+        "name": "list-flip",
+        "value": "selection-glide spring (critically damped, 280ms response) on a paint offset from the old place to the new",
+        "purpose": "Notice list rows, 오늘's picks and picker chips move to their new places when a row leaves, arrives or reorders; removed rows leave at once."
+      },
+      {
         "name": "spin",
         "value": "spinner turn, linear, repeating",
         "purpose": "Spinner beside busy buttons and progress lines, only while work runs."
@@ -588,7 +593,7 @@
       },
       {
         "name": "reduced-motion",
-        "value": "Movement stops, fades stay: entrances fade in place, banners and disclosures fade without growing or folding, slots take their new height and check marks their full size at once, chevrons point at once, travel, selection glides, spins, sheens and sweeps draw their end state (an indeterminate bar shows a faint full track).",
+        "value": "Movement stops, fades stay: entrances fade in place, banners and disclosures fade without growing or folding, slots take their new height and check marks their full size at once, chevrons point at once, travel, selection glides, row moves, spins, sheens and sweeps draw their end state (an indeterminate bar shows a faint full track).",
         "purpose": "Accessibility, as macOS Reduce Motion does."
       }
     ],

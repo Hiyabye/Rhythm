@@ -99,6 +99,40 @@ async fn a_row_s_trash_button_moves_it_and_focus_goes_to_the_next_row(cx: &mut T
 }
 
 #[gpui_kit::test]
+async fn the_rows_below_a_trashed_notice_move_up_into_its_place(cx: &mut TestAppContext) {
+    let harness = Harness::open(
+        cx,
+        Start {
+            page: Page::Inbox,
+            extensions: &[extensions::NOTICES],
+            notices: &NOTICES,
+            ..Start::default()
+        },
+    )
+    .await;
+    harness
+        .until(cx, |window, _| row_titles(window) == NOTICES)
+        .await;
+    harness.settle_motion(cx);
+    let y = |window: &mut Window, title: &str| row(window, title).bounds().origin.y;
+    let (first, second) = harness.read(cx, |window, cx| {
+        let places = (y(window, NOTICES[0]), y(window, NOTICES[1]));
+        click(window, &format!("{} 휴지통으로 이동", NOTICES[0]), cx);
+        places
+    });
+    harness
+        .until(cx, |window, _| row_titles(window) == NOTICES[1..])
+        .await;
+    // The next row starts where it was, a row lower than its new place.
+    let arriving = harness.read(cx, |window, _| y(window, NOTICES[1]));
+    harness.settle_motion(cx);
+    let resting = harness.read(cx, |window, _| y(window, NOTICES[1]));
+    assert!(arriving > resting, "{arriving:?} then {resting:?}");
+    assert!(arriving - resting <= second - first);
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
 async fn a_mouse_trash_click_keeps_the_search_page_in_place(cx: &mut TestAppContext) {
     let titles: Vec<_> = (1..=61).map(|n| format!("학사 공지 {n:02}")).collect();
     let notices: Vec<_> = titles.iter().map(String::as_str).collect();
