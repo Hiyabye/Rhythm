@@ -26,7 +26,7 @@ use crate::{
     a11y::{self, LiveRegion as _, Press as _},
     clock::ClockFormat,
     icon::{icon, Name},
-    motion,
+    motion::{self, Enter, EnterExt as _},
     nav::{self, Page, Pane},
     sidebar,
     theme::{self, radius, spacing, text},
@@ -488,11 +488,7 @@ pub(crate) fn save_notice(notice: SharedString, key: u64, cx: &App) -> impl Into
         .text_color(palette.accent)
         .child(icon(Name::Check).size(px(15.)))
         .child(text::META.apply(div()).child(notice))
-        .with_animation(
-            ("save-notice", key),
-            motion::ease_out(motion::FLY),
-            |notice, delta| notice.mb(px(-8. * (1. - delta))).opacity(delta),
-        )
+        .enter(("save-notice", key), Enter::fade(motion::FLY).from(0., 8.))
 }
 
 #[cfg(test)]

@@ -12,7 +12,8 @@ use crate::{
     a11y::{self, LiveRegion as _},
     backend::Backend,
     clock::{self, ClockFormat},
-    fonts, motion,
+    fonts,
+    motion::{self, Enter, EnterExt as _},
     reader::archive_error,
     settings::widgets::{error_line, sync_select, Choice},
     theme::{self, radius, text, Palette},
@@ -762,11 +763,7 @@ impl Render for MiniView {
                             })),
                     ))
                     .section("mini-body", body)
-                    .with_animation(
-                        "mini-entry",
-                        motion::ease_out(motion::ENTRY_FADE),
-                        |main, delta| main.opacity(delta),
-                    ),
+                    .enter("mini-entry", Enter::fade(motion::ENTRY_FADE)),
             );
         a11y::reveal_scope("mini-scope", &self.scroll, main)
     }

@@ -16,7 +16,7 @@ use crate::{
     backend::Backend,
     fonts,
     icon::{beat, icon, Name},
-    motion,
+    motion::{self, Enter, EnterExt as _},
     nav::{Page, Pane, Route, RoutedClicks},
     progress::Progress,
     reader::{archive_error, archive_size},
@@ -820,14 +820,10 @@ impl MainWindow {
                                 body.child(error_line("setup-error", error, &palette))
                             })
                             // Each step slides in from the side the user is
-                            // moving towards; reduced motion shows it at once.
-                            .child(div().relative().v_flex().child(body).with_animation(
+                            // moving towards; reduced motion only fades it in.
+                            .child(div().v_flex().child(body).enter(
                                 ("setup-step", key),
-                                motion::ease_out(motion::FLY),
-                                // An offset, not a margin, so nothing reflows.
-                                move |step, delta| {
-                                    step.left(px(shift * (1. - delta))).opacity(delta)
-                                },
+                                Enter::fade(motion::FLY).from(shift, 0.),
                             )),
                     )
                     .child(a11y::reveal(
