@@ -1194,13 +1194,18 @@ fn step_indicator(steps: &[&'static Step], current: usize, palette: &Palette) ->
                 .justify_center()
                 .rounded_full()
                 .text_size(px(11.))
+                // Drawn in every state, so it settles as the step is done.
+                .child(motion::settling(
+                    ("setup-step-check", index),
+                    icon(Name::Check).size(px(12.)),
+                    done,
+                ))
                 .map(|mark| {
                     if done {
                         mark.border_1()
                             .border_color(palette.accent_fill)
                             .bg(palette.accent_fill)
                             .text_color(palette.accent_text)
-                            .child(icon(Name::Check).size(px(12.)))
                     } else if here {
                         mark.border(px(1.5))
                             .border_color(palette.accent)

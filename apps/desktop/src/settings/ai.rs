@@ -598,7 +598,8 @@ impl AiPane {
                                 })),
                         ),
                 );
-                row = row.control(if self.removal.as_deref() == Some(model.id.as_str()) {
+                let confirming = self.removal.as_deref() == Some(model.id.as_str());
+                let slot = if confirming {
                     self.remove_confirm(model, palette, cx).into_any_element()
                 } else {
                     let id = model.id.clone();
@@ -613,8 +614,10 @@ impl AiPane {
                                 cx.notify();
                             })),
                     )
+                    .enter("ai-remove-embedding-fade", Enter::fade(motion::ENTRY_FADE))
                     .into_any_element()
-                });
+                };
+                row = row.control(removal_slot(&model.id, confirming, slot));
                 if data.classification.state == "failed" {
                     row = row.control(leading(
                         Button::new("ai-classification-retry")
@@ -802,11 +805,13 @@ impl AiPane {
             .detail(RETIRED_DETAIL)
             .stacked();
         if self.removal.as_deref() == Some(model.id.as_str()) {
-            return row.control(self.remove_confirm(model, palette, cx));
+            let confirm = self.remove_confirm(model, palette, cx);
+            return row.control(removal_slot(&model.id, true, confirm));
         }
         let id = model.id.clone();
-        row.control(
-            actions().child(
+        let fade = SharedString::from(format!("ai-retired-remove-fade-{id}"));
+        let slot = actions()
+            .child(
                 Button::new(SharedString::from(format!("ai-retired-remove-{id}")))
                     .link()
                     .role(Role::Button)
@@ -816,8 +821,9 @@ impl AiPane {
                         this.removal = Some(id.clone());
                         cx.notify();
                     })),
-            ),
-        )
+            )
+            .enter(fade, Enter::fade(motion::ENTRY_FADE));
+        row.control(removal_slot(&model.id, false, slot))
     }
 
     /// 고급: this device and the model folder.
@@ -920,6 +926,16 @@ impl AiPane {
                 ), px(0.)))),
             )
     }
+}
+
+/// A model's 삭제 and its confirmation share one slot, which eases between
+/// their heights as one gives way to the other.
+fn removal_slot(id: &str, confirming: bool, control: impl IntoElement) -> motion::Morph {
+    motion::morph(
+        SharedString::from(format!("ai-removal-{id}")),
+        if confirming { "confirm" } else { "remove" },
+        control,
+    )
 }
 
 /// A button at its own width at the start of a stacked row.

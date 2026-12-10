@@ -52,6 +52,8 @@ async fn add_form(harness: &Harness, cx: &mut TestAppContext) {
         .await;
     harness.read(cx, |window, cx| click_in(window, "page", "할 일 추가", cx));
     harness.until(cx, |window, _| shown(window, "제목")).await;
+    // The form grows in before its fields take clicks.
+    harness.settle_motion(cx);
 }
 
 #[gpui_kit::test]
@@ -245,6 +247,32 @@ async fn changing_the_month_discards_the_open_todo_form(cx: &mut TestAppContext)
 }
 
 #[gpui_kit::test]
+async fn a_closed_todo_form_folds_away_without_answering_clicks(cx: &mut TestAppContext) {
+    let harness = calendar(cx, None).await;
+    add_form(&harness, cx).await;
+    harness.read(cx, |window, cx| {
+        click_in(window, "page", "제목", cx);
+        window.input(TODO, cx);
+        click_in(window, "page", "취소", cx);
+    });
+    // Still folding away: drawn, but its 추가 no longer answers.
+    harness.read(cx, |window, cx| {
+        assert!(shown(window, "제목"));
+        click_in(window, "page", "추가", cx);
+    });
+    harness.settle_motion(cx);
+    harness.read(cx, |window, _| {
+        assert!(!shown(window, "제목"));
+        assert!(enabled(window, "할 일 추가"));
+    });
+    let day = today().to_string();
+    assert!(harness
+        .core(async |app| app.calendar().todos(&day, &day).await)
+        .is_empty());
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
 async fn twenty_four_hour_setting_changes_todo_rows_and_the_time_editor(cx: &mut TestAppContext) {
     let day = today().to_string();
     let harness = calendar(cx, Some(&seed_todo)).await;
@@ -266,6 +294,8 @@ async fn twenty_four_hour_setting_changes_todo_rows_and_the_time_editor(cx: &mut
     harness.read(cx, |window, cx| {
         click_in(window, "page", "실험실 예약 수정", cx)
     });
+    // The row opens into its form before the fields take clicks.
+    harness.settle_motion(cx);
     harness.read(cx, |window, cx| {
         assert!(!shown(window, "오전"));
         assert!(!shown(window, "오후"));

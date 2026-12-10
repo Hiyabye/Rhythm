@@ -17,7 +17,7 @@ use crate::{
     },
     clock::ClockFormat,
     icon::{icon, Name},
-    motion::{self, HoverOpacityExt as _},
+    motion::{self, Enter, EnterExt as _, HoverOpacityExt as _},
     nav::Pane,
     reader::notice_date_mark,
     theme::{self, radius, spacing, text, Palette},
@@ -133,7 +133,10 @@ impl Today {
                 .px_5()
                 .pt(px(30.))
                 .pb_6()
-                .child(self.week_pane(cx).flex_none()),
+                .child(self.week_pane(cx).flex_none())
+                // With the page it sits beside, as 오늘 opens or the
+                // reader closes.
+                .enter("week-pane-fade", Enter::fade(motion::ENTRY_FADE)),
         ))
     }
 

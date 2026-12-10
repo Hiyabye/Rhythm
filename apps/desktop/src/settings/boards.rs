@@ -1160,11 +1160,15 @@ impl SourcesPane {
                                     mark.border_color(palette.accent_text)
                                         .bg(palette.accent_text)
                                         .text_color(palette.accent_fill)
-                                        .child(icon(Name::Check).size(px(13.)))
                                 } else {
                                     mark.border_color(palette.line_strong)
                                 }
-                            }),
+                            })
+                            .child(motion::settling(
+                                "board-check",
+                                icon(Name::Check).size(px(13.)),
+                                on,
+                            )),
                     )
                 })
                 .child(
@@ -1344,12 +1348,12 @@ impl SourcesPane {
                     // Both states carry a same-size icon, so a toggle never
                     // changes the chip's width.
                     .child(
-                        icon(if source.subscribed {
-                            Name::Check
-                        } else {
-                            Name::Plus
-                        })
-                        .size(px(13.)),
+                        motion::settling(
+                            "chip-check",
+                            icon(Name::Check).size(px(13.)),
+                            source.subscribed,
+                        )
+                        .off(icon(Name::Plus).size(px(13.))),
                     )
                     .child(source.definition.name.clone())
                     .when(warning.is_some(), |toggle| {
