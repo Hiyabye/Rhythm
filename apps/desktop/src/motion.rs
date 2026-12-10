@@ -13,7 +13,7 @@ use gpui_kit::{
     AvailableSpace, BorderStyle, Bounds, ContentMask, Corners, DispatchPhase, Element, ElementId,
     Global, GlobalElementId, Hitbox, HitboxBehavior, Hsla, InspectorElementId, IntoElement,
     LayoutId, MouseMoveEvent, Pixels, Point, Position, Refineable as _, SharedString, SpringConfig,
-    SpringState, Style, StyleRefinement, Styled, Window,
+    SpringState, Style, StyleRefinement, Styled, Transformation, Window,
 };
 use std::{
     collections::HashMap,
@@ -45,6 +45,13 @@ const REVEAL_IN: u64 = 180;
 /// Leaving: a banner folding away or the save notice fading out; quicker
 /// than the way in.
 const REVEAL_OUT: u64 = 120;
+
+/// A check mark settling: the period of its underdamped spring, its
+/// damping ratio (overshooting by a fifth of its travel, to about 108 %)
+/// and when it counts as at rest.
+const SETTLE_RESPONSE: Duration = Duration::from_millis(300);
+const SETTLE_DAMPING: f32 = 0.45;
+const SETTLE_EPSILON: f32 = 0.005;
 
 /// The response of a selection indicator's glide: the period of its
 /// critically damped spring, which settles a little after it (`Spring`).
@@ -823,6 +830,320 @@ impl Element for Turning {
     }
 }
 
+/// A slot whose height eases to its new content's when that content is
+/// swapped for another (a row opening into its edit form and back, a
+/// 삭제 button turning into its confirmation). `key` names what it holds:
+/// a new key starts the change, while the same content changing height on
+/// its own (text wrapping as the window resizes) follows at once. The
+/// height grows over 180 ms and shrinks over 120 ms, clipping the content,
+/// and what follows moves with it; let the new content fade in on its own
+/// ([`Enter`]). Height is movement, so under reduced motion the slot takes
+/// the new height at once.
+pub(crate) fn morph(
+    id: impl Into<ElementId>,
+    key: impl Into<ElementId>,
+    content: impl IntoElement,
+) -> Morph {
+    Morph {
+        id: id.into(),
+        key: key.into(),
+        content: Some(content.into_any_element()),
+    }
+}
+
+pub(crate) struct Morph {
+    id: ElementId,
+    key: ElementId,
+    content: Option<AnyElement>,
+}
+
+struct MorphState {
+    key: ElementId,
+    /// The content's own height when it was last laid out.
+    natural: Pixels,
+    /// The height it eases from and when it started, while it changes.
+    change: Option<(Pixels, Instant)>,
+}
+
+impl MorphState {
+    /// The height shown `now`, towards the content's own, or `None` once
+    /// the change is over and the slot fits its content again.
+    fn height(&self, now: Instant) -> Option<Pixels> {
+        let (from, started) = self.change?;
+        let ms = if self.natural > from {
+            REVEAL_IN
+        } else {
+            REVEAL_OUT
+        };
+        let progress = now.saturating_duration_since(started).as_secs_f32()
+            / Duration::from_millis(ms).as_secs_f32();
+        (progress < 1.).then(|| from + (self.natural - from) * cubic_out(progress))
+    }
+}
+
+impl Element for Morph {
+    /// The content and its layout, to read its own height in prepaint.
+    type RequestLayoutState = (AnyElement, LayoutId);
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        Some(self.id.clone())
+    }
+
+    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        id: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, Self::RequestLayoutState) {
+        let now = cx.background_executor().now();
+        let reduce_motion = cx.reduce_motion();
+        let key = self.key.clone();
+        let height = window.with_element_state(
+            id.expect("Morph has an ID"),
+            |state: Option<MorphState>, _| {
+                let Some(mut state) = state else {
+                    // Drawn first, it fits its content.
+                    let state = MorphState {
+                        key,
+                        natural: px(0.),
+                        change: None,
+                    };
+                    return (None, state);
+                };
+                if state.key != key {
+                    // From what shows now: the old content's height, or
+                    // where an earlier change has got to.
+                    let from = state.height(now).unwrap_or(state.natural);
+                    state.change = (!reduce_motion).then_some((from, now));
+                    state.key = key;
+                }
+                let height = state.height(now);
+                if height.is_none() {
+                    state.change = None;
+                }
+                (height, state)
+            },
+        );
+        if height.is_some() {
+            window.request_animation_frame();
+        }
+        let mut content = self.content.take().expect("laid out once");
+        let content_layout = content.request_layout(window, cx);
+        // A block keeps the content at its own height inside a shorter or
+        // taller slot.
+        let mut style = Style::default();
+        style.size.width = relative(1.).into();
+        if let Some(height) = height {
+            style.size.height = height.into();
+        }
+        (
+            window.request_layout(style, [content_layout], cx),
+            (content, content_layout),
+        )
+    }
+
+    fn prepaint(
+        &mut self,
+        id: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        (content, content_layout): &mut Self::RequestLayoutState,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        // To the content's bottom, so a top margin of its own counts.
+        let natural = window.layout_bounds(*content_layout).bottom() - bounds.top();
+        window.with_element_state(id.expect("Morph has an ID"), |state, _| {
+            let mut state: MorphState = state.expect("set in request_layout");
+            state.natural = natural;
+            ((), state)
+        });
+        window.with_content_mask(Some(ContentMask { bounds }), |window| {
+            content.prepaint(window, cx);
+        });
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        (content, _): &mut Self::RequestLayoutState,
+        _: &mut Self::PrepaintState,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        window.with_content_mask(Some(ContentMask { bounds }), |window| {
+            content.paint(window, cx);
+        });
+    }
+}
+
+/// A check mark that settles into place when it turns on: it grows from
+/// 60 % on an underdamped spring that overshoots a little (Things-like),
+/// the one place motion bounces. Draws `icon` while `on` and the
+/// [`Settling::off`] icon (or nothing) otherwise; drawn first while on, it
+/// starts at rest, so a page opening shows its marks still. Growing is
+/// movement, so under reduced motion the mark appears at full size.
+pub(crate) fn settling(id: impl Into<ElementId>, icon: Icon, on: bool) -> Settling {
+    Settling {
+        id: id.into(),
+        on: Some(icon),
+        off: None,
+        checked: on,
+    }
+}
+
+pub(crate) struct Settling {
+    id: ElementId,
+    on: Option<Icon>,
+    off: Option<Icon>,
+    checked: bool,
+}
+
+impl Settling {
+    /// The icon drawn while off, in the same place (a chip's plus).
+    pub(crate) fn off(mut self, icon: Icon) -> Self {
+        self.off = Some(icon);
+        self
+    }
+}
+
+/// How far a settling mark starts grown.
+const SETTLE_FROM: f32 = 0.6;
+
+/// When a settling mark last turned on, while it still moves.
+struct SettleState {
+    on: bool,
+    started: Option<Instant>,
+}
+
+impl Settling {
+    fn spring() -> SpringConfig {
+        let frequency = std::f32::consts::TAU / SETTLE_RESPONSE.as_secs_f32();
+        SpringConfig::new(frequency * frequency, 2. * SETTLE_DAMPING * frequency, 1.)
+    }
+
+    /// The mark's scale `elapsed` after it turned on and whether it still
+    /// moves.
+    fn scale(elapsed: Duration) -> (f32, bool) {
+        let spring = Self::spring();
+        let start = SpringState {
+            position: SETTLE_FROM,
+            velocity: 0.,
+        };
+        let state = spring.step(start, 1., elapsed.as_secs_f32());
+        if spring.is_settled(state, 1., SETTLE_EPSILON) {
+            (1., false)
+        } else {
+            (state.position, true)
+        }
+    }
+}
+
+impl Element for Settling {
+    type RequestLayoutState = Option<AnyElement>;
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        Some(self.id.clone())
+    }
+
+    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        id: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, Self::RequestLayoutState) {
+        let now = cx.background_executor().now();
+        let checked = self.checked;
+        let reduce_motion = cx.reduce_motion();
+        let (scale, moving) = window.with_element_state(
+            id.expect("Settling has an ID"),
+            |state: Option<SettleState>, _| {
+                let mut state = state.unwrap_or(SettleState {
+                    on: checked,
+                    started: None,
+                });
+                if checked && !state.on {
+                    state.started = Some(now);
+                }
+                state.on = checked;
+                if !checked || reduce_motion {
+                    state.started = None;
+                }
+                let sample = state.started.map_or((1., false), |started| {
+                    Self::scale(now.saturating_duration_since(started))
+                });
+                if !sample.1 {
+                    state.started = None;
+                }
+                (sample, state)
+            },
+        );
+        if moving {
+            window.request_animation_frame();
+        }
+        let icon = if checked {
+            self.on.take().map(|icon| {
+                if moving {
+                    icon.transform(Transformation::scale(size(scale, scale)))
+                } else {
+                    icon
+                }
+            })
+        } else {
+            self.off.take()
+        };
+        let mut icon = icon.map(IntoElement::into_any_element);
+        let layout = match icon.as_mut() {
+            Some(icon) => icon.request_layout(window, cx),
+            None => window.request_layout(Style::default(), [], cx),
+        };
+        (layout, icon)
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        icon: &mut Self::RequestLayoutState,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        if let Some(icon) = icon {
+            icon.prepaint(window, cx);
+        }
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        icon: &mut Self::RequestLayoutState,
+        _: &mut Self::PrepaintState,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        if let Some(icon) = icon {
+            icon.paint(window, cx);
+        }
+    }
+}
+
 /// A selection indicator that glides to the selected item of a list, in
 /// place of the item's own selected background: the sidebar, the settings
 /// panes, a segmented control's thumb, the meal day tabs and the calendar's
@@ -1295,5 +1616,44 @@ mod tests {
             Highlight::at_rest(1., Instant::now()).level(Duration::ZERO),
             (1., false)
         );
+    }
+
+    #[test]
+    fn a_morph_eases_from_the_old_height_to_the_new_and_lets_go() {
+        let now = Instant::now();
+        let mut grow = MorphState {
+            key: "form".into(),
+            natural: px(200.),
+            change: Some((px(40.), now)),
+        };
+        assert_eq!(grow.height(now), Some(px(40.)));
+        // Half-way through 180 ms, the ease-out has covered 7/8.
+        assert_eq!(grow.height(now + Duration::from_millis(90)), Some(px(180.)));
+        assert_eq!(grow.height(now + Duration::from_millis(REVEAL_IN)), None);
+        // Shrinking is quicker.
+        grow.natural = px(20.);
+        assert_eq!(grow.height(now + Duration::from_millis(60)), Some(px(22.5)));
+        assert_eq!(grow.height(now + Duration::from_millis(REVEAL_OUT)), None);
+        let rest = MorphState {
+            change: None,
+            ..grow
+        };
+        assert_eq!(rest.height(now), None);
+    }
+
+    #[test]
+    fn a_settling_mark_overshoots_a_little_and_comes_to_rest() {
+        let samples = (0..=60)
+            .map(|frame| Settling::scale(Duration::from_millis(frame * 16)))
+            .collect::<Vec<_>>();
+        assert_eq!(samples[0], (SETTLE_FROM, true));
+        let peak = samples.iter().map(|(scale, _)| *scale).fold(0., f32::max);
+        assert!((1.05..1.12).contains(&peak), "peaks at {peak}");
+        let rest = samples
+            .iter()
+            .position(|(_, moving)| !moving)
+            .expect("comes to rest within a second");
+        assert!(rest * 16 < 700, "rests after {} ms", rest * 16);
+        assert!(samples[rest..].iter().all(|sample| *sample == (1., false)));
     }
 }

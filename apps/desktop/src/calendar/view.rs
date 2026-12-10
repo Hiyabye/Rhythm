@@ -13,7 +13,7 @@ use crate::{
     a11y::{self, LiveRegion as _, Opener, Press as _},
     clock,
     icon::{icon, Name},
-    motion::{self, GlideTargetExt as _},
+    motion::{self, Enter, EnterExt as _, GlideTargetExt as _},
     reader::notice_date_mark,
     theme::{self, radius, Palette},
 };
@@ -346,6 +346,17 @@ impl Calendar {
             .map(|form| render_form(form, self.clock, busy, window, cx));
         let editing = self.form.as_ref().and_then(|form| form.id);
         let adding = self.form.is_some() && editing.is_none();
+        // The add form grows in under the header and folds away when it
+        // closes, drawn from `closing` while it leaves.
+        let add_form = motion::presence("day-form-presence", adding.then_some(()), window, cx);
+        if add_form.is_none() {
+            self.closing = None;
+        }
+        let closing = self
+            .closing
+            .as_mut()
+            .filter(|_| add_form.is_some() && !adding)
+            .map(|closing| render_form(closing, self.clock, busy, window, cx));
         let items = self.items(self.selected);
         let disabled = busy || self.form.is_some();
         // Every part is scrolled into view as keyboard focus reaches it.
@@ -427,8 +438,11 @@ impl Calendar {
                 },
             );
         let mut form = form;
-        if adding {
-            panel = panel.children(form.take().map(|form| a11y::reveal("day-form-unit", form)));
+        if let Some(shown) = add_form {
+            let element = if adding { form.take() } else { closing };
+            if let Some(element) = element {
+                panel = panel.child(a11y::reveal("day-form-unit", shown.reveal(element, px(8.))));
+            }
         }
         let tasks = items
             .tasks
@@ -462,12 +476,22 @@ impl Calendar {
             .todos
             .iter()
             .map(|todo| {
-                let row = if editing == Some(todo.id) {
-                    div().children(form.take())
+                let id = todo.id as u64;
+                // The row opens into its form and closes back, the slot
+                // easing between their heights while the new one fades in.
+                let (key, row) = if editing == Some(todo.id) {
+                    ("form", div().children(form.take()))
                 } else {
-                    self.todo_row(todo, cx)
+                    ("row", self.todo_row(todo, cx))
                 };
-                a11y::reveal(("day-todo", todo.id as u64), row)
+                let row = row.enter(
+                    SharedString::from(format!("day-todo-fade-{id}-{key}")),
+                    Enter::fade(motion::ENTRY_FADE),
+                );
+                a11y::reveal(
+                    ("day-todo", id),
+                    motion::morph(("day-todo-slot", id), key, row),
+                )
             })
             .collect::<Vec<_>>();
         let academic = items

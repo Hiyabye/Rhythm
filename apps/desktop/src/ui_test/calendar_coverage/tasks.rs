@@ -143,6 +143,8 @@ async fn an_eclass_deadline_prefills_an_unlinked_todo_with_time_and_course(
             "마감이 바뀌어도 이 할 일은 바뀌지 않으니"
         ));
     });
+    // The form grows in before its buttons take clicks.
+    harness.settle_motion(cx);
     press_button(&harness, cx, "추가").await;
     harness
         .until(cx, |window, _| shown(window, "오후 11:59 실습 과제 2"))

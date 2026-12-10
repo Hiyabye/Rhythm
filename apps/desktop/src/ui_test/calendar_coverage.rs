@@ -173,6 +173,9 @@ async fn finish_prefill(harness: &Harness, cx: &mut TestAppContext) {
     harness.read(cx, |window, _| {
         assert!(focused(window.find_by_label("제목")))
     });
+    // The form grows in (or its row opens into it) before its fields and
+    // buttons take clicks.
+    harness.settle_motion(cx);
 }
 
 fn choose_todo_date(window: &mut Window, cx: &mut App, from: NaiveDate, to: NaiveDate) {
@@ -501,6 +504,8 @@ async fn timed_reminder_choices_clear_with_the_time_and_persist_on_save(cx: &mut
     let day = today();
     let harness = calendar(cx, &[extensions::CALENDAR], None).await;
     press_button(&harness, cx, "할 일 추가").await;
+    // The form grows in before its fields take clicks.
+    harness.settle_motion(cx);
     harness.read(cx, |window, cx| {
         assert!(!enabled(window, "추가"));
         click_in(window, "page", "제목", cx);

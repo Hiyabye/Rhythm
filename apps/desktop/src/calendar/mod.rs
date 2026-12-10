@@ -100,6 +100,9 @@ pub(crate) struct Calendar {
     /// asked for it (none from outside the calendar).
     pending: Option<(TodoPrefill, Option<SharedString>)>,
     form: Option<Form>,
+    /// The add form after it closed, drawn while it folds away and dropped
+    /// once it is gone.
+    closing: Option<Form>,
     day_anchor: ScrollAnchor,
     reveal_day: bool,
     /// The day panel's heading, where focus falls back to on this page.
@@ -147,6 +150,7 @@ impl Calendar {
             feedback: None,
             pending: None,
             form: None,
+            closing: None,
             day_anchor: ScrollAnchor::for_handle(scroll),
             reveal_day: false,
             day_heading: cx.focus_handle(),
@@ -305,7 +309,9 @@ impl Calendar {
 
     fn close_form(&mut self) {
         self.form_generation += 1;
-        self.form = None;
+        if let Some(form) = self.form.take().filter(|form| form.id.is_none()) {
+            self.closing = Some(form);
+        }
         self.pending = None;
     }
 
@@ -508,6 +514,7 @@ impl Calendar {
             }
         });
         self.form_generation += 1;
+        self.closing = None;
         self.form = Some(Form {
             id,
             opener,
