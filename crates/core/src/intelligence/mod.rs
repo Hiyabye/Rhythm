@@ -154,6 +154,68 @@ impl WorkerJob {
         unsafe { AssignProcessToJobObject(HANDLE(self.0.as_raw_handle()), HANDLE(process)) }
             .map_err(|error| format!("AI 작업 보호를 적용하지 못했습니다: {error}"))
     }
+
+    /// Puts a child started with `CREATE_SUSPENDED` in the job, then lets it
+    /// run, so it never runs outside the job: if Rhythm dies before the
+    /// assignment, the server never starts loading or listening.
+    fn adopt(&self, child: &Child) -> Result<(), String> {
+        self.assign(child)?;
+        resume(child)
+    }
+}
+
+/// Resumes the threads of a child started with `CREATE_SUSPENDED`. Neither std
+/// nor tokio returns the primary thread's handle, so its threads are found by
+/// owner, as `process-wrap` does.
+#[cfg(windows)]
+fn resume(child: &Child) -> Result<(), String> {
+    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+    use windows::Win32::{
+        Foundation::HANDLE,
+        System::{
+            Diagnostics::ToolHelp::{
+                CreateToolhelp32Snapshot, Thread32First, Thread32Next, TH32CS_SNAPTHREAD,
+                THREADENTRY32,
+            },
+            Threading::{OpenThread, ResumeThread, THREAD_SUSPEND_RESUME},
+        },
+    };
+    let failed = |error: windows::core::Error| format!("AI 엔진을 시작하지 못했습니다: {error}");
+    let pid = child
+        .id()
+        .ok_or("AI 작업 프로세스가 이미 종료되었습니다.")?;
+    // SAFETY: a thread snapshot takes no pointers.
+    let snapshot = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0) }.map_err(failed)?;
+    // SAFETY: the snapshot handle is new; ownership moves to OwnedHandle.
+    let snapshot = unsafe { OwnedHandle::from_raw_handle(snapshot.0) };
+    let snapshot = HANDLE(snapshot.as_raw_handle());
+    let mut entry = THREADENTRY32 {
+        dwSize: std::mem::size_of::<THREADENTRY32>() as u32,
+        ..Default::default()
+    };
+    let mut resumed = 0;
+    // SAFETY: `entry` is a sized THREADENTRY32 that outlives each call.
+    let mut next = unsafe { Thread32First(snapshot, &mut entry) };
+    while next.is_ok() {
+        if entry.th32OwnerProcessID == pid {
+            // SAFETY: opening a thread by id takes no pointers.
+            let thread = unsafe { OpenThread(THREAD_SUSPEND_RESUME, false, entry.th32ThreadID) }
+                .map_err(failed)?;
+            // SAFETY: the thread handle is new; ownership moves to OwnedHandle.
+            let thread = unsafe { OwnedHandle::from_raw_handle(thread.0) };
+            // SAFETY: the handle stays open for the call.
+            if unsafe { ResumeThread(HANDLE(thread.as_raw_handle())) } == u32::MAX {
+                return Err(failed(windows::core::Error::from_thread()));
+            }
+            resumed += 1;
+        }
+        // SAFETY: as for Thread32First.
+        next = unsafe { Thread32Next(snapshot, &mut entry) };
+    }
+    if resumed == 0 {
+        return Err("AI 엔진을 시작하지 못했습니다.".into());
+    }
+    Ok(())
 }
 
 const LOAD_DEADLINE: Duration = Duration::from_secs(180);

@@ -384,9 +384,10 @@ type Job = ();
 fn spawn(mut command: Command, observed: Arc<Mutex<Observed>>) -> Result<(Child, Job), String> {
     #[cfg(windows)]
     let job = super::WorkerJob::new()?;
-    // A GUI application must not flash a console each time the server starts.
+    // A GUI application must not flash a console each time the server starts,
+    // and the server runs only once it is in its job (`WorkerJob::adopt`).
     #[cfg(windows)]
-    command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    command.creation_flags(0x0800_0000 | 0x0000_0004); // CREATE_NO_WINDOW | CREATE_SUSPENDED
     let mut child = command
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -398,8 +399,8 @@ fn spawn(mut command: Command, observed: Arc<Mutex<Observed>>) -> Result<(Child,
             "AI 엔진을 시작하지 못했습니다. 앱 설치 상태를 확인해 주세요.".to_string()
         })?;
     #[cfg(windows)]
-    if let Err(error) = job.assign(&child) {
-        // Never leave an unprotected server running when assignment fails.
+    if let Err(error) = job.adopt(&child) {
+        // Never leave an unprotected or suspended server behind.
         let _ = child.start_kill();
         tokio::spawn(async move {
             let _ = child.kill().await;
@@ -664,6 +665,37 @@ mod tests {
         .await;
         assert!(received > 1);
         assert_eq!(last, "final diagnostic\n");
+    }
+
+    /// The server starts suspended: `spawn` must hand it back inside its
+    /// kill-on-close job and running, or every launch would hang until the
+    /// load deadline.
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn a_windows_server_runs_inside_its_job() {
+        use std::os::windows::io::AsRawHandle;
+        use windows::Win32::{Foundation::HANDLE, System::JobObjects::IsProcessInJob};
+
+        let mut command = Command::new("cmd.exe");
+        // Long enough to be checked while alive; ping to loopback only waits.
+        command.args(["/C", "ping -n 3 127.0.0.1 >NUL & exit 7"]);
+        let (mut child, job) = spawn(command, Arc::default()).unwrap();
+        let mut inside = windows::core::BOOL::default();
+        // SAFETY: both handles stay open for the call; `inside` outlives it.
+        unsafe {
+            IsProcessInJob(
+                HANDLE(child.raw_handle().unwrap()),
+                Some(HANDLE(job.0.as_raw_handle())),
+                &mut inside,
+            )
+        }
+        .unwrap();
+        assert!(inside.as_bool());
+        let status = tokio::time::timeout(Duration::from_secs(30), child.wait())
+            .await
+            .expect("the suspended server was never resumed")
+            .unwrap();
+        assert_eq!(status.code(), Some(7));
     }
 
     #[cfg(unix)]
