@@ -358,6 +358,12 @@ impl ArchiveList {
         cx.notify();
     }
 
+    /// The reader opened over the list: the rows are drawn afresh when it
+    /// closes, so they fade in rather than replaying the last page turn.
+    pub(crate) fn settle_rows(&mut self) {
+        self.rows_entrance.1 = Enter::fade(motion::ENTRY_FADE);
+    }
+
     /// Reads the page and the filters' context again, after the reader
     /// changed a notice or closed.
     pub(crate) fn refresh(&mut self, cx: &mut Context<Self>) {

@@ -43,7 +43,7 @@ function build(t, {
   writeFileSync(join(root, 'scripts/stage-llama.mjs'), String.raw`
 import { appendFileSync, existsSync, mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
 const staleDistribution = existsSync('target/release/distribution');
-const hasPrivateEnv = Object.keys(process.env).some((name) => /^RHYTHM_UPDATER_PRIVATE_KEY(_PASSWORD)?$/i.test(name));
+const hasPrivateEnv = Object.keys(process.env).some((name) => /^(RHYTHM_UPDATER|TAURI_SIGNING)_PRIVATE_KEY(_PASSWORD)?$/i.test(name));
 appendFileSync(process.env.TEST_LOG, JSON.stringify({ command: 'stage-llama', staleDistribution, hasPrivateEnv }) + '\n');
 if (process.env.TEST_STAGE_STATUS !== '0') process.exit(Number(process.env.TEST_STAGE_STATUS));
 const metal = 'apps/desktop/binaries/llama/metal';
@@ -59,7 +59,7 @@ import { appendFileSync, cpSync, existsSync, mkdirSync, readlinkSync, writeFileS
 import { basename, join } from 'node:path';
 const [path, ...args] = process.argv.slice(2);
 const command = basename(path);
-const hasPrivateEnv = Object.keys(process.env).some((name) => /^RHYTHM_UPDATER_PRIVATE_KEY(_PASSWORD)?$/i.test(name));
+const hasPrivateEnv = Object.keys(process.env).some((name) => /^(RHYTHM_UPDATER|TAURI_SIGNING)_PRIVATE_KEY(_PASSWORD)?$/i.test(name));
 appendFileSync(process.env.TEST_LOG, JSON.stringify({
   command, args, flags: process.env.CARGO_ENCODED_RUSTFLAGS, hasPrivateEnv,
   hasPublicKey: Boolean(process.env.RHYTHM_UPDATER_PUBKEY), validationSwitch: process.env.RHYTHM_VALIDATION_BUILD,
@@ -222,7 +222,8 @@ test('a distribution requires both updater keys or neither before staging', opti
 });
 
 test('a keyed distribution publishes the signed app archive beside the DMG and checksum', options, (t) => {
-  const result = build(t, { env: signingEnv });
+  // An old secret name a developer shell may still export stays out too.
+  const result = build(t, { env: { ...signingEnv, TAURI_SIGNING_PRIVATE_KEY: 'old name' } });
   assert.equal(result.status, 0, result.stderr);
   assert.deepEqual(result.calls.filter(({ hasPrivateEnv }) => hasPrivateEnv).map(({ command }) => command), []);
   assert.equal(result.calls.findLast(({ command }) => command === 'cargo').hasPublicKey, true);

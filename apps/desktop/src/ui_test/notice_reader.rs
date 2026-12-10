@@ -2,7 +2,7 @@
 //! and trash controls, and fetching the body and files of a feed notice.
 
 use super::*;
-use gpui_kit::{point, px, ScrollDelta};
+use gpui_kit::{point, px, Pixels, Point, ScrollDelta};
 use rhythm_core::archive::{
     model::ArchiveQuery,
     network::{Access, Fetch, FetchError, RATE_LIMITED},
@@ -116,6 +116,87 @@ async fn the_reader_drills_in_from_the_right_and_the_list_returns_from_the_left(
     harness.read(cx, |window, _| {
         assert_eq!(row(window, NOTICES[1]).bounds().origin.x, resting_row)
     });
+    harness.finish(cx).await;
+}
+
+/// Where the row titled `title` rests, and where it is drawn on the first
+/// frame after the reader opened from it closes.
+async fn return_from_reader(
+    harness: &Harness,
+    cx: &mut TestAppContext,
+    title: &str,
+) -> (Point<Pixels>, Point<Pixels>) {
+    harness.settle_motion(cx);
+    let resting = harness.read(cx, |window, _| row(window, title).bounds().origin);
+    open_row(harness, cx, title).await;
+    harness.settle_motion(cx);
+    harness.read(cx, |window, cx| click(window, "← 목록으로 돌아가기", cx));
+    harness
+        .until(cx, |window, _| window.try_find("reader-title").is_none())
+        .await;
+    let returning = harness.read(cx, |window, _| row(window, title).bounds().origin);
+    (resting, returning)
+}
+
+#[gpui_kit::test]
+async fn a_turned_page_comes_back_from_the_reader_without_its_turn(cx: &mut TestAppContext) {
+    let titles: Vec<String> = (1..=35).map(|n| format!("학사 공지 {n:02}")).collect();
+    let notices: Vec<&str> = titles.iter().map(String::as_str).collect();
+    let harness = Harness::open(
+        cx,
+        Start {
+            page: Page::Inbox,
+            extensions: &[extensions::NOTICES],
+            notices: &notices,
+            ..Start::default()
+        },
+    )
+    .await;
+    harness
+        .until(cx, |window, _| row_titles(window).len() == 30)
+        .await;
+    let (resting, returning) = return_from_reader(&harness, cx, notices[0]).await;
+    let unturned = resting.x - returning.x;
+    assert!(unturned > px(0.), "{resting:?} then {returning:?}");
+    harness.settle_motion(cx);
+    harness.read(cx, |window, cx| click_in(window, "page", "다음", cx));
+    harness
+        .until(cx, |window, _| row_titles(window).len() == 5)
+        .await;
+    // The page turn entered from the right; coming back from the reader
+    // must not slide in from there again.
+    let (resting, returning) = return_from_reader(&harness, cx, notices[30]).await;
+    assert_eq!(resting.x - returning.x, unturned);
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
+async fn a_standing_feed_banner_does_not_grow_in_again_after_the_reader(cx: &mut TestAppContext) {
+    let harness = Harness::open(
+        cx,
+        Start {
+            page: Page::Inbox,
+            extensions: &[extensions::NOTICES],
+            notices: &NOTICES,
+            seed: Some(&|store, _| {
+                store.feed_status_for_test(
+                    "2026-11-01T00:00:00Z",
+                    rhythm_core::storage::feed::FeedResult::Offline,
+                )
+            }),
+            ..Start::default()
+        },
+    )
+    .await;
+    harness
+        .until(cx, |window, _| {
+            row_titles(window) == NOTICES && window.try_find("feed-banner").is_some()
+        })
+        .await;
+    // The rows sit below the banner: they keep their height when the list
+    // returns, rather than starting where a folded banner would put them.
+    let (resting, returning) = return_from_reader(&harness, cx, NOTICES[1]).await;
+    assert_eq!(returning.y, resting.y);
     harness.finish(cx).await;
 }
 

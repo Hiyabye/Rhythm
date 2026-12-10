@@ -36,7 +36,7 @@ pub async fn automatic_start_with_transport<T: Transport + Clone + 'static>(
         return Err("Rhythm을 종료하고 있습니다.".into());
     }
     if !store.enabled(crate::extensions::STUDIUM)? {
-        return Err("Studium 확장 기능이 꺼져 있습니다.".into());
+        return Err("열람실 확장 기능이 꺼져 있습니다.".into());
     }
     store.studium_auto_interval()?;
     controller.start_automatic(

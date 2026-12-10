@@ -546,7 +546,9 @@ impl<E: Styled + IntoElement + 'static> Element for HoverOpacity<E> {
 /// (`None` once it is gone); it returns what to draw: the current value,
 /// or the last one while it leaves. Build the element from that value and
 /// wrap it with [`Presence::reveal`] or [`Presence::fade_out`]. A value
-/// that returns mid-way turns back from where it was.
+/// that returns mid-way turns back from where it was. A value already there
+/// on the first draw shows at once: the view is new or drawn again (a list
+/// back from the reader), and nothing arrived.
 pub(crate) fn presence<T: Clone + 'static>(
     id: impl Into<ElementId>,
     current: Option<T>,
@@ -559,7 +561,7 @@ pub(crate) fn presence<T: Clone + 'static>(
     let target = if leaving { 0. } else { 1. };
     let state = window.use_keyed_state(id.clone(), cx, |_, _| PresenceState::<T> {
         last: None,
-        change: Highlight::at_rest(0., now),
+        change: Highlight::at_rest(target, now),
     });
     let (value, level, moving) = state.update(cx, |state, _| {
         let level_at = |change: &Highlight| {

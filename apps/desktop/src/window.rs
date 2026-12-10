@@ -799,6 +799,14 @@ impl MainWindow {
         });
         self.reader = Some((reader, subscription));
         self.reader_return = Some((opener, id));
+        // The page under the reader keeps its view but not its motion
+        // state, so a stored page turn or month slide would replay over
+        // the return from the left.
+        if let Some((list, _)) = &self.list {
+            list.update(cx, |list, _| list.settle_rows());
+        }
+        self.calendar
+            .update(cx, |calendar, _| calendar.settle_month());
         // A notice starts at its top.
         self.scroll.set_offset(point(px(0.), px(0.)));
     }

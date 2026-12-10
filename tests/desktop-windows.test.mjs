@@ -148,12 +148,14 @@ test('distribution requires both updater keys or neither and drops obsolete file
 });
 
 test('a keyed distribution publishes the installer, checksum and updater signature', async (t) => {
-  const build = fixture(t, { env: { ...signingEnv, rhythm_updater_private_key: 'disposable alias' } });
+  const build = fixture(t, {
+    env: { ...signingEnv, rhythm_updater_private_key: 'disposable alias', tauri_signing_private_key_password: 'old name' },
+  });
   await build.run();
   const childEnvs = build.calls.filter(([, , , options]) => options)
     .map(([step, , , options]) => [step, options.env]);
   for (const [step, env] of [...childEnvs, ['nsis', build.stageEnv]]) {
-    assert.ok(!Object.keys(env).some((name) => /^RHYTHM_UPDATER_PRIVATE_KEY(_PASSWORD)?$/i.test(name)), step);
+    assert.ok(!Object.keys(env).some((name) => /^(RHYTHM_UPDATER|TAURI_SIGNING)_PRIVATE_KEY(_PASSWORD)?$/i.test(name)), step);
     assert.equal(env.RHYTHM_UPDATER_PUBKEY, signingEnv.RHYTHM_UPDATER_PUBKEY);
   }
   const { distribution } = build;

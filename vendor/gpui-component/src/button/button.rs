@@ -739,8 +739,8 @@ impl RenderOnce for Button {
         let disabled_style = style.disabled(self.outline, cx);
         // Rhythm (rhythm#570): the hover colors ease in and out instead of
         // switching. An eased value must be known while rendering, so the
-        // pointer state lives in window state that `on_hover` sets, not in a
-        // paint-time `.hover()` refinement.
+        // pointer state lives in window state that the `hover_tracker` child
+        // sets, not in a paint-time `.hover()` refinement.
         let hover_state = window.use_keyed_state(
             ElementId::from((self.id.clone(), "rhythm-hover")),
             cx,
@@ -1016,8 +1016,13 @@ impl RenderOnce for Button {
         })
         // Rhythm (rhythm#570): tracks the pointer for the eased colors through
         // its own hitbox, which never blocks the button's; `on_hover` is taken
-        // by tooltips and callers, and GPUI allows only one.
-        .when(interactive, |this| this.relative().child(hover_tracker(hover_state)))
+        // by tooltips and callers, and GPUI allows only one. `.relative()`
+        // holds the child only where the caller set no position, so an
+        // `.absolute()` button stays absolute (it holds the child too).
+        .when(interactive, |this| {
+            this.when(instance_style.position.is_none(), |this| this.relative())
+                .child(hover_tracker(hover_state))
+        })
         .map(|this| {
             if let Some(builder) = self.tooltip_builder {
                 this.managed_tooltip_with(

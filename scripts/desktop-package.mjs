@@ -80,7 +80,8 @@ export function hasUpdaterKeys(env) {
 }
 
 export function withoutUpdaterSecrets(env) {
-  // Windows environment names are case-insensitive.
-  const privateSigningVars = /^RHYTHM_UPDATER_PRIVATE_KEY(?:_PASSWORD)?$/i;
+  // Windows environment names are case-insensitive. The TAURI_SIGNING_*
+  // names are the old ones, which a developer shell may still export.
+  const privateSigningVars = /^(?:RHYTHM_UPDATER|TAURI_SIGNING)_PRIVATE_KEY(?:_PASSWORD)?$/i;
   return Object.fromEntries(Object.entries(env).filter(([name]) => !privateSigningVars.test(name)));
 }
