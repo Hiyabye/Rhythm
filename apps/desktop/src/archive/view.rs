@@ -11,6 +11,7 @@ use super::{
 use crate::{
     a11y::{self, LiveRegion as _, Press as _},
     icon::{icon, Name},
+    motion::{self, HoverOpacityExt as _},
     nav::{Page, Pane},
     theme::{self, radius, text, Palette},
 };
@@ -613,7 +614,7 @@ impl ArchiveList {
             .border_b_1()
             .border_color(palette.line)
             .rounded(radius::PANEL)
-            .hover(|this| this.bg(palette.hover))
+            .child(motion::hover_layer("hover", palette.hover, radius::PANEL).group(group.clone()))
             .when(self.selecting, |this| {
                 this.child(
                     div().mt(px(15.)).ml(px(12.)).child(
@@ -910,10 +911,6 @@ impl ArchiveList {
                 // Out of the way until the row is pointed at or holds
                 // keyboard focus, or while selecting.
                 div()
-                    .when(!self.selecting && !focused, |this| {
-                        this.opacity(0.)
-                            .group_hover(group.clone(), |this| this.opacity(1.))
-                    })
                     .child(
                         Button::new(("notice-trash", id as u64))
                             .small()
@@ -924,6 +921,11 @@ impl ArchiveList {
                             .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                                 this.move_to_trash(vec![id], true, window, cx)
                             })),
+                    )
+                    .hover_opacity(
+                        group.clone(),
+                        if self.selecting || focused { 1. } else { 0. },
+                        1.,
                     ),
             )
             .child(

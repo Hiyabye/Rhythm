@@ -17,6 +17,7 @@ use crate::{
     },
     clock::ClockFormat,
     icon::{icon, Name},
+    motion::{self, HoverOpacityExt as _},
     nav::Pane,
     reader::notice_date_mark,
     theme::{self, radius, spacing, text, Palette},
@@ -305,7 +306,7 @@ impl Today {
             .border_b_1()
             .border_color(palette.line)
             .cursor_pointer()
-            .hover(|this| this.bg(palette.hover))
+            .child(motion::hover_layer("hover", palette.hover, px(0.)).group(group.clone()))
             .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| cx.emit(TodayEvent::Open(id))))
             .child(
                 text::TITLE
@@ -356,8 +357,6 @@ impl Today {
                     .max_w(relative(0.65))
                     .gap(px(6.))
                     .text_color(palette.secondary)
-                    .when(focused, |this| this.opacity(0.))
-                    .group_hover(group.clone(), |this| this.opacity(0.))
                     .when_some(feedback, |this, feedback| {
                         this.child(
                             div()
@@ -386,7 +385,9 @@ impl Today {
                             .min_w(px(56.))
                             .text_right()
                             .child(published),
-                    ),
+                    )
+                    // Gives way to the feedback chips, which fade in over it.
+                    .hover_opacity(group.clone(), if focused { 0. } else { 1. }, 0.),
             )
             .child(
                 div()
@@ -398,8 +399,6 @@ impl Today {
                     .h_flex()
                     .items_center()
                     .gap_1()
-                    .when(!focused, |this| this.opacity(0.))
-                    .group_hover(group, |this| this.opacity(1.))
                     // Also consumes clicks between the chips or while a write is pending.
                     .on_click(|_, _, cx| cx.stop_propagation())
                     .children(
@@ -427,7 +426,8 @@ impl Today {
                                     );
                                 }))
                         }),
-                    ),
+                    )
+                    .hover_opacity(group, if focused { 1. } else { 0. }, 1.),
             )
     }
 }
