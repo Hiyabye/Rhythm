@@ -36,7 +36,6 @@ pub(crate) enum Name {
     Warning,
     /// The disclosure marker for collapsible sections.
     DisclosureClosed,
-    DisclosureOpen,
 }
 
 impl Name {
@@ -67,7 +66,6 @@ impl Name {
             Self::Refresh => "M20 7v5h-5M4 17v-5h5M6 6a8 8 0 0 1 14 6M4 12a8 8 0 0 0 14 6",
             Self::Warning => "M12 4 2.5 20h19L12 4Zm0 6v4.5m0 3v.1",
             Self::DisclosureClosed => "m9 6 6 6-6 6",
-            Self::DisclosureOpen => "m6 9 6 6 6-6",
         }
     }
 }

@@ -1827,8 +1827,15 @@ impl Render for SourcesPane {
                 tiles.into_iter().chain(login)
             })
             .collect();
-        let unsupported_body: Vec<AnyElement> = if self.unsupported_open {
-            unsupported
+        // Built only while open or folding away.
+        let unsupported_reveal = motion::presence(
+            "board-unsupported-presence",
+            self.unsupported_open.then_some(()),
+            window,
+            cx,
+        )
+        .map(|shown| {
+            let body: Vec<AnyElement> = unsupported
                 .iter()
                 .flat_map(|(organization, members)| {
                     [
@@ -1845,10 +1852,16 @@ impl Render for SourcesPane {
                         .into_any_element(),
                     ]
                 })
-                .collect()
-        } else {
-            Vec::new()
-        };
+                .collect();
+            shown.reveal(
+                div()
+                    .w_full()
+                    .v_flex()
+                    .child(footnote(UNSUPPORTED_NOTE, cx).mt(px(8.)).mx(px(4.)))
+                    .children(body),
+                px(0.),
+            )
+        });
         let collect_bar = collected(&sources).then(|| self.collect_bar(&sources, look, cx));
         let unsupported_open = self.unsupported_open;
         div()
@@ -1893,15 +1906,7 @@ impl Render for SourcesPane {
                             }),
                             cx,
                         ))
-                        .when(unsupported_open, |details| {
-                            details.child(
-                                div()
-                                    .w_full()
-                                    .v_flex()
-                                    .child(footnote(UNSUPPORTED_NOTE, cx).mt(px(8.)).mx(px(4.)))
-                                    .children(unsupported_body),
-                            )
-                        }),
+                        .children(unsupported_reveal),
                 )
             })
     }

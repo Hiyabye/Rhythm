@@ -240,7 +240,7 @@ impl TasksPage {
 }
 
 impl Render for TasksPage {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = theme::palette(cx);
         // Every part is scrolled into view as keyboard focus reaches it.
         let page = div()
@@ -301,15 +301,21 @@ impl Render for TasksPage {
                 .text_size(px(13.));
                 #[cfg(test)]
                 let history = gpui_kit::test::TestSupportExt::test_support(history);
+                let list = motion::presence(
+                    "task-history-presence",
+                    self.history_open.then_some(()),
+                    window,
+                    cx,
+                )
+                .map(|shown| {
+                    shown.reveal(
+                        div().w_full().child(self.list(rest, false, palette, cx)),
+                        px(0.),
+                    )
+                });
                 page.section(
                     "tasks-history",
-                    div()
-                        .v_flex()
-                        .items_start()
-                        .child(history)
-                        .when(self.history_open, |history| {
-                            history.child(self.list(rest, false, palette, cx))
-                        }),
+                    div().v_flex().items_start().child(history).children(list),
                 )
             })
     }

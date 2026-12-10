@@ -25,7 +25,6 @@ use gpui_kit::{
     base::Disableable as _,
     component::{
         button::{Button, ButtonVariants as _},
-        collapsible::Collapsible,
         switch::Switch,
         Sizable as _, StyledExt as _,
     },
@@ -822,7 +821,13 @@ impl AiPane {
     }
 
     /// 고급: this device and the model folder.
-    fn advanced(&self, data: &AiSnapshot, palette: &Palette, cx: &mut Context<Self>) -> Div {
+    fn advanced(
+        &self,
+        data: &AiSnapshot,
+        palette: &Palette,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let busy = self.controls_busy();
         let storage = &data.model_storage;
         let open = self.advanced_open;
@@ -889,12 +894,12 @@ impl AiPane {
                     cx,
                 )
                 .text_size(px(13.))
-                .px(px(4.))
-                .when(open, |summary| summary.mb(px(10.))),
+                .px(px(4.)),
             )
             .section(
                 "ai-advanced-content",
-                Collapsible::new().w_full().open(open).content(
+                // The 10 px under the summary folds away with the content.
+                div().w_full().children(motion::presence("ai-advanced-presence", open.then_some(()), window, cx).map(|shown| shown.reveal(div().w_full().pt(px(10.)).child(
                     div()
                         .v_flex()
                         .child(
@@ -912,7 +917,7 @@ impl AiPane {
                         )
                         .child(group_title("모델 설치 폴더", None).mt(px(22.)))
                         .child(Group::new("ai-folder").row(folder)),
-                ),
+                ), px(0.)))),
             )
     }
 }
@@ -933,7 +938,7 @@ fn actions() -> Div {
 }
 
 impl Render for AiPane {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = *theme::palette(cx);
         let loading = self.data.is_none() && self.fetch_error.is_none();
         let body = self.data.as_ref().map(|data| {
@@ -962,7 +967,7 @@ impl Render for AiPane {
                             .rows(rows),
                     )
                 })
-                .section("ai-advanced", self.advanced(data, &palette, cx))
+                .section("ai-advanced", self.advanced(data, &palette, window, cx))
         });
         div()
             .id("ai-settings")
@@ -1048,6 +1053,8 @@ mod tests {
         harness
             .until(cx, |window, _| window.try_find(BUTTON).is_some())
             .await;
+        // Let 고급 finish unfolding, so the button is in view.
+        harness.settle_motion(cx);
         for _ in 0..24 {
             if harness.read(cx, |window, _| window.find(BUTTON).focused() == Some(true)) {
                 break;
@@ -1126,6 +1133,7 @@ mod tests {
                     .is_some_and(|button| button.disabled() != Some(true))
             })
             .await;
+        harness.settle_motion(cx);
         harness.read(cx, |window, cx| window.click("ai-choose-folder", cx));
         // The panel opens once core has said the folder may change.
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
