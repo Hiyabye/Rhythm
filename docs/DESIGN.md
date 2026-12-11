@@ -382,6 +382,7 @@ Contrast, computed from the token values (WCAG relative luminance), not measured
 - **Do** keep feedback chips hidden until row hover/focus, visible when pressed, and always visible at 640 px and narrower.
 - **Do** give settings rows a title and one control, and put explanations in the row's ⓘ popover.
 - **Do** mark a control that leaves the app with ↗ (`Name::External`: 학교 원문 열기, 메뉴표 원본 보기, a skipped notice's 원문 열기, 저장 폴더에서 보기, links in a notice body) and a move inside the app with → (`Name::Arrow`: 정보원 설정하기, 확장 기능 열기, a page's settings link). The arrow is drawn, not part of the accessible name. A path in running text (설정 → 확장 기능) is not a control.
+- **Do** link a shown board, course or date to where it lives (#587): a board name opens 받은 소식 filtered to that board, a course name opens it filtered to that course, a date opens that day in the calendar. The name itself is the link (`Button::link()`: link role, accent text, underline, eased hover, keyboard focus) with no arrow; its accessible name is the shown text. Show it as plain text while the target is unreachable (`sidebar::link_target`: the target page's extension is off, or the board is not one the sidebar lists). A link never starts network work.
 - **Don't** add eyebrows, letter-spaced kickers, header notes, taglines or stat tiles.
 - **Don't** introduce a second chromatic accent beyond the family marks.
 - **Don't** separate panes with shadows; use hairlines and tonal steps.

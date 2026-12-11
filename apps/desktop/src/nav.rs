@@ -104,6 +104,26 @@ pub(crate) fn shown(page: Page, enabled: &[&str], trashed: u64) -> bool {
     }
 }
 
+/// Where a board, course or date shown on a page links to (#587). Pages
+/// emit it, and the window opens it only while
+/// [`crate::sidebar::link_target`] finds a reachable target.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "the board and course links arrive with #587's page PRs"
+    )
+)]
+pub(crate) enum Link {
+    /// 받은 소식 filtered to one board, by its source ID.
+    Board(String),
+    /// 받은 소식 filtered to one Cybercampus course, by its name.
+    Course(String),
+    /// The calendar on one day (`YYYY-MM-DD`).
+    Day(String),
+}
+
 /// Where a clicked notification leads (#345). The page opens now, and the
 /// notice, day or room waits for the page that shows it (#346–#349).
 #[derive(Clone, Debug)]
@@ -257,7 +277,7 @@ impl RoutedClicks {
 }
 
 /// A reminder's day: `YYYY-MM-DD`.
-fn is_day(value: &str) -> bool {
+pub(crate) fn is_day(value: &str) -> bool {
     let bytes = value.as_bytes();
     bytes.len() == 10
         && bytes.iter().enumerate().all(|(index, byte)| match index {
