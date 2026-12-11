@@ -18,8 +18,9 @@ use crate::{
     clock::ClockFormat,
     icon::{icon, Name},
     motion::{self, Enter, EnterExt as _, FlipExt as _, HoverOpacityExt as _},
-    nav::Pane,
+    nav::{self, Link, Page, Pane},
     reader::notice_date_mark,
+    sidebar::link_target,
     theme::{self, radius, spacing, text, Palette},
 };
 use chrono::{DateTime, Datelike as _, Local, NaiveDate};
@@ -536,6 +537,8 @@ impl Today {
                 let items = data.items(day, &now, tasks, self.calendar);
                 let empty = current.is_some() && items.is_empty();
                 let id = SharedString::from(format!("week-day-{day}"));
+                let link = Link::Day(day.to_string());
+                let linked = link_target(&link, &self.enabled, &[]).is_some();
                 let row = div()
                     .id(id.clone())
                     .h_flex()
@@ -543,25 +546,27 @@ impl Today {
                     .gap(px(6.))
                     .py(px(6.))
                     .when(day != last, |row| row.border_b_1().border_color(palette.line))
-                    .child(day_label(day, today, empty, palette))
+                    .child(Self::day_label(day, today, empty, linked.then_some(link), palette, cx))
                     .child(
                         div()
                             .v_flex()
                             .flex_1()
                             .min_w_0()
                             .gap(px(2.))
-                            // Read with the day's name (`day_label`).
                             .when(empty, |list| {
-                                list.child(
-                                    text::META
-                                        .apply(div())
-                                        .h(px(30.))
-                                        .h_flex()
-                                        .items_center()
-                                        .px(px(6.))
-                                        .text_color(palette.muted)
-                                        .child("일정 없음"),
-                                )
+                                let status = text::META
+                                    .apply(div())
+                                    .h(px(30.))
+                                    .h_flex()
+                                    .items_center()
+                                    .px(px(6.))
+                                    .text_color(palette.muted);
+                                if linked {
+                                    list.child(status.child(a11y::label("empty-day", "일정 없음")))
+                                } else {
+                                    // The plain day label already includes the status.
+                                    list.child(status.child("일정 없음"))
+                                }
                             })
                             .children(
                                 items
@@ -627,7 +632,7 @@ impl Today {
                     meta: format::task_meta(task, state),
                     unread: false,
                 },
-                TodayEvent::Tasks,
+                TodayEvent::Tasks(task.into()),
             ),
             DayEntry::Todo(todo) => (
                 format!("week-todo-{}", todo.id),
@@ -667,18 +672,36 @@ impl Today {
             ),
             DayEntry::More(count) => {
                 let palette = theme::palette(cx);
-                return a11y::reveal(
-                    "week-more",
-                    a11y::text_node(
-                        week_note_style(palette),
-                        format!("외 {count}건 · 받은 소식에서 모두 보기"),
-                    )
+                let label = format!("외 {count}건 · 받은 소식에서 모두 보기");
+                let note = week_note_style(palette)
                     .pl(px(17.))
                     .pr(px(6.))
                     .pt(px(2.))
-                    .pb_1()
-                    .text_color(palette.secondary),
-                );
+                    .pb_1();
+                let note = if nav::shown(Page::Inbox, &self.enabled, 0) {
+                    note.h_flex()
+                        .child(
+                            Button::new(SharedString::from(label.clone()))
+                                .link()
+                                .max_w_full()
+                                .accessibility_label(label.clone())
+                                .child(
+                                    div()
+                                        .min_w_0()
+                                        .whitespace_normal()
+                                        .text_size(px(11.))
+                                        .line_height(relative(1.6))
+                                        .child(label),
+                                )
+                                .on_click(cx.listener(|_, _: &ClickEvent, _, cx| {
+                                    cx.emit(TodayEvent::Inbox);
+                                })),
+                        )
+                        .into_any_element()
+                } else {
+                    a11y::text_node(note.text_color(palette.secondary), label).into_any_element()
+                };
+                return a11y::reveal("week-more", note);
             }
             DayEntry::Date(date, key) => {
                 // A ranged date shows on each of its days.
@@ -735,48 +758,65 @@ fn week_notice_date(
     )
 }
 
-fn day_label(day: NaiveDate, today: NaiveDate, empty: bool, palette: &Palette) -> a11y::Node {
-    let is_today = day == today;
-    let mut name = format::week_day_name(day, today);
-    if empty {
-        name.push_str(", 일정 없음");
+impl Today {
+    fn day_label(
+        day: NaiveDate,
+        today: NaiveDate,
+        empty: bool,
+        link: Option<Link>,
+        palette: &Palette,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let is_today = day == today;
+        let label = format::week_day_label(day, today);
+        let container = div().h_flex().w(px(58.)).h(px(30.)).flex_shrink_0();
+        let weekday = text::LABEL.apply(div()).child(label);
+        let number = div()
+            .size(px(26.))
+            .flex_shrink_0()
+            .h_flex()
+            .justify_center()
+            .rounded_full()
+            .text_size(px(15.))
+            .font_weight(FontWeight::SEMIBOLD)
+            .when(is_today, |number| {
+                number
+                    .bg(palette.accent_fill)
+                    .text_color(palette.accent_text)
+            })
+            .child(day.day().to_string());
+        if let Some(link) = link {
+            let link = Button::new("day-link")
+                .link()
+                .small()
+                .accessibility_label(format!("{label} {}", day.day()))
+                .child(div().h_flex().gap_1().child(weekday).child(number))
+                .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
+                    cx.emit(TodayEvent::Link(link.clone()));
+                }));
+            container.child(link)
+        } else {
+            let mut name = format::week_day_name(day, today);
+            if empty {
+                name.push_str(", 일정 없음");
+            }
+            container.child(
+                div()
+                    .id("day-label")
+                    .test_support()
+                    .role(Role::Label)
+                    .aria_value(name)
+                    .h_flex()
+                    .gap_1()
+                    .child(weekday.text_color(if is_today {
+                        palette.accent
+                    } else {
+                        palette.secondary
+                    }))
+                    .child(number),
+            )
+        }
     }
-    div()
-        .id("day-label")
-        .test_support()
-        .role(Role::Label)
-        .aria_value(name)
-        .h_flex()
-        .w(px(58.))
-        .h(px(30.))
-        .flex_shrink_0()
-        .gap_1()
-        .child(
-            text::LABEL
-                .apply(div())
-                .text_color(if is_today {
-                    palette.accent
-                } else {
-                    palette.secondary
-                })
-                .child(format::week_day_label(day, today)),
-        )
-        .child(
-            div()
-                .size(px(26.))
-                .flex_shrink_0()
-                .h_flex()
-                .justify_center()
-                .rounded_full()
-                .text_size(px(15.))
-                .font_weight(FontWeight::SEMIBOLD)
-                .when(is_today, |number| {
-                    number
-                        .bg(palette.accent_fill)
-                        .text_color(palette.accent_text)
-                })
-                .child(day.day().to_string()),
-        )
 }
 
 fn week_note(palette: &Palette, message: impl Into<SharedString>) -> Div {
