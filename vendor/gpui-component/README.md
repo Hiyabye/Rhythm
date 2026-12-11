@@ -1,18 +1,18 @@
-# gpui-component 0.12.0 (Korean locale patch)
+# gpui-component 0.13.0 (Korean locale patch)
 
-Rhythm uses this fixed 0.12.0 copy through its root `[patch.crates-io]` entry so the controls supplied by `gpui-kit` =0.12.0 speak Korean. This addresses the English component strings found in the #356 GPUI walkthrough. The crate keeps its upstream `Apache-2.0` license; the text is in `LICENSE-APACHE`. The upstream README is kept unchanged as `README.upstream.md`.
+Rhythm uses this fixed 0.13.0 copy through its root `[patch.crates-io]` entry so the controls supplied by `gpui-kit` =0.13.0 speak Korean. This addresses the English component strings found in the #356 GPUI walkthrough. The crate keeps its upstream `Apache-2.0` license; the text is in `LICENSE-APACHE`. The upstream README is kept unchanged as `README.upstream.md`.
 
 ## Provenance
 
 - Upstream: <https://github.com/longbridge/gpui-kit>
-- Published package: <https://crates.io/crates/gpui-component/0.12.0>
-- Package VCS revision: `7fa360ad951364126c9d76b4842e2765b054c19f`, at `crates/component` (kept in `.cargo_vcs_info.json`).
-- Original crates.io package SHA-256, confirmed against Rhythm's lockfile before the patch: `c69c8be4a5f947c555bbd89867529d54166f644831898c27bfe561207633a5c7`.
+- Published package: <https://crates.io/crates/gpui-component/0.13.0>
+- Package VCS revision: `24bbe05a8345e463355792e6d070f2269aec2e7a`, at `crates/component` (kept in `.cargo_vcs_info.json`).
+- Original crates.io package SHA-256, confirmed against Rhythm's lockfile before the patch: `e2e4f712c3556b092e2865b46ad21f24f991161420ecdba3ca86ad065c3e9406`.
 - The published files were extracted from that cached `.crate`. Apart from the changes below, they are verbatim, including the license file.
 
 ## Local changes
 
-**Korean locale.** `locales/ui.yml` adds a `ko` entry to every one of its 124 keys. Labels use short Korean macOS-style wording and Rhythm's Edit menu terms; months and weekdays use `1월`…`12월` and `일`…`토`, and sentences use polite Korean. No translation keys or existing locales were changed. A file-header comment records Rhythm's modification.
+**Korean locale.** `locales/ui.yml` adds a `ko` entry to every one of its 125 keys. Labels use short Korean macOS-style wording and Rhythm's Edit menu terms; months and weekdays use `1월`…`12월` and `일`…`토`, and sentences use polite Korean. No translation keys or existing locales were changed. A file-header comment records Rhythm's modification.
 
 **Rebuild tracking.** `build.rs` declares `cargo:rerun-if-changed=locales`, with a comment recording the local patch. Cargo therefore expands the `t!` macros again when a Korean value changes instead of leaving stale strings in an incremental build.
 
@@ -20,7 +20,7 @@ Rhythm uses this fixed 0.12.0 copy through its root `[patch.crates-io]` entry so
 
 **Vendoring metadata.** The published `README.md` was renamed to `README.upstream.md` so this file could record the patch. `Cargo.toml`, `Cargo.toml.orig`, dependencies, features and the public API are unchanged; apart from `src/button/button.rs` above, so are the Rust sources under `src/`.
 
-**Calendar header limitation.** Korean month and weekday names come from the new locale entries, but `gpui-base` 0.12.0 owns the calendar header and appends its month button before its year button. `gpui-component` only supplies labels and item styling, so this patch does not change that order or claim a year-first `2026년 12월` header. Correcting it requires a separate base-crate change, not a locale-only patch here.
+**Calendar header limitation.** Korean month and weekday names come from the new locale entries, but `gpui-base` 0.13.0 owns the calendar header and appends its month button before its year button. `gpui-component` only supplies labels and item styling, so this patch does not change that order or claim a year-first `2026년 12월` header. Correcting it requires a separate base-crate change, not a locale-only patch here.
 
 Rhythm's shared `init_gpui_kit` helper selects the locale with `gpui_kit::component::set_locale("ko")` immediately after `gpui_kit::init` in both the app and its view-test setup.
 
