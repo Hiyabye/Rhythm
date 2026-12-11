@@ -136,7 +136,7 @@ async fn an_unsupported_body_is_explained_and_earlier_text_stays_in_the_history(
         );
         // No body region or embedded frame: only the way to the original.
         assert_eq!(
-            window.find_by_label("학교 원문 열기 ↗").role(),
+            window.find_by_label("학교 원문 열기").role(),
             Some(Role::Link)
         );
         assert!(window.try_find("reader-summary").is_none());

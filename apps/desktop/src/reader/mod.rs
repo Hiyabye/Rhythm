@@ -19,6 +19,7 @@ use crate::{
     calendar::{notice_date_todo, TodoPrefill},
     clock::{self, ClockFormat},
     dialog,
+    icon::{icon, Name},
     theme::{self, Palette},
     window::MainWindow,
 };
@@ -1283,7 +1284,8 @@ impl NoticeReader {
                     .child(
                         Button::new("reader-original")
                             .link()
-                            .label("학교 원문 열기 ↗")
+                            .label("학교 원문 열기")
+                            .child(icon(Name::External).size(px(14.)))
                             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                                 this.open_link(&url, cx)
                             })),
@@ -1851,6 +1853,7 @@ impl NoticeReader {
                                     } else {
                                         "저장 폴더에서 보기"
                                     })
+                                    .child(icon(Name::External).size(px(14.)))
                                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                                         this.reveal(id, cx)
                                     })),

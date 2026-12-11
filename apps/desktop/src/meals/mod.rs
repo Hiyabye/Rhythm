@@ -206,7 +206,7 @@ impl MealsPage {
         Button::new("meals-image")
             .outline()
             .label("메뉴표 원본 보기")
-            .child(icon(Name::Arrow).size(px(16.)))
+            .child(icon(Name::External).size(px(16.)))
             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.open_image(&url, cx)))
     }
 
