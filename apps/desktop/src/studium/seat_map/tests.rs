@@ -373,7 +373,7 @@ fn arrow_keys_pan_the_viewport_and_repeat_reset_keeps_keyboard_focus(
     };
     use rhythm_core::studium::model::{RoomState, RoomStatus};
 
-    let (handle, entity) = cx.update(|cx| {
+    let opening = cx.update(|cx| {
         gpui_kit::init(cx);
         crate::theme::set("light".into(), cx);
         crate::fonts::register(cx);
@@ -389,8 +389,9 @@ fn arrow_keys_pan_the_viewport_and_repeat_reset_keeps_keyboard_focus(
             cx,
             |_, cx| cx.new(SeatMap::new),
         )
-        .unwrap()
     });
+    cx.run_until_parked();
+    let (handle, entity) = crate::ui_test::ready(opening).unwrap();
     cx.update_window(handle, |_, window, cx| {
         window.activate_window();
         let mut data = observation();

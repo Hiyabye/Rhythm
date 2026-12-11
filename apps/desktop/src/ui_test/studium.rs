@@ -516,6 +516,31 @@ async fn open_owned_mini(harness: &Harness, cx: &mut TestAppContext) -> AnyWindo
 }
 
 #[gpui_kit::test]
+async fn a_mini_window_closed_before_it_is_built_cancels_its_open(cx: &mut TestAppContext) {
+    let (network, requests) = script([]);
+    let harness = open(cx, &["5"], network).await;
+    let views = display_views(&harness, cx);
+    let opening = cx.update(mini::open_and_close_before_build);
+    cx.run_until_parked();
+    assert_eq!(
+        ready(opening),
+        Err("미니 창 요청이 취소되었습니다.".to_string())
+    );
+    assert_eq!(cx.update(|cx| cx.windows()), [harness.window]);
+
+    // Nothing of the cancelled open is left behind: the next open works.
+    let mini = open_owned_mini(&harness, cx).await;
+    cx.update(mini::close_current);
+    settle(cx, "the mini was closed", |cx| {
+        cx.update(|cx| !cx.windows().contains(&mini))
+    })
+    .await;
+    assert!(requests.lock().unwrap().is_empty());
+    stop_display_worker(&harness, cx, views);
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
 async fn mini_keyboard_uses_the_shared_job_and_closing_leaves_it_running(cx: &mut TestAppContext) {
     let time = source_clock();
     let first = Gate::new();
@@ -655,20 +680,36 @@ async fn starting_a_new_cycle_removes_the_old_map_and_restores_room_focus(cx: &m
     harness.finish(cx).await;
 }
 
-fn open_mini_view(cx: &mut App) -> (AnyWindowHandle, Entity<MiniView>) {
-    gpui_kit::open_window(
-        WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
-                None,
-                size(px(360.), px(480.)),
-                cx,
-            ))),
-            ..Default::default()
-        },
-        cx,
-        |window, cx| cx.new(|cx| MiniView::new(window, cx)),
-    )
-    .expect("the test mini window opens")
+fn open_mini_view(cx: &mut TestAppContext) -> (AnyWindowHandle, Entity<MiniView>) {
+    open_mini_view_with(cx, |_, _| {})
+}
+
+/// Opens only the mini view and runs `built` on it in the turn that built
+/// it, before anything the view started can reach the UI.
+fn open_mini_view_with(
+    cx: &mut TestAppContext,
+    built: impl FnOnce(&Entity<MiniView>, &mut App) + 'static,
+) -> (AnyWindowHandle, Entity<MiniView>) {
+    let opening = cx.update(|cx| {
+        gpui_kit::open_window(
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
+                    None,
+                    size(px(360.), px(480.)),
+                    cx,
+                ))),
+                ..Default::default()
+            },
+            cx,
+            |window, cx| {
+                let view = cx.new(|cx| MiniView::new(window, cx));
+                built(&view, cx);
+                view
+            },
+        )
+    });
+    cx.run_until_parked();
+    ready(opening).expect("the test mini window opens")
 }
 
 #[gpui_kit::test]
@@ -684,7 +725,7 @@ async fn mini_retries_a_failed_local_read_without_starting_a_check(cx: &mut Test
     .await;
     // Open only the view so the shell's normal extension guard cannot intercept
     // the snapshot failure. Core still handles every read and action.
-    let (mini, _) = cx.update(open_mini_view);
+    let (mini, _) = open_mini_view(cx);
     settle(
         cx,
         "mini offers a retry after core refused the read",
@@ -851,14 +892,12 @@ async fn mini_keeps_a_clock_event_that_arrives_during_its_first_read(cx: &mut Te
         "로욜라 인벤툼 II · 빈 좌석 1석 · 기준 {} · 한국시간",
         observed.format("%-m. %-d. %H:%M:%S")
     );
-    let mini = cx.update(|cx| {
-        let (window, view) = open_mini_view(cx);
+    let (mini, _) = open_mini_view_with(cx, |view, cx| {
         // The first read has started but cannot reach the UI during this turn.
         // Its saved format is still 12h when the newer clock event arrives.
         view.update(cx, |view, cx| {
             view.apply_event(&Event::ClockFormatChanged("24h".into()), cx);
         });
-        window
     });
     settle(cx, "the mini loaded the seat snapshot", |cx| {
         read_mini(cx, mini, |window, _| enabled(window, START))

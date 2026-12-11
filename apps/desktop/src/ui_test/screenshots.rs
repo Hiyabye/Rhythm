@@ -230,7 +230,9 @@ impl Drop for ResetScreenshotTime {
 }
 
 fn open(cx: &mut HeadlessAppContext, page: Page) -> AnyWindowHandle {
-    let handle = cx.update(|cx| window::open_for_screenshot(page, cx));
+    let opening = cx.update(|cx| window::open_for_screenshot(page, cx));
+    cx.run_until_parked();
+    let (handle, _) = super::ready(opening).expect("the screenshot window opens");
     // The reference uses one device pixel per logical pixel.
     cx.simulate_window_scale_factor_change(handle, 1.);
     handle

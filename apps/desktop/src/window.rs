@@ -73,6 +73,15 @@ struct LastPage(Page);
 
 impl Global for LastPage {}
 
+/// A main window that GPUI is still opening: `open_window` builds it on a
+/// later turn of the event loop. A request in between joins it instead of
+/// opening a second window; `focus` is whether any of them wanted focus.
+struct MainOpening {
+    focus: bool,
+}
+
+impl Global for MainOpening {}
+
 /// Launch-wide restore report, cleared when the user dismisses it.
 struct RestoreAnnouncement(Option<RestoreOutcome>);
 
@@ -171,18 +180,24 @@ impl Global for StudiumClickSeen {}
 
 /// Focuses the main window, opening it if it was closed.
 pub(crate) fn show_main(cx: &mut App) {
-    open_main(true, cx);
+    open_main(true, cx).detach();
 }
 
 /// Opens the main window without taking focus, for a visible login launch.
 pub(crate) fn reveal_main(cx: &mut App) {
-    open_main(false, cx);
+    open_main(false, cx).detach();
 }
 
-fn open_main(focus: bool, cx: &mut App) {
+/// Focuses or opens the main window. The task ends once a new window has
+/// opened (or failed to).
+fn open_main(focus: bool, cx: &mut App) -> Task<()> {
     // A Dock click after a refused open finds no core app to show.
     if !cx.has_global::<Backend>() {
-        return;
+        return Task::ready(());
+    }
+    if cx.has_global::<MainOpening>() {
+        cx.global_mut::<MainOpening>().focus |= focus;
+        return Task::ready(());
     }
     let open = cx
         .try_global::<MainWindowRef>()
@@ -190,14 +205,14 @@ fn open_main(focus: bool, cx: &mut App) {
         .map(|main| main.window);
     if let Some(window) = open {
         if !focus {
-            return;
+            return Task::ready(());
         }
         if window
             .update(cx, |_, window, _| window.activate_window())
             .is_ok()
         {
             cx.activate(true);
-            return;
+            return Task::ready(());
         }
     }
     let bounds = Bounds::centered(None, size(px(1180.), px(800.)), cx);
@@ -214,33 +229,60 @@ fn open_main(focus: bool, cx: &mut App) {
     let page = cx
         .has_global::<LastPage>()
         .then(|| cx.remove_global::<LastPage>().0);
-    match gpui_kit::open_window(options, cx, |window, cx| {
+    cx.set_global(MainOpening { focus });
+    let opening = gpui_kit::open_window(options, cx, move |window, cx| {
         window.on_window_should_close(cx, should_close);
-        cx.new(|cx| MainWindow::new(page.unwrap_or(Page::Today), window, cx))
-    }) {
-        Ok((window, view)) => cx.set_global(MainWindowRef {
-            window,
+        let view = cx.new(|cx| MainWindow::new(page.unwrap_or(Page::Today), window, cx));
+        // Recorded right after this build, before any other task runs, so a
+        // core event that comes before the open task ends reaches this
+        // window instead of waiting as a `PendingRoute` for the next one.
+        let main = MainWindowRef {
+            window: window.window_handle(),
             view: view.downgrade(),
-        }),
-        Err(error) => eprintln!("메인 창을 열지 못했습니다: {error:#}"),
-    }
-    if focus {
-        cx.activate(true);
-    }
+        };
+        cx.defer(move |cx| cx.set_global(main));
+        view
+    });
+    cx.spawn(async move |cx| {
+        let opened = opening.await;
+        cx.update(|cx| {
+            let wanted = cx.remove_global::<MainOpening>().focus;
+            match opened {
+                // A request for focus joined an open that started without it.
+                Ok((window, _)) if wanted && !focus => {
+                    let _ = window.update(cx, |_, window, _| window.activate_window());
+                }
+                Ok(_) => {}
+                Err(error) => eprintln!("메인 창을 열지 못했습니다: {error:#}"),
+            }
+            if wanted {
+                cx.activate(true);
+            }
+        })
+    })
 }
 
-/// Opens the main window on `page`, for the view tests (`ui_test.rs`).
+/// Opens the main window on `page`, for the view tests (`ui_test.rs`); it is
+/// in place once the returned task has finished.
 #[cfg(test)]
-pub(crate) fn open_on(page: Page, cx: &mut App) -> (AnyWindowHandle, WeakEntity<MainWindow>) {
+pub(crate) fn open_on(page: Page, cx: &mut App) -> Task<()> {
     cx.set_global(LastPage(page));
-    show_main(cx);
+    open_main(true, cx)
+}
+
+/// The open main window, for the view tests.
+#[cfg(test)]
+pub(crate) fn main_window(cx: &App) -> (AnyWindowHandle, WeakEntity<MainWindow>) {
     let main = cx.global::<MainWindowRef>();
     (main.window, main.view.clone())
 }
 
 /// Opens a static capture window without a MainWindowRef, so core events do not reach it.
 #[cfg(all(test, target_os = "macos"))]
-pub(crate) fn open_for_screenshot(page: Page, cx: &mut App) -> AnyWindowHandle {
+pub(crate) fn open_for_screenshot(
+    page: Page,
+    cx: &mut App,
+) -> Task<Result<(AnyWindowHandle, Entity<MainWindow>)>> {
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(Bounds {
             origin: Default::default(),
@@ -250,11 +292,9 @@ pub(crate) fn open_for_screenshot(page: Page, cx: &mut App) -> AnyWindowHandle {
         show: false,
         ..Default::default()
     };
-    gpui_kit::open_window(options, cx, |window, cx| {
+    gpui_kit::open_window(options, cx, move |window, cx| {
         cx.new(|cx| MainWindow::new(page, window, cx))
     })
-    .expect("the screenshot window opens")
-    .0
 }
 
 /// The main window's close button (and Alt+F4 on Windows). With 창을 닫아도

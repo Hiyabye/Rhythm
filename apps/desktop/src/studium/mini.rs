@@ -186,6 +186,18 @@ struct Open {
 
 impl Global for Open {}
 
+/// A mini window that GPUI is still opening (`open_window` builds it on a
+/// later turn of the event loop), with the latest reservation that joined
+/// it instead of opening a second window.
+struct Opening {
+    generation: u64,
+}
+
+impl Global for Opening {}
+
+/// What `gpui_kit::open_window` hands back for the mini window.
+type Opened = (AnyWindowHandle, Entity<MiniView>);
+
 fn owner(cx: &App) -> Option<Arc<Views>> {
     cx.try_global::<Owner>().map(|owner| owner.0.clone())
 }
@@ -235,27 +247,66 @@ pub(crate) fn open(cx: &mut App) -> Task<Result<(), String>> {
     });
     cx.spawn(async move |cx| {
         let (generation, geometry) = reserve.await?;
-        cx.update(|cx| {
+        let opening = cx.update(|cx| {
             let result = open_now(generation, geometry.as_ref(), cx);
             if result.is_err() {
-                let exists = cx.has_global::<Open>();
-                if let Some(views) = owner(cx) {
-                    if let Ok(mut state) = views.windows() {
-                        state.rollback_open(generation, exists);
-                    }
-                }
+                rollback(generation, cx);
             }
             result
-        })
+        })?;
+        let Some(opening) = opening else {
+            return Ok(());
+        };
+        let opened = opening.await;
+        cx.update(|cx| finish_open(opened, cx))
     })
 }
 
-fn open_now(generation: u64, saved: Option<&MiniGeometry>, cx: &mut App) -> Result<(), String> {
+/// Starts an open as 미니 창 열기 does once its reservation is made, and
+/// closes the current window in the same turn, before GPUI builds the new
+/// one. For the view tests.
+#[cfg(test)]
+pub(crate) fn open_and_close_before_build(cx: &mut App) -> Task<Result<(), String>> {
+    let views = owner(cx).expect("the display worker owns the mini window");
+    let generation = views
+        .windows()
+        .and_then(|mut state| state.reserve_open())
+        .expect("the open is reserved");
+    let opening = open_now(generation, None, cx)
+        .expect("the open starts")
+        .expect("no window is open or opening");
+    close_current(cx);
+    cx.spawn(async move |cx| {
+        let opened = opening.await;
+        cx.update(|cx| finish_open(opened, cx))
+    })
+}
+
+/// Undoes the reservation `generation` when its window could not be made.
+fn rollback(generation: u64, cx: &mut App) {
+    let exists = cx.has_global::<Open>();
+    if let Some(views) = owner(cx) {
+        if let Ok(mut state) = views.windows() {
+            state.rollback_open(generation, exists);
+        }
+    }
+}
+
+/// Focuses the open window, or starts opening one and returns that task.
+fn open_now(
+    generation: u64,
+    saved: Option<&MiniGeometry>,
+    cx: &mut App,
+) -> Result<Option<Task<Result<Opened>>>, String> {
     let views = owner(cx).ok_or("미니 창 상태에 접근하지 못했습니다.")?;
     views.parts().gate.ensure_open()?;
     // A close that ran since the reservation (Studium turned off) wins.
     if !views.windows()?.current(generation) {
         return Err("미니 창 요청이 취소되었습니다.".into());
+    }
+    if cx.has_global::<Opening>() {
+        cx.global_mut::<Opening>().generation = generation;
+        return Ok(None);
     }
     if let Some(open) = cx.try_global::<Open>().map(|open| open.window) {
         if open
@@ -263,7 +314,7 @@ fn open_now(generation: u64, saved: Option<&MiniGeometry>, cx: &mut App) -> Resu
             .is_ok()
         {
             cx.activate(true);
-            return Ok(());
+            return Ok(None);
         }
         // GPUI no longer has it, so a new window replaces it.
         cx.remove_global::<Open>();
@@ -298,18 +349,45 @@ fn open_now(generation: u64, saved: Option<&MiniGeometry>, cx: &mut App) -> Resu
         focus: true,
         ..Default::default()
     };
-    let (window, view) = gpui_kit::open_window(options, cx, |window, cx| {
+    cx.set_global(Opening { generation });
+    Ok(Some(gpui_kit::open_window(options, cx, |window, cx| {
         window.on_window_should_close(cx, closing);
-        cx.new(|cx| MiniView::new(window, cx))
-    })
-    .map_err(|error| {
-        eprintln!("Studium: 미니 창을 만들지 못했습니다: {error:#}");
-        "미니 창을 만들지 못했습니다.".to_string()
-    })?;
-    cx.set_global(Open {
-        window,
-        view: view.downgrade(),
-    });
+        let view = cx.new(|cx| MiniView::new(window, cx));
+        // Recorded right after this build, before any other task runs, so a
+        // close or refresh that comes before the open task ends reaches it.
+        let open = Open {
+            window: window.window_handle(),
+            view: view.downgrade(),
+        };
+        cx.defer(move |cx| cx.set_global(open));
+        view
+    })))
+}
+
+/// Ends an open that `open_now` started.
+fn finish_open(opened: Result<Opened>, cx: &mut App) -> Result<(), String> {
+    let generation = cx.remove_global::<Opening>().generation;
+    let window = match opened {
+        Ok((window, _)) => window,
+        Err(error) => {
+            eprintln!("Studium: 미니 창을 만들지 못했습니다: {error:#}");
+            rollback(generation, cx);
+            return Err("미니 창을 만들지 못했습니다.".into());
+        }
+    };
+    let views = owner(cx).ok_or("미니 창 상태에 접근하지 못했습니다.")?;
+    // A close that ran while the window opened (Studium turned off) wins.
+    // One that ran after the build has removed it already.
+    if !views.windows()?.open {
+        if cx
+            .try_global::<Open>()
+            .is_some_and(|open| open.window == window)
+        {
+            cx.remove_global::<Open>();
+        }
+        let _ = window.update(cx, |_, window, _| window.remove_window());
+        return Err("미니 창 요청이 취소되었습니다.".into());
+    }
     cx.activate(true);
     views.refresh_display();
     Ok(())
