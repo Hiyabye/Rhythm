@@ -188,6 +188,36 @@ pub(crate) fn reveal_main(cx: &mut App) {
     open_main(false, cx).detach();
 }
 
+/// The main window's content size when the screen has room for it.
+const MAIN_SIZE: Size<Pixels> = Size {
+    width: px(1180.),
+    height: px(800.),
+};
+const MAIN_MIN_SIZE: Size<Pixels> = Size {
+    width: px(640.),
+    height: px(540.),
+};
+/// Room kept in the work area for the frame around the content: the bounds
+/// GPUI takes are the content's, and Windows adds its title bar and borders
+/// (39 by 16 px at 100 %, half of the height above the content). Without it a
+/// work area no taller than the content (752 px on a 1280×800 screen) put the
+/// title bar above the screen, out of reach.
+const FRAME_ALLOWANCE: Size<Pixels> = Size {
+    width: px(16.),
+    height: px(48.),
+};
+
+/// The main window's bounds, centered in the display's work area `visible`
+/// and small enough that the window with its frame fits in it, but never
+/// below the minimum size.
+fn fit_main_window(visible: Bounds<Pixels>) -> Bounds<Pixels> {
+    let room = size(
+        (visible.size.width - FRAME_ALLOWANCE.width).max(MAIN_MIN_SIZE.width),
+        (visible.size.height - FRAME_ALLOWANCE.height).max(MAIN_MIN_SIZE.height),
+    );
+    Bounds::centered_at(visible.center(), MAIN_SIZE.min(&room))
+}
+
 /// Focuses or opens the main window. The task ends once a new window has
 /// opened (or failed to).
 fn open_main(focus: bool, cx: &mut App) -> Task<()> {
@@ -215,10 +245,13 @@ fn open_main(focus: bool, cx: &mut App) -> Task<()> {
             return Task::ready(());
         }
     }
-    let bounds = Bounds::centered(None, size(px(1180.), px(800.)), cx);
+    let bounds = match cx.primary_display() {
+        Some(display) => fit_main_window(display.visible_bounds()),
+        None => Bounds::centered(None, MAIN_SIZE, cx),
+    };
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
-        window_min_size: Some(size(px(640.), px(540.))),
+        window_min_size: Some(MAIN_MIN_SIZE),
         titlebar: Some(TitlebarOptions {
             title: Some("Rhythm".into()),
             ..Default::default()
@@ -2904,11 +2937,37 @@ impl MainWindow {
 
 #[cfg(test)]
 mod tests {
-    use super::{reread_on_reset, Reread};
+    use super::{fit_main_window, reread_on_reset, Reread, FRAME_ALLOWANCE, MAIN_SIZE};
+    use gpui_kit::{point, px, size, Bounds};
 
     #[test]
     fn a_reset_during_a_save_rereads_after_it() {
         assert_eq!(reread_on_reset(false), Reread::Now);
         assert_eq!(reread_on_reset(true), Reread::AfterSave);
+    }
+
+    #[test]
+    fn the_main_window_and_its_frame_fit_the_work_area() {
+        // A 1280×800 screen with the taskbar below: the content shrinks so
+        // the frame's half above it stays on the screen.
+        let work_area = Bounds::new(point(px(0.), px(0.)), size(px(1280.), px(752.)));
+        let bounds = fit_main_window(work_area);
+        assert_eq!(
+            bounds.size,
+            size(px(1180.), px(752.) - FRAME_ALLOWANCE.height)
+        );
+        assert!(bounds.origin.y >= FRAME_ALLOWANCE.height / 2.);
+        assert!(bounds.bottom() + FRAME_ALLOWANCE.height / 2. <= work_area.bottom());
+
+        // A large screen keeps the full size, centered in the work area,
+        // which need not start at the origin.
+        let work_area = Bounds::new(point(px(1920.), px(40.)), size(px(1920.), px(1040.)));
+        let bounds = fit_main_window(work_area);
+        assert_eq!(bounds.size, MAIN_SIZE);
+        assert_eq!(bounds.center(), work_area.center());
+
+        // A work area smaller than the minimum keeps the minimum size.
+        let work_area = Bounds::new(point(px(0.), px(0.)), size(px(600.), px(500.)));
+        assert_eq!(fit_main_window(work_area).size, size(px(640.), px(540.)));
     }
 }

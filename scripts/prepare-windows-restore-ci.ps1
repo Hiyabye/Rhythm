@@ -34,7 +34,9 @@ namespace Rhythm.RestoreCi {
 '@
 
 $testRoot = if ($CheckOnly) { [IO.Path]::GetTempPath() } else { $env:RUNNER_TEMP }
-if (-not $testRoot -or -not [IO.Path]::IsPathFullyQualified($testRoot)) { throw 'An absolute test temporary directory is required.' }
+# A drive letter with a separator, or a UNC path: Windows PowerShell 5.1 (the
+# documented local host for -CheckOnly) has no [IO.Path]::IsPathFullyQualified.
+if (-not $testRoot -or $testRoot -notmatch '^(?:[A-Za-z]:[\\/]|\\\\[^\\])') { throw 'An absolute test temporary directory is required.' }
 $testRoot = [IO.Path]::GetFullPath($testRoot)
 if (-not [IO.Directory]::Exists($testRoot)) { throw "Temporary directory is missing: $testRoot" }
 $probe = Join-Path $testRoot ('rhythm-cloud-probe-' + [guid]::NewGuid().ToString('N'))
