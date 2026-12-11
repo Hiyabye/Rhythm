@@ -71,7 +71,7 @@ VIAddVersionKey "ProductVersion" "${VERSION}"
 !endif
 RequestExecutionLevel user
 
-; Define registry key to store installer language
+; Where MUI's install-files page saves the installer language; un.onInit reads it.
 !define MUI_LANGDLL_REGISTRY_ROOT "HKCU"
 !define MUI_LANGDLL_REGISTRY_KEY "${MANUPRODUCTKEY}"
 !define MUI_LANGDLL_REGISTRY_VALUENAME "Installer Language"
@@ -358,7 +358,6 @@ FunctionEnd
 !insertmacro MUI_UNPAGE_INSTFILES
 
 !insertmacro RhythmLanguages
-!insertmacro MUI_RESERVEFILE_LANGDLL
 
 Function .onInit
   ; Reject unsupported Windows builds before installing any files.
@@ -518,7 +517,14 @@ Function un.onInit
   SetRegView 64
   SetShellVarContext current
 
-  !insertmacro MUI_UNGETLANGUAGE
+  ; The language the installer saved, else NSIS's own pick (the Windows
+  ; display language, or Korean). MUI_UNGETLANGUAGE would instead show the
+  ; English LangDLL dialog whenever nothing is saved: MUI saves the language
+  ; only from the install-files page, which a silent install never shows.
+  ReadRegStr $R0 ${MUI_LANGDLL_REGISTRY_ROOT} "${MUI_LANGDLL_REGISTRY_KEY}" "${MUI_LANGDLL_REGISTRY_VALUENAME}"
+  ${If} $R0 != ""
+    StrCpy $LANGUAGE $R0
+  ${EndIf}
 
   ${GetOptions} $CMDLINE "/P" $PassiveMode
   ${IfNot} ${Errors}
