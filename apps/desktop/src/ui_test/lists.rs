@@ -2,8 +2,10 @@
 //! banner.
 
 use super::*;
+use crate::{archive::ListEvent, nav::Link};
 use gpui_kit::{point, px, ScrollDelta};
-use rhythm_core::storage::feed::FeedResult;
+use rhythm_core::{archive::model::SourceDefinition, storage::feed::FeedResult};
+use std::{cell::RefCell, rc::Rc};
 
 /// `count` notice titles, newest first.
 fn titles(count: usize) -> Vec<String> {
@@ -202,6 +204,190 @@ fn search(harness: &Harness, cx: &mut TestAppContext, query: &str) {
         }
         window.press("enter", cx);
     });
+}
+
+const BOARD_LINK_NOTICE: &str = "게시판으로 이동하는 공지";
+
+async fn open_board_link_search(cx: &mut TestAppContext) -> (Harness, SourceDefinition) {
+    let harness = Harness::open(
+        cx,
+        Start {
+            page: Page::Search,
+            extensions: &[extensions::NOTICES, extensions::SEARCH],
+            notices: &[BOARD_LINK_NOTICE],
+            ..Start::default()
+        },
+    )
+    .await;
+    let board = subscribed_board(&harness);
+    (harness, board)
+}
+
+pub(super) fn subscribed_board(harness: &Harness) -> SourceDefinition {
+    harness.core(async |app| {
+        app.archive()
+            .sources()
+            .await?
+            .into_iter()
+            .find(|source| source.subscribed)
+            .map(|source| source.definition)
+            .ok_or_else(|| "the seeded board is subscribed".to_owned())
+    })
+}
+
+pub(super) fn board_link_label(board: &SourceDefinition) -> String {
+    let organization = crate::archive::organization_label(&board.organization);
+    format!("{organization} · {}", board.name)
+}
+
+async fn wait_for_board_link(harness: &Harness, cx: &mut TestAppContext, label: &str) {
+    harness
+        .until(cx, |window, _| {
+            window
+                .within("page")
+                .find_all_by_role(Role::Link)
+                .iter()
+                .any(|link| link.label() == Some(label))
+        })
+        .await;
+    harness.settle_motion(cx);
+}
+
+async fn assert_board_opened(harness: &Harness, cx: &mut TestAppContext, name: &str) {
+    harness
+        .until(cx, |window, _| {
+            title(window).as_deref() == Some(name) && row_titles(window) == [BOARD_LINK_NOTICE]
+        })
+        .await;
+    harness.settle_motion(cx);
+    harness.read(cx, |window, _| {
+        assert!(window.try_find("reader-title").is_none());
+        assert_eq!(
+            row(window, BOARD_LINK_NOTICE).label(),
+            Some("게시판으로 이동하는 공지 읽지 않음")
+        );
+        assert!(
+            window
+                .within("page")
+                .find_all_by_role(Role::Link)
+                .is_empty(),
+            "the board is plain text on its own list"
+        );
+    });
+}
+
+#[gpui_kit::test]
+async fn a_row_source_click_opens_its_board_without_opening_the_reader(cx: &mut TestAppContext) {
+    let (harness, board) = open_board_link_search(cx).await;
+    let source_label = board_link_label(&board);
+    wait_for_board_link(&harness, cx, &source_label).await;
+    harness.core(async |app| app.archive().subscribe(&board.id, false).await);
+    harness.reload(cx);
+    harness
+        .until(cx, |window, _| {
+            row_titles(window) == [BOARD_LINK_NOTICE]
+                && window
+                    .within("page")
+                    .find_all_by_role(Role::Link)
+                    .is_empty()
+        })
+        .await;
+    harness.core(async |app| app.archive().subscribe(&board.id, true).await);
+    harness.reload(cx);
+    wait_for_board_link(&harness, cx, &source_label).await;
+    let events = Rc::new(RefCell::new(Vec::new()));
+    // Navigation drops the window's list subscription. Keep the list alive
+    // so this observer also sees any row event queued by the same click.
+    let (outgoing_list, subscription) = cx.update(|cx| {
+        let outgoing_list = harness
+            .view
+            .upgrade()
+            .expect("the main window is open")
+            .read(cx)
+            .archive_list()
+            .expect("the search list is open")
+            .clone();
+        let events = events.clone();
+        let subscription = cx.subscribe(&outgoing_list, move |_, event, _| {
+            events.borrow_mut().push(match event {
+                ListEvent::Link(link) => Ok(link.clone()),
+                ListEvent::Open(id) => Err(format!("opened notice {id}")),
+                _ => Err("unexpected list event".to_owned()),
+            });
+        });
+        (outgoing_list, subscription)
+    });
+    harness.read(cx, |window, cx| {
+        let notice = row(window, BOARD_LINK_NOTICE);
+        assert_eq!(notice.label(), Some("게시판으로 이동하는 공지 읽지 않음"));
+        let published = crate::clock::archive_date(Some("2026-11-20"), None);
+        let description = format!("{source_label} · {published} · 학사 · 본문");
+        assert_eq!(notice.description(), Some(description.as_str()));
+        let link = window.within("page").find_by_label(&source_label);
+        assert_eq!(link.role(), Some(Role::Link));
+        click_on(window, &link, cx);
+    });
+    assert_board_opened(&harness, cx, &board.name).await;
+    assert_eq!(*events.borrow(), [Ok(Link::Board(board.id))]);
+    drop((outgoing_list, subscription));
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
+async fn releasing_a_row_source_press_elsewhere_in_the_row_keeps_the_notice_closed(
+    cx: &mut TestAppContext,
+) {
+    let (harness, board) = open_board_link_search(cx).await;
+    let source_label = board_link_label(&board);
+    wait_for_board_link(&harness, cx, &source_label).await;
+    harness.read(cx, |window, cx| {
+        let notice = row(window, BOARD_LINK_NOTICE);
+        let link = window.within("page").find_by_label(&source_label);
+        let press = link.bounds().center();
+        let release = point(press.x, notice.bounds().top() + px(4.));
+        assert!(notice.bounds().contains(&release));
+        assert!(!link.bounds().contains(&release));
+        window.pointer_move(press, None, cx);
+        window.pointer_down(press, MouseButton::Left, cx);
+        window.pointer_move(release, Some(MouseButton::Left), cx);
+        window.pointer_up(release, MouseButton::Left, cx);
+    });
+    harness.settle_motion(cx);
+    harness.read(cx, |window, _| {
+        assert!(window.try_find("reader-title").is_none());
+        assert_eq!(
+            row(window, BOARD_LINK_NOTICE).label(),
+            Some("게시판으로 이동하는 공지 읽지 않음")
+        );
+    });
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
+async fn tab_reaches_the_row_source_separately_and_enter_opens_its_board(cx: &mut TestAppContext) {
+    let (harness, board) = open_board_link_search(cx).await;
+    let source_label = board_link_label(&board);
+    wait_for_board_link(&harness, cx, &source_label).await;
+    harness.press(cx, "tab");
+    harness.press(cx, "enter");
+    let mut presses = 0;
+    while !harness.read(cx, |window, _| focused(row(window, BOARD_LINK_NOTICE))) {
+        presses += 1;
+        assert!(presses <= 40, "Tab reaches the notice row");
+        harness.press(cx, "tab");
+    }
+    harness.read(cx, |window, _| {
+        assert!(!focused(window.within("page").find_by_label(&source_label)));
+    });
+    harness.press(cx, "tab");
+    harness.read(cx, |window, _| {
+        let link = window.within("page").find_by_label(&source_label);
+        assert_eq!(link.role(), Some(Role::Link));
+        assert!(focused(link));
+    });
+    harness.press(cx, "enter");
+    assert_board_opened(&harness, cx, &board.name).await;
+    harness.finish(cx).await;
 }
 
 #[gpui_kit::test]

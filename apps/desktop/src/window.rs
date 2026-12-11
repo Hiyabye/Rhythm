@@ -855,12 +855,16 @@ impl MainWindow {
         let (scope, category) = (self.scope.clone(), self.scope_category.clone());
         let list = cx.new(|cx| ArchiveList::new(page, scope, category, enabled, clock, window, cx));
         let feed = self.feed.clone();
-        list.update(cx, |list, cx| list.set_feed(feed, cx));
+        list.update(cx, |list, cx| {
+            list.set_feed(feed, cx);
+            list.set_link_sources(self.sources.clone(), cx);
+        });
         let subscription =
             cx.subscribe_in(&list, window, |this, _, event, window, cx| match event {
                 ListEvent::Open(id) => {
                     this.open_row(*id, a11y::Opener::record(window, cx), cx);
                 }
+                ListEvent::Link(link) => this.open_link(link, cx),
                 ListEvent::Changed => this.refresh_context(cx),
                 ListEvent::Paged => this.scroll.set_offset(point(px(0.), px(0.))),
                 ListEvent::Settings(pane) => this.open_settings(*pane, cx),
@@ -1248,6 +1252,11 @@ impl MainWindow {
                 if let Some((reader, _)) = &this.reader {
                     reader.update(cx, |reader, cx| {
                         reader.set_sources(this.sources.clone(), cx)
+                    });
+                }
+                if let Some((list, _)) = &this.list {
+                    list.update(cx, |list, cx| {
+                        list.set_link_sources(this.sources.clone(), cx)
                     });
                 }
                 this.groups = groups;
