@@ -286,7 +286,7 @@ async fn the_week_opens_todos_and_academic_events_on_the_clicked_day(cx: &mut Te
 }
 
 #[gpui_kit::test]
-async fn an_empty_today_explains_local_storage_and_opens_setup(cx: &mut TestAppContext) {
+async fn an_empty_today_resumes_setup_at_the_feature_step(cx: &mut TestAppContext) {
     let harness = Harness::open(
         cx,
         Start {
@@ -296,29 +296,21 @@ async fn an_empty_today_explains_local_storage_and_opens_setup(cx: &mut TestAppC
     )
     .await;
     harness
-        .until(cx, |window, _| shown(window, "초기 설정 열기"))
+        .until(cx, |window, _| shown(window, "초기 설정 이어서 하기"))
         .await;
     harness.read(cx, |window, _| {
-        assert_eq!(window.find("first-run-heading").role(), Some(Role::Heading));
-        assert!(value_containing(window, "이 기기에만 저장합니다"));
-        assert!(value_containing(window, "설정 → 데이터 및 정보"));
-        let steps = window
-            .within("first-run-steps")
-            .find_all_by_role(Role::ListItem);
-        assert!(steps.iter().any(|step| step
-            .label()
-            .unwrap()
-            .contains("서강대학교 공지나 사이버캠퍼스")));
-        assert!(steps
-            .iter()
-            .any(|step| step.label().unwrap().contains("AI 분류, 알림·백그라운드")));
+        let heading = window.find("first-run-heading");
+        assert_eq!(heading.role(), Some(Role::Heading));
+        assert_eq!(heading.label(), Some("아직 받은 공지가 없습니다"));
+        // One action, no written steps.
+        assert!(window.try_find("first-run-steps").is_none());
     });
-    press_button(&harness, cx, "초기 설정 열기").await;
+    press_button(&harness, cx, "초기 설정 이어서 하기").await;
     harness
         .until(cx, |window, _| {
-            window.try_find("setup-title").is_some_and(|node| {
-                node.label() == Some("Rhythm에 오신 것을 환영합니다") && focused(node)
-            })
+            window
+                .try_find("setup-title")
+                .is_some_and(|node| node.label() == Some("사용할 기능 고르기") && focused(node))
         })
         .await;
     harness.finish(cx).await;
@@ -345,7 +337,7 @@ async fn a_populated_today_omits_the_first_run_guide(cx: &mut TestAppContext) {
     harness.read(cx, |window, _| {
         assert_eq!(window.find("picks-heading").role(), Some(Role::Heading));
         assert!(window.try_find("first-run-heading").is_none());
-        assert!(!shown(window, "초기 설정 열기"));
+        assert!(!shown(window, "초기 설정 이어서 하기"));
     });
     harness.finish(cx).await;
 }

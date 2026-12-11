@@ -28,7 +28,7 @@ pub(crate) enum TodayEvent {
     Tasks,
     CalendarDay(String),
     Settings(Pane),
-    /// 초기 설정 열기 in the first-run guide.
+    /// 초기 설정 이어서 하기 while the archive is empty.
     Setup,
     RetryContext,
 }
