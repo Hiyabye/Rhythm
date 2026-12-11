@@ -4,7 +4,7 @@ use super::{
     model::stale,
     view::{actions, button, heading, help, status, validation, warning},
 };
-use crate::a11y::RevealExt as _;
+use crate::a11y::{Press as _, RevealExt as _};
 use crate::{
     a11y,
     clock::{self, ClockFormat},
@@ -14,7 +14,7 @@ use crate::{
 use chrono::{DateTime, FixedOffset, Utc};
 use gpui_kit::{base::Disableable as _, component::StyledExt as _, prelude::FluentBuilder as _, *};
 use rhythm_core::studium::model::{RoomState, SeatData, SeatLayout, SeatPoint};
-use std::{collections::HashSet, rc::Rc};
+use std::{cell::Cell, collections::HashSet, rc::Rc};
 
 const MAX_SEATS: u32 = 311;
 const MAX_EXTENT: u32 = 8_192_000;
@@ -26,7 +26,10 @@ const DEFAULT_ZOOM: u16 = 100;
 
 const MAP_HELP: &str = "번호의 상대 위치만 보여 줍니다. 실제 좌석 크기나 모양, 벽, 문은 나타내지 않습니다. 번호 목록도 함께 볼 수 있습니다.";
 const SCROLL_HELP: &str =
-    "배치도를 선택하고 방향키나 스크롤로 이동합니다. 확대, 이동, 검색은 새로 조회하지 않습니다.";
+    "배치도를 선택하고 방향키나 스크롤로 이동합니다. 좌석을 누르면 선호 좌석 번호에 넣거나 뺍니다. 확대, 이동, 검색은 새로 조회하지 않습니다.";
+/// How far from a seat's marker-and-number centre a click still picks it,
+/// in source pixels.
+const HIT_RADIUS: f32 = 16.;
 
 #[derive(Default)]
 struct ViewState {
@@ -89,6 +92,24 @@ impl Zoom {
             star: point(self.apply(x + 11.), self.apply(y - 6.)),
         }
     }
+}
+
+/// The seat a click at `local` (canvas coordinates) lands on: the nearest
+/// one whose marker and number lie within reach.
+fn seat_at(layout: &SeatLayout, zoom: Zoom, local: Point<Pixels>) -> Option<u32> {
+    let reach = f32::from(zoom.apply(HIT_RADIUS));
+    layout
+        .points
+        .iter()
+        .map(|seat| {
+            let positions = zoom.positions(seat);
+            let dx = f32::from(positions.marker.x - local.x);
+            let dy = f32::from((positions.marker.y + positions.number.y) / 2. - local.y);
+            (seat.number, dx.hypot(dy))
+        })
+        .filter(|(_, distance)| *distance <= reach)
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+        .map(|(number, _)| number)
 }
 
 fn source_px(value: u32) -> f32 {
@@ -226,8 +247,15 @@ impl Observation {
     }
 }
 
+/// A seat clicked on the map, for the page's 선호 좌석 번호 draft.
+pub(super) struct ToggleSeat(pub u32);
+
+impl EventEmitter<ToggleSeat> for SeatMap {}
+
 pub(super) struct SeatMap {
     view: ViewState,
+    /// The canvas as last painted, for reading a click's seat.
+    canvas: Rc<Cell<Option<Bounds<Pixels>>>>,
     observation: Option<Observation>,
     room: &'static str,
     favorites: Vec<u32>,
@@ -261,6 +289,7 @@ impl SeatMap {
     pub(super) fn new(cx: &mut Context<Self>) -> Self {
         Self {
             view: ViewState::default(),
+            canvas: Rc::default(),
             observation: None,
             room: "열람실",
             favorites: Vec::new(),
@@ -345,6 +374,23 @@ impl SeatMap {
         }
         if reset_scroll || appearance_changed || text_changed {
             cx.notify();
+        }
+    }
+
+    fn click(&mut self, event: &ClickEvent, cx: &mut Context<Self>) {
+        let (Some(position), Some(bounds)) = (event.mouse_position(), self.canvas.get()) else {
+            return;
+        };
+        let Some(layout) = self
+            .observation
+            .as_ref()
+            .filter(|observation| observation.issue.is_none())
+            .and_then(|observation| observation.data.layout.as_ref())
+        else {
+            return;
+        };
+        if let Some(number) = seat_at(layout, self.view.zoom, position - bounds.origin) {
+            cx.emit(ToggleSeat(number));
         }
     }
 
@@ -445,6 +491,7 @@ impl Render for SeatMap {
         }
         let drawing = self.drawing.as_ref().unwrap().clone();
         let size = zoom.size(layout);
+        let painted = self.canvas.clone();
         let summary = summary(
             data,
             self.room,
@@ -566,6 +613,15 @@ impl Render for SeatMap {
                         .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
                             this.scroll_key(event, cx)
                         }))
+                        // Only a pointer picks a seat; Enter, Space and a
+                        // screen reader's press carry no position, and the
+                        // 선호 좌석 번호 field is their way to pick.
+                        .on_press({
+                            let view = cx.entity().downgrade();
+                            move |event, _, cx| {
+                                let _ = view.update(cx, |this, cx| this.click(event, cx));
+                            }
+                        })
                         .min_w_0()
                         .w_full()
                         .max_h(px(420.))
@@ -579,7 +635,10 @@ impl Render for SeatMap {
                         .child(
                             canvas(
                                 |_, _, _| (),
-                                move |bounds, (), window, cx| drawing.paint(bounds, window, cx),
+                                move |bounds, (), window, cx| {
+                                    painted.set(Some(bounds));
+                                    drawing.paint(bounds, window, cx)
+                                },
                             )
                             .flex_none()
                             .w(size.width)
