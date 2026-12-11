@@ -1120,3 +1120,71 @@ async fn source_time_turns_stale_on_the_page_clock_without_a_lookup(cx: &mut Tes
     assert_eq!(*requests.lock().unwrap(), ["/robots.txt", COMMON, LOYOLA]);
     harness.finish(cx).await;
 }
+
+#[gpui_kit::test]
+async fn clicking_map_seats_edits_the_favorite_draft_until_it_is_saved(cx: &mut TestAppContext) {
+    let time = source_clock();
+    let (network, requests) = script([
+        (COMMON, Ok(common(&time)), None),
+        (LOYOLA, Ok(detail("5", &[1], &time)), None),
+    ]);
+    let harness = open(cx, &["5"], network).await;
+    // Tall enough to show the map below the page's controls; the page
+    // column scrolls only on keys and the wheel.
+    cx.simulate_window_resize(harness.window, size(px(1180.), px(2000.)));
+    harness.read(cx, |window, cx| click_in(window, "page", START, cx));
+    harness
+        .until(cx, |window, _| enabled(window, "좌석 배치도 열기"))
+        .await;
+    harness.read(cx, |window, cx| {
+        click_in(window, "page", "좌석 배치도 열기", cx)
+    });
+    harness
+        .until(cx, |window, _| {
+            window
+                .try_find("studium-map-viewport")
+                .is_some_and(|viewport| viewport.visible())
+        })
+        .await;
+    // Seat 1 sits in the canvas's 24 px padding corner (inside the 1 px
+    // border), seat 2 75 px to its right; between them is no seat.
+    let seat_1 = gpui_kit::point(px(25.), px(31.));
+    let seat_2 = gpui_kit::point(px(100.), px(31.));
+    let between = gpui_kit::point(px(62.), px(31.));
+    for (at, draft) in [
+        (seat_1, "1"),
+        (seat_2, "1, 2"),
+        (seat_1, "2"),
+        (between, "2"),
+    ] {
+        harness.read(cx, |window, cx| {
+            window.click_at("studium-map-viewport", at, cx)
+        });
+        harness
+            .until(cx, |window, _| {
+                window.find_by_label("선호 좌석 번호").value() == Some(draft)
+            })
+            .await;
+    }
+    let saved = harness.core(async |app| app.studium().snapshot().await);
+    assert!(
+        saved.favorites.get("5").is_none_or(Vec::is_empty),
+        "a click saves nothing"
+    );
+    harness.read(cx, |window, cx| {
+        click_in(window, "page", "선호 좌석 저장", cx)
+    });
+    harness
+        .until(cx, |window, _| {
+            window
+                .find("studium-cycle-status")
+                .label()
+                .is_some_and(|label| label.contains("선호 좌석을 저장했습니다"))
+        })
+        .await;
+    let saved = harness.core(async |app| app.studium().snapshot().await);
+    assert_eq!(saved.favorites.get("5").map(Vec::as_slice), Some(&[2][..]));
+    // Picking seats asks the school for nothing.
+    assert_eq!(*requests.lock().unwrap(), ["/robots.txt", COMMON, LOYOLA]);
+    harness.finish(cx).await;
+}

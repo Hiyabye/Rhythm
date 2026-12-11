@@ -419,3 +419,14 @@ fn source_age_bounds_are_inclusive_and_use_milliseconds() {
     assert!(stale("잘못된 시각", now()));
     assert_eq!(seoul_time(None, ClockFormat::Twelve), "확인 불가");
 }
+
+#[test]
+fn a_map_click_adds_or_removes_a_seat_in_the_favorite_draft() {
+    assert_eq!(toggle_favorite("", 7, 30).as_deref(), Some("7"));
+    assert_eq!(toggle_favorite("30 2", 7, 30).as_deref(), Some("2, 7, 30"));
+    assert_eq!(toggle_favorite("2, 7, 30", 7, 30).as_deref(), Some("2, 30"));
+    assert_eq!(toggle_favorite("7", 7, 30).as_deref(), Some(""));
+    // A draft that does not parse is left for its own error message.
+    assert_eq!(toggle_favorite("2, 2", 7, 30), None);
+    assert_eq!(toggle_favorite("abc", 7, 30), None);
+}

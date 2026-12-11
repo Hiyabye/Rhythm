@@ -231,6 +231,19 @@ pub(super) fn parse_favorites(value: &str, capacity: u32) -> Result<Vec<u32>, St
     Ok(numbers)
 }
 
+/// The 선호 좌석 번호 draft with `number` added or removed, or `None`
+/// while the draft does not parse (its own error then shows).
+pub(super) fn toggle_favorite(draft: &str, number: u32, capacity: u32) -> Option<String> {
+    let mut numbers = parse_favorites(draft, capacity).ok()?;
+    match numbers.binary_search(&number) {
+        Ok(index) => {
+            numbers.remove(index);
+        }
+        Err(index) => numbers.insert(index, number),
+    }
+    Some(join_numbers(&numbers))
+}
+
 pub(super) fn favorites_dirty(parsed: &Result<Vec<u32>, String>, saved: &[u32]) -> bool {
     parsed.as_ref().map_or(true, |numbers| numbers != saved)
 }

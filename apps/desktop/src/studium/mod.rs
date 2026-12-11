@@ -240,6 +240,7 @@ pub(crate) struct StudiumPage {
     keep_automatic_focus: bool,
     _inputs: [Subscription; 4],
     _selects: [Subscription; 2],
+    _map: Subscription,
     _clock: Task<()>,
     _poll: Option<Task<()>>,
 }
@@ -300,6 +301,10 @@ impl StudiumPage {
                 }
             },
         );
+        let map = cx.new(seat_map::SeatMap::new);
+        let map_event = cx.subscribe(&map, |this, _, event: &seat_map::ToggleSeat, cx| {
+            this.toggle_favorite(event.0, cx);
+        });
         let clock_task = cx.spawn(async move |this, cx| loop {
             cx.background_executor().timer(Duration::from_secs(1)).await;
             if this.update(cx, |this, cx| this.tick(cx)).is_err() {
@@ -330,7 +335,7 @@ impl StudiumPage {
             room_choices: Vec::new(),
             room_select,
             alert_select,
-            map: cx.new(seat_map::SeatMap::new),
+            map,
             start_focus: cx.focus_handle(),
             cancel_focus: cx.focus_handle(),
             automatic_focus: cx.focus_handle(),
@@ -338,6 +343,7 @@ impl StudiumPage {
             keep_automatic_focus: false,
             _inputs: input_events,
             _selects: [room_event, alert_event],
+            _map: map_event,
             _clock: clock_task,
             _poll: None,
         };
@@ -623,6 +629,18 @@ impl StudiumPage {
             field.edit(&mut self.drafts, value.chars().take(limit).collect());
         } else {
             field.edit(&mut self.drafts, value);
+        }
+    }
+
+    /// A seat clicked on the map: in or out of the 선호 좌석 번호 draft,
+    /// which 선호 좌석 저장 then saves as if typed.
+    fn toggle_favorite(&mut self, number: u32, cx: &mut Context<Self>) {
+        if self.busy || self.loading {
+            return;
+        }
+        if let Some(draft) = toggle_favorite(&self.drafts.favorites, number, self.room_capacity()) {
+            Field::Favorites.edit(&mut self.drafts, draft);
+            cx.notify();
         }
     }
 

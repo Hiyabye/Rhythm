@@ -1,6 +1,6 @@
 use super::{
-    layout_issue, legend, mark, source_clock, summary, valid_layout, SeatMark, SeatPositions,
-    ViewState, Zoom, MAX_EXTENT, MAX_SEATS,
+    layout_issue, legend, mark, seat_at, source_clock, summary, valid_layout, SeatMark,
+    SeatPositions, ViewState, Zoom, MAX_EXTENT, MAX_SEATS,
 };
 use crate::clock::ClockFormat;
 use gpui_kit::{point, px, size};
@@ -470,4 +470,22 @@ fn arrow_keys_pan_the_viewport_and_repeat_reset_keeps_keyboard_focus(
         }
     })
     .unwrap();
+}
+
+#[test]
+fn a_click_picks_the_nearest_seat_within_reach_at_any_zoom() {
+    let layout = layout();
+    let at = |zoom: u16, x: f32, y: f32| seat_at(&layout, Zoom(zoom), point(px(x), px(y)));
+    // Seat 1's marker is at the 24 px padding and its number 13 px below:
+    // the middle of the two picks it, and so does its marker.
+    assert_eq!(at(100, 24., 30.5), Some(1));
+    assert_eq!(at(100, 24., 24.), Some(1));
+    // Seat 3 sits at (34.5, 39.5): a point between 1 and 3 goes to the nearer.
+    assert_eq!(at(100, 32., 40.), Some(3));
+    // Out of reach of every seat.
+    assert_eq!(at(100, 24., 60.), None);
+    assert_eq!(at(100, 200., 200.), None);
+    // At 200% every distance doubles, reach included.
+    assert_eq!(at(200, 48., 61.), Some(1));
+    assert_eq!(at(200, 48., 140.), None);
 }

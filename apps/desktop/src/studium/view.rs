@@ -380,7 +380,12 @@ impl StudiumPage {
             .iter()
             .find(|state| state.room_id == value.preferences.view_room);
         let data = result.and_then(|state| state.result.as_ref());
+        // An edited draft shows its ★ as it is clicked or typed.
+        let draft = parse_favorites(&self.drafts.favorites, capacity)
+            .ok()
+            .filter(|_| self.drafts.favorites_editing);
         let favorites = saved_favorites(value);
+        let shown_favorites = draft.as_deref().unwrap_or(favorites);
         let search = Search::parse(&self.drafts.search, capacity);
         self.map.update(cx, |map, cx| {
             map.sync(
@@ -389,7 +394,7 @@ impl StudiumPage {
                     room_label: label,
                     job_id: value.job_id,
                     result,
-                    favorites,
+                    favorites: shown_favorites,
                     search: match search {
                         Search::Number(number) => Some(number),
                         _ => None,
