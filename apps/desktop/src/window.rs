@@ -771,8 +771,11 @@ impl MainWindow {
         let clock = self.clock();
         let scroll = self.scroll.clone();
         let owner = cx.weak_entity();
-        let reader =
-            cx.new(|cx| NoticeReader::new(id, revision, enabled, clock, scroll, owner, cx));
+        let reader = cx.new(|cx| {
+            let mut reader = NoticeReader::new(id, revision, enabled, clock, scroll, owner, cx);
+            reader.set_sources(self.sources.clone(), cx);
+            reader
+        });
         let subscription = cx.subscribe(&reader, |this, _, event, cx| match event {
             ReaderEvent::Close => {
                 this.reader = None;
@@ -796,6 +799,7 @@ impl MainWindow {
                 cx.notify();
             }
             ReaderEvent::Calendar(prefill) => this.open_calendar_prefill(prefill, cx),
+            ReaderEvent::Link(link) => this.open_link(link, cx),
         });
         self.reader = Some((reader, subscription));
         self.reader_return = Some((opener, id));
@@ -1223,6 +1227,11 @@ impl MainWindow {
                 let archive_finished = this.set_archive_status(status);
                 this.summary = Some(summary);
                 this.sources = sources.into();
+                if let Some((reader, _)) = &this.reader {
+                    reader.update(cx, |reader, cx| {
+                        reader.set_sources(this.sources.clone(), cx)
+                    });
+                }
                 this.groups = groups;
                 this.courses = courses;
                 let (tasks, error) = match tasks {
