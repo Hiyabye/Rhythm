@@ -20,6 +20,8 @@ use crate::{
     clock::{self, ClockFormat},
     dialog,
     icon::{icon, Name},
+    nav::Link,
+    sidebar,
     theme::{self, Palette},
     window::MainWindow,
 };
@@ -42,7 +44,7 @@ use gpui_kit::{
 use rhythm_core::{
     app::LocalImage,
     archive::{
-        model::{DocumentDetail, ResourceRecord},
+        model::{DocumentDetail, ResourceRecord, SourceInfo},
         reader::{Block, Document},
     },
     storage::{
@@ -80,6 +82,7 @@ pub(crate) enum ReaderEvent {
     /// 읽기 on a similar notice.
     Open(i64),
     Calendar(TodoPrefill),
+    Link(Link),
 }
 
 impl EventEmitter<ReaderEvent> for NoticeReader {}
@@ -165,6 +168,7 @@ pub(crate) struct NoticeReader {
     /// The extensions that are on, which decide whether this notice's source
     /// may fetch anything.
     enabled: Vec<&'static str>,
+    sources: Arc<[SourceInfo]>,
     clock: ClockFormat,
     loading: bool,
     error: Option<String>,
@@ -244,6 +248,7 @@ impl NoticeReader {
             file_errors: HashMap::new(),
             hashes_shown: HashSet::new(),
             enabled,
+            sources: Arc::default(),
             clock,
             loading: true,
             error: None,
@@ -278,6 +283,15 @@ impl NoticeReader {
         this.load_dates(cx);
         this.load_similar(cx);
         this
+    }
+
+    pub(crate) fn set_sources(&mut self, sources: Arc<[SourceInfo]>, cx: &mut Context<Self>) {
+        self.sources = sources;
+        cx.notify();
+    }
+
+    fn link_is_reachable(&self, link: &Link) -> bool {
+        sidebar::link_target(link, &self.enabled, &self.sources).is_some()
     }
 
     /// Follows the extension switches and the clock setting while open; a
@@ -1167,6 +1181,28 @@ impl NoticeReader {
         let url = detail.canonical_url.clone();
         let busy = self.busy;
         let trashed = detail.item.trashed;
+        let board = Link::Board(detail.item.source_id.clone());
+        let source_name = detail.item.source_name.clone();
+        let source = if self.link_is_reachable(&board) {
+            div()
+                .h_flex()
+                .child(
+                    Button::new("reader-source")
+                        .link()
+                        .xsmall()
+                        .label(source_name)
+                        .max_w_full()
+                        .on_click(cx.listener(move |_, _, _, cx| {
+                            cx.emit(ReaderEvent::Link(board.clone()));
+                        })),
+                )
+                .into_any_element()
+        } else {
+            a11y::label("reader-source", source_name)
+                .text_size(px(11.))
+                .text_color(palette.secondary)
+                .into_any_element()
+        };
         div()
             .v_flex()
             .w_full()
@@ -1175,11 +1211,7 @@ impl NoticeReader {
             .pb(px(25.))
             .border_b_1()
             .border_color(palette.line)
-            .child(
-                a11y::label("reader-source", detail.item.source_name.clone())
-                    .text_size(px(11.))
-                    .text_color(palette.secondary),
-            )
+            .child(source)
             .child(
                 a11y::heading("reader-title", 1, detail.item.title.clone())
                     .track_focus(&self.title_focus)
@@ -1417,8 +1449,27 @@ impl NoticeReader {
             };
             let calendar = self.enabled.contains(&rhythm_core::extensions::CALENDAR);
             let mark_text = notice_date_mark(date, self.clock);
+            let day = Link::Day(date.day.clone());
+            let id = ("reader-date-when", date.ordinal as u64);
+            let when_text = if date.end_day.is_none() && self.link_is_reachable(&day) {
+                Button::new(id)
+                    .link()
+                    .xsmall()
+                    .label(when.clone())
+                    .on_click(cx.listener(move |_, _, _, cx| {
+                        cx.emit(ReaderEvent::Link(day.clone()));
+                    }))
+                    .into_any_element()
+            } else {
+                div()
+                    .text_size(px(11.))
+                    .text_color(palette.secondary)
+                    .child(when.clone())
+                    .into_any_element()
+            };
             row(palette)
                 .id(("reader-date", date.ordinal as u64))
+                .test_support()
                 .role(Role::ListItem)
                 .aria_label(format!("{mark_text} {name}, {when}"))
                 .child(
@@ -1437,12 +1488,7 @@ impl NoticeReader {
                                 .child(mark(palette, mark_text))
                                 .child(div().min_w_0().child(name.clone())),
                         )
-                        .child(
-                            div()
-                                .text_size(px(11.))
-                                .text_color(palette.secondary)
-                                .child(when),
-                        ),
+                        .child(when_text),
                 )
                 .when(calendar, |row| {
                     let prefill = notice_date_todo(date);
