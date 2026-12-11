@@ -12,6 +12,8 @@ const rules = {
     /^assets\/licenses\//,
     // tests/desktop.test.mjs copies the app's license into its bundle fixture.
     /^LICENSE$/,
+    // tests/desktop-windows.test.mjs checks the installer's icon and sidebar exist.
+    /^assets\/icons\/(icon\.ico|installer-sidebar\.bmp)$/,
     // tests/release-workflow.test.mjs runs the release version check on these.
     /^apps\/desktop\/Cargo\.toml$/, /^Cargo\.lock$/],
   rust: [/^crates\//, /^apps\//, /^vendor\//, /^Cargo\.(toml|lock)$/, /^\.cargo\//, /^rust-toolchain/,

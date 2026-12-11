@@ -404,6 +404,6 @@ GPUI view tests assert accessibility labels, roles and focus, and the native mac
 
 ## Beat branding
 
-`assets/branding/beat.svg` is the original vector source. Four rounded bars of different heights form a rhythm recognizable at small sizes. Generated desktop icon formats in `assets/icons/` remain committed. The redesign did not touch the source SVG or the desktop icon, which still use the earlier pre-redesign colours (`#F4F1EA` bars on `#344C43`); they are not part of the current palette and do not match the in-app accent.
+`assets/branding/beat.svg` is the original vector source. Four rounded bars of different heights form a rhythm recognizable at small sizes. Generated desktop icon formats in `assets/icons/` remain committed, as does the Windows installer's welcome sidebar (`installer-sidebar.bmp`, 164 × 314, rendered from `assets/branding/installer-sidebar.svg`: the same bars on the icon's green). The redesign did not touch the source SVG or the desktop icon, which still use the earlier pre-redesign colours (`#F4F1EA` bars on `#344C43`); they are not part of the current palette and do not match the in-app accent.
 
 In the app, the mark is a small 16 px-high set of four 3 px bars in `--accent`, next to the word "Rhythm" in the sidebar brand row. It follows the theme through the accent token. Branding can evolve without changing application boundaries. The original logo follows Rhythm's GPL-3.0-or-later license; font/dependency licenses and the rights to school content remain separate.

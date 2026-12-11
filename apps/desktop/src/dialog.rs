@@ -86,6 +86,22 @@ pub(crate) fn confirm_with_error(
     receiver
 }
 
+/// Makes the user's Documents folder the working directory on Windows. The
+/// file panels get no starting folder (GPUI's open panel takes none), so
+/// Windows opens the app's last-used folder or else the working directory
+/// when it holds files: the install folder for launches from the shortcuts,
+/// the `Run` value or an update. Documents is Windows' own fallback, so the
+/// first panel opens there and later ones keep the last-used folder.
+#[cfg(windows)]
+pub(crate) fn start_in_documents() {
+    let Some(documents) = dirs::document_dir() else {
+        return;
+    };
+    if let Err(error) = std::env::set_current_dir(&documents) {
+        eprintln!("문서 폴더를 작업 폴더로 정하지 못했습니다: {error}");
+    }
+}
+
 /// The native save panel, starting with `suggested_name`. `Ok(None)` when
 /// the user cancelled. The panel has no file-type filter (GPUI offers none),
 /// so the suggested name carries the extension.
@@ -93,7 +109,8 @@ pub(crate) fn save_path(
     suggested_name: &str,
     cx: &App,
 ) -> impl Future<Output = Result<Option<PathBuf>, String>> + 'static {
-    // An empty folder lets the OS pick its usual starting place.
+    // An empty folder lets the OS pick its usual starting place
+    // (`start_in_documents` on Windows).
     let receiver = cx.prompt_for_new_path(std::path::Path::new(""), Some(suggested_name));
     async move {
         match receiver.await {

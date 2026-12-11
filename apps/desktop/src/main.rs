@@ -79,6 +79,7 @@ fn main() {
         if let Err(error) = rhythm_core::notification::windows::initialize_process_identity() {
             eprintln!("Windows 알림 프로세스 식별자를 설정하지 못했습니다: {error}");
         }
+        dialog::start_in_documents();
     }
     let args: Vec<String> = std::env::args_os()
         .skip(1)

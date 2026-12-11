@@ -28,6 +28,14 @@ fn main() {
     println!("cargo:rerun-if-changed=../../assets/icons/icon.ico");
 
     let product_name = identity.product_name;
+    let publisher = env!("CARGO_PKG_AUTHORS");
+    // Cargo joins several authors with `:`; the RC literal needs no escapes.
+    if publisher.is_empty()
+        || publisher.contains([':', '"', '\\'])
+        || publisher.contains(char::is_control)
+    {
+        panic!("apps/desktop/Cargo.toml must name exactly one plain publisher in `authors`");
+    }
     let version = env!("CARGO_PKG_VERSION");
     let parts: Vec<_> = version
         .split('.')
@@ -36,10 +44,11 @@ fn main() {
     let [major, minor, patch] = parts.as_slice() else {
         panic!("Windows resources require an X.Y.Z version");
     };
-    // `from_manifest` refuses backslashes and quotes, so this is a valid RC
-    // string literal.
+    // `from_manifest` refuses backslashes and quotes, and the publisher is
+    // checked above, so these are valid RC string literals.
     let header = format!(
         "#define RHYTHM_PRODUCT_NAME \"{product_name}\"\n\
+         #define RHYTHM_COMPANY_NAME \"{publisher}\"\n\
          #define RHYTHM_VERSION_TEXT \"{version}\"\n\
          #define RHYTHM_VERSION_NUMBER {major},{minor},{patch},0\n"
     );

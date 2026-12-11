@@ -109,7 +109,7 @@ if (command === 'tar') {
   for (const command of ['cargo', 'rustc', 'plutil', 'codesign', 'ditto', 'hdiutil', 'tar']) {
     writeFileSync(join(root, 'bin', command), `#!/bin/sh\nexec "${process.execPath}" "${source}" "$0" "$@"\n`, { mode: 0o755 });
   }
-  const pkg = { name: 'rhythm', version, metadata: { rhythm: metadata } };
+  const pkg = { name: 'rhythm', version, authors: ['Hiyabye'], metadata: { rhythm: metadata } };
   const inherited = { ...process.env };
   delete inherited.RHYTHM_VALIDATION_BUILD;
   const env = {

@@ -42,7 +42,13 @@ export function packageIdentity(packages, kind) {
     }
     identities[table] = { identifier, productName };
   }
-  return { kind, ...identities[kind], validationIdentifier: identities.validation.identifier, version: pkg.version };
+  // `[package] authors` names the publisher Windows shows (build.rs makes it
+  // the executable's CompanyName). The installer quotes it as an NSIS string.
+  const [publisher, ...others] = pkg.authors ?? [];
+  if (others.length || typeof publisher !== 'string' || !publisher.trim() || /["$\\:\u0000-\u001f]/.test(publisher)) {
+    throw new Error('The rhythm package must name exactly one plain publisher in authors.');
+  }
+  return { kind, ...identities[kind], publisher, validationIdentifier: identities.validation.identifier, version: pkg.version };
 }
 
 /**

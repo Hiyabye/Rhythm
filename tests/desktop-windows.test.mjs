@@ -65,7 +65,7 @@ function fixture(t, { fail, host = 'x86_64-pc-windows-msvc', cargoTarget, pkg = 
         case 'metadata':
           return { status: 0, stdout: JSON.stringify({
             target_directory: cargoTarget ?? target,
-            packages: [{ name: 'rhythm', version, metadata: { rhythm: metadata },
+            packages: [{ name: 'rhythm', version, authors: pkg.authors ?? ['Hiyabye'], metadata: { rhythm: metadata },
               ...(pkg.version ? { version: pkg.version } : {}),
             }],
           }) };
@@ -182,6 +182,8 @@ test('Windows refuses mismatched identity and external Cargo target directories'
     [{ production: { identifier: validation, 'product-name': 'Rhythm Test' } }, /must use io\.github\.hiyabye\.rhythm/],
     [{ metadata: { production: identities.production } }, /Invalid rhythm package\.metadata\.rhythm\.validation/],
     [{ validation: { 'product-name': validation } }, /distinct from its profile/],
+    ...[[], ['Hiyabye', 'Other'], ['Hiya"bye'], ['$PLUGINSDIR'], ['Hiya:bye'], [' ']]
+      .map((authors) => [{ authors }, /exactly one plain publisher in authors/]),
   ]) {
     const build = fixture(t, { pkg, env: { RHYTHM_VALIDATION_BUILD: '1' } });
     await assert.rejects(build.run, expected);
@@ -289,7 +291,7 @@ test('makensis receives the metadata and exact payload, and release publishes bo
     ...llamaFiles.map((file) => ['llama\\' + file.replaceAll('/', '\\'), join(src, 'llama', file)]),
   ];
   assert.deepEqual(defines, {
-    BUNDLEID: production, PRODUCTNAME: 'Rhythm', MANUFACTURER: 'github', VERSION: version,
+    BUNDLEID: production, PRODUCTNAME: 'Rhythm', MANUFACTURER: 'github', PUBLISHER: 'Hiyabye', VERSION: version,
     INSTALLMODE: 'currentUser', ESTIMATEDSIZE: '2',
     OUTFILE: join(scratch, installer), FILES_INCLUDE: join(scratch, 'files.nsh'),
   });
@@ -437,6 +439,36 @@ test('the static installer and vendored includes use only stock NSIS', () => {
   assert.doesNotMatch(script, /\$R0 = -1/);
   // The language files use it in their reinstall strings.
   assert.match(script, /^Var ExistingVersionKind$/m);
+});
+
+test('installer messages come from both language files, and the shown publisher is not the registry name', () => {
+  const read = (file) => readFileSync(new URL('../scripts/' + file, import.meta.url), 'utf8');
+  const strings = (language) => [...read('nsis/' + language + '.nsh')
+    .matchAll(new RegExp('^LangString (\\w+) \\$\\{LANG_' + language.toUpperCase() + '\\} "(.*)"$', 'gm'))]
+    .map(([, name, text]) => [name, text]);
+  const korean = new Map(strings('Korean'));
+  const english = new Map(strings('English'));
+  assert.deepEqual([...korean.keys()].sort(), [...english.keys()].sort());
+  // Korean Windows labels the button 확인.
+  assert.doesNotMatch([...korean.values()].join('\n'), /'OK'|\.\.$/m);
+  const sources = ['installer-template.nsi', 'installer-hooks.nsh', 'nsis/process.nsh'].map(read).join('\n');
+  const boxes = [...sources.matchAll(/^\s*[^;\n]*MessageBox \w+ ("[^"]*"|\$\w+)/gm)].map(([, text]) => text);
+  assert.ok(boxes.length > 20);
+  for (const text of boxes) {
+    if (text.startsWith('$')) continue;
+    const name = text.match(/^"\$\((\w+)\)"$/)?.[1];
+    assert.ok(name && korean.has(name), 'MessageBox text must be one LangString: ' + text);
+  }
+  for (const [, name] of sources.matchAll(/\$\((\w+)\)/g)) assert.ok(korean.has(name), name);
+  const script = read('installer-template.nsi');
+  assert.match(script, /"Publisher" "\$\{PUBLISHER\}"/);
+  assert.match(script, /VIAddVersionKey "CompanyName" "\$\{PUBLISHER\}"/);
+  assert.match(script, /^BrandingText "\$\{PRODUCTNAME\} \$\{VERSION\}"$/m);
+  // Upgrades find the install folder under the MANUFACTURER key.
+  assert.match(script, /!define MANUKEY "Software\\\$\{MANUFACTURER\}"/);
+  for (const [, file] of script.matchAll(/!define MUI_(?:UN)?(?:ICON|WELCOMEFINISHPAGE_BITMAP) "([^"]+)"/g)) {
+    assert.ok(existsSync(new URL('../scripts/' + file.replaceAll('\\', '/'), import.meta.url)), file);
+  }
 });
 
 test('update installs give the app a bounded grace period before the existing process check', () => {

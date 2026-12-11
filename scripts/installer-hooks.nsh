@@ -24,7 +24,7 @@
   ${AndIf} $0 != '$\"$INSTDIR\${MAINBINARYNAME}.exe$\" $\"%1$\"'
     ${If} $RhythmPreviousInstallDir == ""
     ${OrIf} $0 != '$\"$RhythmPreviousInstallDir\${MAINBINARYNAME}.exe$\" $\"%1$\"'
-      MessageBox MB_ICONSTOP "The ${RHYTHM_PROTOCOL_SCHEME} link is owned by another installation. Resolve that installation before continuing."
+      MessageBox MB_ICONSTOP "$(protocolOwnedElsewhere)"
       SetErrorLevel 1
       Abort
     ${EndIf}
@@ -39,7 +39,7 @@
   ${If} $0 != ""
     ${If} $0 != "$INSTDIR"
     ${AndIf} $0 != "$RhythmPreviousInstallDir"
-      MessageBox MB_ICONSTOP "The ${PRODUCTNAME} notification identity belongs to another installation." /SD IDOK
+      MessageBox MB_ICONSTOP "$(notificationIdOwnedElsewhere)" /SD IDOK
       SetErrorLevel 1
       Abort
     ${EndIf}
@@ -47,14 +47,14 @@
     ClearErrors
     EnumRegValue $1 HKCU "Software\Classes\AppUserModelId\${BUNDLEID}" 0
     ${IfNot} ${Errors}
-      MessageBox MB_ICONSTOP "The ${PRODUCTNAME} notification identity is already registered by another program." /SD IDOK
+      MessageBox MB_ICONSTOP "$(notificationIdTaken)" /SD IDOK
       SetErrorLevel 1
       Abort
     ${EndIf}
     ClearErrors
     EnumRegKey $1 HKCU "Software\Classes\AppUserModelId\${BUNDLEID}" 0
     ${IfNot} ${Errors}
-      MessageBox MB_ICONSTOP "The ${PRODUCTNAME} notification identity is already registered by another program." /SD IDOK
+      MessageBox MB_ICONSTOP "$(notificationIdTaken)" /SD IDOK
       SetErrorLevel 1
       Abort
     ${EndIf}
@@ -67,14 +67,14 @@
   ClearErrors
   WriteRegStr HKCU "Software\Classes\AppUserModelId\${BUNDLEID}" "RhythmInstallPath" "$INSTDIR"
   ${If} ${Errors}
-    MessageBox MB_ICONSTOP "Could not register the ${PRODUCTNAME} notification identity. Installation cannot be completed." /SD IDOK
+    MessageBox MB_ICONSTOP "$(notificationRegisterFailed)" /SD IDOK
     SetErrorLevel 1
     Abort
   ${EndIf}
   ClearErrors
   WriteRegStr HKCU "Software\Classes\AppUserModelId\${BUNDLEID}" "DisplayName" "${PRODUCTNAME}"
   ${If} ${Errors}
-    MessageBox MB_ICONSTOP "Could not register the ${PRODUCTNAME} notification name. Installation cannot be completed." /SD IDOK
+    MessageBox MB_ICONSTOP "$(notificationRegisterFailed)" /SD IDOK
     SetErrorLevel 1
     Abort
   ${EndIf}
@@ -82,7 +82,7 @@
   ReadRegStr $0 HKCU "Software\Classes\AppUserModelId\${BUNDLEID}" "RhythmInstallPath"
   ${If} ${Errors}
   ${OrIf} $0 != "$INSTDIR"
-    MessageBox MB_ICONSTOP "Could not verify the ${PRODUCTNAME} notification identity. Installation cannot be completed." /SD IDOK
+    MessageBox MB_ICONSTOP "$(notificationVerifyFailed)" /SD IDOK
     SetErrorLevel 1
     Abort
   ${EndIf}
@@ -90,28 +90,28 @@
   ReadRegStr $0 HKCU "Software\Classes\AppUserModelId\${BUNDLEID}" "DisplayName"
   ${If} ${Errors}
   ${OrIf} $0 != "${PRODUCTNAME}"
-    MessageBox MB_ICONSTOP "Could not verify the ${PRODUCTNAME} notification name. Installation cannot be completed." /SD IDOK
+    MessageBox MB_ICONSTOP "$(notificationVerifyFailed)" /SD IDOK
     SetErrorLevel 1
     Abort
   ${EndIf}
   ClearErrors
   WriteRegStr HKCU "Software\Classes\${RHYTHM_PROTOCOL_SCHEME}" "" "URL:${PRODUCTNAME} Windows notification"
   ${If} ${Errors}
-    MessageBox MB_ICONSTOP "Could not register the ${PRODUCTNAME} notification protocol. Installation cannot be completed." /SD IDOK
+    MessageBox MB_ICONSTOP "$(notificationRegisterFailed)" /SD IDOK
     SetErrorLevel 1
     Abort
   ${EndIf}
   ClearErrors
   WriteRegStr HKCU "Software\Classes\${RHYTHM_PROTOCOL_SCHEME}" "URL Protocol" ""
   ${If} ${Errors}
-    MessageBox MB_ICONSTOP "Could not register the ${PRODUCTNAME} notification protocol. Installation cannot be completed." /SD IDOK
+    MessageBox MB_ICONSTOP "$(notificationRegisterFailed)" /SD IDOK
     SetErrorLevel 1
     Abort
   ${EndIf}
   ClearErrors
   WriteRegStr HKCU "Software\Classes\${RHYTHM_PROTOCOL_SCHEME}\shell\open\command" "" '$\"$INSTDIR\${MAINBINARYNAME}.exe$\" $\"%1$\"'
   ${If} ${Errors}
-    MessageBox MB_ICONSTOP "Could not register the ${PRODUCTNAME} notification handler. Installation cannot be completed." /SD IDOK
+    MessageBox MB_ICONSTOP "$(notificationRegisterFailed)" /SD IDOK
     SetErrorLevel 1
     Abort
   ${EndIf}
@@ -119,7 +119,7 @@
   ReadRegStr $0 HKCU "Software\Classes\${RHYTHM_PROTOCOL_SCHEME}" ""
   ${If} ${Errors}
   ${OrIf} $0 != "URL:${PRODUCTNAME} Windows notification"
-    MessageBox MB_ICONSTOP "Could not verify the ${PRODUCTNAME} notification protocol. Installation cannot be completed." /SD IDOK
+    MessageBox MB_ICONSTOP "$(notificationVerifyFailed)" /SD IDOK
     SetErrorLevel 1
     Abort
   ${EndIf}
@@ -127,7 +127,7 @@
   ReadRegStr $0 HKCU "Software\Classes\${RHYTHM_PROTOCOL_SCHEME}" "URL Protocol"
   ${If} ${Errors}
   ${OrIf} $0 != ""
-    MessageBox MB_ICONSTOP "Could not verify the ${PRODUCTNAME} notification protocol. Installation cannot be completed." /SD IDOK
+    MessageBox MB_ICONSTOP "$(notificationVerifyFailed)" /SD IDOK
     SetErrorLevel 1
     Abort
   ${EndIf}
@@ -135,7 +135,7 @@
   ReadRegStr $0 HKCU "Software\Classes\${RHYTHM_PROTOCOL_SCHEME}\shell\open\command" ""
   ${If} ${Errors}
   ${OrIf} $0 != '$\"$INSTDIR\${MAINBINARYNAME}.exe$\" $\"%1$\"'
-    MessageBox MB_ICONSTOP "Could not verify the ${PRODUCTNAME} notification handler. Installation cannot be completed." /SD IDOK
+    MessageBox MB_ICONSTOP "$(notificationVerifyFailed)" /SD IDOK
     SetErrorLevel 1
     Abort
   ${EndIf}
@@ -146,7 +146,7 @@
       ClearErrors
       WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "${RHYTHM_AUTOSTART_NAME}" '$\"$INSTDIR\${MAINBINARYNAME}.exe$\" --autostart'
       ${If} ${Errors}
-        MessageBox MB_ICONSTOP "Could not update ${PRODUCTNAME} startup registration. Installation cannot be completed." /SD IDOK
+        MessageBox MB_ICONSTOP "$(startupUpdateFailed)" /SD IDOK
         SetErrorLevel 1
         Abort
       ${EndIf}
@@ -154,7 +154,7 @@
       ReadRegStr $0 HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "${RHYTHM_AUTOSTART_NAME}"
       ${If} ${Errors}
       ${OrIf} $0 != '$\"$INSTDIR\${MAINBINARYNAME}.exe$\" --autostart'
-        MessageBox MB_ICONSTOP "Could not verify ${PRODUCTNAME} startup registration. Installation cannot be completed." /SD IDOK
+        MessageBox MB_ICONSTOP "$(startupVerifyFailed)" /SD IDOK
         SetErrorLevel 1
         Abort
       ${EndIf}
