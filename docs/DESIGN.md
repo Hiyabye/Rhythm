@@ -380,6 +380,7 @@ Contrast, computed from the token values (WCAG relative luminance), not measured
 - **Do** use tabular numerals for counts, dates and times.
 - **Do** keep feedback chips hidden until row hover/focus, visible when pressed, and always visible at 640 px and narrower.
 - **Do** give settings rows a title and one control, and put explanations in the row's ⓘ popover.
+- **Do** mark a control that leaves the app with ↗ (`Name::External`: 학교 원문 열기, 메뉴표 원본 보기, a skipped notice's 원문 열기, 저장 폴더에서 보기, links in a notice body) and a move inside the app with → (`Name::Arrow`: 정보원 설정하기, 확장 기능 열기, a page's settings link). The arrow is drawn, not part of the accessible name. A path in running text (설정 → 확장 기능) is not a control.
 - **Don't** add eyebrows, letter-spaced kickers, header notes, taglines or stat tiles.
 - **Don't** introduce a second chromatic accent beyond the family marks.
 - **Don't** separate panes with shadows; use hairlines and tonal steps.

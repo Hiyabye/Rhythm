@@ -1732,6 +1732,7 @@ fn skipped(body: Div, source: &SourceInfo, look: Look, pane: &WeakEntity<Sources
                             Button::new(("skipped-open", index))
                                 .link()
                                 .label(format!("공지 {} 원문 열기", item.external_id))
+                                .child(icon(Name::External).size(px(14.)))
                                 .on_click(move |_, _, cx| {
                                     let _ =
                                         pane.update(cx, |this, cx| this.open_original(&url, cx));

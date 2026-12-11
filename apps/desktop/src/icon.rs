@@ -21,7 +21,10 @@ pub(crate) enum Name {
     Search,
     Bookmark,
     Opportunities,
+    /// A move inside the app (→).
     Arrow,
+    /// A control that leaves the app for the browser or the file manager (↗).
+    External,
     Bell,
     Plus,
     Info,
@@ -53,6 +56,7 @@ impl Name {
             Self::Bookmark => "M6 3h12v18l-6-4-6 4V3Z",
             Self::Opportunities => "M5 21V4m0 0h12l-2.5 4.5L17 13H5",
             Self::Arrow => "M4 12h16m-6-6 6 6-6 6",
+            Self::External => "M7 17 17 7M9 7h8v8",
             Self::Bell => "M6 16v-5a6 6 0 0 1 12 0v5l2 2H4l2-2Zm4 4h4",
             Self::Plus => "M12 5v14M5 12h14",
             Self::Info => "M12 11v6m0-10v.1M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0Z",
