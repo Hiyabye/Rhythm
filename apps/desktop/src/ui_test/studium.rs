@@ -516,6 +516,31 @@ async fn open_owned_mini(harness: &Harness, cx: &mut TestAppContext) -> AnyWindo
 }
 
 #[gpui_kit::test]
+async fn a_mini_window_closed_before_it_is_built_cancels_its_open(cx: &mut TestAppContext) {
+    let (network, requests) = script([]);
+    let harness = open(cx, &["5"], network).await;
+    let views = display_views(&harness, cx);
+    let opening = cx.update(mini::open_and_close_before_build);
+    cx.run_until_parked();
+    assert_eq!(
+        ready(opening),
+        Err("미니 창 요청이 취소되었습니다.".to_string())
+    );
+    assert_eq!(cx.update(|cx| cx.windows()), [harness.window]);
+
+    // Nothing of the cancelled open is left behind: the next open works.
+    let mini = open_owned_mini(&harness, cx).await;
+    cx.update(mini::close_current);
+    settle(cx, "the mini was closed", |cx| {
+        cx.update(|cx| !cx.windows().contains(&mini))
+    })
+    .await;
+    assert!(requests.lock().unwrap().is_empty());
+    stop_display_worker(&harness, cx, views);
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
 async fn mini_keyboard_uses_the_shared_job_and_closing_leaves_it_running(cx: &mut TestAppContext) {
     let time = source_clock();
     let first = Gate::new();

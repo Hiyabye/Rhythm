@@ -42,4 +42,4 @@ cargo test --locked -p rhythm packaging_tests::the_vendored_button_keeps_its_eas
 cargo test --locked -p rhythm ui_test::lists::a_selected_archive_filter_names_its_clear_button_in_korean -- --exact
 ```
 
-The first test parses `locales/ui.yml` line by line and rejects a missing Korean entry or an empty value, including empty quotes. The second checks that the eased button hover is still in `src/button/button.rs` and its timings match Rhythm's `motion.rs`. The third opens the real archive filter harness and checks the selected filter clear button's accessible role and Korean name. Neither test starts the app's background loops or uses the real profile.
+The first test parses `locales/ui.yml` line by line and rejects a missing Korean entry or an empty value, including empty quotes. The second checks that the eased button hover is still in `src/button/button.rs` and its timings match Rhythm's `motion.rs`. The third opens the real archive filter harness and checks the selected filter clear button's accessible role and Korean name. None of these tests start the app's background loops or use the real profile.

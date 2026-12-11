@@ -197,16 +197,37 @@ impl Harness {
     }
 
     async fn reopen(&mut self, cx: &mut TestAppContext) {
+        self.close_main(cx).await;
+        let opening = cx.update(|cx| window::open_on(Page::Today, cx));
+        cx.run_until_parked();
+        ready(opening);
+        (self.window, self.view) = cx.update(|cx| window::main_window(cx));
+    }
+
+    /// Closes the main window and waits until its view is gone.
+    async fn close_main(&self, cx: &mut TestAppContext) {
         cx.update_window(self.window, |_, window, _| window.remove_window())
             .expect("the main window is open");
         settle(cx, "the previous main window did not close", |_| {
             self.view.upgrade().is_none()
         })
         .await;
-        let opening = cx.update(|cx| window::open_on(Page::Today, cx));
+    }
+
+    /// Closes the main window, runs `open` in one update, before GPUI builds
+    /// any window it asks for, and lets those opens finish. Returns every
+    /// window open afterwards.
+    async fn reopen_with(
+        &mut self,
+        cx: &mut TestAppContext,
+        open: impl FnOnce(&mut App),
+    ) -> Vec<AnyWindowHandle> {
+        self.close_main(cx).await;
+        cx.update(open);
         cx.run_until_parked();
-        ready(opening);
         (self.window, self.view) = cx.update(|cx| window::main_window(cx));
+        self.wait_for_snapshot(cx).await;
+        cx.update(|cx| cx.windows())
     }
 
     /// Runs `check` on the window after a fresh frame.
@@ -1401,6 +1422,42 @@ mod update_retry {
         });
         harness.finish(cx).await;
     }
+}
+
+#[gpui_kit::test]
+async fn show_requests_before_the_build_open_one_main_window(cx: &mut TestAppContext) {
+    let mut harness = Harness::open(cx, Start::default()).await;
+    // A Dock click and a tray click in the same turn: GPUI builds a window
+    // only on a later turn, so the second request must join the first.
+    let windows = harness
+        .reopen_with(cx, |cx| {
+            window::show_main(cx);
+            window::show_main(cx);
+        })
+        .await;
+    assert_eq!(windows, [harness.window]);
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
+async fn a_show_request_gives_focus_to_a_main_window_opening_without_it(cx: &mut TestAppContext) {
+    let mut harness = Harness::open(cx, Start::default()).await;
+    // The test platform ignores `WindowOptions::focus`, and `App::activate`
+    // does nothing there, so only an explicit `activate_window` makes a
+    // window the active one. A login launch alone does not.
+    let windows = harness.reopen_with(cx, window::reveal_main).await;
+    assert_eq!(windows, [harness.window]);
+    assert_ne!(cx.update(|cx| cx.active_window()), Some(harness.window));
+
+    let windows = harness
+        .reopen_with(cx, |cx| {
+            window::reveal_main(cx);
+            window::show_main(cx);
+        })
+        .await;
+    assert_eq!(windows, [harness.window]);
+    assert_eq!(cx.update(|cx| cx.active_window()), Some(harness.window));
+    harness.finish(cx).await;
 }
 
 #[gpui_kit::test]

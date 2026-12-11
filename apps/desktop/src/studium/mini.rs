@@ -262,6 +262,26 @@ pub(crate) fn open(cx: &mut App) -> Task<Result<(), String>> {
     })
 }
 
+/// Starts an open as 미니 창 열기 does once its reservation is made, and
+/// closes the current window in the same turn, before GPUI builds the new
+/// one. For the view tests.
+#[cfg(test)]
+pub(crate) fn open_and_close_before_build(cx: &mut App) -> Task<Result<(), String>> {
+    let views = owner(cx).expect("the display worker owns the mini window");
+    let generation = views
+        .windows()
+        .and_then(|mut state| state.reserve_open())
+        .expect("the open is reserved");
+    let opening = open_now(generation, None, cx)
+        .expect("the open starts")
+        .expect("no window is open or opening");
+    close_current(cx);
+    cx.spawn(async move |cx| {
+        let opened = opening.await;
+        cx.update(|cx| finish_open(opened, cx))
+    })
+}
+
 /// Undoes the reservation `generation` when its window could not be made.
 fn rollback(generation: u64, cx: &mut App) {
     let exists = cx.has_global::<Open>();
