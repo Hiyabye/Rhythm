@@ -271,6 +271,9 @@ fn save(cx: &mut HeadlessAppContext, handle: AnyWindowHandle, output: &Path, nam
                     .is_some_and(|description| description.ends_with("남은 과제 4개"))
             })
     });
+    // The readiness check rendered a frame to start entrances. Finish their
+    // reduced-motion fades on GPUI's clock before rendering the capture frame.
+    cx.advance_clock(Duration::from_millis(500));
     cx.run_until_parked();
     cx.update_window(handle, |_, window, cx| window.render_frame(cx))
         .unwrap();
@@ -278,6 +281,26 @@ fn save(cx: &mut HeadlessAppContext, handle: AnyWindowHandle, output: &Path, nam
         .capture_screenshot(handle)
         .expect("Metal renders the headless window");
     assert_eq!(image.dimensions(), (1280, 800));
+    let (width, height) = image.dimensions();
+    let background = image.get_pixel(width - 1, height - 1);
+    let content_left = u32::from(theme::spacing::SIDEBAR) + 16;
+    // Skip the header and window edges. Require 1,000 pixels at least 32 RGB
+    // levels from the background in one channel to ignore faint paint noise.
+    let content_pixels = image
+        .enumerate_pixels()
+        .filter(|&(x, y, pixel)| {
+            (content_left..width - 16).contains(&x)
+                && (100..height - 16).contains(&y)
+                && pixel.0[..3]
+                    .iter()
+                    .zip(&background.0[..3])
+                    .any(|(channel, background)| channel.abs_diff(*background) >= 32)
+        })
+        .count();
+    assert!(
+        content_pixels >= 1_000,
+        "{name} screenshot has empty page content ({content_pixels} contrasting pixels)"
+    );
     image
         .save(output.join(format!("{name}.png")))
         .expect("the screenshot is written");
