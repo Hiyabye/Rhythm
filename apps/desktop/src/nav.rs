@@ -112,10 +112,6 @@ pub(crate) enum Link {
     /// 받은 소식 filtered to one board, by its source ID.
     Board(String),
     /// 받은 소식 filtered to one Cybercampus course, by its name.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "the course link arrives in #587")
-    )]
     Course(String),
     /// The calendar on one day (`YYYY-MM-DD`).
     Day(String),
