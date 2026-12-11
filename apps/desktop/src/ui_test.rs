@@ -170,10 +170,13 @@ impl Harness {
         cx.executor().allow_parking();
         let app = backend.app.clone();
         let runtime = backend.runtime.clone();
-        let (window, view) = cx.update(|cx| {
+        let opening = cx.update(|cx| {
             init_ui(backend, commands, cx);
             window::open_on(page, cx)
         });
+        cx.run_until_parked();
+        ready(opening);
+        let (window, view) = cx.update(|cx| window::main_window(cx));
         Self {
             window,
             view,
@@ -200,7 +203,10 @@ impl Harness {
             self.view.upgrade().is_none()
         })
         .await;
-        (self.window, self.view) = cx.update(|cx| window::open_on(Page::Today, cx));
+        let opening = cx.update(|cx| window::open_on(Page::Today, cx));
+        cx.run_until_parked();
+        ready(opening);
+        (self.window, self.view) = cx.update(|cx| window::main_window(cx));
     }
 
     /// Runs `check` on the window after a fresh frame.
@@ -289,6 +295,21 @@ impl Harness {
             Arc::strong_count(&app) == 2 && Arc::strong_count(&runtime) == 2
         })
         .await;
+    }
+}
+
+/// The output of a task that has already finished, such as a window open
+/// after `run_until_parked`: GPUI opens windows on a later turn of the
+/// event loop.
+pub(crate) fn ready<T: 'static>(task: gpui_kit::Task<T>) -> T {
+    use std::future::Future as _;
+    let mut task = std::pin::pin!(task);
+    match task
+        .as_mut()
+        .poll(&mut std::task::Context::from_waker(std::task::Waker::noop()))
+    {
+        std::task::Poll::Ready(output) => output,
+        std::task::Poll::Pending => panic!("the task has not finished; run the executor first"),
     }
 }
 

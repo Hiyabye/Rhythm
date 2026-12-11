@@ -64,15 +64,18 @@ pub(crate) fn show(error: OpenError, cx: &mut App) {
         is_resizable: false,
         ..Default::default()
     };
-    let opened = gpui_kit::open_window(options, cx, |window, cx| {
+    let opening = gpui_kit::open_window(options, cx, move |window, cx| {
         window.on_window_should_close(cx, |_, _| refused());
         cx.new(|_| StartupError {
             title,
             message: message.into(),
         })
     });
-    if opened.is_err() {
-        refused();
-    }
-    cx.activate(true);
+    cx.spawn(async move |cx| {
+        if opening.await.is_err() {
+            refused();
+        }
+        cx.update(|cx| cx.activate(true));
+    })
+    .detach();
 }

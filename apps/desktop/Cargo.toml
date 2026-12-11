@@ -25,7 +25,7 @@ embed-resource = "3.0"
 [dependencies]
 chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
 # Exact pin, upgraded only on purpose (#343). `x11` (Linux) is off.
-gpui-kit = { version = "=0.12.0", default-features = false, features = ["gpui-pre", "component", "assets"] }
+gpui-kit = { version = "=0.13.0", default-features = false, features = ["gpui-pre", "component", "assets"] }
 # Decodes the tray icon; GPUI already builds it.
 image = { version = "0.25", default-features = false, features = ["png"] }
 rhythm-core = { path = "../../crates/core" }
@@ -51,11 +51,11 @@ windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Security_Au
 # GPUI's headless test platform and gpui-kit's test API (#353): test builds
 # only. It also turns on gpui's Linux `x11`/`wayland` flags, which do nothing
 # on macOS and Windows.
-gpui-kit = { version = "=0.12.0", default-features = false, features = ["gpui-pre", "component", "assets", "test-support"] }
+gpui-kit = { version = "=0.13.0", default-features = false, features = ["gpui-pre", "component", "assets", "test-support"] }
 rhythm-core = { path = "../../crates/core", features = ["test-support"] }
 serde_json = "1"
 
 [target.'cfg(target_os = "macos")'.dev-dependencies]
 # The version GPUI already uses: its `AppleTextSystem` lets the opt-in
 # screenshot generator render headlessly through Metal (#353).
-gpui-pre-apple = "=0.3.15"
+gpui-pre-apple = "=0.3.16"
