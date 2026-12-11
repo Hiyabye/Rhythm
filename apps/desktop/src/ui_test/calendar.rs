@@ -505,8 +505,14 @@ async fn week_days_open_the_named_calendar_day_by_keyboard_and_mouse(cx: &mut Te
     .await;
     harness.settle_motion(cx);
     harness.read(cx, |window, cx| open_page(window, "오늘", cx));
+    harness
+        .until(cx, |window, _| window.try_find("week-loading").is_none())
+        .await;
     harness.read(cx, |window, _| {
-        assert!(week_link(window, &first_label).is_some())
+        assert!(week_link(window, &first_label).is_some());
+        let status = window.within(format!("week-day-{first}")).find("empty-day");
+        assert_eq!(status.role(), Some(Role::Label));
+        assert_eq!(status.value(), Some("일정 없음"));
     });
     for _ in 0..24 {
         if harness.read(cx, |window, _| {
@@ -556,18 +562,15 @@ async fn week_days_open_the_named_calendar_day_by_keyboard_and_mouse(cx: &mut Te
                 && window
                     .within(format!("week-day-{second}"))
                     .try_find("day-label")
-                    .is_some()
+                    .and_then(|label| label.value().map(str::to_owned))
+                    .is_some_and(|value| value.ends_with(", 일정 없음"))
         })
         .await;
     harness.read(cx, |window, _| {
         assert!(week_link(window, &second_label).is_none());
-        assert_eq!(
-            window
-                .within(format!("week-day-{second}"))
-                .find("day-label")
-                .role(),
-            Some(Role::Label)
-        );
+        let day = window.within(format!("week-day-{second}"));
+        assert_eq!(day.find("day-label").role(), Some(Role::Label));
+        assert!(day.try_find("empty-day").is_none());
     });
     harness.finish(cx).await;
 }
@@ -673,8 +676,10 @@ async fn week_task_opens_its_history_row_with_focus_and_scroll(cx: &mut TestAppC
         with_store(app.store_for_test(), |store| {
             let mut tasks: Vec<_> = (0..24)
                 .map(|index| {
-                    let mut task = week_task(day);
+                    let mut task = week_task(day + Days::new(1));
                     task.category = "quiz".into();
+                    task.pending = false;
+                    task.submitted_at = Some(format!("{day}T11:00"));
                     task.item_id = if index == 0 {
                         "target".into()
                     } else {
@@ -703,10 +708,22 @@ async fn week_task_opens_its_history_row_with_focus_and_scroll(cx: &mut TestAppC
         })
         .await;
     harness
-        .until(cx, |window, _| {
+        .until(cx, |window, cx| {
+            window.simulate_next_frame(cx);
             window.try_find("course-report-target").is_some()
         })
         .await;
+    // Exercise the reveal callbacks while the last history row is still
+    // clipped, then finish the disclosure animation.
+    for _ in 0..4 {
+        cx.executor().advance_clock(Duration::from_millis(16));
+        harness.read(cx, |window, cx| window.simulate_next_frame(cx));
+    }
+    harness.read(cx, |window, _| {
+        let row = window.find("course-report-target");
+        assert!(!row.visible(), "history is still expanding");
+        assert!(!focused(row), "focus waits for the history to expand");
+    });
     harness.settle_motion(cx);
     // The headless platform leaves frame callbacks to the test.
     for _ in 0..3 {
@@ -721,6 +738,7 @@ async fn week_task_opens_its_history_row_with_focus_and_scroll(cx: &mut TestAppC
             viewport.contains(&row.bounds().center()),
             "the task row is in view"
         );
+        assert!(row.visible(), "history no longer clips the task row");
         assert!(focused(row), "the task row has focus");
         assert!(!focused(window.find("course-quiz-target")));
     });

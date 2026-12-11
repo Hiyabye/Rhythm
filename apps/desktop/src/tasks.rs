@@ -377,27 +377,50 @@ impl Render for TasksPage {
             Some(Ok(tasks)) => tasks,
         };
         let (upcoming, rest) = split(tasks, self.now);
-        if let (Some(from), Some(key)) = (self.focus_from.take(), &self.target) {
-            let in_history = rest.iter().any(|task| key.matches(task));
-            if in_history || upcoming.iter().any(|task| key.matches(task)) {
-                self.history_open |= in_history;
-                // Let the row and its history section lay out before moving focus.
-                let row = self.row_focus.clone();
-                window.on_next_frame(move |window, cx| {
-                    if from.is_focused(window) && row.is_rendered(window) {
-                        a11y::focus(&row, window, cx);
-                    }
+        let pending_target = self.target.as_ref().filter(|_| self.focus_from.is_some());
+        let target_in_history =
+            pending_target.is_some_and(|key| rest.iter().any(|task| key.matches(task)));
+        let history_presence = if rest.is_empty() {
+            None
+        } else {
+            motion::presence(
+                "task-history-presence",
+                self.history_open.then_some(()),
+                window,
+                cx,
+            )
+        };
+        if target_in_history && !self.history_open {
+            // Start from the closed presence so the history unfolds on entry.
+            self.history_open = true;
+            window.request_animation_frame();
+        }
+        let ready = if target_in_history {
+            history_presence
+                .as_ref()
+                .is_some_and(motion::Presence::is_fully_revealed)
+        } else {
+            pending_target.is_some_and(|key| upcoming.iter().any(|task| key.matches(task)))
+        };
+        if let Some(from) = ready.then(|| self.focus_from.take()).flatten() {
+            // The next frame can reveal the row against the full scroll range.
+            let row = self.row_focus.clone();
+            window.on_next_frame(move |window, cx| {
+                if from.is_focused(window) && row.is_rendered(window) {
+                    a11y::focus(&row, window, cx);
+                }
+            });
+            self.highlight = Some(cx.spawn(async |this, cx| {
+                cx.background_executor()
+                    .timer(Duration::from_millis(1_380))
+                    .await;
+                let _ = this.update(cx, |this, cx| {
+                    this.highlight = None;
+                    cx.notify();
                 });
-                self.highlight = Some(cx.spawn(async |this, cx| {
-                    cx.background_executor()
-                        .timer(Duration::from_millis(1_380))
-                        .await;
-                    let _ = this.update(cx, |this, cx| {
-                        this.highlight = None;
-                        cx.notify();
-                    });
-                }));
-            }
+            }));
+        } else if !target_in_history {
+            self.focus_from = None;
         }
         let upcoming_heading = group_title(heading(OPEN, upcoming.len()), None);
         let upcoming = if upcoming.is_empty() {
@@ -422,6 +445,7 @@ impl Render for TasksPage {
                     self.history_open,
                     cx.listener(|this, _: &ClickEvent, _, cx| {
                         this.history_open = !this.history_open;
+                        this.focus_from = None;
                         cx.notify();
                     }),
                     cx,
@@ -430,13 +454,7 @@ impl Render for TasksPage {
                 .text_size(px(13.));
                 #[cfg(test)]
                 let history = gpui_kit::test::TestSupportExt::test_support(history);
-                let list = motion::presence(
-                    "task-history-presence",
-                    self.history_open.then_some(()),
-                    window,
-                    cx,
-                )
-                .map(|shown| {
+                let list = history_presence.map(|shown| {
                     shown.reveal(
                         div()
                             .w_full()

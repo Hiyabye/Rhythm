@@ -537,6 +537,8 @@ impl Today {
                 let items = data.items(day, &now, tasks, self.calendar);
                 let empty = current.is_some() && items.is_empty();
                 let id = SharedString::from(format!("week-day-{day}"));
+                let link = Link::Day(day.to_string());
+                let linked = link_target(&link, &self.enabled, &[]).is_some();
                 let row = div()
                     .id(id.clone())
                     .h_flex()
@@ -544,25 +546,27 @@ impl Today {
                     .gap(px(6.))
                     .py(px(6.))
                     .when(day != last, |row| row.border_b_1().border_color(palette.line))
-                    .child(self.day_label(day, today, empty, palette, cx))
+                    .child(Self::day_label(day, today, empty, linked.then_some(link), palette, cx))
                     .child(
                         div()
                             .v_flex()
                             .flex_1()
                             .min_w_0()
                             .gap(px(2.))
-                            // Read with the day's name (`day_label`).
                             .when(empty, |list| {
-                                list.child(
-                                    text::META
-                                        .apply(div())
-                                        .h(px(30.))
-                                        .h_flex()
-                                        .items_center()
-                                        .px(px(6.))
-                                        .text_color(palette.muted)
-                                        .child("일정 없음"),
-                                )
+                                let status = text::META
+                                    .apply(div())
+                                    .h(px(30.))
+                                    .h_flex()
+                                    .items_center()
+                                    .px(px(6.))
+                                    .text_color(palette.muted);
+                                if linked {
+                                    list.child(status.child(a11y::label("empty-day", "일정 없음")))
+                                } else {
+                                    // The plain day label already includes the status.
+                                    list.child(status.child("일정 없음"))
+                                }
                             })
                             .children(
                                 items
@@ -756,10 +760,10 @@ fn week_notice_date(
 
 impl Today {
     fn day_label(
-        &self,
         day: NaiveDate,
         today: NaiveDate,
         empty: bool,
+        link: Option<Link>,
         palette: &Palette,
         cx: &mut Context<Self>,
     ) -> Div {
@@ -781,8 +785,7 @@ impl Today {
                     .text_color(palette.accent_text)
             })
             .child(day.day().to_string());
-        let link = Link::Day(day.to_string());
-        if link_target(&link, &self.enabled, &[]).is_some() {
+        if let Some(link) = link {
             let link = Button::new("day-link")
                 .link()
                 .small()
