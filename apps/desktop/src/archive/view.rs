@@ -872,6 +872,8 @@ impl ArchiveList {
             .line_height(relative(1.5))
             .max_w_full()
             .label(name)
+            // A press that leaves the link must never activate the row.
+            .on_any_mouse_down(|_, _, cx| cx.stop_propagation())
             .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
                 // The link sits inside the row's reader-opening hitbox.
                 cx.stop_propagation();
