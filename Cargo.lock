@@ -6594,7 +6594,7 @@ dependencies = [
 
 [[package]]
 name = "rhythm"
-version = "3.0.3"
+version = "3.0.4"
 dependencies = [
  "chrono",
  "embed-resource",
