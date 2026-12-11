@@ -295,3 +295,29 @@ async fn a_board_and_its_courses_can_be_opened_from_the_icon_sidebar(cx: &mut Te
     });
     harness.finish(cx).await;
 }
+
+#[gpui_kit::test]
+async fn the_today_subtitle_is_only_the_date(cx: &mut TestAppContext) {
+    let harness = Harness::open(
+        cx,
+        Start {
+            page: Page::Today,
+            extensions: &[extensions::NOTICES],
+            notices: &NOTICES,
+            ..Start::default()
+        },
+    )
+    .await;
+    harness
+        .until(cx, |window, _| {
+            entry(window, "받은 소식")
+                .description()
+                .is_some_and(|description| description.contains("읽지 않은 공지 3개"))
+        })
+        .await;
+    harness.read(cx, |window, _| {
+        let date = crate::sidebar::header_date(crate::clock::local_now().naive_local());
+        assert_eq!(window.find("page-subtitle").value(), Some(date.as_str()));
+    });
+    harness.finish(cx).await;
+}
