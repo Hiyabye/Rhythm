@@ -48,7 +48,7 @@ fn build() -> Result<TrayIcon, String> {
     let builder = TrayIconBuilder::new()
         .with_menu(Box::new(menu(&[])?))
         .with_menu_on_left_click(true)
-        .with_tooltip("Rhythm");
+        .with_tooltip(crate::PRODUCT_NAME);
     let icon = icon()?;
     // The monochrome template follows the macOS menu bar's appearance.
     #[cfg(target_os = "macos")]
@@ -58,11 +58,17 @@ fn build() -> Result<TrayIcon, String> {
     builder.build().map_err(|error| error.to_string())
 }
 
+/// 「<product> 열기」 and 「<product> 종료」 for the build's product name.
+fn labels(product: &str) -> [String; 2] {
+    [format!("{product} 열기"), format!("{product} 종료")]
+}
+
 /// 「Rhythm 열기」, the 열람실 현황 submenu when there are rows, and 「Rhythm
-/// 종료」.
+/// 종료」 (with the build's product name).
 fn menu(rows: &[String]) -> Result<Menu, String> {
-    let open = MenuItem::with_id(OPEN, "Rhythm 열기", true, None);
-    let quit = MenuItem::with_id(QUIT, "Rhythm 종료", true, None);
+    let [open, quit] = labels(crate::PRODUCT_NAME);
+    let open = MenuItem::with_id(OPEN, open, true, None);
+    let quit = MenuItem::with_id(QUIT, quit, true, None);
     let menu = Menu::new();
     menu.append_items(&[&open, &PredefinedMenuItem::separator()])
         .map_err(|error| error.to_string())?;
@@ -138,4 +144,20 @@ fn serve(cx: &mut App) {
         }
     })
     .detach();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::labels;
+
+    #[test]
+    fn the_menu_names_the_build() {
+        assert_eq!(labels("Rhythm"), ["Rhythm 열기", "Rhythm 종료"]);
+        assert_eq!(
+            labels("Rhythm Validation"),
+            ["Rhythm Validation 열기", "Rhythm Validation 종료"]
+        );
+        // Test builds are validation builds.
+        assert_eq!(labels(crate::PRODUCT_NAME)[1], "Rhythm Validation 종료");
+    }
 }

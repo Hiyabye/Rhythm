@@ -58,7 +58,7 @@ pub(crate) fn show(error: OpenError, cx: &mut App) {
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
         titlebar: Some(TitlebarOptions {
-            title: Some("Rhythm".into()),
+            title: Some(crate::PRODUCT_NAME.into()),
             ..Default::default()
         }),
         is_resizable: false,
