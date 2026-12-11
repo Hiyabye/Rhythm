@@ -2210,17 +2210,10 @@ impl MainWindow {
                 organization_label(&board.definition.organization)
             ))
         } else if self.page == Page::Today {
-            let mut line = sidebar::header_date(crate::clock::local_now().naive_local());
-            if let Some(summary) = &self.summary {
-                line.push_str(&format!(" · 읽지 않은 공지 {}", count(summary.unread)));
-                if summary.new_since_sync > 0 {
-                    line.push_str(&format!(
-                        " · 최근 동기화로 새 공지 {}",
-                        count(summary.new_since_sync)
-                    ));
-                }
-            }
-            Some(line)
+            // Only the date: the sidebar badges already carry the unread and new counts (#588).
+            Some(sidebar::header_date(
+                crate::clock::local_now().naive_local(),
+            ))
         } else {
             None
         };
@@ -2231,6 +2224,7 @@ impl MainWindow {
                 this.child(
                     div()
                         .id("page-subtitle")
+                        .test_support()
                         .role(Role::Label)
                         .aria_value(subtitle.clone())
                         .mt(px(3.))
