@@ -412,3 +412,335 @@ async fn disabling_calendar_removes_its_page_and_the_reader_todo_action(cx: &mut
     harness.read(cx, |window, _| assert!(!action(window)));
     harness.finish(cx).await;
 }
+
+const OVERFLOW: &str = "외 1건 · 받은 소식에서 모두 보기";
+const COURSE: &str = "자료구조실습";
+const WEEK_TASK: &str = "주간 실습 과제";
+
+fn week_link(window: &mut Window, label: &str) -> Option<ElementSnapshot> {
+    window
+        .within("week-pane")
+        .find_all_by_role(Role::Link)
+        .into_iter()
+        .find(|item| item.label() == Some(label))
+}
+
+#[gpui_kit::test]
+async fn week_overflow_opens_inbox_only_when_the_unfiltered_page_is_shown(cx: &mut TestAppContext) {
+    let day = today();
+    let seed = |store: &Store, _: &str| {
+        store.subscribe("cybercampus", true)?;
+        for index in 0..6 {
+            let mut article = notice(index, &format!("강의 공지 {index}"));
+            article.published_at = day.to_string();
+            article.canonical_url = format!("https://eclass.sogang.ac.kr/notice/{index}");
+            store.upsert_article("cybercampus", &article, false)?;
+        }
+        Ok(())
+    };
+    let harness = Harness::open(
+        cx,
+        Start {
+            extensions: &[
+                extensions::WEEK,
+                extensions::CYBERCAMPUS,
+                extensions::NOTICES,
+            ],
+            seed: Some(&seed),
+            ..Start::default()
+        },
+    )
+    .await;
+    harness
+        .until(cx, |window, _| week_link(window, OVERFLOW).is_some())
+        .await;
+    harness.settle_motion(cx);
+    harness.read(cx, |window, cx| click_in(window, "week-pane", OVERFLOW, cx));
+    harness
+        .until(cx, |window, _| {
+            title(window).as_deref() == Some("받은 소식")
+        })
+        .await;
+    harness.read(cx, |window, _| {
+        assert_eq!(window.find("board-cybercampus").selected(), Some(false));
+    });
+
+    harness.core(async |app| {
+        app.settings()
+            .set_extension(extensions::NOTICES, false)
+            .await
+    });
+    harness.reload(cx);
+    harness
+        .until(cx, |window, _| {
+            window.try_find("week-pane").is_some()
+                && window
+                    .within("week-pane")
+                    .find_all_by_role(Role::Label)
+                    .iter()
+                    .any(|note| note.value() == Some(OVERFLOW))
+        })
+        .await;
+    harness.read(cx, |window, _| {
+        assert!(week_link(window, OVERFLOW).is_none())
+    });
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
+async fn week_days_open_the_named_calendar_day_by_keyboard_and_mouse(cx: &mut TestAppContext) {
+    let first = today();
+    let second = first.succ_opt().unwrap();
+    let weekday = ["일", "월", "화", "수", "목", "금", "토"]
+        [second.weekday().num_days_from_sunday() as usize];
+    let first_label = format!("오늘 {}", first.day());
+    let second_label = format!("{weekday} {}", second.day());
+    let harness = Harness::open(
+        cx,
+        Start {
+            extensions: &[extensions::WEEK, extensions::CALENDAR],
+            ..Start::default()
+        },
+    )
+    .await;
+    harness.settle_motion(cx);
+    harness.read(cx, |window, cx| open_page(window, "오늘", cx));
+    harness
+        .until(cx, |window, _| window.try_find("week-loading").is_none())
+        .await;
+    harness.read(cx, |window, _| {
+        assert!(week_link(window, &first_label).is_some());
+        let status = window.within(format!("week-day-{first}")).find("empty-day");
+        assert_eq!(status.role(), Some(Role::Label));
+        assert_eq!(status.value(), Some("일정 없음"));
+    });
+    for _ in 0..24 {
+        if harness.read(cx, |window, _| {
+            week_link(window, &first_label).is_some_and(focused)
+        }) {
+            break;
+        }
+        harness.press(cx, "tab");
+    }
+    harness.read(cx, |window, _| {
+        assert!(focused(week_link(window, &first_label).unwrap()))
+    });
+    harness.press(cx, "enter");
+    harness
+        .until(cx, |window, _| {
+            title(window).as_deref() == Some("캘린더")
+                && window
+                    .try_find(first.to_string())
+                    .is_some_and(|cell| cell.selected() == Some(true))
+        })
+        .await;
+
+    harness.read(cx, |window, cx| open_page(window, "오늘", cx));
+    harness.settle_motion(cx);
+    harness.read(cx, |window, cx| {
+        assert!(week_link(window, &second_label).is_some());
+        click_in(window, "week-pane", &second_label, cx);
+    });
+    harness
+        .until(cx, |window, _| {
+            title(window).as_deref() == Some("캘린더")
+                && window
+                    .try_find(second.to_string())
+                    .is_some_and(|cell| cell.selected() == Some(true))
+        })
+        .await;
+
+    harness.core(async |app| {
+        app.settings()
+            .set_extension(extensions::CALENDAR, false)
+            .await
+    });
+    harness.reload(cx);
+    harness
+        .until(cx, |window, _| {
+            window.try_find("week-pane").is_some()
+                && window
+                    .within(format!("week-day-{second}"))
+                    .try_find("day-label")
+                    .and_then(|label| label.value().map(str::to_owned))
+                    .is_some_and(|value| value.ends_with(", 일정 없음"))
+        })
+        .await;
+    harness.read(cx, |window, _| {
+        assert!(week_link(window, &second_label).is_none());
+        let day = window.within(format!("week-day-{second}"));
+        assert_eq!(day.find("day-label").role(), Some(Role::Label));
+        assert!(day.try_find("empty-day").is_none());
+    });
+    harness.finish(cx).await;
+}
+
+fn week_task(day: NaiveDate) -> rhythm_core::storage::cybercampus::TaskInput {
+    rhythm_core::storage::cybercampus::TaskInput {
+        category: "report".into(),
+        item_id: "target".into(),
+        label: "과제".into(),
+        title: WEEK_TASK.into(),
+        due_at: Some(format!("{day}T23:59")),
+        pending: true,
+        ..Default::default()
+    }
+}
+
+fn seed_week_task(store: &Store, day: NaiveDate) -> Result<(), String> {
+    use rhythm_core::storage::cybercampus::CourseInput;
+
+    store.subscribe("cybercampus", true)?;
+    store.cybercampus_set_courses(&[CourseInput {
+        key: "course".into(),
+        name: COURSE.into(),
+        year: day.year(),
+        term: "2".into(),
+    }])?;
+    store.cybercampus_replace_tasks("course", &[week_task(day)])
+}
+
+#[gpui_kit::test]
+async fn task_course_links_to_the_course_while_its_board_is_subscribed(cx: &mut TestAppContext) {
+    let day = today().succ_opt().unwrap();
+    let seed = |store: &Store, _: &str| seed_week_task(store, day);
+    let harness = Harness::open(
+        cx,
+        Start {
+            page: Page::Tasks,
+            extensions: &[extensions::CYBERCAMPUS],
+            seed: Some(&seed),
+            ..Start::default()
+        },
+    )
+    .await;
+    harness
+        .until(cx, |window, _| {
+            window.try_find("course-report-target").is_some()
+        })
+        .await;
+    harness.settle_motion(cx);
+    harness.read(cx, |window, cx| {
+        let course = window.within("page").find_by_label(COURSE);
+        assert_eq!(course.role(), Some(Role::Link));
+        click_on(window, &course, cx);
+    });
+    harness
+        .until(cx, |window, _| title(window).as_deref() == Some(COURSE))
+        .await;
+    harness.read(cx, |window, _| {
+        assert_eq!(window.find("course-course").selected(), Some(true));
+    });
+
+    harness.read(cx, |window, cx| open_page(window, "과제·마감", cx));
+    harness.core(async |app| app.archive().subscribe("cybercampus", false).await);
+    harness.reload(cx);
+    harness
+        .until(cx, |window, _| {
+            window.try_find("course-report-target").is_some()
+                && window.try_find("task-course").is_none()
+        })
+        .await;
+    harness.read(cx, |window, _| {
+        assert!(window
+            .find("course-report-target")
+            .description()
+            .unwrap()
+            .contains(COURSE));
+    });
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
+async fn week_task_opens_its_history_row_with_focus_and_scroll(cx: &mut TestAppContext) {
+    use chrono::Days;
+
+    let day = today() + Days::new(2);
+    let seed = |store: &Store, _: &str| seed_week_task(store, day);
+    let harness = Harness::open(
+        cx,
+        Start {
+            extensions: &[extensions::WEEK, extensions::CYBERCAMPUS],
+            seed: Some(&seed),
+            ..Start::default()
+        },
+    )
+    .await;
+    let week_id = "week-task-course-report-target";
+    harness
+        .until(cx, |window, _| window.try_find(week_id).is_some())
+        .await;
+    // The task is submitted after the week pane last read it. The Tasks
+    // page will find it in history when it reads its own rows on entry.
+    harness.core(async |app| {
+        with_store(app.store_for_test(), |store| {
+            let mut tasks: Vec<_> = (0..24)
+                .map(|index| {
+                    let mut task = week_task(day + Days::new(1));
+                    task.category = "quiz".into();
+                    task.pending = false;
+                    task.submitted_at = Some(format!("{day}T11:00"));
+                    task.item_id = if index == 0 {
+                        "target".into()
+                    } else {
+                        index.to_string()
+                    };
+                    task.title = format!("다른 과제 {index}");
+                    task
+                })
+                .collect();
+            let mut submitted = week_task(day);
+            submitted.pending = false;
+            submitted.submitted_at = Some(format!("{day}T11:00"));
+            tasks.push(submitted);
+            store.cybercampus_replace_tasks("course", &tasks)
+        })
+    });
+    harness.settle_motion(cx);
+    harness.read(cx, |window, cx| {
+        let row = window.find(week_id);
+        assert_eq!(row.role(), Some(Role::Button));
+        click_in(window, "week-pane", row.label().unwrap(), cx);
+    });
+    harness
+        .until(cx, |window, _| {
+            title(window).as_deref() == Some("과제·마감")
+        })
+        .await;
+    harness
+        .until(cx, |window, cx| {
+            window.simulate_next_frame(cx);
+            window.try_find("course-report-target").is_some()
+        })
+        .await;
+    // Exercise the reveal callbacks while the last history row is still
+    // clipped, then finish the disclosure animation.
+    for _ in 0..4 {
+        cx.executor().advance_clock(Duration::from_millis(16));
+        harness.read(cx, |window, cx| window.simulate_next_frame(cx));
+    }
+    harness.read(cx, |window, _| {
+        let row = window.find("course-report-target");
+        assert!(!row.visible(), "history is still expanding");
+        assert!(!focused(row), "focus waits for the history to expand");
+    });
+    harness.settle_motion(cx);
+    // The headless platform leaves frame callbacks to the test.
+    for _ in 0..3 {
+        harness.read(cx, |window, cx| window.simulate_next_frame(cx));
+    }
+    harness.read(cx, |window, _| {
+        let row = window.find("course-report-target");
+        assert_eq!(row.role(), Some(Role::ListItem));
+        assert!(row.label().unwrap().contains(WEEK_TASK));
+        let viewport = window.find("page").bounds();
+        assert!(
+            viewport.contains(&row.bounds().center()),
+            "the task row is in view"
+        );
+        assert!(row.visible(), "history no longer clips the task row");
+        assert!(focused(row), "the task row has focus");
+        assert!(!focused(window.find("course-quiz-target")));
+    });
+    harness.finish(cx).await;
+}

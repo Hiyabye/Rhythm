@@ -615,6 +615,12 @@ pub(crate) struct Presence<T> {
 }
 
 impl<T> Presence<T> {
+    /// Whether the reveal occupies its full height. Reduced motion lays it
+    /// out at full height while its opacity is still changing.
+    pub(crate) fn is_fully_revealed(&self) -> bool {
+        !self.leaving && (self.reduce_motion || self.level >= 1.)
+    }
+
     /// Grows and fades in, then fades and folds away, moving what follows
     /// it with its height. `gap` is the gap of the flex column it sits in,
     /// which comes and goes with it. Under reduced motion it only fades and

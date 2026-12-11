@@ -72,12 +72,173 @@ async fn a_clicked_row_opens_the_reader_with_focus_on_its_title(cx: &mut TestApp
         .until(cx, |window, _| focused(window.find("reader-title")))
         .await;
     harness.read(cx, |window, _| {
-        assert!(window.find("reader-source").value().is_some());
+        assert!(window.try_find("reader-source").is_some());
         // The reader takes the list's place.
         assert!(rows(window).is_empty());
         assert!(list_heading(window).is_none());
     });
     harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
+async fn the_reader_board_links_to_its_subscribed_inbox(cx: &mut TestAppContext) {
+    let notice = NOTICES[0];
+    let harness = Harness::open(
+        cx,
+        Start {
+            page: Page::Search,
+            extensions: &[extensions::SEARCH, extensions::NOTICES],
+            notices: &[notice],
+            seed: Some(&|store, board| store.subscribe(board, false)),
+            ..Start::default()
+        },
+    )
+    .await;
+    let (source_id, source_name, board_name) = harness.core(async |app| {
+        let item = app
+            .archive()
+            .query(ArchiveQuery::default())
+            .await?
+            .items
+            .remove(0);
+        let source = app
+            .archive()
+            .sources()
+            .await?
+            .into_iter()
+            .find(|source| source.definition.id == item.source_id)
+            .expect("the notice's board");
+        Ok((item.source_id, item.source_name, source.definition.name))
+    });
+    harness
+        .until(cx, |window, _| row_titles(window) == [notice])
+        .await;
+    harness.settle_motion(cx);
+    open_row(&harness, cx, notice).await;
+    harness.settle_motion(cx);
+    harness.read(cx, |window, _| {
+        let source = window.find("reader-source");
+        assert_eq!(source.role(), Some(Role::Label));
+        assert_eq!(source.value(), Some(source_name.as_str()));
+    });
+
+    harness.core(async |app| app.archive().subscribe(&source_id, true).await);
+    let view = harness.view.upgrade().expect("the main window is open");
+    cx.update(|cx| view.update(cx, |window, cx| window.refresh_after_reader_write(cx)));
+    drop(view);
+    harness
+        .until(cx, |window, _| {
+            window.find("reader-source").role() == Some(Role::Link)
+        })
+        .await;
+    harness.read(cx, |window, cx| {
+        let link = window.within("page").find_by_label(&source_name);
+        assert_eq!(link.role(), Some(Role::Link));
+        click_on(window, &link, cx);
+    });
+    harness.settle_motion(cx);
+    harness
+        .until(cx, |window, _| {
+            title(window).as_deref() == Some(board_name.as_str())
+        })
+        .await;
+
+    harness.read(cx, |window, cx| open_page(window, "검색", cx));
+    harness
+        .until(cx, |window, _| row_titles(window) == [notice])
+        .await;
+    harness.settle_motion(cx);
+    open_row(&harness, cx, notice).await;
+    harness.settle_motion(cx);
+    harness.press(cx, "shift-tab");
+    harness.press(cx, "shift-tab");
+    harness.read(cx, |window, _| {
+        assert!(focused(window.find("reader-back")));
+    });
+    harness.press(cx, "tab");
+    harness.read(cx, |window, _| {
+        assert!(focused(window.within("page").find_by_label(&source_name)));
+    });
+    harness.press(cx, "enter");
+    harness.settle_motion(cx);
+    harness
+        .until(cx, |window, _| {
+            title(window).as_deref() == Some(board_name.as_str())
+        })
+        .await;
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
+async fn a_single_reader_date_links_to_its_calendar_day(cx: &mut TestAppContext) {
+    let notice_title = NOTICES[0];
+    let day = "2027-04-30";
+    let when = "2027년 4월 30일";
+    let range = "11월 20일 ~ 22일";
+    let seed = |store: &Store, board: &str| {
+        let mut article = notice(0, notice_title);
+        let deadline = format!("신청 마감: {when}");
+        let event = "행사 일정: 11. 20.(금)~22.(일)";
+        article.body_text = format!("{deadline}\n{event}");
+        article.body_html = format!("<p>{deadline}</p><p>{event}</p>");
+        store.upsert_article(board, &article, false).map(drop)
+    };
+    for calendar_on in [false, true] {
+        let extensions = if calendar_on {
+            &[extensions::NOTICES, extensions::CALENDAR][..]
+        } else {
+            &[extensions::NOTICES][..]
+        };
+        let harness = Harness::open(
+            cx,
+            Start {
+                page: Page::Inbox,
+                extensions,
+                seed: Some(&seed),
+                ..Start::default()
+            },
+        )
+        .await;
+        harness
+            .until(cx, |window, _| row_titles(window) == [notice_title])
+            .await;
+        harness.settle_motion(cx);
+        open_row(&harness, cx, notice_title).await;
+        harness
+            .until(cx, |window, _| window.try_find("공지 속 날짜").is_some())
+            .await;
+        harness.settle_motion(cx);
+        harness.read(cx, |window, cx| {
+            let date_row = |window: &Window, value: &str| {
+                window
+                    .find_all_by_role(Role::ListItem)
+                    .iter()
+                    .any(|row| row.label().is_some_and(|label| label.ends_with(value)))
+            };
+            assert!(date_row(window, range));
+            assert!(!shown(window, range));
+            assert_eq!(shown(window, "신청 마감 할 일로 추가"), calendar_on);
+            if calendar_on {
+                assert_eq!(window.find_by_label(when).role(), Some(Role::Link));
+                click_in(window, "page", when, cx);
+            } else {
+                assert!(date_row(window, when));
+                assert!(!shown(window, when));
+            }
+        });
+        if calendar_on {
+            harness.settle_motion(cx);
+            harness
+                .until(cx, |window, _| {
+                    title(window).as_deref() == Some("캘린더")
+                        && window.try_find(day).is_some_and(|cell| {
+                            cell.role() == Some(Role::GridCell) && cell.selected() == Some(true)
+                        })
+                })
+                .await;
+        }
+        harness.finish(cx).await;
+    }
 }
 
 #[gpui_kit::test]

@@ -771,8 +771,11 @@ impl MainWindow {
         let clock = self.clock();
         let scroll = self.scroll.clone();
         let owner = cx.weak_entity();
-        let reader =
-            cx.new(|cx| NoticeReader::new(id, revision, enabled, clock, scroll, owner, cx));
+        let reader = cx.new(|cx| {
+            let mut reader = NoticeReader::new(id, revision, enabled, clock, scroll, owner, cx);
+            reader.set_sources(self.sources.clone(), cx);
+            reader
+        });
         let subscription = cx.subscribe(&reader, |this, _, event, cx| match event {
             ReaderEvent::Close => {
                 this.reader = None;
@@ -796,6 +799,7 @@ impl MainWindow {
                 cx.notify();
             }
             ReaderEvent::Calendar(prefill) => this.open_calendar_prefill(prefill, cx),
+            ReaderEvent::Link(link) => this.open_link(link, cx),
         });
         self.reader = Some((reader, subscription));
         self.reader_return = Some((opener, id));
@@ -885,9 +889,23 @@ impl MainWindow {
                     TodayEvent::Open(id) => {
                         this.open_row(*id, a11y::Opener::record(window, cx), cx)
                     }
-                    TodayEvent::Tasks => {
-                        this.navigate(Page::Tasks, String::new(), String::new(), cx)
+                    TodayEvent::Tasks(key) => {
+                        if this.reachable(Page::Tasks) {
+                            this.navigate(Page::Tasks, String::new(), String::new(), cx);
+                            this.sync_tasks_page(cx);
+                            if let Some((page, _)) = &this.tasks_page {
+                                page.update(cx, |page, cx| {
+                                    page.reveal_task(key.clone(), this.main_focus.clone(), cx);
+                                });
+                            }
+                        }
                     }
+                    TodayEvent::Inbox => {
+                        if nav::shown(Page::Inbox, &this.enabled(), this.trashed()) {
+                            this.navigate(Page::Inbox, String::new(), String::new(), cx);
+                        }
+                    }
+                    TodayEvent::Link(link) => this.open_link(link, cx),
                     TodayEvent::CalendarDay(day) => this.open_link(&Link::Day(day.clone()), cx),
                     TodayEvent::Settings(pane) => this.open_settings(*pane, cx),
                     TodayEvent::Setup => this.resume_setup(cx),
@@ -962,6 +980,7 @@ impl MainWindow {
             self.tasks_page = None;
             return;
         }
+        let enabled = self.enabled();
         let calendar = self.reachable(Page::Calendar);
         let clock = self.clock();
         let (page, _) = self.tasks_page.get_or_insert_with(|| {
@@ -969,10 +988,13 @@ impl MainWindow {
             let subscription = cx.subscribe(&page, |this, _, event, cx| match event {
                 TasksEvent::Settings => this.open_settings(Pane::Cybercampus, cx),
                 TasksEvent::Calendar(prefill) => this.open_calendar_prefill(prefill, cx),
+                TasksEvent::Link(link) => this.open_link(link, cx),
             });
             (page, subscription)
         });
-        page.update(cx, |page, cx| page.set_context(calendar, clock, cx));
+        page.update(cx, |page, cx| {
+            page.set_context(calendar, clock, enabled, &self.sources, cx);
+        });
     }
 
     fn sync_studium(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1227,6 +1249,11 @@ impl MainWindow {
                 let archive_finished = this.set_archive_status(status);
                 this.summary = Some(summary);
                 this.sources = sources.into();
+                if let Some((reader, _)) = &this.reader {
+                    reader.update(cx, |reader, cx| {
+                        reader.set_sources(this.sources.clone(), cx)
+                    });
+                }
                 if let Some((list, _)) = &this.list {
                     list.update(cx, |list, cx| {
                         list.set_link_sources(this.sources.clone(), cx)
