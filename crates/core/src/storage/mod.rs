@@ -281,9 +281,10 @@ impl Store {
         store.reset_interrupted()?;
         store.reset_ai_interrupted()?;
         // A seat toast from an earlier process, including one that exited
-        // without its shutdown cleanup, must not navigate this session.
+        // without its shutdown cleanup, must not navigate this session. A
+        // todo reminder's token survives, so a toast clicked while Rhythm is
+        // closed still opens its day (#623).
         store.studium_alert_invalidate_tokens()?;
-        store.calendar_reminder_invalidate_tokens()?;
         Ok(store)
     }
     pub fn settings(&self) -> Result<Settings, String> {

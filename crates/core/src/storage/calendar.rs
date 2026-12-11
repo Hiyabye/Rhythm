@@ -19,7 +19,10 @@ const MAX_RANGE_DAYS: i64 = 62;
 const TIMED_REMINDERS: [i64; 5] = [0, 10, 30, 60, 1440];
 const UNTIMED_REMINDERS: [i64; 2] = [0, 1440];
 const UNTIMED_REMINDER_HOUR: u32 = 9;
+/// Click tokens kept at once; a new reminder replaces the one that expires first.
 const MAX_REMINDER_TOKENS: i64 = 64;
+/// A click token lasts until the end of its todo's day, and at least this long.
+const MIN_REMINDER_TOKEN_SECONDS: i64 = 1800;
 const MAX_DUE_REMINDERS: usize = 50;
 /// How long after its time a "제시간" reminder is still sent: the scheduler wakes
 /// every 15 seconds, and a quiet-hours or rate-limit hold retries on later passes.
@@ -172,6 +175,30 @@ fn valid_token(token: &str) -> bool {
         && token
             .bytes()
             .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+}
+/// The end of a todo's local day, as a stored UTC timestamp: when its
+/// reminder's click token stops opening the day. `None` for a day that is not
+/// a date or whose midnight does not exist locally even an hour later.
+fn day_end_utc(day: &str) -> Option<String> {
+    use chrono::TimeZone;
+    let midnight = NaiveDate::parse_from_str(day, "%Y-%m-%d")
+        .ok()?
+        .succ_opt()?
+        .and_time(NaiveTime::MIN);
+    // A clock change can skip local midnight; then the day ends an hour later.
+    let end = chrono::Local
+        .from_local_datetime(&midnight)
+        .earliest()
+        .or_else(|| {
+            chrono::Local
+                .from_local_datetime(&(midnight + Duration::hours(1)))
+                .earliest()
+        })?;
+    Some(
+        end.with_timezone(&chrono::Utc)
+            .format("%Y-%m-%dT%H:%M:%S%.3fZ")
+            .to_string(),
+    )
 }
 fn digest(token: &str) -> String {
     crate::sha256_hex(Sha256::digest(token.as_bytes()))
@@ -374,6 +401,8 @@ impl Store {
     /// rechecks the todo, quiet hours and the shared rate limit, then records the
     /// attempt, the click token and the latch together. A reminder held back here
     /// stays due, so it goes out on a later pass while the todo is still ahead.
+    /// The click token lasts until the end of the todo's local day, and at
+    /// least 30 minutes, since a toast can wait in the notification center.
     pub fn calendar_reminder_reserve(
         &self,
         todo_id: i64,
@@ -414,23 +443,38 @@ impl Store {
                 [&watermark],
             )
             .map_err(|e| e.to_string())?;
+        if proactive::delivery_attempt_count(&transaction, &watermark, 600)?
+            >= i64::from(proactive::MAX_DELIVERY_ATTEMPTS)
+        {
+            transaction.commit().map_err(|e| e.to_string())?;
+            return Ok(None);
+        }
+        // A token can last for days, so a full set gives up its oldest click
+        // rather than hold the new reminder back.
         let tokens: i64 = transaction
             .query_row("SELECT COUNT(*) FROM calendar_reminder_tokens", [], |row| {
                 row.get(0)
             })
             .map_err(|e| e.to_string())?;
-        if tokens >= MAX_REMINDER_TOKENS
-            || proactive::delivery_attempt_count(&transaction, &watermark, 600)?
-                >= i64::from(proactive::MAX_DELIVERY_ATTEMPTS)
-        {
-            transaction.commit().map_err(|e| e.to_string())?;
-            return Ok(None);
-        }
+        transaction
+            .execute(
+                "DELETE FROM calendar_reminder_tokens WHERE token_hash IN (
+                   SELECT token_hash FROM calendar_reminder_tokens
+                   ORDER BY expires_at,created_at LIMIT ?1)",
+                [(tokens + 1 - MAX_REMINDER_TOKENS).max(0)],
+            )
+            .map_err(|e| e.to_string())?;
         transaction
             .execute(
                 "INSERT INTO calendar_reminder_tokens(token_hash,todo_id,expires_at,created_at)
-                 VALUES(?1,?2,strftime('%Y-%m-%dT%H:%M:%fZ',?3,'+1800 seconds'),?3)",
-                params![digest(token), todo_id, watermark],
+                 VALUES(?1,?2,MAX(strftime('%Y-%m-%dT%H:%M:%fZ',?3,?4),COALESCE(?5,'')),?3)",
+                params![
+                    digest(token),
+                    todo_id,
+                    watermark,
+                    format!("+{MIN_REMINDER_TOKEN_SECONDS} seconds"),
+                    day_end_utc(&reminder.day),
+                ],
             )
             .map_err(|e| e.to_string())?;
         transaction
@@ -484,12 +528,6 @@ impl Store {
         let allowed = self.reminders_allowed()?;
         transaction.commit().map_err(|e| e.to_string())?;
         Ok(day.filter(|_| allowed))
-    }
-    pub fn calendar_reminder_invalidate_tokens(&self) -> Result<(), String> {
-        self.connection
-            .execute("DELETE FROM calendar_reminder_tokens", [])
-            .map_err(|e| e.to_string())?;
-        Ok(())
     }
     /// Deleting a todo that is already gone succeeds, so a repeated click is harmless.
     pub fn calendar_delete_todo(&self, id: i64) -> Result<(), String> {

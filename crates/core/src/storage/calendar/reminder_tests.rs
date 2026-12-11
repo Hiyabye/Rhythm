@@ -235,7 +235,7 @@ fn quiet_hours_and_the_shared_rate_limit_hold_a_reminder_back() {
 
 #[test]
 fn a_click_token_opens_the_todo_day_once() {
-    let (directory, store) = fixture();
+    let (_directory, store) = fixture();
     let id = todo(&store, "보고서", "2026-11-10", Some("09:00"), Some(10));
     let now = at("2026-11-10 08:55");
     store
@@ -260,7 +260,7 @@ fn a_click_token_opens_the_todo_day_once() {
         "one use"
     );
 
-    // Turning the calendar off, deleting the todo or reopening the store drops tokens.
+    // Turning the calendar or proactive extension off or deleting the todo drops tokens.
     let second = todo(&store, "둘째", "2026-11-10", Some("09:00"), Some(10));
     store
         .calendar_reminder_reserve(second, &token(2), now)
@@ -276,7 +276,7 @@ fn a_click_token_opens_the_todo_day_once() {
         .unwrap();
     store.calendar_delete_todo(third).unwrap();
     assert_eq!(count(&store, "calendar_reminder_tokens"), 0);
-    // Three reminders used the rate window; clear it for the last case.
+    // Three reminders used the rate window; clear it for the last cases.
     store
         .connection
         .execute("DELETE FROM calendar_reminder_attempts", [])
@@ -286,9 +286,163 @@ fn a_click_token_opens_the_todo_day_once() {
         .calendar_reminder_reserve(fourth, &token(4), now)
         .unwrap()
         .unwrap();
+    store.set_enabled(extensions::PROACTIVE, false).unwrap();
+    store.set_enabled(extensions::PROACTIVE, true).unwrap();
+    assert_eq!(store.calendar_reminder_consume(&token(4)).unwrap(), None);
+}
+
+/// A reminder clicked while Rhythm is closed starts it with the token (#623),
+/// so reopening keeps reminder tokens while seat-alert tokens still go.
+#[test]
+fn a_click_token_survives_a_restart_but_seat_tokens_do_not() {
+    let (directory, store) = fixture();
+    let id = todo(&store, "보고서", "2026-11-10", Some("09:00"), Some(10));
+    store
+        .calendar_reminder_reserve(id, &token(1), at("2026-11-10 08:55"))
+        .unwrap()
+        .unwrap();
+    store
+        .connection
+        .execute(
+            "INSERT INTO studium_alert_tokens(token_hash,room_id,rule_version,expires_at,created_at)
+             VALUES(?1,'5',1,'9999-01-01T00:00:00.000Z','2026-01-01T00:00:00.000Z')",
+            [token(2)],
+        )
+        .unwrap();
     drop(store);
     let store = Store::open(&directory.path().join("reminders.db")).unwrap();
-    assert_eq!(store.calendar_reminder_consume(&token(4)).unwrap(), None);
+    assert_eq!(count(&store, "studium_alert_tokens"), 0);
+    assert_eq!(
+        store
+            .calendar_reminder_consume(&token(1))
+            .unwrap()
+            .as_deref(),
+        Some("2026-11-10")
+    );
+}
+
+fn expiry(store: &Store, seed: u8) -> String {
+    store
+        .connection
+        .query_row(
+            "SELECT expires_at FROM calendar_reminder_tokens WHERE token_hash=?1",
+            [digest(&token(seed))],
+            |row| row.get(0),
+        )
+        .unwrap()
+}
+/// Moves the delivery clock, which only ever goes forward, to `to`.
+fn advance_clock(store: &Store, to: &str) {
+    store
+        .connection
+        .execute(
+            "UPDATE proactive_delivery_clock SET max_observed_at=?1 WHERE id=1",
+            [to],
+        )
+        .unwrap();
+}
+
+#[test]
+fn a_click_token_lasts_until_the_end_of_the_todo_day() {
+    let (_directory, store) = fixture();
+    // Days relative to the real clock, which the token expiry follows.
+    let today = chrono::Local::now().date_naive();
+    let ahead = (today + Duration::days(2)).format("%Y-%m-%d").to_string();
+    let reminded = at(&format!("{} 09:05", today + Duration::days(1)));
+    let first = todo(&store, "첫째", &ahead, Some("09:00"), Some(1440));
+    let second = todo(&store, "둘째", &ahead, Some("09:00"), Some(1440));
+    for (id, seed) in [(first, 1), (second, 2)] {
+        store
+            .calendar_reminder_reserve(id, &token(seed), reminded)
+            .unwrap()
+            .unwrap();
+    }
+    let end = day_end_utc(&ahead).unwrap();
+    assert_eq!(expiry(&store, 1), end);
+    let instant = chrono::DateTime::parse_from_rfc3339(&end).unwrap();
+    let before = (instant - Duration::milliseconds(1))
+        .with_timezone(&chrono::Utc)
+        .format("%Y-%m-%dT%H:%M:%S%.3fZ")
+        .to_string();
+    advance_clock(&store, &before);
+    assert_eq!(
+        store
+            .calendar_reminder_consume(&token(1))
+            .unwrap()
+            .as_deref(),
+        Some(ahead.as_str()),
+        "the last moment of the day"
+    );
+    advance_clock(&store, &end);
+    assert_eq!(store.calendar_reminder_consume(&token(2)).unwrap(), None);
+}
+
+#[test]
+fn a_click_token_for_a_past_day_lasts_thirty_minutes() {
+    let (_directory, store) = fixture();
+    let id = todo(&store, "보고서", "2026-11-10", Some("09:00"), Some(10));
+    store
+        .calendar_reminder_reserve(id, &token(1), at("2026-11-10 08:55"))
+        .unwrap()
+        .unwrap();
+    let seconds: f64 = store
+        .connection
+        .query_row(
+            "SELECT (julianday(expires_at)-julianday(created_at))*86400
+             FROM calendar_reminder_tokens",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert!((seconds - 1800.0).abs() < 0.01, "{seconds}");
+    let expires = expiry(&store, 1);
+    advance_clock(&store, &expires);
+    assert_eq!(store.calendar_reminder_consume(&token(1)).unwrap(), None);
+}
+
+#[test]
+fn a_full_token_set_gives_up_the_click_that_expires_first() {
+    let (_directory, store) = fixture();
+    let filler = todo(&store, "이전", "2026-11-10", Some("09:00"), None);
+    for seed in 0..MAX_REMINDER_TOKENS {
+        store
+            .connection
+            .execute(
+                "INSERT INTO calendar_reminder_tokens(token_hash,todo_id,expires_at,created_at)
+                 VALUES(?1,?2,?3,'2026-01-01T00:00:00.000Z')",
+                params![
+                    digest(&token(seed as u8 + 10)),
+                    filler,
+                    format!("9999-01-01T00:00:00.{seed:03}Z")
+                ],
+            )
+            .unwrap();
+    }
+    let id = todo(&store, "보고서", "2026-11-10", Some("09:00"), Some(10));
+    assert!(store
+        .calendar_reminder_reserve(id, &token(1), at("2026-11-10 08:55"))
+        .unwrap()
+        .is_some());
+    assert_eq!(
+        count(&store, "calendar_reminder_tokens"),
+        MAX_REMINDER_TOKENS
+    );
+    let oldest: i64 = store
+        .connection
+        .query_row(
+            "SELECT COUNT(*) FROM calendar_reminder_tokens WHERE token_hash=?1",
+            [digest(&token(10))],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(oldest, 0, "the earliest expiry went first");
+    assert_eq!(
+        store
+            .calendar_reminder_consume(&token(1))
+            .unwrap()
+            .as_deref(),
+        Some("2026-11-10")
+    );
 }
 
 #[test]

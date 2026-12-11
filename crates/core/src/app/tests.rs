@@ -496,6 +496,56 @@ async fn a_clicked_reminder_is_handed_over_once_and_only_while_the_calendar_is_o
     app.shutdown().await;
 }
 
+/// A reminder toast clicked while Rhythm is closed launches a new process
+/// with its URI (#623): the token outlives the process that sent the toast,
+/// and the click opens the todo's day once, for the window to read.
+#[cfg(windows)]
+#[tokio::test]
+async fn a_reminder_clicked_while_closed_opens_its_day_after_launch() {
+    use crate::archive::sync::with_store;
+    use crate::extensions::{CALENDAR, PROACTIVE};
+    use crate::storage::calendar::TodoInput;
+    let directory = tempfile::tempdir().unwrap();
+    let token = "ab".repeat(32);
+    let tomorrow = chrono::Local::now().date_naive() + chrono::Duration::days(1);
+    let day = tomorrow.format("%Y-%m-%d").to_string();
+    {
+        let app = open(directory.path()).unwrap();
+        app.settings().set_extension(CALENDAR, true).await.unwrap();
+        app.settings().set_extension(PROACTIVE, true).await.unwrap();
+        with_store(app.store_for_test(), |s| {
+            let mut settings = s.proactive_settings()?;
+            settings.notifications_enabled = true;
+            settings.quiet_hours.enabled = false;
+            s.proactive_save_settings(&settings)?;
+            let todo = s.calendar_create_todo(&TodoInput {
+                title: "보고서".into(),
+                day: day.clone(),
+                time: Some("09:00".into()),
+                reminder_minutes: Some(1440),
+                ..TodoInput::default()
+            })?;
+            let sent = (tomorrow - chrono::Duration::days(1))
+                .and_hms_opt(9, 5, 0)
+                .unwrap();
+            s.calendar_reminder_reserve(todo.id, &token, sent)?
+                .ok_or_else(|| "not reserved".to_string())?;
+            Ok(())
+        })
+        .unwrap();
+        app.shutdown().await;
+    }
+    let app = open(directory.path()).unwrap();
+    let uri = format!("{}{token}", crate::proactive::reminder_prefix());
+    assert!(app.notification_activation(&uri).await.unwrap());
+    assert_eq!(
+        app.calendar().reminder_activation().await.unwrap(),
+        Some(day)
+    );
+    assert!(!app.notification_activation(&uri).await.unwrap(), "one use");
+    app.shutdown().await;
+}
+
 #[tokio::test]
 async fn the_menu_opens_only_while_its_extension_is_on() {
     use crate::extensions::MEALS;
