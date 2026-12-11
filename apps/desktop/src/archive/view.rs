@@ -1012,6 +1012,13 @@ impl ArchiveList {
             _ => Name::Inbox,
         };
         let settings = !matches!(self.page, Page::Bookmark | Page::Trash) && self.query.is_empty();
+        // The pane that fixes this empty list: subscribing to boards once the
+        // notices are on, turning them on before that (#588).
+        let pane = if self.enabled.contains(&extensions::NOTICES) {
+            Pane::Boards
+        } else {
+            Pane::Extensions
+        };
         // `.empty-state.archive-empty`
         div()
             .v_flex()
@@ -1048,8 +1055,8 @@ impl ArchiveList {
                             .outline()
                             .label("정보원 설정하기")
                             .child(icon(Name::Arrow).size(px(16.)))
-                            .on_click(cx.listener(|_, _: &ClickEvent, _, cx| {
-                                cx.emit(ListEvent::Settings(Pane::Extensions))
+                            .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
+                                cx.emit(ListEvent::Settings(pane))
                             })),
                     ),
                 )
