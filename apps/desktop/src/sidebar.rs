@@ -5,7 +5,7 @@
 use crate::{
     archive::{group_scope, organization_label, scope_group},
     clock::{self, ClockFormat},
-    nav::{Page, Pane},
+    nav::{self, Link, Page, Pane},
 };
 use chrono::{DateTime, Datelike as _, NaiveDateTime, TimeZone, Utc};
 use rhythm_core::{
@@ -287,6 +287,36 @@ pub(crate) fn keeps_inbox(scope: &str, sources: &[SourceInfo]) -> bool {
                     .as_deref()
                     .is_some_and(|group| group_scope(group) == scope)
         })
+}
+
+/// The page, scope and category a [`Link`] opens, or `None` when it would
+/// lead into a page whose extension is off, to a board the sidebar does not
+/// list (unsupported or unsubscribed, so 받은 소식 would show nothing) or to
+/// a malformed day. Pages show a board, course or date as a link only while
+/// this finds a target.
+pub(crate) fn link_target(
+    link: &Link,
+    enabled: &[&str],
+    sources: &[SourceInfo],
+) -> Option<(Page, String, String)> {
+    let listed = |board: &&SourceInfo| {
+        board
+            .extension
+            .as_deref()
+            .is_some_and(|extension| enabled.contains(&extension))
+    };
+    match link {
+        Link::Board(id) => boards(sources)
+            .filter(listed)
+            .find(|board| board.definition.id == *id)
+            .map(|board| (Page::Inbox, board.definition.id.clone(), String::new())),
+        Link::Course(name) => boards(sources)
+            .filter(listed)
+            .find(|board| is_cybercampus(board))
+            .map(|board| (Page::Inbox, board.definition.id.clone(), name.clone())),
+        Link::Day(day) => (enabled.contains(&extensions::CALENDAR) && nav::is_day(day))
+            .then(|| (Page::Calendar, String::new(), String::new())),
+    }
 }
 
 #[cfg(test)]
@@ -607,6 +637,87 @@ mod tests {
         };
         assert_eq!(header_date(day(2026, 11, 29)), "11월 29일 일요일");
         assert_eq!(header_date(day(2026, 11, 30)), "11월 30일 월요일");
+    }
+
+    #[test]
+    fn links_lead_only_to_listed_boards_and_enabled_pages() {
+        let mut unsupported = source(
+            "old",
+            "computing",
+            "서강대학교 · 컴퓨터공학과",
+            None,
+            extensions::NOTICES,
+            true,
+            0,
+        );
+        unsupported.definition.supported = false;
+        let sources = vec![
+            source(
+                "cs-1",
+                "computing",
+                "서강대학교 · 컴퓨터공학과",
+                Some("cs"),
+                extensions::NOTICES,
+                true,
+                0,
+            ),
+            source(
+                "cs-2",
+                "computing",
+                "서강대학교 · 컴퓨터공학과",
+                None,
+                extensions::NOTICES,
+                false,
+                0,
+            ),
+            unsupported,
+            source(
+                "cybercampus",
+                "cybercampus",
+                "사이버캠퍼스",
+                None,
+                extensions::CYBERCAMPUS,
+                true,
+                0,
+            ),
+        ];
+        let all = [
+            extensions::NOTICES,
+            extensions::CYBERCAMPUS,
+            extensions::CALENDAR,
+        ];
+        let target = |link: Link, enabled: &[&str]| link_target(&link, enabled, &sources);
+        let inbox = |scope: &str, category: &str| {
+            Some((Page::Inbox, scope.to_owned(), category.to_owned()))
+        };
+
+        assert_eq!(target(Link::Board("cs-1".into()), &all), inbox("cs-1", ""));
+        // Unsubscribed, unsupported and unknown boards are not listed.
+        assert_eq!(target(Link::Board("cs-2".into()), &all), None);
+        assert_eq!(target(Link::Board("old".into()), &all), None);
+        assert_eq!(target(Link::Board("nope".into()), &all), None);
+        // A board's own extension must be on.
+        assert_eq!(
+            target(Link::Board("cs-1".into()), &[extensions::CYBERCAMPUS]),
+            None
+        );
+        assert_eq!(
+            target(Link::Course("자료구조".into()), &all),
+            inbox("cybercampus", "자료구조")
+        );
+        assert_eq!(
+            target(Link::Course("자료구조".into()), &[extensions::NOTICES]),
+            None
+        );
+        assert_eq!(
+            target(Link::Day("2026-12-11".into()), &all),
+            Some((Page::Calendar, String::new(), String::new()))
+        );
+        assert_eq!(
+            target(Link::Day("2026-12-11".into()), &[extensions::NOTICES]),
+            None
+        );
+        assert_eq!(target(Link::Day("12월 11일".into()), &all), None);
     }
 
     #[test]

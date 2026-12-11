@@ -15,7 +15,7 @@ use crate::{
     icon::{beat, icon, Name},
     meals::{MealsEvent, MealsPage},
     motion::{self, Enter, EnterExt as _, GlideTargetExt as _},
-    nav::{self, Arrival, Deferred, Page, Pane, Replay, Route, RoutedClicks},
+    nav::{self, Arrival, Deferred, Link, Page, Pane, Replay, Route, RoutedClicks},
     reader::{self, CloseReader, NoticeReader, ReaderEvent},
     settings::{
         self,
@@ -884,14 +884,7 @@ impl MainWindow {
                     TodayEvent::Tasks => {
                         this.navigate(Page::Tasks, String::new(), String::new(), cx)
                     }
-                    TodayEvent::CalendarDay(day) => {
-                        if this.reachable(Page::Calendar) {
-                            this.navigate(Page::Calendar, String::new(), String::new(), cx);
-                            this.calendar
-                                .update(cx, |calendar, cx| calendar.show_day(day, cx));
-                            this.scroll.set_offset(Point::default());
-                        }
-                    }
+                    TodayEvent::CalendarDay(day) => this.open_link(&Link::Day(day.clone()), cx),
                     TodayEvent::Settings(pane) => this.open_settings(*pane, cx),
                     TodayEvent::Setup => this.resume_setup(cx),
                     TodayEvent::RetryContext => this.refresh_context(cx),
@@ -934,6 +927,21 @@ impl MainWindow {
         self.route = None;
         self.open_reader(id, None, opener, cx);
         cx.notify();
+    }
+
+    /// Follows a board, course or date link shown on a page (#587); a
+    /// target that is no longer reachable leaves the page as it is.
+    pub(crate) fn open_link(&mut self, link: &Link, cx: &mut Context<Self>) {
+        let Some((page, scope, category)) =
+            sidebar::link_target(link, &self.enabled(), &self.sources)
+        else {
+            return;
+        };
+        self.navigate(page, scope, category, cx);
+        if let Link::Day(day) = link {
+            self.calendar
+                .update(cx, |calendar, cx| calendar.show_day(day, cx));
+        }
     }
 
     fn open_calendar_prefill(&mut self, prefill: &TodoPrefill, cx: &mut Context<Self>) {
