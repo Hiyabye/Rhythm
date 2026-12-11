@@ -15,7 +15,7 @@ struct StartupError {
 impl Render for StartupError {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         div()
-            .font_features(crate::theme::text::tabular())
+            .font_features(crate::theme::text::features())
             .v_flex()
             .size_full()
             .p_5()

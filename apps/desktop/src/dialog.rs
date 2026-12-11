@@ -6,11 +6,12 @@
 use crate::{
     a11y::{self, LiveRegion as _},
     backend::Backend,
+    theme::text,
 };
 use gpui_kit::{
     accesskit,
     component::{dialog::DialogButtonProps, WindowExt as _},
-    App, KeyBinding, NoAction, PathPromptOptions, Window,
+    div, App, KeyBinding, NoAction, ParentElement as _, PathPromptOptions, Styled as _, Window,
 };
 use std::{cell::RefCell, future::Future, path::PathBuf, rc::Rc};
 use tokio::sync::oneshot;
@@ -55,10 +56,16 @@ pub(crate) fn confirm_with_error(
         // Keep the heading and live message as separate accessibility nodes.
         alert
             .confirm()
-            .title(a11y::heading("confirm-title", 2, "Rhythm"))
-            .description(
+            // Drawn outside the window roots, so the app's font features are
+            // set here again, on plain wrappers that add no accessibility node.
+            .title(div().font_features(text::features()).child(a11y::heading(
+                "confirm-title",
+                2,
+                "Rhythm",
+            )))
+            .description(div().font_features(text::features()).child(
                 a11y::label("confirm-message", message.clone()).live(accesskit::Live::Assertive),
-            )
+            ))
             .button_props(
                 DialogButtonProps::default()
                     .ok_text(ok_label.clone())
