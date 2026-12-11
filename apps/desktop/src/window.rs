@@ -893,7 +893,7 @@ impl MainWindow {
                         }
                     }
                     TodayEvent::Settings(pane) => this.open_settings(*pane, cx),
-                    TodayEvent::Setup => this.open_setup(cx),
+                    TodayEvent::Setup => this.resume_setup(cx),
                     TodayEvent::RetryContext => this.refresh_context(cx),
                 });
             // The wide agenda is a sibling of the page scroll, so repaint

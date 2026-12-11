@@ -322,7 +322,7 @@ async fn review_context_sync_completion_reloads_today_picks_and_week(cx: &mut Te
     )
     .await;
     harness
-        .until(cx, |window, _| shown(window, "Rhythm 시작하기"))
+        .until(cx, |window, _| shown(window, "아직 받은 공지가 없습니다"))
         .await;
     let board = harness
         .core(async |app| app.archive().sources().await)
@@ -396,7 +396,7 @@ async fn review_status_poll_announces_failure_and_clears_it_on_success(cx: &mut 
     )
     .await;
     harness
-        .until(cx, |window, _| shown(window, "Rhythm 시작하기"))
+        .until(cx, |window, _| shown(window, "아직 받은 공지가 없습니다"))
         .await;
     let maintenance = harness.core(async |app| app.exclusive_maintenance().await);
     settle(

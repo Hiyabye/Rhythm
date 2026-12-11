@@ -451,15 +451,15 @@ fn personalization_link(cx: &mut Context<Today>) -> Button {
         }))
 }
 
+/// While the archive is empty: one action that resumes setup instead of a
+/// written guide (#588).
 fn first_run(palette: &Palette, cx: &mut Context<Today>) -> Div {
-    let steps = [
-        "설정 → 확장 기능에서 서강대학교 공지나 사이버캠퍼스를 켭니다.",
-        "서강대학교 공지를 켜면 Rhythm이 열려 있는 동안 30분마다 서버의 공지 피드를 받습니다. 사이버캠퍼스는 게시판 설정에서 새로고침을 누르거나 자동 동기화를 켰을 때만 가져옵니다.",
-        "AI 분류, 알림·백그라운드 같은 기능도 확장 기능에서 켤 수 있습니다. 켜도 Rhythm이 실행 중이고 기기가 절전 상태가 아닐 때만 동작합니다.",
-    ];
     div()
-        .v_flex()
-        .gap_2()
+        .h_flex()
+        .flex_wrap()
+        .items_center()
+        .justify_between()
+        .gap_3()
         .max_w(spacing::SETTINGS_PANE)
         .px_5()
         .py_4()
@@ -467,40 +467,20 @@ fn first_run(palette: &Palette, cx: &mut Context<Today>) -> Div {
         .border_color(palette.line)
         .rounded(radius::CARD)
         .bg(palette.pane)
-        .text_color(palette.text_2)
         .child(
             text::HEADLINE
-                .apply(a11y::heading("first-run-heading", 2, "Rhythm 시작하기"))
+                .apply(a11y::heading(
+                    "first-run-heading",
+                    2,
+                    "아직 받은 공지가 없습니다",
+                ))
                 .text_color(palette.text),
         )
-        .child(a11y::text_node(div(), "Rhythm은 공지를 이 기기에 보관하므로 인터넷 없이도 읽고 검색할 수 있습니다. 계정과 클라우드 없이 자료와 설정을 모두 이 기기에만 저장합니다."))
         .child(
-            div()
-                .id("first-run-steps")
-                .test_support()
-                .role(Role::List)
-                .v_flex()
-                .children(steps.into_iter().enumerate().map(|(index, step)| {
-                    div()
-                        .id(("first-run-step", index))
-                        .test_support()
-                        .role(Role::ListItem)
-                        .aria_label(format!("{}. {step}", index + 1))
-                        .h_flex()
-                        .items_start()
-                        .gap_2()
-                        .child(div().flex_shrink_0().child(format!("{}.", index + 1)))
-                        .child(div().flex_1().min_w_0().child(step))
-                })),
-        )
-        .child(a11y::text_node(div(), "데이터 저장 위치는 설정 → 데이터 및 정보에서 확인할 수 있습니다."))
-        .child(
-            div().h_flex().child(
-                Button::new("today-open-setup")
-                    .primary()
-                    .label("초기 설정 열기")
-                    .on_click(cx.listener(|_, _: &ClickEvent, _, cx| cx.emit(TodayEvent::Setup))),
-            ),
+            Button::new("today-open-setup")
+                .primary()
+                .label("초기 설정 이어서 하기")
+                .on_click(cx.listener(|_, _: &ClickEvent, _, cx| cx.emit(TodayEvent::Setup))),
         )
 }
 

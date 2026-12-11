@@ -417,6 +417,15 @@ impl MainWindow {
         cx.notify();
     }
 
+    /// 오늘's 초기 설정 이어서 하기: the flow from 기능, past the welcome
+    /// already seen, so choosing a source is the first thing it asks.
+    pub(crate) fn resume_setup(&mut self, cx: &mut Context<Self>) {
+        self.open_setup(cx);
+        if let Some(setup) = self.setup.as_mut() {
+            setup.current = StepId::Extensions;
+        }
+    }
+
     /// 건너뛰기 and 시작하기: marks the setup done, then 오늘
     /// in the normal shell, and the clicks kept meanwhile.
     fn finish_setup(&mut self, cx: &mut Context<Self>) {
