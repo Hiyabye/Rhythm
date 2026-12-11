@@ -6,6 +6,9 @@ rust-version = "1.100"
 publish = false
 license = "GPL-3.0-or-later"
 description = "The Rhythm desktop app (GPUI)"
+# The publisher Windows shows: CompanyName in rhythm.exe and the setup, and
+# Publisher in 설치된 앱. One name only.
+authors = ["Hiyabye"]
 
 # The app's two identities (src/identity.rs). Only a release-profile build
 # without debug assertions and without RHYTHM_VALIDATION_BUILD is the
@@ -43,6 +46,8 @@ raw-window-handle = "0.6"
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSResponder", "NSView", "NSWindow"] }
 
 [target.'cfg(windows)'.dependencies]
+# The version rhythm-core uses; finds Documents for the file dialogs.
+dirs = "7"
 # The version rhythm-core uses; the single-instance pipe checks its server's
 # session, and the mini window's always-on-top uses `SetWindowPos`.
 windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Security_Authorization", "Win32_Storage_FileSystem", "Win32_System_Pipes", "Win32_System_RemoteDesktop", "Win32_System_Threading", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }

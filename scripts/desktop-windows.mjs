@@ -117,7 +117,7 @@ export async function desktop({ platform = process.platform, arch = process.arch
   log(describeIdentity(identity));
   if (bundle) {
     // packageIdentity keeps the validation identifier apart from production.
-    const { identifier, productName, version } = identity;
+    const { identifier, productName, publisher, version } = identity;
     if (/[<>"|?*$]|[ .]$/.test(productName) || identifier.toLowerCase() === productName.toLowerCase() ||
         !/^\d+\.\d+\.\d+$/.test(version)) {
       throw new Error('Windows installer metadata requires a Windows product name distinct from its profile and a plain X.Y.Z version.');
@@ -154,7 +154,7 @@ export async function desktop({ platform = process.platform, arch = process.arch
   checkBinaryIdentity(join(profileDir, 'rhythm.exe'), identity);
   if (!bundle) return;
 
-  const { identifier, productName, version } = identity;
+  const { identifier, productName, publisher, version } = identity;
   const name = productName + '_' + version + '_x64-setup.exe';
   const scratch = mkdtempSync(join(profileDir, 'nsis-'));
   try {
@@ -166,7 +166,9 @@ export async function desktop({ platform = process.platform, arch = process.arch
     const defines = {
       BUNDLEID: identifier,
       PRODUCTNAME: productName,
+      // Names the HKCU key upgrades find the install folder under: keep it.
       MANUFACTURER: identifier.split('.')[1] ?? identifier,
+      PUBLISHER: publisher,
       VERSION: version,
       INSTALLMODE: 'currentUser',
       OUTFILE: output,

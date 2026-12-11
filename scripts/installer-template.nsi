@@ -2,7 +2,8 @@
 ; License: assets/licenses/Tauri-template-MIT.txt.
 ; Upstream: https://github.com/tauri-apps/tauri/blob/tauri-cli-v2.12.4/crates/tauri-bundler/src/bundle/windows/nsis/installer.nsi
 ; Local changes: Windows 11 x64 guard, stock NSIS packaging for GPUI,
-; and manual version changes that preserve user data and login registration.
+; manual version changes that preserve user data and login registration,
+; Rhythm's icon, sidebar, branding line, publisher and localized messages.
 Unicode true
 ManifestDPIAware true
 ; Add in `dpiAwareness` `PerMonitorV2` to manifest for Windows 10 1607+ (note this should not affect lower versions since they should be able to ignore this and pick up `dpiAware` `true` set by `ManifestDPIAware true`)
@@ -47,7 +48,8 @@ Var ExistingVersionKind
 Var RhythmPreviousInstallDir
 
 Name "${PRODUCTNAME}"
-BrandingText ""
+; An empty text would show the stock "Nullsoft Install System" line.
+BrandingText "${PRODUCTNAME} ${VERSION}"
 OutFile "${OUTFILE}"
 
 ; We don't actually use this value as default install path,
@@ -57,6 +59,7 @@ OutFile "${OUTFILE}"
 InstallDir "${PLACEHOLDER_INSTALL_DIR}"
 
 VIProductVersion "${VERSION}.0"
+VIAddVersionKey "CompanyName" "${PUBLISHER}"
 VIAddVersionKey "ProductName" "${PRODUCTNAME}"
 VIAddVersionKey "FileDescription" "${PRODUCTNAME}"
 VIAddVersionKey "LegalCopyright" ""
@@ -72,6 +75,12 @@ RequestExecutionLevel user
 !define MUI_LANGDLL_REGISTRY_ROOT "HKCU"
 !define MUI_LANGDLL_REGISTRY_KEY "${MANUPRODUCTKEY}"
 !define MUI_LANGDLL_REGISTRY_VALUENAME "Installer Language"
+
+; Rhythm's icon and welcome/finish sidebar (assets/branding/installer-sidebar.svg),
+; relative to this script, which makensis runs from.
+!define MUI_ICON "..\assets\icons\icon.ico"
+!define MUI_UNICON "..\assets\icons\icon.ico"
+!define MUI_WELCOMEFINISHPAGE_BITMAP "..\assets\icons\installer-sidebar.bmp"
 
 ; Installer pages, must be ordered as they appear
 ; 1. Welcome Page
@@ -358,7 +367,7 @@ Function .onInit
   ReadRegStr $1 HKLM "SYSTEM\CurrentControlSet\Control\Session Manager\Environment" "PROCESSOR_ARCHITECTURE"
   ${If} $0 < 22000
   ${OrIf} $1 != "AMD64"
-    MessageBox MB_ICONSTOP "Rhythm requires Windows 11 x64."
+    MessageBox MB_ICONSTOP "$(windows11Required)"
     SetErrorLevel 1633
     Quit
   ${EndIf}
@@ -458,7 +467,7 @@ Section Install
   WriteRegStr SHCTX "${UNINSTKEY}" "DisplayName" "${PRODUCTNAME}"
   WriteRegStr SHCTX "${UNINSTKEY}" "DisplayIcon" "$\"$INSTDIR\${MAINBINARYNAME}.exe$\""
   WriteRegStr SHCTX "${UNINSTKEY}" "DisplayVersion" "${VERSION}"
-  WriteRegStr SHCTX "${UNINSTKEY}" "Publisher" "${MANUFACTURER}"
+  WriteRegStr SHCTX "${UNINSTKEY}" "Publisher" "${PUBLISHER}"
   WriteRegStr SHCTX "${UNINSTKEY}" "InstallLocation" "$\"$INSTDIR$\""
   WriteRegStr SHCTX "${UNINSTKEY}" "UninstallString" "$\"$INSTDIR\uninstall.exe$\""
   WriteRegDWORD SHCTX "${UNINSTKEY}" "NoModify" "1"
@@ -623,7 +632,7 @@ Function CreateOrUpdateStartMenuShortcut
     Pop $0
   ${EndIf}
   ${If} $0 != 1
-    MessageBox MB_ICONSTOP "The Rhythm Start Menu shortcut belongs to another program. Resolve the conflict before installing." /SD IDOK
+    MessageBox MB_ICONSTOP "$(shortcutConflict)" /SD IDOK
     SetErrorLevel 1
     Abort
   ${EndIf}
@@ -631,7 +640,7 @@ Function CreateOrUpdateStartMenuShortcut
   ClearErrors
   CreateShortcut "$SMPROGRAMS\${PRODUCTNAME}.lnk" "$INSTDIR\${MAINBINARYNAME}.exe"
   ${If} ${Errors}
-    MessageBox MB_ICONSTOP "Could not create the required Rhythm Start Menu shortcut. Installation cannot be completed." /SD IDOK
+    MessageBox MB_ICONSTOP "$(shortcutCreateFailed)" /SD IDOK
     SetErrorLevel 1
     Abort
   ${EndIf}
@@ -640,7 +649,7 @@ Function CreateOrUpdateStartMenuShortcut
   !insertmacro IsShortcutTarget "$SMPROGRAMS\${PRODUCTNAME}.lnk" "$INSTDIR\${MAINBINARYNAME}.exe"
   Pop $0
   ${If} $0 != 1
-    MessageBox MB_ICONSTOP "Could not verify the required Rhythm Start Menu shortcut. Installation cannot be completed." /SD IDOK
+    MessageBox MB_ICONSTOP "$(shortcutVerifyFailed)" /SD IDOK
     SetErrorLevel 1
     Abort
   ${EndIf}
@@ -690,7 +699,7 @@ Function SetRequiredToastActivator
     ${IUnknown::Release} $1 ""
   ${EndIf}
   ${If} $R0 != 0
-    MessageBox MB_ICONSTOP "Could not register the required Rhythm notification shortcut. Installation cannot be completed." /SD IDOK
+    MessageBox MB_ICONSTOP "$(notificationShortcutFailed)" /SD IDOK
     SetErrorLevel 1
     Abort
   ${EndIf}
