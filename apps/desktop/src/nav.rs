@@ -108,15 +108,9 @@ pub(crate) fn shown(page: Page, enabled: &[&str], trashed: u64) -> bool {
 /// emit it, and the window opens it only while
 /// [`crate::sidebar::link_target`] finds a reachable target.
 #[derive(Clone, Debug, PartialEq, Eq)]
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the board and course links arrive with #587's page PRs"
-    )
-)]
 pub(crate) enum Link {
     /// 받은 소식 filtered to one board, by its source ID.
+    #[cfg_attr(not(test), allow(dead_code))]
     Board(String),
     /// 받은 소식 filtered to one Cybercampus course, by its name.
     Course(String),

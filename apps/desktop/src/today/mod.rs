@@ -9,8 +9,9 @@ use crate::{
     backend::Backend,
     calendar::format::DeadlineState,
     clock::ClockFormat,
-    nav::Pane,
+    nav::{Link, Pane},
     reader::archive_error,
+    tasks::TaskKey,
 };
 use chrono::{Days, NaiveDate};
 use format::{WeekData, WeekLoad};
@@ -25,7 +26,9 @@ use std::{collections::HashSet, sync::Arc};
 #[derive(Clone)]
 pub(crate) enum TodayEvent {
     Open(i64),
-    Tasks,
+    Tasks(TaskKey),
+    Inbox,
+    Link(Link),
     CalendarDay(String),
     Settings(Pane),
     /// 초기 설정 이어서 하기 while the archive is empty.
@@ -37,6 +40,7 @@ pub(crate) struct Today {
     recommendations: bool,
     week: bool,
     calendar: bool,
+    enabled: Vec<&'static str>,
     clock: Option<ClockFormat>,
     tasks: Option<Arc<[CybercampusTask]>>,
     week_day: Option<NaiveDate>,
@@ -73,6 +77,7 @@ impl Today {
             recommendations: false,
             week: false,
             calendar: false,
+            enabled: Vec::new(),
             clock: None,
             tasks: None,
             week_day: None,
@@ -144,7 +149,7 @@ impl Today {
 
     pub(crate) fn update_context(
         &mut self,
-        enabled: &[&str],
+        enabled: &[&'static str],
         archive_empty: bool,
         sources: &Arc<[SourceInfo]>,
         tasks: Option<Arc<[CybercampusTask]>>,
@@ -153,6 +158,11 @@ impl Today {
     ) {
         let week = enabled.contains(&extensions::WEEK);
         let calendar = enabled.contains(&extensions::CALENDAR);
+        if self.enabled != enabled {
+            self.enabled.clear();
+            self.enabled.extend_from_slice(enabled);
+            cx.notify();
+        }
         self.tasks = tasks;
         self.clock = Some(clock);
         if self.week != week || self.calendar != calendar {

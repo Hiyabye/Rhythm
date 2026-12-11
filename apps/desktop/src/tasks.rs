@@ -8,10 +8,11 @@ use crate::{
     clock::{wall_time, ClockFormat},
     fonts,
     icon::{icon, Name},
-    motion,
+    motion::{self, Enter, EnterExt as _},
+    nav::Link,
     reader::archive_error,
     settings::widgets::{disclosure, error_line, footnote, group_title},
-    sidebar::{kst_instant, open_task},
+    sidebar::{kst_instant, link_target, open_task},
     theme::{self, radius, Palette},
 };
 use chrono::{DateTime, Datelike as _, FixedOffset, NaiveDate, TimeDelta, Utc};
@@ -23,8 +24,8 @@ use gpui_kit::{
     prelude::FluentBuilder as _,
     *,
 };
-use rhythm_core::storage::cybercampus::CybercampusTask;
-use std::time::Duration;
+use rhythm_core::{archive::model::SourceInfo, storage::cybercampus::CybercampusTask};
+use std::{sync::Arc, time::Duration};
 
 const OPEN: &str = "해야 할 일";
 const HISTORY: &str = "제출했거나 마감이 지난 항목";
@@ -34,14 +35,46 @@ const KST: FixedOffset = FixedOffset::east_opt(9 * 3600).unwrap();
 pub(crate) enum TasksEvent {
     Settings,
     Calendar(TodoPrefill),
+    Link(Link),
 }
 
 impl EventEmitter<TasksEvent> for TasksPage {}
+
+#[derive(Clone)]
+pub(crate) struct TaskKey {
+    course: String,
+    category: String,
+    item: String,
+}
+
+impl From<&CybercampusTask> for TaskKey {
+    fn from(task: &CybercampusTask) -> Self {
+        Self {
+            course: task.course_key.clone(),
+            category: task.category.clone(),
+            item: task.item_id.clone(),
+        }
+    }
+}
+
+impl TaskKey {
+    fn matches(&self, task: &CybercampusTask) -> bool {
+        self.course == task.course_key
+            && self.category == task.category
+            && self.item == task.item_id
+    }
+}
 
 pub(crate) struct TasksPage {
     result: Option<Result<Vec<CybercampusTask>, String>>,
     history_open: bool,
     calendar: bool,
+    enabled: Vec<&'static str>,
+    sources: Arc<[SourceInfo]>,
+    target: Option<TaskKey>,
+    focus_from: Option<FocusHandle>,
+    row_focus: FocusHandle,
+    highlight: Option<Task<()>>,
     clock: ClockFormat,
     now: DateTime<Utc>,
     _load: Task<()>,
@@ -63,6 +96,12 @@ impl TasksPage {
             result: None,
             history_open: false,
             calendar,
+            enabled: Vec::new(),
+            sources: Arc::default(),
+            target: None,
+            focus_from: None,
+            row_focus: cx.focus_handle(),
+            highlight: None,
             clock,
             now: crate::clock::utc_now(),
             _load: load,
@@ -99,13 +138,26 @@ impl TasksPage {
         &mut self,
         calendar: bool,
         clock: ClockFormat,
+        enabled: Vec<&'static str>,
+        sources: &Arc<[SourceInfo]>,
         cx: &mut Context<Self>,
     ) {
-        if (self.calendar, self.clock) != (calendar, clock) {
+        if (self.calendar, self.clock) != (calendar, clock)
+            || self.enabled != enabled
+            || !Arc::ptr_eq(&self.sources, sources)
+        {
             self.calendar = calendar;
             self.clock = clock;
+            self.enabled = enabled;
+            self.sources = sources.clone();
             cx.notify();
         }
+    }
+
+    pub(crate) fn reveal_task(&mut self, key: TaskKey, from: FocusHandle, cx: &mut Context<Self>) {
+        self.target = Some(key);
+        self.focus_from = Some(from);
+        cx.notify();
     }
 
     fn list(
@@ -113,6 +165,7 @@ impl TasksPage {
         tasks: Vec<&CybercampusTask>,
         open: bool,
         palette: &Palette,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let label = if open { OPEN } else { HISTORY };
@@ -126,7 +179,7 @@ impl TasksPage {
             .children(
                 tasks
                     .into_iter()
-                    .map(|task| self.row(task, open, palette, cx)),
+                    .map(|task| self.row(task, open, palette, window, cx)),
             )
     }
 
@@ -135,6 +188,7 @@ impl TasksPage {
         task: &CybercampusTask,
         open: bool,
         palette: &Palette,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> a11y::Reveal {
         let left = task
@@ -151,12 +205,28 @@ impl TasksPage {
             "{}-{}-{}",
             task.course_key, task.category, task.item_id
         ));
+        let course = Link::Course(meta.course.clone());
+        let target = self.target.as_ref().is_some_and(|key| key.matches(task));
+        let highlight = if target {
+            motion::presence(
+                (ElementId::from(id.clone()), "task-highlight"),
+                self.highlight.is_some().then_some(()),
+                window,
+                cx,
+            )
+        } else {
+            None
+        };
         let row = div()
             .id(id.clone())
             .test_support()
             .role(Role::ListItem)
             .aria_label(meta.name(task))
             .aria_description(meta.description())
+            .when(target, |row| {
+                row.track_focus(&self.row_focus)
+                    .focus_visible(|style| a11y::focus_ring(style, palette.accent))
+            })
             .v_flex()
             .items_start()
             .gap_1()
@@ -167,6 +237,20 @@ impl TasksPage {
             .rounded(radius::PANEL)
             .relative()
             .child(motion::hover_layer("hover", palette.hover, radius::PANEL))
+            .children(highlight.map(|shown| {
+                shown
+                    .fade_out(
+                        div()
+                            .absolute()
+                            .inset_0()
+                            .rounded(radius::PANEL)
+                            .bg(palette.accent.opacity(0.16)),
+                    )
+                    .enter(
+                        (ElementId::from(id.clone()), "task-highlight-in"),
+                        Enter::fade(180),
+                    )
+            }))
             .child(
                 div()
                     .h_flex()
@@ -199,7 +283,29 @@ impl TasksPage {
                     .text_size(px(12.))
                     .line_height(relative(1.5))
                     .text_color(palette.secondary)
-                    .child(div().child(meta.course.clone()))
+                    .when_else(
+                        link_target(&course, &self.enabled, &self.sources).is_some(),
+                        |line| {
+                            line.child(
+                                Button::new("task-course")
+                                    .link()
+                                    .max_w_full()
+                                    .accessibility_label(meta.course.clone())
+                                    .child(
+                                        div()
+                                            .min_w_0()
+                                            .whitespace_normal()
+                                            .text_size(px(12.))
+                                            .line_height(relative(1.5))
+                                            .child(meta.course.clone()),
+                                    )
+                                    .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
+                                        cx.emit(TasksEvent::Link(course.clone()));
+                                    })),
+                            )
+                        },
+                        |line| line.child(div().child(meta.course.clone())),
+                    )
                     .when_some(meta.week.clone(), |line, week| {
                         line.child(div().child(week))
                     })
@@ -271,6 +377,28 @@ impl Render for TasksPage {
             Some(Ok(tasks)) => tasks,
         };
         let (upcoming, rest) = split(tasks, self.now);
+        if let (Some(from), Some(key)) = (self.focus_from.take(), &self.target) {
+            let in_history = rest.iter().any(|task| key.matches(task));
+            if in_history || upcoming.iter().any(|task| key.matches(task)) {
+                self.history_open |= in_history;
+                // Let the row and its history section lay out before moving focus.
+                let row = self.row_focus.clone();
+                window.on_next_frame(move |window, cx| {
+                    if from.is_focused(window) && row.is_rendered(window) {
+                        a11y::focus(&row, window, cx);
+                    }
+                });
+                self.highlight = Some(cx.spawn(async |this, cx| {
+                    cx.background_executor()
+                        .timer(Duration::from_millis(1_380))
+                        .await;
+                    let _ = this.update(cx, |this, cx| {
+                        this.highlight = None;
+                        cx.notify();
+                    });
+                }));
+            }
+        }
         let upcoming_heading = group_title(heading(OPEN, upcoming.len()), None);
         let upcoming = if upcoming.is_empty() {
             a11y::text_node(
@@ -282,7 +410,8 @@ impl Render for TasksPage {
             )
             .into_any_element()
         } else {
-            self.list(upcoming, true, palette, cx).into_any_element()
+            self.list(upcoming, true, palette, window, cx)
+                .into_any_element()
         };
         page.section("tasks-upcoming-title", upcoming_heading)
             .section("tasks-upcoming", upcoming)
@@ -309,7 +438,9 @@ impl Render for TasksPage {
                 )
                 .map(|shown| {
                     shown.reveal(
-                        div().w_full().child(self.list(rest, false, palette, cx)),
+                        div()
+                            .w_full()
+                            .child(self.list(rest, false, palette, window, cx)),
                         px(0.),
                     )
                 });
