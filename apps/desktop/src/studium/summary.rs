@@ -5,7 +5,7 @@ use chrono::{DateTime, FixedOffset, Timelike as _};
 use rhythm_core::studium::model::{RoomStatus, Snapshot};
 
 /// What the tray shows: one row per selected room and the tooltip. Empty
-/// rows (Studium off) clear the submenu and leave the tooltip `Rhythm`.
+/// rows (Studium off) clear the submenu and leave the tooltip the product name.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Summary {
     pub(crate) rows: Vec<String>,
@@ -17,7 +17,7 @@ impl Summary {
         let rows = snapshot
             .map(|snapshot| summary_rows(snapshot, now, format))
             .unwrap_or_default();
-        let tooltip = tray_tooltip(&rows);
+        let tooltip = tray_tooltip(crate::PRODUCT_NAME, &rows);
         Self { rows, tooltip }
     }
 }
@@ -94,18 +94,18 @@ fn seoul_minute(time: DateTime<FixedOffset>, format: ClockFormat) -> String {
     }
 }
 
-/// `Rhythm · <first row>[ 외 N개 열람실]`, cut to 120 UTF-16 units (the
+/// `<product> · <first row>[ 외 N개 열람실]`, cut to 120 UTF-16 units (the
 /// Windows tooltip limit is 128).
-pub(crate) fn tray_tooltip(rows: &[String]) -> String {
+pub(crate) fn tray_tooltip(product: &str, rows: &[String]) -> String {
     let Some(first) = rows.first() else {
-        return "Rhythm".into();
+        return product.into();
     };
     let more = if rows.len() > 1 {
         format!(" 외 {}개 열람실", rows.len() - 1)
     } else {
         String::new()
     };
-    format!("Rhythm · {first}{more}")
+    format!("{product} · {first}{more}")
         .chars()
         .scan(0_usize, |count, character| {
             *count += character.len_utf16();
@@ -277,17 +277,25 @@ mod tests {
 
     #[test]
     fn the_tooltip_names_the_first_room_and_is_bounded_in_utf16() {
-        assert_eq!(tray_tooltip(&[]), "Rhythm");
+        assert_eq!(tray_tooltip("Rhythm", &[]), "Rhythm");
+        assert_eq!(tray_tooltip("Rhythm Validation", &[]), "Rhythm Validation");
         assert_eq!(
-            tray_tooltip(&["PA관 열람실 · 미조회".into()]),
+            tray_tooltip("Rhythm Validation", &["PA관 열람실 · 미조회".into()]),
+            "Rhythm Validation · PA관 열람실 · 미조회"
+        );
+        assert_eq!(
+            tray_tooltip("Rhythm", &["PA관 열람실 · 미조회".into()]),
             "Rhythm · PA관 열람실 · 미조회"
         );
         assert_eq!(
-            tray_tooltip(&["PA관 열람실 · 미조회".into(), "K관 열람실 · 확인 중".into()]),
+            tray_tooltip(
+                "Rhythm",
+                &["PA관 열람실 · 미조회".into(), "K관 열람실 · 확인 중".into()]
+            ),
             "Rhythm · PA관 열람실 · 미조회 외 1개 열람실"
         );
         let rows = vec!["열람실😀".repeat(50); 7];
-        let tooltip = tray_tooltip(&rows);
+        let tooltip = tray_tooltip("Rhythm", &rows);
         assert!(tooltip.encode_utf16().count() <= 120);
         assert!(tooltip.encode_utf16().count() >= 119);
         assert!(tooltip.starts_with("Rhythm · 열람실😀"));
@@ -299,7 +307,7 @@ mod tests {
             Summary::of(None, 0, ClockFormat::Twelve),
             Summary {
                 rows: Vec::new(),
-                tooltip: "Rhythm".into()
+                tooltip: crate::PRODUCT_NAME.into()
             }
         );
     }

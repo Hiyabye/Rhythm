@@ -58,10 +58,13 @@ const USER_AGENT: &str = concat!("Rhythm/", env!("CARGO_PKG_VERSION"));
 /// `RHYTHM_VALIDATION_DATA_DIR` (`rhythm_core::paths`).
 const IDENTIFIER: &str = env!("RHYTHM_BUILD_IDENTIFIER");
 
-/// On Windows it names the Start Menu shortcut the notification identity
-/// looks for; only the production app is `Rhythm`, so the validation app never
-/// reads the installed app's.
-#[cfg(any(windows, test))]
+/// The build's product name: Rhythm, or Rhythm Validation for every
+/// validation build. The app's own chrome (window titles, the tray, the
+/// macOS app menu) shows it, so a validation app running beside the
+/// production one can be told apart (#618); the brand rows stay "Rhythm".
+/// On Windows it also names the Start Menu shortcut the notification
+/// identity looks for; only the production app is `Rhythm`, so the
+/// validation app never reads the installed app's.
 const PRODUCT_NAME: &str = env!("RHYTHM_BUILD_PRODUCT_NAME");
 
 fn init_gpui_kit(cx: &mut App) {

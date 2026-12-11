@@ -253,7 +253,7 @@ fn open_main(focus: bool, cx: &mut App) -> Task<()> {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
         window_min_size: Some(MAIN_MIN_SIZE),
         titlebar: Some(TitlebarOptions {
-            title: Some("Rhythm".into()),
+            title: Some(crate::PRODUCT_NAME.into()),
             ..Default::default()
         }),
         focus,

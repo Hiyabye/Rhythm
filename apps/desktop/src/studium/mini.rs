@@ -343,7 +343,7 @@ fn open_now(
         window_bounds: Some(WindowBounds::Windowed(bounds)),
         window_min_size: Some(size(px(WIDTHS.0 as f32), px(HEIGHTS.0 as f32))),
         titlebar: Some(TitlebarOptions {
-            title: Some("Rhythm · 열람실".into()),
+            title: Some(format!("{} · 열람실", crate::PRODUCT_NAME).into()),
             ..Default::default()
         }),
         focus: true,

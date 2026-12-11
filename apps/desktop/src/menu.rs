@@ -45,12 +45,12 @@ fn menus() -> Vec<Menu> {
     use gpui_kit::base::input::{Copy, Cut, Paste, Redo, SelectAll, Undo};
     vec![
         Menu {
-            name: "Rhythm".into(),
+            name: crate::PRODUCT_NAME.into(),
             items: vec![
-                MenuItem::action("Rhythm 가리기", Hide),
+                MenuItem::action(format!("{} 가리기", crate::PRODUCT_NAME), Hide),
                 MenuItem::action("다른 앱 가리기", HideOthers),
                 MenuItem::separator(),
-                MenuItem::action("Rhythm 종료", Quit),
+                MenuItem::action(format!("{} 종료", crate::PRODUCT_NAME), Quit),
             ],
             disabled: false,
         },
