@@ -17,14 +17,21 @@
       "Bash(gh run view *)",
       "Bash(gh run list *)",
       "Bash(gh issue view *)",
-      "Bash(gh issue list *)"
+      "Bash(gh issue list *)",
+      "Bash(gh release view *)",
+      "Bash(gh release list *)"
     ],
     "ask": [
       "Bash(cargo test * --ignored*)",
       "Bash(cargo test * --include-ignored*)",
       "Bash(cargo run -p rhythm-collector*)",
       "Bash(cargo run --release -p rhythm-collector*)",
-      "Bash(gh release *)",
+      "Bash(gh release create *)",
+      "Bash(gh release edit *)",
+      "Bash(gh release upload *)",
+      "Bash(gh release delete *)",
+      "Bash(gh release delete-asset *)",
+      "Bash(gh release download *)",
       "Bash(gh api * -X *)",
       "Bash(gh api * --method *)",
       "Bash(npm run deploy*)",
