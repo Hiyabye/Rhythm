@@ -685,7 +685,7 @@ impl Drawing {
                 let mut font = font(fonts::FAMILY);
                 font.weight = fonts::weight(weight);
                 if number {
-                    font.features = theme::text::tabular();
+                    font.features = theme::text::features();
                 }
                 let run = TextRun {
                     len: value.len(),

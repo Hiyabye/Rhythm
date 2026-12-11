@@ -133,14 +133,23 @@ pub(crate) mod text {
     use gpui_kit::{px, relative, FontFeatures, FontWeight, Pixels, Styled};
     use std::sync::{Arc, LazyLock};
 
-    static TABULAR: LazyLock<FontFeatures> =
-        LazyLock::new(|| FontFeatures(Arc::new(vec![("tnum".into(), 1)])));
+    static FEATURES: LazyLock<FontFeatures> = LazyLock::new(|| {
+        FontFeatures(Arc::new(vec![
+            ("tnum".into(), 1),
+            ("calt".into(), 0),
+            ("clig".into(), 0),
+        ]))
+    });
 
-    /// Tabular numerals (`tnum`), the Tabular Count Rule. Each window's root
-    /// sets them, so all text inherits them; only text that builds its own
-    /// `Font` (the seat map) has to set them again.
-    pub(crate) fn tabular() -> FontFeatures {
-        TABULAR.clone()
+    /// The app's OpenType features: tabular numerals (`tnum`, the Tabular
+    /// Count Rule) and none of Pretendard's contextual alternates and
+    /// ligatures (`calt`, `clig`), which draw an `x` between digits as `×`
+    /// (an error code 0x80070001 read 0×80070001, #616) and `->` as an arrow,
+    /// so text shows the characters it holds. Each window's root sets them,
+    /// so all text inherits them; text outside those roots (the seat map's
+    /// own `Font`, the confirmation dialog) sets them again.
+    pub(crate) fn features() -> FontFeatures {
+        FEATURES.clone()
     }
 
     #[derive(Clone, Copy, Debug)]
@@ -336,6 +345,18 @@ mod tests {
     fn channels(color: Rgba) -> ([u8; 3], f32) {
         let byte = |channel: f32| (channel * 255.).round() as u8;
         ([byte(color.r), byte(color.g), byte(color.b)], color.a)
+    }
+
+    #[test]
+    fn text_shows_the_characters_it_holds() {
+        // Pretendard's `calt` and `clig` turn 0x80070001 into 0×80070001 (#616).
+        let features = text::features();
+        let set: BTreeMap<&str, u32> = features
+            .tag_value_list()
+            .iter()
+            .map(|(tag, value)| (tag.as_str(), *value))
+            .collect();
+        assert_eq!(set, BTreeMap::from([("calt", 0), ("clig", 0), ("tnum", 1)]));
     }
 
     #[test]

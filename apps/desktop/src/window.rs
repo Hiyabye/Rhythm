@@ -2809,7 +2809,7 @@ impl Render for MainWindow {
         };
         text::BODY
             .apply(div())
-            .font_features(text::tabular())
+            .font_features(text::features())
             .relative()
             .h_flex()
             .size_full()
@@ -2926,7 +2926,7 @@ impl MainWindow {
         let body = self.setup_view(window, cx);
         let save_notice = self.save_notice(window, cx);
         div()
-            .font_features(text::tabular())
+            .font_features(text::features())
             .relative()
             .size_full()
             .child(body)
