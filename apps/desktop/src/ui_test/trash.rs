@@ -1,7 +1,10 @@
 //! 휴지통 (#353): moving notices there one by one and together, restoring
 //! them, and deleting them for good only after confirming.
 
-use super::*;
+use super::{
+    lists::{board_link_label, subscribed_board},
+    *,
+};
 use gpui_kit::{point, px, ScrollDelta};
 
 const NOTICES: [&str; 3] = [
@@ -63,8 +66,8 @@ async fn a_row_s_trash_button_moves_it_and_focus_goes_to_the_next_row(cx: &mut T
     harness
         .until(cx, |window, _| row_titles(window) == NOTICES)
         .await;
-    // Keyboard focus on the first row (through the reader and back), then
-    // Tab to its trash button, which keyboard focus reveals.
+    // Focus the first row through the reader and back, then tab through
+    // its source link to the trash button that row focus reveals.
     harness.read(cx, |window, cx| {
         let first = row(window, NOTICES[0]);
         click_on(window, &first, cx);
@@ -78,6 +81,23 @@ async fn a_row_s_trash_button_moves_it_and_focus_goes_to_the_next_row(cx: &mut T
             rows(window).len() == NOTICES.len() && focused(row(window, NOTICES[0]))
         })
         .await;
+    let source_label = board_link_label(&subscribed_board(&harness));
+    harness.press(cx, "tab");
+    harness.read(cx, |window, _| {
+        let notice = row(window, NOTICES[0]);
+        let source = window
+            .within("page")
+            .within(
+                notice
+                    .path()
+                    .last()
+                    .expect("the notice row has an ID")
+                    .clone(),
+            )
+            .find_by_label(&source_label);
+        assert_eq!(source.role(), Some(Role::Link));
+        assert!(focused(source));
+    });
     harness.press(cx, "tab");
     let trash = format!("{} 휴지통으로 이동", NOTICES[0]);
     harness.read(cx, |window, _| {

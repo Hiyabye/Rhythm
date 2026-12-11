@@ -12,7 +12,8 @@ use crate::{
     a11y::{self, LiveRegion as _, Press as _},
     icon::{icon, Name},
     motion::{self, EnterExt as _, FlipExt as _, HoverOpacityExt as _},
-    nav::{Page, Pane},
+    nav::{Link, Page, Pane},
+    sidebar,
     theme::{self, radius, text, Palette},
 };
 use chrono::{Days, NaiveDate};
@@ -811,7 +812,7 @@ impl ArchiveList {
                     .text_size(px(12.))
                     .line_height(relative(1.5))
                     .text_color(palette.secondary)
-                    .child(item.source_name.clone())
+                    .child(self.row_source(item, cx))
                     .child(published)
                     .when_some(item.category.clone(), |this, category| this.child(category))
                     .when_some(deadline, |this, deadline| {
@@ -854,6 +855,29 @@ impl ArchiveList {
                 )
             })
             .when_some(missing, |this, note| this.child(small_note(note.into())))
+    }
+
+    fn row_source(&self, item: &DocumentItem, cx: &mut Context<Self>) -> AnyElement {
+        let name = item.source_name.clone();
+        let link = Link::Board(item.source_id.clone());
+        if self.page == Page::Trash
+            || self.source == item.source_id
+            || sidebar::link_target(&link, &self.enabled, &self.link_sources).is_none()
+        {
+            return name.into_any_element();
+        }
+        Button::new(("notice-source", item.id as u64))
+            .link()
+            .xsmall()
+            .line_height(relative(1.5))
+            .max_w_full()
+            .label(name)
+            .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
+                // The link sits inside the row's reader-opening hitbox.
+                cx.stop_propagation();
+                cx.emit(ListEvent::Link(link.clone()));
+            }))
+            .into_any_element()
     }
 
     fn row_actions(

@@ -14,7 +14,7 @@ use crate::{
     clock::ClockFormat,
     dialog,
     motion::{self, Enter},
-    nav::{Page, Pane},
+    nav::{Link, Page, Pane},
     reader::archive_error,
 };
 pub(crate) use format::PAGE_SIZE;
@@ -35,7 +35,10 @@ use rhythm_core::{
         intelligence::{AiClassification, SimilarNotice},
     },
 };
-use std::collections::{HashMap, HashSet};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+};
 
 /// Whether `page` is one of the list pages.
 pub(crate) fn lists(page: Page) -> bool {
@@ -64,6 +67,8 @@ impl Global for ListReadAnswers {}
 pub(crate) enum ListEvent {
     /// A row was clicked.
     Open(i64),
+    /// The source name in a row was activated.
+    Link(Link),
     /// Saved or trashed state changed what the sidebar counts.
     Changed,
     /// A page change, which starts at the top of the list.
@@ -147,6 +152,7 @@ pub(crate) struct ArchiveList {
     /// 휴지통's size, which 휴지통 비우기 names whatever the filters.
     trashed: u64,
     sources: Vec<SourceInfo>,
+    link_sources: Arc<[SourceInfo]>,
     groups: Vec<SourceGroup>,
     labels: HashMap<i64, AiClassification>,
     duplicates: HashMap<i64, Vec<SimilarNotice>>,
@@ -254,6 +260,7 @@ impl ArchiveList {
             rows_entrance: (0, Enter::fade(motion::ENTRY_FADE)),
             trashed: 0,
             sources: Vec::new(),
+            link_sources: Arc::default(),
             groups: Vec::new(),
             labels: HashMap::new(),
             duplicates: HashMap::new(),
@@ -573,6 +580,12 @@ impl ArchiveList {
             self.feed = feed;
             cx.notify();
         }
+    }
+
+    /// The window's sidebar sources decide which board links are reachable.
+    pub(crate) fn set_link_sources(&mut self, sources: Arc<[SourceInfo]>, cx: &mut Context<Self>) {
+        self.link_sources = sources;
+        cx.notify();
     }
 
     fn submit(&mut self, cx: &mut Context<Self>) {
