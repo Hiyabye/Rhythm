@@ -471,6 +471,16 @@ test('installer messages come from both language files, and the shown publisher 
   }
 });
 
+test('the uninstaller never asks for a language', () => {
+  const script = readFileSync(new URL('../scripts/installer-template.nsi', import.meta.url), 'utf8')
+    .replace(/^\s*;.*$/gm, '');
+  // MUI_UNGETLANGUAGE shows the English LangDLL dialog when no language was
+  // saved, as after a silent install (#615).
+  assert.doesNotMatch(script, /MUI_UNGETLANGUAGE|MUI_LANGDLL_DISPLAY|LangDLL::|MUI_RESERVEFILE_LANGDLL/);
+  const init = script.match(/^Function un\.onInit\n([\s\S]+?)^FunctionEnd/m)[1];
+  assert.match(init, /ReadRegStr \$R0 \$\{MUI_LANGDLL_REGISTRY_ROOT\} "\$\{MUI_LANGDLL_REGISTRY_KEY\}" "\$\{MUI_LANGDLL_REGISTRY_VALUENAME\}"\s+\$\{If\} \$R0 != ""\s+StrCpy \$LANGUAGE \$R0\s+\$\{EndIf\}/);
+});
+
 test('update installs give the app a bounded grace period before the existing process check', () => {
   const script = readFileSync(new URL('../scripts/installer-template.nsi', import.meta.url), 'utf8');
   const process = readFileSync(new URL('../scripts/nsis/process.nsh', import.meta.url), 'utf8');
