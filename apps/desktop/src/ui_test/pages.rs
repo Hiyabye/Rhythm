@@ -216,7 +216,7 @@ async fn studium_rejects_an_invalid_interval_and_saves_a_valid_one_without_looku
     cx: &mut TestAppContext,
 ) {
     let harness = studium(cx).await;
-    const FIELD: &str = "자동 확인 간격 (분)";
+    const FIELD: &str = "자동 확인 간격 (2–60분)";
     let select_all = harness.read(cx, |_, cx| {
         if cx.platform_info().is_mac() {
             "cmd-a"
@@ -267,7 +267,7 @@ async fn studium(cx: &mut TestAppContext) -> Harness {
     )
     .await;
     harness
-        .until(cx, |window, _| enabled(window, "자동 확인 간격 (분)"))
+        .until(cx, |window, _| enabled(window, "자동 확인 간격 (2–60분)"))
         .await;
     harness
 }
