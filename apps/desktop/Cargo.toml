@@ -31,7 +31,7 @@ image = { version = "0.25", default-features = false, features = ["png"] }
 rhythm-core = { path = "../../crates/core" }
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "signal", "macros", "net", "io-util", "time"] }
 # Provides the system tray. Disable default features to avoid Linux libappindicator.
-tray-icon = { version = "0.27", default-features = false }
+tray-icon = { version = "0.28", default-features = false }
 
 [target.'cfg(any(target_os = "macos", windows))'.dependencies]
 # The version GPUI uses: its `Window` hands out the native handle that the
