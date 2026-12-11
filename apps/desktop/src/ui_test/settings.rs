@@ -298,3 +298,87 @@ async fn board_chip_updates_core_subscription_and_keeps_keyboard_focus(cx: &mut 
     }
     harness.finish(cx).await;
 }
+
+#[gpui_kit::test]
+async fn the_board_filter_narrows_chips_by_name(cx: &mut TestAppContext) {
+    let harness = Harness::open(
+        cx,
+        Start {
+            page: Page::Settings(Pane::Boards),
+            extensions: &[extensions::NOTICES],
+            // Preparing a seed also subscribes the first supported board.
+            seed: Some(&|_, _| Ok(())),
+            ..Start::default()
+        },
+    )
+    .await;
+    let sources = harness.core(async |app| app.archive().sources().await);
+    let board = sources
+        .iter()
+        .find(|source| source.selected && source.definition.supported)
+        .expect("the seeded subscribed board");
+    let query = board.definition.name.clone();
+    // A board beside it in the same group whose name lacks the query.
+    let named = |text: &str| text.contains(query.as_str());
+    let other = sources
+        .iter()
+        .find(|source| {
+            source.definition.group == board.definition.group
+                && !named(&source.definition.name)
+                && !named(&source.definition.organization)
+        })
+        .expect("a board without the query");
+    let card = format!(
+        "board-group-{}",
+        board.definition.group.as_deref().expect("a grouped board")
+    );
+    let chip = format!("chip-b-{}", board.definition.id);
+    let other = format!("chip-b-{}", other.definition.id);
+    harness
+        .until(cx, |window, _| {
+            window.try_find(chip.clone()).is_some() && window.try_find(other.clone()).is_some()
+        })
+        .await;
+    let select_all = harness.read(cx, |_, cx| {
+        if cx.platform_info().is_mac() {
+            "cmd-a"
+        } else {
+            "ctrl-a"
+        }
+    });
+    harness.read(cx, |window, cx| {
+        click_in(window, "page", "게시판 찾기", cx);
+        window.input(&query, cx);
+    });
+    harness
+        .until(cx, |window, _| window.try_find(other.clone()).is_none())
+        .await;
+    harness.read(cx, |window, _| {
+        assert!(window.try_find(chip.clone()).is_some(), "the match stays");
+        assert!(window.try_find("source-filter-empty").is_none());
+    });
+    harness.read(cx, |window, cx| {
+        window.press(select_all, cx);
+        window.input("없는게시판이름", cx);
+    });
+    harness
+        .until(cx, |window, _| {
+            window.try_find("source-filter-empty").is_some()
+        })
+        .await;
+    harness.read(cx, |window, _| {
+        assert!(window.try_find(chip.clone()).is_none());
+        assert!(window.try_find(card.clone()).is_none(), "no card is left");
+    });
+    // Emptying the field brings every board back.
+    harness.read(cx, |window, cx| {
+        window.press(select_all, cx);
+        window.press("backspace", cx);
+    });
+    harness
+        .until(cx, |window, _| {
+            window.try_find(other.clone()).is_some() && window.try_find(chip.clone()).is_some()
+        })
+        .await;
+    harness.finish(cx).await;
+}

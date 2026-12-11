@@ -36,6 +36,7 @@ use gpui_kit::{
     base::Disableable as _,
     component::{
         button::{Button, ButtonVariants as _},
+        input::{Input, InputEvent, InputState},
         spinner::Spinner,
         switch::Switch,
         Sizable as _, StyledExt as _,
@@ -47,12 +48,19 @@ use rhythm_core::{
     archive::model::{
         FeedBoardHealth, SourceGroup, SourceInfo, SourceStatus, SyncMode, SyncStatus,
     },
-    extensions::CYBERCAMPUS,
+    extensions::{CYBERCAMPUS, NOTICES},
 };
-use std::{collections::HashMap, f32::consts::FRAC_PI_4, sync::Arc, time::Duration};
+use std::{
+    collections::{HashMap, HashSet},
+    f32::consts::FRAC_PI_4,
+    sync::Arc,
+    time::Duration,
+};
 
 const COLLECT_HINT: &str = "구독한 강좌의 공지와 과제·마감을 가져옵니다. 중단해도 받은 자료는 남고, 다시 누르면 이어서 가져옵니다. 자료 모두 내려받기는 남은 첨부 파일과 이미지를 한 번에 256 MB까지 받습니다.";
 const LOADING: &str = "게시판 목록을 불러오는 중입니다…";
+const FILTER_LABEL: &str = "게시판 찾기";
+const FILTER_EMPTY: &str = "찾는 게시판이 없습니다.";
 const CANCELLED: &str = "중단을 요청했습니다. 저장한 공지는 남습니다.";
 const UNSUPPORTED_NOTE: &str = "아직 지원하지 않아 구독할 수 없는 게시판입니다.";
 const NOT_RECEIVED: &str = "아직 이 게시판 소식을 받지 않았습니다.";
@@ -174,28 +182,98 @@ impl Chip<'_, '_> {
 /// One flat sequence per top-level group: a category chip is followed,
 /// while open, by its sub-categories and then its own boards, so opening
 /// pushes the later chips along. Depth 1 is the categories under a card.
+/// With `matches`, only the boards a filter found and the categories
+/// holding them.
 fn chips<'n, 'a>(
     node: &'n GroupNode<'a>,
     open: &HashMap<String, bool>,
+    matches: Option<&HashSet<&str>>,
     depth: usize,
 ) -> Vec<Chip<'n, 'a>> {
     let mut items = Vec::new();
-    for child in &node.children {
+    for child in node
+        .children
+        .iter()
+        .filter(|child| holds_match(child, matches))
+    {
         items.push(Chip {
             kind: ChipKind::Group(child),
             parent: &node.group.name,
             depth,
         });
         if is_open(child, open) {
-            items.extend(chips(child, open, depth + 1));
+            items.extend(chips(child, open, matches, depth + 1));
         }
     }
-    items.extend(node.boards.iter().map(|source| Chip {
-        kind: ChipKind::Board(source),
-        parent: &node.group.name,
-        depth,
-    }));
+    items.extend(
+        node.boards
+            .iter()
+            .filter(|source| matched(source, matches))
+            .map(|source| Chip {
+                kind: ChipKind::Board(source),
+                parent: &node.group.name,
+                depth,
+            }),
+    );
     items
+}
+
+/// Text as the board filter compares it: without spaces and in lower case,
+/// so "기계 공학" finds 기계공학과.
+fn normalize(text: &str) -> String {
+    text.chars()
+        .filter(|c| !c.is_whitespace())
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
+/// The boards whose name, organization or any enclosing group's name
+/// contains `needle` (already normalized).
+fn matching<'a>(
+    groups: &[SourceGroup],
+    sources: &[&'a SourceInfo],
+    needle: &str,
+) -> HashSet<&'a str> {
+    let hit = |text: &str| normalize(text).contains(needle);
+    let find = |id: &str| groups.iter().find(|group| group.id == id);
+    let group_hit = |id: Option<&String>| {
+        let mut group = id.and_then(|id| find(id));
+        while let Some(current) = group {
+            if hit(&current.name) {
+                return true;
+            }
+            group = current.parent.as_deref().and_then(find);
+        }
+        false
+    };
+    sources
+        .iter()
+        .filter(|source| {
+            hit(&source.definition.name)
+                || hit(organization_label(&source.definition.organization))
+                || group_hit(source.definition.group.as_ref())
+        })
+        .map(|source| source.definition.id.as_str())
+        .collect()
+}
+
+fn matched(source: &SourceInfo, matches: Option<&HashSet<&str>>) -> bool {
+    matches.is_none_or(|matches| matches.contains(source.definition.id.as_str()))
+}
+
+fn holds_match(node: &GroupNode, matches: Option<&HashSet<&str>>) -> bool {
+    node.total.iter().any(|source| matched(source, matches))
+}
+
+/// While a filter runs, every enabled category holding a match shows open,
+/// as pressing it would open it without saving anything.
+fn open_matches(tree: &[GroupNode], matches: &HashSet<&str>, open: &mut HashMap<String, bool>) {
+    for node in tree {
+        if node.group.enabled && holds_match(node, Some(matches)) {
+            open.insert(node.group.id.clone(), true);
+        }
+        open_matches(&node.children, matches, open);
+    }
 }
 
 /// What pressing a category chip does.
@@ -575,6 +653,11 @@ pub(crate) struct SourcesPane {
     error: Option<SharedString>,
     /// The person's own opening and closing of categories.
     open: HashMap<String, bool>,
+    /// `open` plus the categories the filter opens, as last drawn; a
+    /// category press reads it.
+    shown_open: HashMap<String, bool>,
+    /// 게시판 찾기, made on the first frame of the public boards' pane.
+    filter: Option<(Entity<InputState>, Subscription)>,
     unsupported_open: bool,
     board_focus: a11y::Handles<String>,
     generation: Generation,
@@ -602,6 +685,8 @@ impl SourcesPane {
             busy: false,
             error: None,
             open: HashMap::new(),
+            shown_open: HashMap::new(),
+            filter: None,
             unsupported_open: false,
             board_focus: a11y::Handles::default(),
             generation: Generation::default(),
@@ -832,7 +917,7 @@ impl SourcesPane {
         }
         let sources = self.sources();
         let tree = nodes(&self.groups, &sources, None);
-        let Some(press) = find(&tree, id).map(|node| press(node, &self.open)) else {
+        let Some(press) = find(&tree, id).map(|node| press(node, &self.shown_open)) else {
             return;
         };
         match press {
@@ -1255,7 +1340,7 @@ impl SourcesPane {
         let palette = look.palette;
         match chip.kind {
             ChipKind::Group(node) => {
-                let expanded = is_open(node, &self.open);
+                let expanded = is_open(node, &self.shown_open);
                 let colors = expanded.then(|| category_colors(chip.depth.min(3), &palette));
                 let id = node.group.id.clone();
                 let locked = look.switches_locked;
@@ -1424,6 +1509,7 @@ impl SourcesPane {
         &self,
         node: &GroupNode,
         catalog: &Arc<[SourceInfo]>,
+        matches: Option<&HashSet<&str>>,
         first: bool,
         look: Look,
         cx: &mut Context<Self>,
@@ -1432,7 +1518,7 @@ impl SourcesPane {
         let id = node.group.id.clone();
         let enabled = node.group.enabled;
         let items: Vec<AnyElement> = if enabled {
-            chips(node, &self.open, 1)
+            chips(node, &self.shown_open, matches, 1)
                 .iter()
                 .map(|chip| {
                     let key = chip.key();
@@ -1777,28 +1863,72 @@ impl Render for SourcesPane {
             .filter(|source| source.extension.as_deref() == Some(self.extension))
             .collect();
         let tree = nodes(&groups, &sources, None);
+        let filter = (self.extension == NOTICES && !sources.is_empty()).then(|| {
+            self.filter
+                .get_or_insert_with(|| {
+                    let state = cx
+                        .new(|cx| InputState::new(window, cx).placeholder("게시판이나 학과 이름"));
+                    let changed = cx.subscribe(&state, |_, _, event: &InputEvent, cx| {
+                        if matches!(event, InputEvent::Change) {
+                            cx.notify();
+                        }
+                    });
+                    (state, changed)
+                })
+                .0
+                .clone()
+        });
+        let needle = filter
+            .as_ref()
+            .map(|state| normalize(&state.read(cx).value()))
+            .filter(|needle| !needle.is_empty());
+        let matches = needle
+            .as_deref()
+            .map(|needle| matching(&groups, &sources, needle));
+        let matches = matches.as_ref();
+        self.shown_open = self.open.clone();
+        if let Some(matches) = matches {
+            open_matches(&tree, matches, &mut self.shown_open);
+        }
+        let shown_tree: Vec<&GroupNode> = tree
+            .iter()
+            .filter(|node| holds_match(node, matches))
+            .collect();
         // Not before the first read lands, which would count every chip of
         // the loaded cards as inserted.
         if !(self.loading && self.catalog.is_empty()) {
             self.entering.update(
-                tree.iter()
+                shown_tree
+                    .iter()
                     .filter(|node| node.group.enabled)
                     .map(|node| {
-                        let keys = chips(node, &self.open, 1).iter().map(Chip::key).collect();
+                        let keys = chips(node, &self.shown_open, matches, 1)
+                            .iter()
+                            .map(Chip::key)
+                            .collect();
                         (node.group.id.clone(), keys)
                     })
                     .collect(),
             );
         }
-        let (supported, unsupported) = ungrouped(&sources);
+        let shown_sources: Vec<&SourceInfo> = sources
+            .iter()
+            .copied()
+            .filter(|source| matched(source, matches))
+            .collect();
+        let (supported, unsupported) = ungrouped(&shown_sources);
         let unsupported_count: usize = unsupported.iter().map(|(_, members)| members.len()).sum();
-        let cards: Vec<_> = tree
+        let nothing_found = matches.is_some()
+            && shown_tree.is_empty()
+            && supported.is_empty()
+            && unsupported_count == 0;
+        let cards: Vec<_> = shown_tree
             .iter()
             .enumerate()
             .map(|(index, node)| {
                 a11y::reveal(
                     format!("source-card-{}", node.group.id),
-                    self.group_card(node, &catalog, index == 0, look, cx),
+                    self.group_card(node, &catalog, matches, index == 0, look, cx),
                 )
             })
             .collect();
@@ -1885,6 +2015,30 @@ impl Render for SourcesPane {
             .when_some(self.error.clone(), |pane, error| {
                 pane.section("source-error", error_line("source-error", error, &palette))
             })
+            .when_some(filter, |pane, state| {
+                pane.section(
+                    "source-filter",
+                    div().w_full().max_w(px(320.)).pb(px(14.)).child(
+                        Input::new(&state)
+                            .small()
+                            .prefix(
+                                icon(Name::Search)
+                                    .size(px(14.))
+                                    .text_color(palette.secondary),
+                            )
+                            .aria_label(FILTER_LABEL),
+                    ),
+                )
+            })
+            .when(nothing_found, |pane| {
+                pane.section(
+                    "source-filter-empty",
+                    a11y::live_status("source-filter-empty", FILTER_EMPTY)
+                        .pb(px(25.))
+                        .text_size(px(12.))
+                        .text_color(palette.secondary),
+                )
+            })
             .when(self.loading && sources.is_empty(), |pane| {
                 // `.loading`
                 pane.section(
@@ -1931,6 +2085,7 @@ mod tests {
         SourceGroup, SourceInfo, SourceStatus, SyncMode, SyncStatus, CANCELLED, COLLECT_ALERT,
         FEED_ALERT,
     };
+    use super::{matching, normalize, open_matches};
     use gpui_kit::rgb;
     use rhythm_core::archive::model::{ActiveSource, SourceDefinition};
 
@@ -2095,7 +2250,7 @@ mod tests {
         let tree = nodes(&groups, &refs, None);
         // Closed: the sub-category, then the card's own boards.
         assert_eq!(
-            keys(&chips(&tree[0], &HashMap::new(), 1)),
+            keys(&chips(&tree[0], &HashMap::new(), None, 1)),
             [
                 ("g-engineering".to_owned(), "college", 1),
                 ("b-college-1".to_owned(), "college", 1),
@@ -2106,7 +2261,7 @@ mod tests {
             ("mechanical".to_owned(), true),
         ]);
         assert_eq!(
-            keys(&chips(&tree[0], &open, 1)),
+            keys(&chips(&tree[0], &open, None, 1)),
             [
                 ("g-engineering".to_owned(), "college", 1),
                 ("g-mechanical".to_owned(), "engineering", 2),
@@ -2532,5 +2687,98 @@ mod tests {
     fn lit_hover_brightens_by_eight_percent() {
         assert_eq!(bytes(brighten(theme::LIGHT.accent_fill)), [11, 106, 225]);
         assert_eq!(bytes(brighten(rgb(0xffffff))), [255, 255, 255]);
+    }
+
+    /// [`catalog`] with Korean names, 기계공학과's group switched off, and
+    /// the loose board under 국제처.
+    fn named_catalog() -> (Vec<SourceGroup>, Vec<SourceInfo>) {
+        let (mut groups, mut sources) = catalog();
+        for (group, name) in groups
+            .iter_mut()
+            .zip(["단과대학", "공과대학", "기계공학과", "연구소"])
+        {
+            group.name = name.into();
+        }
+        for (source, name) in sources.iter_mut().zip([
+            "학부 공지",
+            "Engineering News",
+            "장학 공지",
+            "교환학생 공지",
+        ]) {
+            source.definition.name = name.into();
+        }
+        for source in &mut sources {
+            source.definition.organization = "서강대학교".into();
+        }
+        sources[3].definition.organization = "서강대학교 · 국제처".into();
+        (groups, sources)
+    }
+
+    fn named_keys(chips: &[Chip]) -> Vec<(String, String, usize)> {
+        chips
+            .iter()
+            .map(|chip| (chip.key(), chip.parent.to_owned(), chip.depth))
+            .collect()
+    }
+
+    fn key(key: &str, parent: &str, depth: usize) -> (String, String, usize) {
+        (key.to_owned(), parent.to_owned(), depth)
+    }
+
+    fn found(groups: &[SourceGroup], sources: &[&SourceInfo], query: &str) -> Vec<String> {
+        let mut found: Vec<String> = matching(groups, sources, &normalize(query))
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+        found.sort();
+        found
+    }
+
+    #[test]
+    fn the_board_filter_matches_names_enclosing_groups_and_organizations() {
+        let (groups, sources) = named_catalog();
+        let refs: Vec<&SourceInfo> = sources.iter().collect();
+        // A Korean part of a board's name.
+        assert_eq!(found(&groups, &refs, "장학"), ["college-1"]);
+        // An enclosing group's name takes every board below it, at any depth.
+        assert_eq!(found(&groups, &refs, "기계"), ["mech-1"]);
+        assert_eq!(found(&groups, &refs, "공과 대학"), ["eng-1", "mech-1"]);
+        // The organization, without its 서강대학교 prefix.
+        assert_eq!(found(&groups, &refs, "국제"), ["loose"]);
+        // Case and spaces are ignored.
+        assert_eq!(found(&groups, &refs, "engineeringnews"), ["eng-1"]);
+        assert!(found(&groups, &refs, "없는 이름").is_empty());
+    }
+
+    #[test]
+    fn a_filter_keeps_only_matches_and_opens_enabled_categories_holding_them() {
+        let (mut groups, sources) = named_catalog();
+        let refs: Vec<&SourceInfo> = sources.iter().collect();
+        let matches = matching(&groups, &refs, &normalize("학부"));
+        let tree = nodes(&groups, &refs, None);
+        let mut open = HashMap::new();
+        open_matches(&tree, &matches, &mut open);
+        // 공과대학 and 기계공학과 open without a press; 단과대학's own board
+        // and the unmatched 공과대학 board are left out.
+        assert_eq!(
+            named_keys(&chips(&tree[0], &open, Some(&matches), 1)),
+            [
+                key("g-engineering", "단과대학", 1),
+                key("g-mechanical", "공과대학", 2),
+                key("b-mech-1", "기계공학과", 3),
+            ]
+        );
+        // A category that is off stays closed: opening it would switch it on.
+        groups[2].enabled = false;
+        let tree = nodes(&groups, &refs, None);
+        let mut open = HashMap::new();
+        open_matches(&tree, &matches, &mut open);
+        assert_eq!(
+            named_keys(&chips(&tree[0], &open, Some(&matches), 1)),
+            [
+                key("g-engineering", "단과대학", 1),
+                key("g-mechanical", "공과대학", 2)
+            ]
+        );
     }
 }
