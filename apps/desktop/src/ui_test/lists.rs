@@ -328,13 +328,19 @@ async fn each_empty_list_page_says_what_it_collects(cx: &mut TestAppContext) {
     harness.finish(cx).await;
 }
 
-#[gpui_kit::test]
-async fn an_empty_inbox_leads_to_the_extension_settings(cx: &mut TestAppContext) {
+/// Opens `page` on an empty archive with `enabled` on, clicks 정보원 설정하기
+/// and waits for the settings pane `pane` to take focus.
+async fn empty_list_opens_settings(
+    cx: &mut TestAppContext,
+    page: Page,
+    enabled: &'static [&'static str],
+    pane: &str,
+) {
     let harness = Harness::open(
         cx,
         Start {
-            page: Page::Inbox,
-            extensions: &[extensions::NOTICES],
+            page,
+            extensions: enabled,
             ..Start::default()
         },
     )
@@ -347,13 +353,23 @@ async fn an_empty_inbox_leads_to_the_extension_settings(cx: &mut TestAppContext)
         .until(cx, |window, _| {
             window
                 .try_find("settings-pane-title")
-                .is_some_and(|pane| pane.label() == Some("확장 기능") && focused(pane))
+                .is_some_and(|title| title.label() == Some(pane) && focused(title))
         })
         .await;
     harness.read(cx, |window, _| {
         assert_eq!(title(window).as_deref(), Some("설정"));
     });
     harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
+async fn an_empty_inbox_leads_to_the_board_settings(cx: &mut TestAppContext) {
+    empty_list_opens_settings(cx, Page::Inbox, &[extensions::NOTICES], "게시판").await;
+}
+
+#[gpui_kit::test]
+async fn an_empty_search_without_notices_leads_to_the_extension_settings(cx: &mut TestAppContext) {
+    empty_list_opens_settings(cx, Page::Search, &[extensions::SEARCH], "확장 기능").await;
 }
 
 #[gpui_kit::test]
