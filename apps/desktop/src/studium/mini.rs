@@ -320,7 +320,7 @@ fn open_now(
     }
     if let Some(open) = cx.try_global::<Open>().map(|open| open.window) {
         if open
-            .update(cx, |_, window, _| window.activate_window())
+            .update(cx, |_, window, cx| crate::window::activate(window, cx))
             .is_ok()
         {
             cx.activate(true);

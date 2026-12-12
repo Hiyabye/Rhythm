@@ -4,7 +4,12 @@
 //! only while it runs. There is no permission prompt: a server that answers
 //! on the bus counts as authorized.
 use super::permission::Authorization;
-use std::{collections::HashMap, pin::Pin, time::Duration};
+use std::{
+    collections::HashMap,
+    pin::Pin,
+    sync::Mutex,
+    time::{Duration, Instant},
+};
 use zbus::Variant;
 
 /// How long one call to the notification server may take.
@@ -17,6 +22,23 @@ const RESPONSE_TIMEOUT: Duration = Duration::from_secs(1_800);
 const DEFAULT_ACTION: &str = "default";
 const APP_NAME: &str = "Rhythm";
 const UNAVAILABLE: &str = "알림 서비스에 연결하지 못했습니다.";
+/// How long the activation token of a click waits for the window it should
+/// raise. The shell takes it as soon as the click asks for the window.
+const TOKEN_LIFETIME: Duration = Duration::from_secs(30);
+
+/// The XDG activation token that came with the last click on a notification
+/// (#647), until the shell takes it to raise its window: on Wayland only a
+/// token from the person's own action lets an app bring its window forward.
+static CLICK_TOKEN: Mutex<Option<(String, Instant)>> = Mutex::new(None);
+
+/// Takes the activation token of the last notification click, when one came
+/// within the last 30 seconds.
+pub fn take_activation_token() -> Option<String> {
+    let taken = CLICK_TOKEN.lock().ok()?.take();
+    taken
+        .filter(|(_, at)| at.elapsed() < TOKEN_LIFETIME)
+        .map(|(token, _)| token)
+}
 
 #[zbus::proxy(
     interface = "org.freedesktop.Notifications",
@@ -46,6 +68,10 @@ trait Notifications {
 
     #[zbus(signal)]
     fn notification_closed(&self, id: u32, reason: u32) -> zbus::Result<()>;
+
+    /// Sent before `ActionInvoked` by servers that support it (GNOME, KDE).
+    #[zbus(signal)]
+    fn activation_token(&self, id: u32, activation_token: String) -> zbus::Result<()>;
 }
 
 /// A new session-bus connection. Each use opens its own, on the Tokio
@@ -79,12 +105,14 @@ pub(super) async fn authorization() -> Authorization {
 
 type Signals<S> = Pin<Box<S>>;
 
-/// A connection to the notification server with its click and close signals
-/// already subscribed, so none can arrive before Rhythm listens.
+/// A connection to the notification server with its click, close and
+/// activation-token signals already subscribed, so none can arrive before
+/// Rhythm listens.
 pub(crate) struct Sender {
     proxy: NotificationsProxy<'static>,
     invoked: Signals<ActionInvokedStream>,
     closed: Signals<NotificationClosedStream>,
+    tokens: Signals<ActivationTokenStream>,
 }
 
 pub(crate) async fn sender() -> Result<Sender, String> {
@@ -92,10 +120,12 @@ pub(crate) async fn sender() -> Result<Sender, String> {
         let proxy = proxy().await?;
         let invoked = Box::pin(proxy.receive_action_invoked().await?);
         let closed = Box::pin(proxy.receive_notification_closed().await?);
+        let tokens = Box::pin(proxy.receive_activation_token().await?);
         zbus::Result::Ok(Sender {
             proxy,
             invoked,
             closed,
+            tokens,
         })
     })
     .await;
@@ -152,19 +182,38 @@ fn answer(id: u32, invoked: Option<(u32, &str)>, closed: Option<u32>) -> Option<
 impl Sent {
     /// Waits for the person: `true` for a click on the notification, `false`
     /// when it was dismissed, the bus went away or 30 minutes passed, after
-    /// which Rhythm closes it.
+    /// which Rhythm closes it. A click leaves the activation token the server
+    /// sent with it for [`take_activation_token`].
     pub(crate) async fn activated(self) -> bool {
         let Sent { id, sender } = self;
         let Sender {
             proxy,
             mut invoked,
             mut closed,
+            mut tokens,
         } = sender;
+        let mut token = None;
+        let mut tokens_open = true;
         let wait = async {
             loop {
-                // A click comes before the close it causes; take it first.
+                // The token comes before the click, and a click before the
+                // close it causes; take them in that order.
                 let answer = tokio::select! {
                     biased;
+                    signal = next(&mut tokens), if tokens_open => {
+                        match signal {
+                            Some(signal) => match signal.args() {
+                                Ok(args) if args.id == id => {
+                                    token = Some(args.activation_token);
+                                }
+                                _ => {}
+                            },
+                            // The click and close streams answer for a bus
+                            // that went away.
+                            None => tokens_open = false,
+                        }
+                        None
+                    }
                     signal = next(&mut invoked) => match signal {
                         Some(signal) => signal.args().ok().and_then(|args| {
                             answer(id, Some((args.id, args.action_key.as_str())), None)
@@ -185,7 +234,14 @@ impl Sent {
             }
         };
         match tokio::time::timeout(RESPONSE_TIMEOUT, wait).await {
-            Ok(activated) => activated,
+            Ok(activated) => {
+                if activated {
+                    if let (Some(token), Ok(mut slot)) = (token, CLICK_TOKEN.lock()) {
+                        *slot = Some((token, Instant::now()));
+                    }
+                }
+                activated
+            }
             Err(_) => {
                 let _ = tokio::time::timeout(CALL_TIMEOUT, proxy.close_notification(id)).await;
                 false

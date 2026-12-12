@@ -11,7 +11,8 @@ use tokio::sync::{
 
 enum Command {
     Run(Box<dyn FnOnce() + Send>),
-    ShowMain,
+    /// With the activation token of the click that asked for the window.
+    ShowMain(Option<String>),
 }
 
 pub(crate) struct GpuiShell(mpsc::UnboundedSender<Command>);
@@ -38,8 +39,14 @@ impl Shell for GpuiShell {
     }
     /// Core calls this from inside a `run_on_main_thread` task, which has no
     /// GPUI context, so it is queued behind that task.
+    /// A notification click on Linux leaves the desktop's activation token,
+    /// without which the window cannot come forward on Wayland (#647).
     fn show_main_window(&self) -> Result<(), String> {
-        self.send(Command::ShowMain)
+        #[cfg(target_os = "linux")]
+        let token = rhythm_core::notification::take_activation_token();
+        #[cfg(not(target_os = "linux"))]
+        let token = None;
+        self.send(Command::ShowMain(token))
     }
 }
 
@@ -50,7 +57,9 @@ pub(crate) fn serve(commands: Commands, cx: &mut App) {
         while let Some(command) = receiver.recv().await {
             match command {
                 Command::Run(task) => task(),
-                Command::ShowMain => cx.update(crate::window::show_main),
+                Command::ShowMain(token) => {
+                    cx.update(|cx| crate::window::show_main_activated(token, cx))
+                }
             }
         }
     })

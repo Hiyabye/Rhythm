@@ -41,6 +41,8 @@ mod tray;
 #[cfg(test)]
 mod ui_test;
 mod updater;
+#[cfg(target_os = "linux")]
+mod wayland_activation;
 mod window;
 mod window_level;
 
