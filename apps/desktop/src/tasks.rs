@@ -311,12 +311,12 @@ impl TasksPage {
                         line.child(div().tabular().child(week))
                     })
                     .child(div().tabular().child(meta.due.clone()))
+                    // Not tabular: Interlude's `tnum` widens the hyphen of `D-1` (#642).
                     .when_some(meta.left.clone(), |line, left| {
                         line.child(
                             div()
                                 .text_color(remaining_color)
                                 .font_weight(fonts::weight(650))
-                                .tabular()
                                 .child(left),
                         )
                     })

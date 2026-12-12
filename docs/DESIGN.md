@@ -340,7 +340,7 @@ Type sits at macOS system sizes on a 13 px base (line height 1.5). Hierarchy com
 - **Label** (600, 11 px): sidebar group headings, weekday names, event meta and footnotes (400).
 - **Day number** (600, 15 px, tabular numerals) in a 26 px circle.
 
-**The Tabular Count Rule.** Every count, date and time (sidebar badges, the Today subline, sync time, day numbers, meta lines) uses tabular numerals so columns and badges don't shift.
+**The Tabular Count Rule.** Every count, date and time (sidebar badges, the Today subline, sync time, day numbers, meta lines) uses tabular numerals so columns and badges don't shift. Labels with a D-day (과제·마감's `D-1`, 기회's `마감 … · D-9`) stay proportional: Interlude's `tnum` also widens the hyphen, and neither label lines up or changes in place (#642).
 
 **The No-Kicker Rule.** No eyebrows, letter-spaced kickers, header notes or taglines above or around titles. The page title stands alone; context goes in the line below it.
 
