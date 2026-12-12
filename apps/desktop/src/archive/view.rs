@@ -821,10 +821,10 @@ impl ArchiveList {
                         let label = deadline_label(deadline, today, self.clock);
                         let closed = deadline_closed(deadline, today);
                         let near = !closed && deadline.day <= soon;
+                        // Not tabular: Interlude's `tnum` widens the hyphen of `D-9` (#642).
                         this.child(
                             div()
                                 .font_weight(crate::fonts::weight(if closed { 400 } else { 600 }))
-                                .tabular()
                                 .text_color(if closed {
                                     palette.muted
                                 } else if near {
