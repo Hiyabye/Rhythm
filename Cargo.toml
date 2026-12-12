@@ -6,6 +6,20 @@ resolver = "2"
 [patch.crates-io]
 gpui-component = { path = "vendor/gpui-component" }
 mac-usernotifications = { path = "vendor/mac-usernotifications" }
+# TEMPORARY (#627, user decision 2026-12-12): gpui-kit `main` at an exact
+# commit, the first state whose `gpui-pre` feature builds on official `gpui`
+# 0.3.0, merged ahead of a release. Replace it with the exact crates.io release
+# that contains the switch as soon as one is out; never move it to another
+# git commit instead.
+gpui-kit = { git = "https://github.com/longbridge/gpui-kit", rev = "1bc793c775fe7be41c5c796076630fc7ee3aae85" }
+gpui-base = { git = "https://github.com/longbridge/gpui-kit", rev = "1bc793c775fe7be41c5c796076630fc7ee3aae85" }
+gpui-component-macros = { git = "https://github.com/longbridge/gpui-kit", rev = "1bc793c775fe7be41c5c796076630fc7ee3aae85" }
+gpui-kit-assets = { git = "https://github.com/longbridge/gpui-kit", rev = "1bc793c775fe7be41c5c796076630fc7ee3aae85" }
+
+# TEMPORARY (#627): the git `gpui-kit` takes `gpui-component` from its own
+# repository, so the Korean patch has to replace it there too.
+[patch."https://github.com/longbridge/gpui-kit"]
+gpui-component = { path = "vendor/gpui-component" }
 
 [profile.release]
 strip = true

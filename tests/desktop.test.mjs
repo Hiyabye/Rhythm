@@ -413,7 +413,7 @@ test('app contains the executable, plist, icon, llama.cpp and all notices', opti
   for (const name of ['Pretendard-OFL.txt', 'eclass-cli-MIT.txt', 'chrono-LICENSE.txt',
     'encoding_rs-NOTICE.txt', 'native-tls-MIT.txt', 'hyper-tls-MIT.txt', 'tokio-native-tls-MIT.txt',
     'mac-usernotifications-MIT.txt', 'mac-usernotifications-Apache-2.0.txt', 'llama.cpp-MIT.txt',
-    'gpui-pre-Apache-2.0.txt', 'gpui-component-Apache-2.0.txt', 'Lucide-ISC.txt',
+    'gpui-Apache-2.0.txt', 'gpui-component-Apache-2.0.txt', 'Lucide-ISC.txt',
     'Tauri-template-MIT.txt', 'minisign-verify-MIT.txt', 'semver-MIT.txt']) {
     expected.set(name, 'assets/licenses/' + name);
   }
