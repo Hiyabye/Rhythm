@@ -6,9 +6,7 @@
 //! interests.
 //!
 //! Every write returns the whole snapshot; the save notice goes to the
-//! window ([`PaneEvent::Notice`]). A reset also clears the legacy
-//! `settings.interests`, so the window rereads its settings snapshot on
-//! [`PaneEvent::ResetEnded`].
+//! window ([`PaneEvent::Notice`]).
 
 use super::{
     enter_guard::{EnterGuard, Step},
@@ -205,9 +203,6 @@ pub(crate) enum PaneEvent {
     /// The window's save notice: a finished write, or `None` when a new one
     /// starts.
     Notice(Option<SharedString>),
-    /// A reset ended; `reset` says whether it succeeded. While one runs the
-    /// window holds its whole-settings saves ([`PersonalizationPane::resetting`]).
-    ResetEnded { reset: bool },
 }
 
 impl EventEmitter<PaneEvent> for PersonalizationPane {}
@@ -330,11 +325,6 @@ impl PersonalizationPane {
         };
         this.load(window, cx);
         this
-    }
-
-    /// Whether a reset is running.
-    pub(crate) fn resetting(&self) -> bool {
-        self.reset_pending
     }
 
     /// Whether focus may move after a write the user started at `from`:
@@ -690,7 +680,6 @@ impl PersonalizationPane {
                         let started =
                             this.write(Write::Reset, window, cx, move |this, reset, window, cx| {
                                 this.reset_pending = false;
-                                cx.emit(PaneEvent::ResetEnded { reset });
                                 if !reset {
                                     return;
                                 }

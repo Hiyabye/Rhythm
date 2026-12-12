@@ -207,7 +207,8 @@ fn v3_upgrade_preserves_archive_settings_and_models_and_imports_interests() {
     }
 
     let store = Store::open(&path).unwrap();
-    assert_eq!(store.settings().unwrap().interests, legacy_interests);
+    // 004 imported the legacy text; 046 then dropped it (#631).
+    assert!(!settings_has_column(&store, "interests"));
     assert_eq!(store.settings().unwrap().theme, "dark");
     assert_eq!(store.settings().unwrap().energy_profile, "eco");
     assert!(store.enabled("sogang_notices").unwrap());
@@ -329,7 +330,6 @@ fn v3_upgrade_preserves_archive_settings_and_models_and_imports_interests() {
     assert_eq!(store.info().unwrap().schema_version, SCHEMA_VERSION);
 
     store.personalization_reset().unwrap();
-    assert_eq!(store.settings().unwrap().interests, "");
     assert!(store.document(1, None).unwrap().item.saved);
 }
 
@@ -2167,4 +2167,75 @@ fn known_aliases_never_push_an_interest_past_the_alias_cap() {
         .unwrap();
     assert_eq!(stored.aliases.len(), 12);
     assert_eq!(stored.aliases[..10], few[..]);
+}
+
+/// Rolls a populated profile back to schema 45, where `settings.interests`
+/// still exists, and gives it a legacy text.
+fn at_schema_forty_five(path: &std::path::Path, extra: &str) {
+    let store = Store::open(path).unwrap();
+    store
+        .save(&Settings {
+            theme: "dark".into(),
+            ..Settings::default()
+        })
+        .unwrap();
+    save_interest(&store, "장학금", 4);
+    store
+        .connection
+        .execute_batch(&format!(
+            "{UNDO_LEGACY_INTERESTS}UPDATE settings SET interests='보안 · 장학금' WHERE id=1; {extra}PRAGMA user_version=45;"
+        ))
+        .unwrap();
+}
+
+#[test]
+fn schema_forty_five_upgrade_drops_the_legacy_text_and_keeps_structured_interests() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("rhythm.sqlite3");
+    at_schema_forty_five(&path, "");
+    let store = Store::open(&path).unwrap();
+    assert_eq!(store.info().unwrap().schema_version, SCHEMA_VERSION);
+    assert!(!settings_has_column(&store, "interests"));
+    assert_eq!(store.settings().unwrap().theme, "dark");
+    let snapshot = store.personalization_snapshot().unwrap();
+    assert_eq!(
+        snapshot
+            .interests
+            .iter()
+            .map(|interest| (interest.name.as_str(), interest.priority))
+            .collect::<Vec<_>>(),
+        [("장학금", 4)]
+    );
+    // A reset no longer touches `settings`.
+    store.personalization_reset().unwrap();
+    assert_eq!(store.settings().unwrap().theme, "dark");
+}
+
+#[test]
+fn failed_legacy_text_migration_keeps_schema_forty_five_and_the_text() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("rhythm.sqlite3");
+    // A view over the column makes 046's DROP COLUMN fail mid-open.
+    at_schema_forty_five(
+        &path,
+        "CREATE VIEW legacy_interests AS SELECT interests FROM settings; ",
+    );
+    assert!(Store::open(&path).is_err());
+    let connection = Connection::open(&path).unwrap();
+    let (version, interests): (i64, String) = connection
+        .query_row(
+            "SELECT (SELECT user_version FROM pragma_user_version),interests FROM settings",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!((version, interests.as_str()), (45, "보안 · 장학금"));
+    let structured: i64 = connection
+        .query_row(
+            "SELECT COUNT(*) FROM personalization_interests",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(structured, 1);
 }
