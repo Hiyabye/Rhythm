@@ -1,6 +1,6 @@
 # Roadmap
 
-Rhythm stays local-first for personal data and Korean-first. The current release is **v3.0.7**. The desktop app is the GPUI app, first released in v3.0.0; earlier releases are not supported (user decision, 2026-12-12). Support targets macOS Apple Silicon and Windows 11 x64; Linux, Intel Macs and ARM Windows are not supported. Planned work is tracked in [GitHub issues](https://github.com/Hiyabye/Rhythm/issues); this page records the current state and what has actually been verified.
+Rhythm stays local-first for personal data and Korean-first. The current release is **v3.0.7**. The desktop app is the GPUI app, first released in v3.0.0; earlier releases are not supported (user decision, 2026-12-12). Support targets macOS Apple Silicon and Windows 11 x64; Linux x86_64 is planned (#647), and Intel Macs and ARM Windows are not supported. Planned work is tracked in [GitHub issues](https://github.com/Hiyabye/Rhythm/issues); this page records the current state and what has actually been verified.
 
 ## Current state
 
@@ -123,4 +123,4 @@ Each is a future product decision, sharing the archive, search and personalizati
 - **Email:** after OAuth and provider limits are handled deliberately.
 - **Personal agent:** proposals and workflows whose consequential actions stay under user control.
 
-**Linux** is a long-term goal (user, 2026-12-10): Rhythm on macOS, Windows and Linux alike. It is not supported today, and no issue plans it yet; the maintainer's Arch Linux desktop (GNOME on Wayland) is available as a first test machine. Other platform work, also future decisions: Intel Macs, Developer ID signing and notarization. Windows builds stay unsigned by user decision (#85); SmartScreen warnings remain expected.
+**Linux** x86_64 is planned in #647 (Wayland and X11, an AppImage with in-app updates, a D-Bus tray) and ranks second after macOS, ahead of Windows (the priority rule is in `AGENTS.md`). It is not supported today; the maintainer's Arch Linux desktop (GNOME on Wayland) is its first test machine. Other platform work, also future decisions: Intel Macs, Developer ID signing and notarization. Windows builds stay unsigned by user decision (#85); SmartScreen warnings remain expected.
