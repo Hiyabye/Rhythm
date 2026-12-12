@@ -1,6 +1,6 @@
 # Notice feed format
 
-The v2 collector publishes Sogang's public notices as a signed feed, and the app mirrors it into its own SQLite database (#166). This document is the contract between the two. `crates/feed` (`rhythm-feed`) implements it, and both sides depend on that crate.
+The collector publishes Sogang's public notices as a signed feed, and the app mirrors it into its own SQLite database (#166). This document is the contract between the two. `crates/feed` (`rhythm-feed`) implements it, and both sides depend on that crate.
 
 The feed is format **1.3** (1.1 added `body_hash`, 1.2 the academic calendar's events, 1.3 the dormitory menu). It carries notice metadata, a 320-character body excerpt and a hash of the full body, extracted dates, resource links, embedding vectors, server categories, the school's academic calendar (학사 일정, #319) and the Bellarmine dormitory's weekly menu as read by OCR from its menu image (#318). It never carries full bodies, original HTML or resource bytes (#166 D13). Nothing in the feed depends on who reads it, and requests carry no user data.
 
@@ -84,7 +84,7 @@ A records file is UTF-8 JSON Lines compressed with zstd. Each line is one object
 
 | Field | Type | Meaning |
 | --- | --- | --- |
-| `source_id`, `external_id` | string | The notice identity (as in v1) |
+| `source_id`, `external_id` | string | The notice identity, as in the app's own archive |
 | `revision_hash` | string | Changes with every meaningful revision: `rhythm_feed::revision_hash`, the SHA-256 (lowercase hex) of the compact JSON array `[canonical_url, title, author, category, published_at, body_text, [[url, filename, kind], …]]` of the parsed page, so a client can tell whether a body it fetched is this revision |
 | `canonical_url` | string | The original page; the app fetches the body from it when the notice is opened (#166 D14) |
 | `title`, `author`, `category` | string, string?, string? | As the board shows them |

@@ -87,7 +87,8 @@ impl Store {
 
     /// Applies a snapshot through `through_seq` (FEED.md "Applying the feed",
     /// step 4). Notices from the feed that it no longer lists were removed;
-    /// v1 notices the feed never described stay (user decision, 2026-11-18).
+    /// Notices archived before the feed that it never described stay (user
+    /// decision, 2026-11-18).
     /// Its vectors and categories replace every earlier one, and nothing it
     /// carries becomes a notification candidate, and the notices it adds
     /// start read: a first sync is a backfill, not news.
@@ -532,7 +533,7 @@ fn upsert(
         Some((id, hash, from_feed)) => {
             let same = match hash {
                 Some(hash) => hash == notice.revision_hash,
-                // A v1 notice whose archived revision is the one the feed
+                // A notice archived before the feed, whose archived revision is the one the feed
                 // describes keeps its body and revision.
                 None => !from_feed && v1_revision_hash(connection, id)? == notice.revision_hash,
             };

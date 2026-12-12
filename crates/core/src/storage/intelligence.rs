@@ -768,7 +768,7 @@ impl Store {
     /// newest publication first. A stored vector from another config is reused
     /// by the caller, so this query only tracks the classification row. Only
     /// Cybercampus notices are embedded locally: public notices take the feed's
-    /// vector and category, and v1 notices the feed never described keep what
+    /// vector and category, and notices archived before the feed that it never described keep what
     /// was stored before (#178).
     pub fn ai_embedding_candidates(
         &self,

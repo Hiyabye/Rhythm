@@ -1,7 +1,7 @@
 //! The OS login item (#344), named by `rhythm_core::lifecycle::autostart_name`
 //! so a validation build never reads or replaces the production app's entry.
-//! macOS writes the same LaunchAgent the v2.x releases write, so an
-//! existing registration keeps working after the update; Windows reuses
+//! macOS writes the same LaunchAgent every release has written, so an
+//! existing registration keeps working after an update; Windows reuses
 //! `rhythm_core::windows_autostart`. It changes only on the user's switch and
 //! is read back from the OS, never inferred from the stored preference.
 
@@ -244,8 +244,8 @@ mod decision_tests {
 mod tests {
     use super::platform::{path, plist, write};
 
-    /// Byte for byte the file the v2.x releases wrote for an installed
-    /// Rhythm, so the update finds the user's registration as it is.
+    /// Byte for byte the file every release has written for an installed
+    /// Rhythm, so an update finds the user's registration as it is.
     #[test]
     fn the_plist_matches_the_one_released_builds_wrote() {
         let released = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>

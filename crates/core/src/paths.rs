@@ -1,7 +1,8 @@
 //! Where Rhythm keeps its data and finds its bundled files, resolved without
-//! the desktop shell (#341). The results must stay identical to what Tauri 2
-//! resolved for v2.x (`app_data_dir`/`app_local_data_dir`, `resource_dir`), or
-//! an update would open an empty profile next to the user's real one.
+//! the desktop shell (#341). The results must stay where every release has
+//! kept them (first chosen by Tauri 2's `app_data_dir`/`app_local_data_dir`,
+//! `resource_dir`), or an update would open an empty profile next to the
+//! user's real one.
 
 use std::path::{Path, PathBuf};
 
@@ -127,7 +128,7 @@ mod tests {
     }
 
     #[test]
-    fn data_files_keep_their_v2_names() {
+    fn data_files_keep_their_released_names() {
         let root = Path::new("data");
         assert_eq!(database(root), root.join("rhythm.sqlite3"));
         assert_eq!(embedding_runtime(root), root.join("run").join("embedding"));

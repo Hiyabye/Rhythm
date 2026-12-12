@@ -2,7 +2,7 @@
 
 What Rhythm's AI has been verified to do: the collector's server embeddings, the pinned local artifact and how to run the opt-in evaluations. Installation integrity, runtime embedding, classification accuracy and native behavior are separate claims.
 
-Since v2.0.0 the collector embeds and classifies public notices through Cloudflare Workers AI and ships vectors and categories in the feed; the app embeds only search queries and Cybercampus notices with the local model (#166 D5, D6, D12, D25). Both sides use the same model, input builder, prototypes and thresholds (`crates/embed`), so a local query vector is compared directly with feed vectors.
+The collector embeds and classifies public notices through Cloudflare Workers AI and ships vectors and categories in the feed; the app embeds only search queries and Cybercampus notices with the local model (#166 D5, D6, D12, D25). Both sides use the same model, input builder, prototypes and thresholds (`crates/embed`), so a local query vector is compared directly with feed vectors.
 
 No generation models or remote engine are offered (#226). Calendar dates come from the deterministic extractor (`crates/sources/src/dates.rs`), measured in [the roadmap](ROADMAP.md#current-state).
 
@@ -23,7 +23,7 @@ The collector sends the exact `rhythm_embed::input` strings (instruction prefix 
 | Search top-10 overlap mean / min (42 queries) | 9.55 / 8 | 9.76 / 9 |
 | Pairs crossing 0.75 / 0.97 (of 85,078) | 413 / 29 | 264 / 9 |
 
-Token counts matched for every checked text. Workers AI differs from local Metal less than local CPU does, so the v1 thresholds (0.68 category, 0.20/0.08 search, 0.75 similar, 0.97 duplicate) carry over.
+Token counts matched for every checked text. Workers AI differs from local Metal less than local CPU does, so the earlier local thresholds (0.68 category, 0.20/0.08 search, 0.75 similar, 0.97 duplicate) carry over.
 
 **Vector encoding:** the feed carries int8 × 1,024 with a per-vector f32 scale (1,028 bytes, [FEED.md](FEED.md)). Encoded the same way on both sides, it stayed within the CPU baseline (2 category changes, top-10 9.69 / 8, 268 / 8 crossings); int8 alone keeps cosine ≥ 0.99986 to f32. Vectors truncated to 512 or 256 dimensions failed with the v1 thresholds (12–24 category changes, top-10 below 8) and are not used.
 
@@ -73,7 +73,7 @@ Measured on one Mac (macOS 27.2, M1 Pro, 16 GiB) with the staged `llama-server`,
 | bge-m3 Q8_0 | `gpustack/bge-m3-GGUF` `2d48f17…`, 634,553,760 B | 1024 | 17/18 (`ambiguous` → wrong) | 40–58 ms | 0.84 GiB | 0.9 s |
 | multilingual-e5-small | `rodion-m/multilingual-e5-small-gguf` `a4ad957…` fp32, 476,369,248 B | 384 | 6/18 | 5–8 ms | 0.61 GiB | 0.4 s |
 
-The `cstr` and `TwinSunsLLC` Q8_0 e5-small conversions failed to load in b12068 (`bert model needs to define token type count`); only the `rodion-m` fp32 conversion loaded. Qwen3-Embedding was also run on macOS CPU (`-ngl 0 --device none`): 18/18 at title + 300 characters, 237 ms/notice, 2.2 GiB peak RSS. These are synthetic fixtures and authored prototypes, not a broad Korean accuracy rate. Windows CPU classification ran once on one PC (36 Cybercampus notices, #271, [Windows validation](WINDOWS_VALIDATION.md#v2-feed-and-cpu-classifier-271)); its accuracy was not measured. bge-m3 and e5-small are not shipped.
+The `cstr` and `TwinSunsLLC` Q8_0 e5-small conversions failed to load in b12068 (`bert model needs to define token type count`); only the `rodion-m` fp32 conversion loaded. Qwen3-Embedding was also run on macOS CPU (`-ngl 0 --device none`): 18/18 at title + 300 characters, 237 ms/notice, 2.2 GiB peak RSS. These are synthetic fixtures and authored prototypes, not a broad Korean accuracy rate. Local classification on the Windows CPU build has not been run with the v3 app; the Windows VM ran CPU query embedding only ([Windows validation](WINDOWS_VALIDATION.md#installed-gpui-app-in-a-vm)). bge-m3 and e5-small are not shipped.
 
 To reproduce, download a candidate into an isolated directory and run:
 

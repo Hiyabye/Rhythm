@@ -60,7 +60,7 @@ const USAGE: &str = "usage: rhythm-collector <state.sqlite3> [--r2 <prefix> [--i
      [--publish <prefix> [--reset-feed]]] [--embed [--reset-canary]] [--pages N] [--articles N] \
      [--history-minutes N] [--meal-images <dir> | --meal-results <dir>]";
 
-/// The v1 client's user agent (#166 O16): Sogang sees one identity for
+/// The user agent the app's former crawler sent (#166 O16): Sogang sees one identity for
 /// Rhythm, with the same robots and per-server pacing.
 const USER_AGENT: &str = concat!(
     "Rhythm/",

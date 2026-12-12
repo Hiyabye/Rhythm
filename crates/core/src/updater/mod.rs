@@ -1,4 +1,4 @@
-//! Signed releases in the format that installed v2.x (Tauri) apps also verify.
+//! Signed releases in the format every installed release verifies.
 //! Signature decoding and verification adapted from tauri-plugin-updater 2.14.1
 //! (MIT OR Apache-2.0, MIT notice in assets/licenses/Tauri-template-MIT.txt).
 
