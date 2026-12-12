@@ -47,6 +47,17 @@ pub(crate) fn room(cx: &App) -> Size<Pixels> {
         .map_or(Size::default(), |room| room.0)
 }
 
+/// What to add to the minimum content size a new window should keep. GPUI
+/// hands the minimum to the compositor as the window's visible size, inside
+/// the shadow margin, so a client-decorated window adds only its border and
+/// title bar; zero where `room` is.
+pub(crate) fn min_room(cx: &App) -> Size<Pixels> {
+    if room(cx) == Size::default() {
+        return Size::default();
+    }
+    size(BORDER + BORDER, BORDER + BORDER + TITLE_BAR_HEIGHT)
+}
+
 /// Records the frame of a window being built, for the windows that follow.
 /// Call it from each window's build closure.
 pub(crate) fn learn(window: &Window, cx: &mut App) {
