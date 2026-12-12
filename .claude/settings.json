@@ -19,7 +19,10 @@
       "Bash(gh issue view *)",
       "Bash(gh issue list *)",
       "Bash(gh release view *)",
-      "Bash(gh release list *)"
+      "Bash(gh release list *)",
+      "Bash(gh release download v*)",
+      "Bash(gh release edit v*)",
+      "Bash(gh api -X POST repos/Hiyabye/Rhythm/actions/runs/*/pending_deployments *)"
     ],
     "ask": [
       "Bash(cargo test * --ignored*)",
@@ -27,11 +30,9 @@
       "Bash(cargo run -p rhythm-collector*)",
       "Bash(cargo run --release -p rhythm-collector*)",
       "Bash(gh release create *)",
-      "Bash(gh release edit *)",
       "Bash(gh release upload *)",
       "Bash(gh release delete *)",
       "Bash(gh release delete-asset *)",
-      "Bash(gh release download *)",
       "Bash(gh api * -X *)",
       "Bash(gh api * --method *)",
       "Bash(npm run deploy*)",
