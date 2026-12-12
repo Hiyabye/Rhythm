@@ -358,6 +358,7 @@ fn open_now(
             ..Default::default()
         }),
         focus: true,
+        app_id: crate::window_app_id(),
         ..Default::default()
     };
     cx.set_global(Opening { generation });

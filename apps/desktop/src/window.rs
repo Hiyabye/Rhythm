@@ -260,6 +260,7 @@ fn open_main(focus: bool, cx: &mut App) -> Task<()> {
             ..Default::default()
         }),
         focus,
+        app_id: crate::window_app_id(),
         ..Default::default()
     };
     let page = cx
