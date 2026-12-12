@@ -127,17 +127,23 @@ fn icon() -> Result<Icon, String> {
 }
 
 /// Runs the menu's clicks on the UI thread. muda calls the handler on the
-/// thread that runs the OS loop, so it only forwards the ID.
+/// thread that runs the OS loop, so it only forwards the ID, and on Linux the
+/// click's activation token, which the window needs to come forward on
+/// Wayland (#647; the vendored tray-icon keeps it).
 fn serve(cx: &mut App) {
     let (open, quit) = (MenuId::new(OPEN), MenuId::new(QUIT));
     let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel();
     MenuEvent::set_event_handler(Some(Arc::new(move |event| {
-        let _ = sender.send(event.id);
+        #[cfg(target_os = "linux")]
+        let token = tray_icon::take_xdg_activation_token();
+        #[cfg(not(target_os = "linux"))]
+        let token = None;
+        let _ = sender.send((event.id, token));
     })));
     cx.spawn(async move |cx| {
-        while let Some(id) = receiver.recv().await {
+        while let Some((id, token)) = receiver.recv().await {
             if id == open {
-                cx.update(crate::window::show_main);
+                cx.update(|cx| crate::window::show_main_activated(token, cx));
             } else if id == quit {
                 cx.update(|cx| cx.quit());
             }

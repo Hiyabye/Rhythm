@@ -1,11 +1,12 @@
 [workspace]
 members = ["apps/desktop", "crates/collector", "crates/core", "crates/embed", "crates/feed", "crates/sources"]
-exclude = ["vendor/mac-usernotifications", "vendor/gpui-component"]
+exclude = ["vendor/mac-usernotifications", "vendor/gpui-component", "vendor/tray-icon"]
 resolver = "2"
 
 [patch.crates-io]
 gpui-component = { path = "vendor/gpui-component" }
 mac-usernotifications = { path = "vendor/mac-usernotifications" }
+tray-icon = { path = "vendor/tray-icon" }
 # TEMPORARY (#627, user decisions 2026-12-12): gpui-kit `main` at an exact
 # commit, the first state whose `gpui-pre` feature builds on official `gpui`
 # 0.3.0, merged ahead of a release. Releases may ship with it, and it may move
