@@ -36,6 +36,12 @@ function build(t, {
   mkdirSync(join(root, 'scripts'));
   mkdirSync(join(root, 'assets', 'icons'), { recursive: true });
   writeFileSync(join(root, 'assets', 'icons', 'icon.icns'), 'app-icon');
+  for (const size of ['256x256', '512x512']) writeFileSync(join(root, 'assets', 'icons', size + '.png'), 'icon-' + size);
+  // The libraries the ldd stub resolves on the "build system".
+  mkdirSync(join(root, 'system-lib'));
+  for (const name of ['libssl.so.3', 'libcrypto.so.3', 'libgomp.so.1', 'libstdc++.so.6', 'libgcc_s.so.1']) {
+    writeFileSync(join(root, 'system-lib', name), 'system ' + name);
+  }
   cpSync(repoFile('LICENSE'), join(root, 'LICENSE'));
   cpSync(repoFile('assets/licenses'), join(root, 'assets', 'licenses'), { recursive: true });
   setup?.(root);
@@ -51,6 +57,15 @@ mkdirSync(metal, { recursive: true });
 writeFileSync(metal + '/llama-server', 'staged-llama', { mode: 0o755 });
 writeFileSync(metal + '/libllama.1.dylib', 'staged-library');
 symlinkSync('libllama.1.dylib', metal + '/libllama.dylib');
+`);
+  writeFileSync(join(root, 'scripts/stage-appimage-tools.mjs'), String.raw`
+import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+appendFileSync(process.env.TEST_LOG, JSON.stringify({ command: 'stage-appimage-tools' }) + '\n');
+mkdirSync('target/appimage-tools', { recursive: true });
+writeFileSync('target/appimage-tools/runtime', 'pinned-runtime');
+writeFileSync('target/appimage-tools/appimagetool',
+  '#!/bin/sh\nexec "' + process.execPath + '" "' + join(process.cwd(), 'mock.mjs') + '" "$0" "$@"\n', { mode: 0o755 });
 `);
   const source = join(root, 'mock.mjs');
   writeFileSync(source, String.raw`
@@ -79,6 +94,22 @@ if (command === 'cargo' && args[0] === 'build') {
     .packages.find(({ name }) => name === 'rhythm').metadata.rhythm[validation ? 'validation' : 'production'].identifier;
   writeFileSync(join(output, 'rhythm'), 'cargo-binary ' + compiled, { mode: 0o755 });
 }
+if (command === 'ldd') {
+  // The app needs OpenSSL; llama.cpp also needs the C++ and OpenMP runtimes.
+  const missing = process.env.TEST_FAIL_AT === 'missing-library' ? 'libssl.so.3' : '';
+  const names = basename(args[0]) === 'rhythm' ? ['libssl.so.3', 'libcrypto.so.3', 'libgcc_s.so.1']
+    : ['libssl.so.3', 'libcrypto.so.3', 'libgomp.so.1', 'libstdc++.so.6', 'libgcc_s.so.1'];
+  console.log('\tlinux-vdso.so.1 (0x00007ffd5a1f2000)');
+  for (const name of names) {
+    console.log('\t' + name + ' => ' + (name === missing ? 'not found' : join(process.cwd(), 'system-lib', name) + ' (0x00007f3dbc3a9000)'));
+  }
+  console.log('\tlibc.so.6 => /usr/lib/libc.so.6 (0x00007f3dbb400000)');
+}
+if (command === 'appimagetool') {
+  assert.deepEqual([process.env.APPIMAGE_EXTRACT_AND_RUN, process.env.ARCH], ['1', 'x86_64']);
+  assert.ok(existsSync(join(args.at(-2), 'usr/bin/rhythm')));
+  writeFileSync(args.at(-1), 'final-appimage');
+}
 if (command === 'codesign' && args[0] === '-dvv') {
   console.error('CodeDirectory v=20500 flags=0x10002(' + process.env.TEST_SIGNATURE_FLAGS + ') hashes=3');
 }
@@ -106,7 +137,7 @@ if (command === 'tar') {
   writeFileSync(archive, 'stubbed tar archive bytes');
 }
 `);
-  for (const command of ['cargo', 'rustc', 'plutil', 'codesign', 'ditto', 'hdiutil', 'tar']) {
+  for (const command of ['cargo', 'rustc', 'plutil', 'codesign', 'ditto', 'hdiutil', 'tar', 'ldd']) {
     writeFileSync(join(root, 'bin', command), `#!/bin/sh\nexec "${process.execPath}" "${source}" "$0" "$@"\n`, { mode: 0o755 });
   }
   const pkg = { name: 'rhythm', version, authors: ['Hiyabye'], metadata: { rhythm: metadata } };
@@ -506,20 +537,100 @@ test('dev replaces stale llama.cpp resources and forwards app args to Cargo', op
   assert.equal(readFileSync(join(llama, 'metal/llama-server'), 'utf8'), 'staged-llama');
 });
 
-test('Linux runs and compiles the app but has no package yet', options, (t) => {
-  const linux = { platform: 'linux', rustHost: 'x86_64-unknown-linux-gnu' };
-  for (const args of [['build'], ['build', '--debug']]) {
-    const result = build(t, { ...linux, args });
-    assert.notEqual(result.status, 0);
-    assert.match(result.stderr, /Linux has no package yet \(#647\); build with --no-bundle/);
-    assert.deepEqual(result.commands, []);
+const linux = { platform: 'linux', rustHost: 'x86_64-unknown-linux-gnu' };
+const linuxImage = productName + '_' + version + '_x86_64.AppImage';
+
+test('Linux debug packs the validation app, its libraries, resources and notices into an AppImage', options, (t) => {
+  const result = build(t, { ...linux, args: ['build', '--debug'] });
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(result.commands, ['rustc', 'cargo', 'stage-llama', 'stage-appimage-tools', 'cargo', 'ldd', 'ldd', 'appimagetool']);
+  // Only package builds link the app against the bundled usr/lib.
+  const cargo = result.calls[4];
+  assert.deepEqual(cargo.args, ['build', '--locked', '-p', 'rhythm']);
+  assert.deepEqual(cargo.flags.split('\x1f'), ['-C', 'link-arg=-Wl,-rpath,$ORIGIN/../lib']);
+
+  const bundle = join(realpathSync(result.root), 'target/debug/bundle/appimage');
+  const appDir = join(bundle, 'Rhythm Validation.AppDir');
+  const at = (...path) => join(appDir, ...path);
+  assert.equal(readFileSync(at('usr/bin/rhythm'), 'utf8'), 'cargo-binary ' + identifier);
+  assert.ok(statSync(at('usr/bin/rhythm')).mode & 0o100);
+  assert.equal(readlinkSync(at('AppRun')), 'usr/bin/rhythm');
+  const system = (name) => 'system ' + name;
+  // OpenSSL for the app; nothing the GPU drivers share.
+  assert.deepEqual(readdirSync(at('usr/lib')).sort(), ['libcrypto.so.3', 'libssl.so.3']);
+  assert.equal(readFileSync(at('usr/lib/libssl.so.3'), 'utf8'), system('libssl.so.3'));
+  const llama = at('usr/share/rhythm/llama/metal');
+  assert.deepEqual(readdirSync(llama).sort(),
+    ['libcrypto.so.3', 'libgomp.so.1', 'libllama.1.dylib', 'libllama.dylib', 'libssl.so.3', 'libstdc++.so.6', 'llama-server']);
+  assert.equal(readFileSync(join(llama, 'libstdc++.so.6'), 'utf8'), system('libstdc++.so.6'));
+  assert.equal(readFileSync(join(llama, 'llama-server'), 'utf8'), 'staged-llama');
+  assert.deepEqual(result.calls.filter(({ command }) => command === 'ldd').map(({ args }) => args),
+    [[at('usr/bin/rhythm')], [join(llama, 'llama-server')]]);
+
+  const notices = at('usr/share/rhythm/licenses');
+  const expected = ['Rhythm-GPL-3.0.txt', ...readdirSync(repoFile('assets/licenses/'))
+    .filter((name) => name !== 'Microsoft-VC-Runtime-NOTICE.txt')];
+  assert.deepEqual(readdirSync(notices).sort(), expected.sort());
+  assert.deepEqual(readFileSync(join(notices, 'OpenSSL-Apache-2.0.txt')), readFileSync(repoFile('assets/licenses/OpenSSL-Apache-2.0.txt')));
+
+  assert.equal(readFileSync(at(identifier + '.desktop'), 'utf8'), [
+    '[Desktop Entry]', 'Type=Application', 'Name=Rhythm Validation', 'Exec=rhythm', 'Icon=' + identifier,
+    'Categories=Education;Office;', 'StartupWMClass=' + identifier, 'Terminal=false', 'X-AppImage-Version=' + version, '',
+  ].join('\n'));
+  assert.equal(readFileSync(at(identifier + '.png'), 'utf8'), 'icon-256x256');
+  assert.equal(readlinkSync(at('.DirIcon')), identifier + '.png');
+  for (const size of ['256x256', '512x512']) {
+    assert.equal(readFileSync(at('usr/share/icons/hicolor', size, 'apps', identifier + '.png'), 'utf8'), 'icon-' + size);
   }
+
+  const tools = join(realpathSync(result.root), 'target/appimage-tools');
+  const image = join(bundle, 'Rhythm Validation_' + version + '_x86_64.AppImage');
+  assert.deepEqual(result.calls.at(-1).args, ['--no-appstream', '--runtime-file', join(tools, 'runtime'), appDir, image]);
+  assert.equal(readFileSync(image, 'utf8'), 'final-appimage');
+  assert.ok(!existsSync(join(result.root, distribution)));
+});
+
+test('a keyed Linux release distributes the signed AppImage and its checksum', options, (t) => {
+  const result = build(t, { ...linux, env: signingEnv });
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(result.calls.filter(({ hasPrivateEnv }) => hasPrivateEnv).map(({ command }) => command), []);
+  assert.equal(result.calls.findLast(({ command }) => command === 'cargo').hasPublicKey, true);
+  assert.deepEqual(result.calls.findLast(({ command }) => command === 'cargo').flags.split('\x1f').slice(0, 2),
+    ['-C', 'link-arg=-Wl,-rpath,$ORIGIN/../lib']);
+  const output = join(result.root, distribution);
+  assert.deepEqual(readdirSync(output).sort(), [linuxImage, linuxImage + '.sha256', linuxImage + '.sig']);
+  const bytes = readFileSync(join(output, linuxImage));
+  assert.equal(bytes.toString(), 'final-appimage');
+  const digest = createHash('sha256').update(bytes).digest('hex');
+  assert.equal(readFileSync(join(output, linuxImage + '.sha256'), 'utf8'), digest + '  ' + linuxImage + '\n');
+  verifyArtifact({
+    bytes, fileName: linuxImage, signature: readFileSync(join(output, linuxImage + '.sig'), 'utf8'),
+    publicKey: signingEnv.RHYTHM_UPDATER_PUBKEY, version,
+  });
+
+  const unkeyed = build(t, linux);
+  assert.equal(unkeyed.status, 0, unkeyed.stderr);
+  assert.deepEqual(readdirSync(join(unkeyed.root, distribution)).sort(), [linuxImage, linuxImage + '.sha256']);
+});
+
+test('a library the build system lacks stops the Linux package before distribution', options, (t) => {
+  const result = build(t, { ...linux, failAt: 'missing-library' });
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /libssl\.so\.3, needed by .*rhythm, is not installed on this system/);
+  assert.ok(!result.commands.includes('appimagetool'));
+  assert.ok(!existsSync(join(result.root, distribution)));
+});
+
+test('Linux no-bundle and dev compile without the AppImage tools or run path', options, (t) => {
   const compiled = build(t, { ...linux, args: ['build', '--debug', '--no-bundle'] });
   assert.equal(compiled.status, 0, compiled.stderr);
   assert.deepEqual(compiled.commands, ['rustc', 'cargo', 'stage-llama', 'cargo']);
   assert.deepEqual(compiled.calls[3].args, ['build', '--locked', '-p', 'rhythm']);
+  assert.equal(compiled.calls[3].flags, undefined);
+  assert.ok(!existsSync(join(compiled.root, 'target/debug/bundle')));
   const dev = build(t, { ...linux, args: ['dev'] });
   assert.equal(dev.status, 0, dev.stderr);
+  assert.deepEqual(dev.commands, ['rustc', 'cargo', 'stage-llama', 'cargo']);
   assert.deepEqual(dev.calls.at(-1).args, ['run', '--locked', '-p', 'rhythm', '--']);
   // The staged build (the stub stages a macOS layout) sits where a Cargo-output
   // executable finds its resources.

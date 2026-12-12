@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, 
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { desktop } from '../scripts/desktop-windows.mjs';
-import { macosLicenses, windowsLicenses } from '../scripts/licenses.mjs';
+import { linuxLicenses, macosLicenses, windowsLicenses } from '../scripts/licenses.mjs';
 import { nsisPin, stageNsis } from '../scripts/stage-nsis.mjs';
 import { verifyArtifact } from '../scripts/verify-update.mjs';
 import { signingEnv } from './fixtures/updater-signing/fixture.mjs';
@@ -519,11 +519,15 @@ test('a fresh per-user install keeps the default folder under Programs', () => {
   assert.match(check, /\$installDir = Join-Path \$env:LOCALAPPDATA "Programs\\\$product"/);
 });
 
-test('both platforms include the updater notices and Windows includes the VC runtime notice', () => {
+test('every platform includes the shared notices plus only its own', () => {
   const licenses = readdirSync(new URL('../assets/licenses/', import.meta.url)).map((name) => 'assets/licenses/' + name);
-  const windowsOnly = 'assets/licenses/Microsoft-VC-Runtime-NOTICE.txt';
-  assert.deepEqual([...windowsLicenses.values()].sort(), ['LICENSE', ...licenses].sort());
-  assert.deepEqual([...macosLicenses.values()].sort(), ['LICENSE', ...licenses.filter((path) => path !== windowsOnly)].sort());
+  const windowsOnly = ['assets/licenses/Microsoft-VC-Runtime-NOTICE.txt'];
+  const linuxOnly = ['AppImage-runtime-NOTICE.txt', 'OpenSSL-Apache-2.0.txt', 'GCC-Runtime-Library-Exception-3.1.txt']
+    .map((name) => 'assets/licenses/' + name);
+  const shared = licenses.filter((path) => !windowsOnly.includes(path) && !linuxOnly.includes(path));
+  assert.deepEqual([...macosLicenses.values()].sort(), ['LICENSE', ...shared].sort());
+  assert.deepEqual([...windowsLicenses.values()].sort(), ['LICENSE', ...shared, ...windowsOnly].sort());
+  assert.deepEqual([...linuxLicenses.values()].sort(), ['LICENSE', ...shared, ...linuxOnly].sort());
 });
 
 // Minimal NSIS preprocessor for scripts/installer-hooks.nsh: expands macros,
