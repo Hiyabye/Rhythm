@@ -419,6 +419,13 @@ fn init_ui(backend: Backend, commands: shell::Commands, cx: &mut App) {
 /// `failure` once `WAIT` has passed in real time (core answers in real
 /// time, and a frame of a long list takes much longer than a test-clock
 /// step, so counting steps would let a failing wait run for minutes).
+///
+/// Each step sleeps in real time for core, then moves GPUI's clock by
+/// exactly `STEP`, so a frame that started an animation is at most one
+/// step old when `done` sees it. It never awaits a GPUI timer: with
+/// parking allowed, the scheduler would park the thread for up to 100 ms
+/// at a time and add every millisecond slept to the clock, and on a slow
+/// machine an animation could finish before the test looked (#657).
 async fn settle(
     cx: &mut TestAppContext,
     failure: &str,
@@ -432,7 +439,8 @@ async fn settle(
             return;
         }
         assert!(Instant::now() < deadline, "{failure} within {WAIT:?}");
-        cx.executor().timer(STEP).await;
+        cx.executor().advance_clock(STEP);
+        std::thread::sleep(STEP);
     }
 }
 
