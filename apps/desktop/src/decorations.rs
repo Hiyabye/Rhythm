@@ -4,7 +4,7 @@
 //! there `frame` returns the content unchanged.
 
 use gpui_kit::{
-    component::{StyledExt as _, TitleBar},
+    component::{StyledExt as _, TitleBar, TITLE_BAR_HEIGHT},
     *,
 };
 
@@ -12,6 +12,46 @@ use gpui_kit::{
 /// the window: GPUI's Linux double-click distance, so a press that can still
 /// be half of a double-click never hands the pointer to the compositor.
 const MOVE_THRESHOLD: Pixels = px(5.);
+
+/// gpui-component's shadow margin on Linux (`SHADOW_SIZE` in its
+/// `window_border.rs`), which its root also hands GPUI as the client inset
+/// from the first render on.
+const SHADOW: Pixels = px(20.);
+/// The frame's border on each side that is not tiled (`BORDER_SIZE`).
+const BORDER: Pixels = px(1.);
+
+/// The room a client-decorated window takes around its content when it is
+/// tiled on no side: the shadow margin and border of gpui-component's frame
+/// on every side, and the title bar. Zero where the system draws the frame.
+fn frame_room(window: &Window) -> Size<Pixels> {
+    if !matches!(window.window_decorations(), Decorations::Client { .. }) {
+        return Size::default();
+    }
+    let edge = window.client_inset().unwrap_or(SHADOW) + BORDER;
+    size(edge + edge, edge + edge + TITLE_BAR_HEIGHT)
+}
+
+/// The `frame_room` of the last window built.
+struct Room(Size<Pixels>);
+
+impl Global for Room {}
+
+/// What to add to the content size a new window should have. GPUI sizes a
+/// client-decorated window by its whole surface, frame included, so a window
+/// opened at its content size shows that much less content. Growing it once
+/// it exists does not hold: GNOME's next configure carries the first frame's
+/// size back. GPUI cannot tell which frame a window gets before it exists, so
+/// this is what the windows built so far got; zero before the first one.
+pub(crate) fn room(cx: &App) -> Size<Pixels> {
+    cx.try_global::<Room>()
+        .map_or(Size::default(), |room| room.0)
+}
+
+/// Records the frame of a window being built, for the windows that follow.
+/// Call it from each window's build closure.
+pub(crate) fn learn(window: &Window, cx: &mut App) {
+    cx.set_global(Room(frame_room(window)));
+}
 
 /// Puts a title bar with the window's title and the desktop's window buttons
 /// above a window's content. The frame itself (shadow, border, resize edges)

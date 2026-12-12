@@ -1,7 +1,7 @@
 //! Placement, geometry and close-generation rules, in logical pixels. No window
 //! or display exists here.
 use super::{content_bounds, geometry, placement, MiniGeometry, Placement, Screen, WindowState};
-use gpui_kit::{point, px, size, Bounds, WindowBounds};
+use gpui_kit::{point, px, size, Bounds, Size, WindowBounds};
 
 fn screen(x: f32, y: f32, width: f32, height: f32) -> Screen {
     Screen {
@@ -138,7 +138,7 @@ fn a_windowed_window_saves_its_content_size_at_its_frame_origin() {
     // macOS reports the frame (a 28-point title bar) as windowed bounds.
     let frame = Bounds::new(point(px(100.), px(50.)), size(px(380.), px(508.)));
     let content = size(px(380.), px(480.));
-    let kept = content_bounds(WindowBounds::Windowed(frame), content);
+    let kept = content_bounds(WindowBounds::Windowed(frame), content, Size::default());
     assert_eq!(kept, Bounds::new(point(px(100.), px(50.)), content));
     // Saved and reopened, it keeps 380×480 instead of gaining a title bar.
     assert_eq!(
@@ -154,12 +154,35 @@ fn a_windowed_window_saves_its_content_size_at_its_frame_origin() {
     let restore = Bounds::new(point(px(10.), px(20.)), size(px(400.), px(500.)));
     let screen = size(px(1440.), px(875.));
     assert_eq!(
-        content_bounds(WindowBounds::Maximized(restore), screen),
+        content_bounds(WindowBounds::Maximized(restore), screen, Size::default()),
         restore
     );
     assert_eq!(
-        content_bounds(WindowBounds::Fullscreen(restore), screen),
+        content_bounds(WindowBounds::Fullscreen(restore), screen, Size::default()),
         restore
+    );
+}
+
+#[test]
+fn a_frame_the_app_draws_is_left_out_of_the_saved_size() {
+    // GNOME on Wayland: the surface holds the shadow, border and title bar
+    // around the 380×480 content the window was opened with.
+    let room = size(px(42.), px(76.));
+    let surface = size(px(422.), px(556.));
+    let windowed = Bounds::new(point(px(0.), px(0.)), surface);
+    assert_eq!(
+        content_bounds(WindowBounds::Windowed(windowed), surface, room).size,
+        size(px(380.), px(480.))
+    );
+    // Maximized: the restore bounds are the floating surface.
+    assert_eq!(
+        content_bounds(
+            WindowBounds::Maximized(windowed),
+            size(px(2048.), px(1100.)),
+            room
+        )
+        .size,
+        size(px(380.), px(480.))
     );
 }
 
