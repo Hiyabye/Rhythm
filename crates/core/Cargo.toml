@@ -51,6 +51,10 @@ keyring = { version = "4.2", default-features = false, features = ["v1", "apple-
 [target.'cfg(target_os = "linux")'.dependencies]
 zbus = { version = "6.6", default-features = false, features = ["tokio", "proxy"] }
 futures-core = "0.3"
+# The Cybercampus login in the Secret Service (GNOME Keyring, KWallet; #647),
+# through keyring's zbus store. That store runs zbus 5 on its own executor,
+# the zbus GPUI already builds on Linux, not the zbus 6 above.
+keyring = { version = "4.2", default-features = false, features = ["v1"] }
 [target.'cfg(windows)'.dependencies]
 # Job objects tie the embedding server to Rhythm; disk and memory checks; the
 # WinRT toast sender with its shortcut, protocol and settings checks.
