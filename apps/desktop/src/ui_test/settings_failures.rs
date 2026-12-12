@@ -428,10 +428,10 @@ async fn notifications(
 /// 자동 동기화's switch; its group title has the same name.
 const SYNC: &str = "scheduler-enabled";
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
 const REQUEST: &str = "운영체제 알림 권한 요청";
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
 #[gpui_kit::test]
 async fn notification_permission_is_read_without_prompting(cx: &mut TestAppContext) {
     let harness = notifications(cx, Authorization::NotDetermined, &[], None).await;
@@ -451,7 +451,7 @@ async fn notification_permission_is_read_without_prompting(cx: &mut TestAppConte
     harness.finish(cx).await;
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
 #[gpui_kit::test]
 async fn unavailable_notification_permission_cannot_be_requested(cx: &mut TestAppContext) {
     let harness = notifications(cx, Authorization::Unavailable, &[], None).await;
@@ -469,17 +469,8 @@ async fn unavailable_notification_permission_cannot_be_requested(cx: &mut TestAp
             "이 환경에서는 권한을 확인할 수 없습니다."
         ));
         assert_eq!(window.find_by_label(REQUEST).disabled(), Some(true));
-        // Linux has no sender, so 알림 cannot be turned on there (#647);
         // macOS leaves the switch to the person.
-        let linux = cfg!(not(target_os = "macos"));
-        assert_eq!(
-            window.find_by_label("알림 활성화").disabled() == Some(true),
-            linux
-        );
-        assert_eq!(
-            has_label_text(window, "Linux에서는 아직 알림을 보낼 수 없습니다."),
-            linux
-        );
+        assert_ne!(window.find_by_label("알림 활성화").disabled(), Some(true));
         click_in(window, "page", REQUEST, cx);
     });
     assert!(
@@ -492,9 +483,53 @@ async fn unavailable_notification_permission_cannot_be_requested(cx: &mut TestAp
     harness.finish(cx).await;
 }
 
+/// Linux has no permission prompt: the row offers only the refresh, and 알림
+/// turns on only while a notification server answers (#647).
+#[cfg(target_os = "linux")]
+async fn linux_permission_row(cx: &mut TestAppContext, status: Authorization, available: bool) {
+    const UNREACHABLE: &str =
+        "알림 서비스에 연결하지 못했습니다. 데스크톱의 알림 설정을 확인해 주세요.";
+    let refresh = "알림 권한 상태 새로고침";
+    let harness = notifications(cx, status, &[], None).await;
+    harness
+        .until(cx, |window, _| enabled(window, refresh))
+        .await;
+    harness.read(cx, |window, _| {
+        assert!(!shown(window, "운영체제 알림 권한 요청"));
+        assert!(!shown(window, "권한 요청 설명"));
+        assert!(has_label_text(
+            window,
+            if available {
+                "허용됨"
+            } else {
+                "이 환경에서 사용할 수 없음"
+            }
+        ));
+        assert_eq!(has_label_text(window, UNREACHABLE), !available);
+        assert_eq!(
+            window.find_by_label("알림 활성화").disabled() == Some(true),
+            !available
+        );
+    });
+    assert_eq!(harness.app.calls_for_test(TestCall::NotificationRequest), 0);
+    harness.finish(cx).await;
+}
+
+#[cfg(target_os = "linux")]
+#[gpui_kit::test]
+async fn linux_with_a_notification_server_offers_no_permission_request(cx: &mut TestAppContext) {
+    linux_permission_row(cx, Authorization::Authorized, true).await;
+}
+
+#[cfg(target_os = "linux")]
+#[gpui_kit::test]
+async fn linux_without_a_notification_server_keeps_notifications_off(cx: &mut TestAppContext) {
+    linux_permission_row(cx, Authorization::Unavailable, false).await;
+}
+
 /// Opens 알림·백그라운드 with the OS authorization `before`, an explicit
 /// request answered by `after` in place of the OS, and 권한 요청 ready.
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
 async fn requesting(
     cx: &mut TestAppContext,
     before: Authorization,
@@ -511,7 +546,7 @@ async fn requesting(
 
 /// Clicks 권한 요청 and waits until its answer is in and the button works
 /// again.
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
 async fn request(harness: &Harness, cx: &mut TestAppContext) {
     harness.read(cx, |window, cx| click_in(window, "page", REQUEST, cx));
     harness
@@ -522,7 +557,7 @@ async fn request(harness: &Harness, cx: &mut TestAppContext) {
         .await;
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
 #[gpui_kit::test]
 async fn notification_permission_is_granted_only_after_an_explicit_request(
     cx: &mut TestAppContext,
@@ -541,7 +576,7 @@ async fn notification_permission_is_granted_only_after_an_explicit_request(
     harness.finish(cx).await;
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
 #[gpui_kit::test]
 async fn denied_notification_permission_stays_denied_after_a_request(cx: &mut TestAppContext) {
     let harness = requesting(cx, Authorization::Denied, Authorization::Denied).await;
@@ -560,7 +595,7 @@ async fn denied_notification_permission_stays_denied_after_a_request(cx: &mut Te
     harness.finish(cx).await;
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
 #[gpui_kit::test]
 async fn an_unavailable_request_answer_does_not_claim_permission(cx: &mut TestAppContext) {
     let harness = requesting(cx, Authorization::NotDetermined, Authorization::Unavailable).await;
@@ -580,17 +615,17 @@ async fn an_unavailable_request_answer_does_not_claim_permission(cx: &mut TestAp
     harness.finish(cx).await;
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
 const WAITING: &str = "응답을 기다리는 중";
 
 /// Makes the main window inactive, then active again.
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
 fn refocus(harness: &Harness, cx: &mut TestAppContext) {
     gpui_kit::VisualTestContext::from_window(harness.window, cx).deactivate_window();
     harness.read(cx, |window, _| window.activate_window());
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
 #[gpui_kit::test]
 async fn an_unanswered_request_waits_and_shows_the_answer_when_the_window_is_active_again(
     cx: &mut TestAppContext,
@@ -646,7 +681,7 @@ async fn an_unanswered_request_waits_and_shows_the_answer_when_the_window_is_act
 
 /// Opens 알림·백그라운드 with the permission not determined and makes an
 /// explicit request that macOS leaves unanswered, so the row waits.
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
 async fn waiting(cx: &mut TestAppContext) -> Harness {
     let harness = notifications(cx, Authorization::NotDetermined, &[], None).await;
     harness.app.script_permission_request_pending_for_test();
@@ -658,7 +693,7 @@ async fn waiting(cx: &mut TestAppContext) -> Harness {
     harness
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
 #[gpui_kit::test]
 async fn a_denied_read_ends_the_wait(cx: &mut TestAppContext) {
     let harness = waiting(cx).await;
@@ -675,7 +710,7 @@ async fn a_denied_read_ends_the_wait(cx: &mut TestAppContext) {
     harness.finish(cx).await;
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
 #[gpui_kit::test]
 async fn a_failed_request_ends_the_wait(cx: &mut TestAppContext) {
     let harness = waiting(cx).await;
@@ -694,7 +729,7 @@ async fn a_failed_request_ends_the_wait(cx: &mut TestAppContext) {
     harness.finish(cx).await;
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
 #[gpui_kit::test]
 async fn activation_during_a_request_reads_nothing(cx: &mut TestAppContext) {
     let harness = requesting(cx, Authorization::NotDetermined, Authorization::Authorized).await;
@@ -725,7 +760,7 @@ async fn activation_during_a_request_reads_nothing(cx: &mut TestAppContext) {
 }
 
 /// The open notifications part of 알림·백그라운드.
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
 fn notifications_pane(
     harness: &Harness,
     cx: &mut TestAppContext,
@@ -739,7 +774,7 @@ fn notifications_pane(
     .expect("the notifications part is open")
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
 #[gpui_kit::test]
 async fn an_activation_read_overtaken_by_a_request_is_dropped(cx: &mut TestAppContext) {
     let harness = requesting(cx, Authorization::NotDetermined, Authorization::Authorized).await;

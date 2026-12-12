@@ -1,6 +1,6 @@
 use super::notification::{self, DeliveryItem};
 use crate::notification::permission::Authorization;
-#[cfg(any(windows, target_os = "macos"))]
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 use crate::shell::Event;
 use crate::shell::Ui;
 use crate::storage::proactive::QUIET_HOURS_REASON;
@@ -71,7 +71,7 @@ impl ResponseTasks {
         self.0.len() >= MAX_PENDING_RESPONSE_TASKS
     }
 
-    #[cfg(any(target_os = "macos", test))]
+    #[cfg(any(target_os = "macos", target_os = "linux", test))]
     pub(super) fn spawn(&mut self, task: impl Future<Output = ()> + Send + 'static) -> bool {
         if self.is_full() {
             return false;
@@ -86,16 +86,16 @@ impl ResponseTasks {
 }
 
 pub(super) struct NotificationState {
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     pending_activation: Arc<Mutex<Option<notification::NotificationActivation>>>,
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     pub(super) pending_reminder: Arc<Mutex<Option<String>>>,
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     pub(super) accepting_callbacks: Arc<AtomicBool>,
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     pub(super) callback_gate: Arc<Mutex<()>>,
     pub(super) response_tasks: ResponseTasks,
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     pub(super) operation_gate: Arc<AdmissionGate>,
 }
 
@@ -177,16 +177,16 @@ impl Scheduler {
         let user_agent = self.user_agent;
         let operation_gate = self.operation_gate.clone();
         let mut notification_state = NotificationState {
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
             pending_activation: self.pending_activation.clone(),
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
             pending_reminder: self.pending_reminder.clone(),
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
             accepting_callbacks: self.accepting_callbacks.clone(),
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
             callback_gate: self.callback_gate.clone(),
             response_tasks: ResponseTasks::default(),
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
             operation_gate: operation_gate.clone(),
         };
         let (done_sender, done_receiver) = oneshot::channel();
@@ -894,13 +894,13 @@ fn reserve_locked(store: &Store, items: Vec<DeliveryItem>) -> Result<Vec<Deliver
 
 /// Records that the OS accepted the notification. A failure here would let the
 /// lease expire and send it again, so the write is retried once and logged.
-#[cfg(any(windows, target_os = "macos", test))]
+#[cfg(any(windows, target_os = "macos", target_os = "linux", test))]
 fn mark_attempted(store: &Store, attempts: &[(i64, u32)]) -> Result<(), String> {
     retry_once(|| store.proactive_mark_attempted_batch(attempts).map(|_| ()))
         .inspect_err(|error| eprintln!("Proactive notification attempt record: {error}"))
 }
 
-#[cfg(any(windows, target_os = "macos", test))]
+#[cfg(any(windows, target_os = "macos", target_os = "linux", test))]
 pub(super) fn retry_once(mut operation: impl FnMut() -> Result<(), String>) -> Result<(), String> {
     operation().or_else(|_| operation())
 }
@@ -1153,8 +1153,7 @@ async fn discover_and_deliver(
             crate::notification::windows::show,
         )?;
     }
-    // No sender on Linux yet (#647); the reserved batch below is not sent.
-    #[cfg(not(any(windows, target_os = "macos")))]
+    #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
     let _ = (shell, stop);
     #[cfg(not(windows))]
     let deliver = reserve_delivery_batch(store, deliver)?;
@@ -1162,16 +1161,16 @@ async fn discover_and_deliver(
     if deliver.is_empty() {
         return Ok(());
     }
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     let attempts = deliver
         .iter()
         .map(|item| (item.event_id, item.attempt_count))
         .collect::<Vec<_>>();
     // A clone: waiting on the loop's own receiver would mark the stop seen,
     // and the loop's `stop.changed()` would then miss it.
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     let mut stopping = stop.clone();
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     let sent = match crate::notification::bounded(notification::show_digest(&deliver), async {
         let _ = stopping.wait_for(|stopped| *stopped).await;
     })
@@ -1183,7 +1182,7 @@ async fn discover_and_deliver(
             return with_store(store, |store| mark_attempted(store, &attempts));
         }
     };
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     match sent {
         Ok(Some(handle)) => {
             with_store(store, |store| mark_attempted(store, &attempts))?;
@@ -1197,7 +1196,7 @@ async fn discover_and_deliver(
             notifications.response_tasks.spawn(async move {
                 let response = tokio::select! {
                     _ = stop.changed() => return,
-                    response = handle.response() => response,
+                    response = handle.activated() => response,
                 };
                 let Ok(_lease) = operation_gate.shared().await else {
                     return;
@@ -1209,8 +1208,8 @@ async fn discover_and_deliver(
                     return;
                 }
                 match response {
-                    Ok(response) => {
-                        if crate::notification::is_activation(&response) {
+                    Ok(activated) => {
+                        if activated {
                             if let Some(activation) = notification::activation_for_items(&deliver) {
                                 if !accepting_callbacks.load(Ordering::Acquire) {
                                     return;

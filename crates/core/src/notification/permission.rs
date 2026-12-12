@@ -1,6 +1,7 @@
 //! The operating system's notification authorization (macOS
-//! UNUserNotificationCenter; on Windows the installed connection). The app's
-//! commands only wrap these.
+//! UNUserNotificationCenter; on Windows the installed connection; on Linux
+//! whether a freedesktop notification server answers). The app's commands
+//! only wrap these.
 #[cfg(target_os = "macos")]
 const CALLBACK_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
 
@@ -186,7 +187,8 @@ mod macos {
 /// The operating system's notification authorization. macOS reports every
 /// state; Windows only
 /// `authorized`, `denied`, `not_determined` (no notifier setting yet) and
-/// `unavailable`; a timeout or a failed check is `unavailable`.
+/// `unavailable`; Linux only `authorized` and `unavailable`; a timeout or a
+/// failed check is `unavailable`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Authorization {
     NotDetermined,
@@ -208,7 +210,8 @@ impl Authorization {
 
 /// Reads the operating system's notification authorization without prompting.
 /// On Windows this is notification availability plus installed protocol
-/// ownership; other non-macOS hosts report unavailable.
+/// ownership; on Linux whether a notification server answers; other hosts
+/// report unavailable.
 pub async fn notification_authorization_status() -> Authorization {
     #[cfg(target_os = "macos")]
     {
@@ -218,7 +221,11 @@ pub async fn notification_authorization_status() -> Authorization {
     {
         super::windows::authorization()
     }
-    #[cfg(not(any(target_os = "macos", windows)))]
+    #[cfg(target_os = "linux")]
+    {
+        super::linux::authorization().await
+    }
+    #[cfg(not(any(target_os = "macos", windows, target_os = "linux")))]
     {
         Authorization::Unavailable
     }
@@ -272,7 +279,8 @@ impl NotificationConnectionResult {
 
 /// Invoked only by an explicit user action. macOS asks for authorization;
 /// Windows has no prompt, so it checks the installed connection and sends one
-/// test notification without changing Windows settings.
+/// test notification without changing Windows settings; Linux has no prompt
+/// either and reads the server again.
 pub async fn request_permission() -> Result<NotificationConnectionResult, String> {
     #[cfg(target_os = "macos")]
     let (status, test_notification_requested, answer_pending) =
@@ -288,7 +296,10 @@ pub async fn request_permission() -> Result<NotificationConnectionResult, String
                 .map_err(|_| "알림 연결을 확인하지 못했습니다.".to_string())??;
         (status, requested, false)
     };
-    #[cfg(not(any(target_os = "macos", windows)))]
+    #[cfg(target_os = "linux")]
+    let (status, test_notification_requested, answer_pending) =
+        (super::linux::authorization().await, false, false);
+    #[cfg(not(any(target_os = "macos", windows, target_os = "linux")))]
     let (status, test_notification_requested, answer_pending) =
         (Authorization::Unavailable, false, false);
     Ok(NotificationConnectionResult {
@@ -298,7 +309,7 @@ pub async fn request_permission() -> Result<NotificationConnectionResult, String
     })
 }
 
-#[cfg(all(test, not(any(target_os = "macos", windows))))]
+#[cfg(all(test, not(any(target_os = "macos", windows, target_os = "linux"))))]
 mod tests {
     use super::Authorization;
 

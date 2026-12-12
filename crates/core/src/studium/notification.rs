@@ -6,7 +6,7 @@ use crate::{
     shell::{Event, Ui},
     storage::SharedStore,
 };
-#[cfg(any(target_os = "macos", test))]
+#[cfg(any(target_os = "macos", target_os = "linux", test))]
 use std::time::Duration;
 use std::{
     collections::BTreeMap,
@@ -64,10 +64,8 @@ struct PendingActivation {
 
 pub struct Notifications {
     store: SharedStore,
-    #[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))] // Linux sender: #647
     controller: Weak<Controller>,
     gate: Arc<AdmissionGate>,
-    #[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))] // Linux sender: #647
     shell: Option<Ui>,
     /// Where the receiver runs; `start` may be called outside any runtime.
     runtime: Handle,
@@ -397,19 +395,19 @@ impl Notifications {
                 "좌석 알림 전달 결과를 확인하지 못했습니다. 자동 재전송하지 않습니다.".into()
             })
         }
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
         {
             use std::{
                 future::Future,
                 task::{Context, Poll, Waker},
             };
             let (title, body) = text(&candidate)?;
+            // Before the reservation: a desktop without a notification
+            // server consumes no latch or rate slot.
             let mut sending = Box::pin(
-                mac_usernotifications::Notification::new()
-                    .title(title)
-                    .message(body)
-                    .timeout(Duration::from_secs(1_800))
-                    .send(),
+                crate::notification::native::sender()
+                    .await?
+                    .send(title, body),
             );
             let first = {
                 let store = self
@@ -422,10 +420,12 @@ impl Notifications {
                     return Ok(());
                 }
                 // mac-usernotifications 0.3.1 dispatches its OS worker on the
-                // first poll, before awaiting acceptance. Begin that handoff
-                // under the same Store boundary as disable, then release the
-                // lock before awaiting anything. Re-poll installs our real
-                // task waker if the OS has not responded synchronously.
+                // first poll, before awaiting acceptance, and the Linux sender
+                // writes its message then whenever the bus takes it at once.
+                // Begin that handoff under the same Store boundary as
+                // disable, then release the lock before awaiting anything.
+                // Re-poll installs our real task waker if the OS has not
+                // responded synchronously.
                 sending
                     .as_mut()
                     .poll(&mut Context::from_waker(Waker::noop()))
@@ -454,19 +454,17 @@ impl Notifications {
                 let response = tokio::select! {
                     biased;
                     _ = super::cancelled(&run.cancel) => return,
-                    response = tokio::time::timeout(Duration::from_secs(1_805), handle.response()) => response,
+                    response = tokio::time::timeout(Duration::from_secs(1_805), handle.activated()) => response,
                 };
-                if let Ok(Ok(response)) = response {
-                    if crate::notification::is_activation(&response) {
-                        if let Err(error) = owner.activate(&run, &token).await {
-                            if !owner.cancelled(&run) { owner.record_error(error); }
-                        }
+                if let Ok(Ok(true)) = response {
+                    if let Err(error) = owner.activate(&run, &token).await {
+                        if !owner.cancelled(&run) { owner.record_error(error); }
                     }
                 }
             });
             Ok(())
         }
-        #[cfg(not(any(windows, target_os = "macos")))]
+        #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
         {
             let _ = (candidate, responses, token);
             Err("이 운영체제에서는 좌석 알림을 사용할 수 없습니다.".into())
@@ -474,7 +472,6 @@ impl Notifications {
     }
 
     /// Caller holds Store before locking the controller, matching publication.
-    #[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))] // Linux sender: #647
     fn current(&self, run: &Run, candidate: &AlertCandidate) -> Result<bool, String> {
         self.gate.ensure_open()?;
         Ok(!self.cancelled(run)
@@ -500,7 +497,6 @@ impl Notifications {
         self.activate(&run, token).await
     }
 
-    #[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))] // Linux sender: #647
     async fn activate(&self, run: &Arc<Run>, token: &str) -> Result<bool, String> {
         let _lease = self.gate.shared().await?;
         let _callback = self
@@ -574,7 +570,6 @@ pub fn token_from_uri(uri: &str) -> Option<&str> {
     crate::windows_identity::current().studium_token_from_uri(uri)
 }
 
-#[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))] // Linux sender: #647
 fn text(candidate: &AlertCandidate) -> Result<(String, String), String> {
     let room = rooms::get(&candidate.room_id)?;
     Ok((

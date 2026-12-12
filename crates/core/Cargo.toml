@@ -45,6 +45,12 @@ block2 = "0.6.2"
 mac-usernotifications = { version = "=0.3.1", default-features = false }
 objc2-user-notifications = { version = "0.3.2", features = ["block2", "UNUserNotificationCenter", "UNNotificationSettings"] }
 keyring = { version = "4.2", default-features = false, features = ["v1", "apple-native-keyring-store"] }
+# The freedesktop notification sender (#647). D-Bus connections run on the
+# Tokio runtime the shell passes in, so core keeps no runtime of its own;
+# `futures-core` is the trait zbus's signal streams implement.
+[target.'cfg(target_os = "linux")'.dependencies]
+zbus = { version = "6.6", default-features = false, features = ["tokio", "proxy"] }
+futures-core = "0.3"
 [target.'cfg(windows)'.dependencies]
 # Job objects tie the embedding server to Rhythm; disk and memory checks; the
 # WinRT toast sender with its shortcut, protocol and settings checks.

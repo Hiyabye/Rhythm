@@ -1,14 +1,19 @@
 //! Native notification plumbing shared by the scheduler's notices, todo
-//! reminders and seat alerts: the OS authorization check and, on Windows, the
-//! WinRT toast sender and its protocol activation.
+//! reminders and seat alerts: the OS authorization check, the macOS and
+//! Linux senders (`native`) and, on Windows, the WinRT toast sender and its
+//! protocol activation.
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+pub(crate) mod native;
 pub mod permission;
 #[cfg(windows)]
 pub mod windows;
 
 /// Whether the user really opened a macOS notification: the default action
 /// (a click on the body), not a dismissal or the crate's 30-minute timeout.
-/// Every macOS response handler (notices, todo reminders, seat alerts) ignores
-/// the other responses.
+/// `native::Sent::activated` answers with it for every sender of notices,
+/// todo reminders and seat alerts.
 #[cfg(target_os = "macos")]
 pub(crate) fn is_activation(
     response: &mac_usernotifications::response::NotificationResponse,
@@ -21,13 +26,13 @@ pub(crate) fn is_activation(
         )
 }
 
-/// How long an OS handoff (a macOS `send`) may take before its outcome is
-/// treated as unknown.
-#[cfg(any(target_os = "macos", test))]
+/// How long an OS handoff (a macOS or Linux `send`) may take before its
+/// outcome is treated as unknown.
+#[cfg(any(target_os = "macos", target_os = "linux", test))]
 pub(crate) const HANDOFF_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
 
 /// How a bounded OS handoff ended.
-#[cfg(any(target_os = "macos", test))]
+#[cfg(any(target_os = "macos", target_os = "linux", test))]
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Handoff<T> {
     Sent(T),
@@ -43,7 +48,7 @@ pub(crate) enum Handoff<T> {
 /// OS on that first poll, so even a stop that is already set lets the handoff
 /// begin. A stopped or timed-out handoff may therefore still reach the user;
 /// the caller records it as attempted and never replays it.
-#[cfg(any(target_os = "macos", test))]
+#[cfg(any(target_os = "macos", target_os = "linux", test))]
 pub(crate) async fn bounded<T>(
     send: impl std::future::Future<Output = T>,
     stop: impl std::future::Future<Output = ()>,

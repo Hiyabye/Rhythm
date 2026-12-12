@@ -284,7 +284,7 @@ Notification sensitivity modes are **important**, **interested** and **all**, wi
 
 Permission status and permission requests are separate from the in-app switch. When the native status/request API is unavailable, Settings says so and disables the request rather than implying authorization or delivery. Notification history labels a handoff as unconfirmed and activation as opened; dismissals and expiry are not represented as clicks.
 
-On macOS, **권한 요청** (accessible name 운영체제 알림 권한 요청) asks for permission only when pressed. Windows has no prompt: notifications can be enabled only when Windows settings allow them, and **시험 알림** (시험 알림으로 연결 확인) sends one test notification. Notification history shows the ten most recent items with **모두 보기** for the rest. AI does not run to prepare notifications. What has been observed natively is in [the roadmap](ROADMAP.md#verification-status).
+On macOS, **권한 요청** (accessible name 운영체제 알림 권한 요청) asks for permission only when pressed. Windows has no prompt: notifications can be enabled only when Windows settings allow them, and **시험 알림** (시험 알림으로 연결 확인) sends one test notification. Linux has no prompt either: notifications can be enabled only while the desktop's notification server answers. Notification history shows the ten most recent items with **모두 보기** for the rest. AI does not run to prepare notifications. What has been observed natively is in [the roadmap](ROADMAP.md#verification-status).
 
 ## Local intelligence surfaces
 
