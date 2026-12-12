@@ -4,9 +4,9 @@ name: Release (tag, draft)
 # packages on both platforms, generates and verifies `latest.json`, and
 # attaches everything to a draft release. Builds stay without OS code signing;
 # the updater signature (minisign) only proves the package came from us.
-# The maintainer reviews and publishes the draft, which is when installed apps
-# see the update. Signing secrets live in the `release` environment, which
-# requires reviewer approval; the public key is a repository variable.
+# Installed apps see the update once the verified draft is published
+# (AGENTS.md "Releases"). Signing secrets live in the `release` environment,
+# which requires reviewer approval; the public key is a repository variable.
 on:
   push:
     tags: ['v*.*.*']
