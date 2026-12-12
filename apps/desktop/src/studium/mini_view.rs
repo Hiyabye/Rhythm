@@ -755,16 +755,20 @@ impl Render for MiniView {
                                     ),
                             ),
                     ))
-                    .child(a11y::reveal(
-                        "mini-on-top-unit",
-                        Checkbox::new("mini-on-top")
-                            .label("항상 위에 표시")
-                            .checked(self.on_top)
-                            .disabled(self.busy || self.loading)
-                            .on_click(cx.listener(|this, checked, window, cx| {
-                                this.set_on_top(*checked, window, cx)
-                            })),
-                    ))
+                    // Linux has no window level to set: GNOME on Wayland
+                    // offers none, so the choice is left out there (#647).
+                    .when(cfg!(any(target_os = "macos", windows)), |this| {
+                        this.child(a11y::reveal(
+                            "mini-on-top-unit",
+                            Checkbox::new("mini-on-top")
+                                .label("항상 위에 표시")
+                                .checked(self.on_top)
+                                .disabled(self.busy || self.loading)
+                                .on_click(cx.listener(|this, checked, window, cx| {
+                                    this.set_on_top(*checked, window, cx)
+                                })),
+                        ))
+                    })
                     .section("mini-body", body)
                     .enter("mini-entry", Enter::fade(motion::ENTRY_FADE)),
             );

@@ -821,6 +821,7 @@ async fn mini_drains_the_display_workers_room_change_after_its_first_read(cx: &m
     harness.finish(cx).await;
 }
 
+#[cfg(any(target_os = "macos", windows))]
 #[gpui_kit::test]
 async fn mini_keeps_a_read_that_ends_while_always_on_top_changes(cx: &mut TestAppContext) {
     let (network, requests) = script([]);
@@ -858,6 +859,34 @@ async fn mini_keeps_a_read_that_ends_while_always_on_top_changes(cx: &mut TestAp
         })
     })
     .await;
+    assert!(requests.lock().unwrap().is_empty());
+    cx.update(mini::close_current);
+    settle(cx, "the mini was closed", |cx| {
+        cx.update(|cx| !cx.windows().contains(&mini))
+    })
+    .await;
+    harness.finish(cx).await;
+}
+
+#[cfg(not(any(target_os = "macos", windows)))]
+#[gpui_kit::test]
+async fn mini_offers_no_always_on_top_without_a_window_level(cx: &mut TestAppContext) {
+    let (network, requests) = script([]);
+    let harness = open(cx, &["5"], network).await;
+    display_views(&harness, cx);
+    let mini = open_owned_mini(&harness, cx).await;
+    settle(cx, "mini showed its room", |cx| {
+        read_mini(cx, mini, |window, _| {
+            window
+                .try_find("mini-room")
+                .is_some_and(|node| node.value() == Some("로욜라 인벤툼 II"))
+        })
+    })
+    .await;
+    read_mini(cx, mini, |window, _| {
+        assert!(window.try_find_by_label("항상 위에 표시").is_none());
+        assert!(window.try_find_by_label("미니 창 닫기").is_some());
+    });
     assert!(requests.lock().unwrap().is_empty());
     cx.update(mini::close_current);
     settle(cx, "the mini was closed", |cx| {
