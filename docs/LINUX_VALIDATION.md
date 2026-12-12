@@ -1,0 +1,64 @@
+# Linux validation
+
+What has actually been observed on Linux x86_64 (#647). Linux is a **preview**: the release workflow builds an AppImage (#671), but Linux is not a supported platform until a release-built AppImage has run on the maintainer's Arch desktop (Wayland and X11) and in a fresh Ubuntu 24.04 VM (user decision, 2026-12-13). How the AppImage is built and updated is in [Architecture](ARCHITECTURE.md#packaging-and-ci).
+
+## Sources of evidence
+
+- **Arch Linux desktop, 2026-12-12 to 2026-12-13.** The maintainer's desktop: Arch Linux (rolling, glibc 2.44, kernel 7.3 zen), GNOME Shell 51 on Wayland, one 2560×1440 monitor at 125 %, AMD Ryzen 7 9800X3D, NVIDIA GeForce RTX 5070 Ti (driver 620.85), 30 GB, OpenSSL 4.1.1, fuse3 3.18. Debug and release **validation** builds (`io.github.hiyabye.rhythm.gpui.validation`), always with a scratch profile (`RHYTHM_VALIDATION_DATA_DIR`) and, where a check writes desktop files, scratch `XDG_CONFIG_HOME`/`XDG_DATA_HOME`. Driven with ydotool and read from portal screenshots and `dbus-monitor`; some steps were clicked by the maintainer.
+- **GitHub CI (`ubuntu-22.04`).** Every pull request and push to `main` that touches Rust runs workspace Clippy and tests there (the AppImage's glibc floor), and builds and unpacks a validation AppImage when packaging inputs change, checking that it loads its bundled OpenSSL. Compilation and tests on a runner are not a run of the app.
+
+No production build and no AppImage built on Ubuntu 22.04 has run on a desktop yet.
+
+## Build and run (#649, #650)
+
+| Check | Observed |
+| --- | --- |
+| Checks | Workspace `cargo clippy --all-targets -D warnings` clean; `cargo test -p rhythm` (530 at the time) and `-p rhythm-core` (702) pass; `npm run test:desktop` and `test:release` pass |
+| llama.cpp | `node scripts/stage-llama.mjs` downloaded and verified the pinned `ubuntu-x64` archive and staged `llama-server`, its libraries and the CPU backends (43 MB); `real_server_lifecycle_without_model_weights` passed against it (the real server started and refused a non-GGUF file) |
+| First window | The setup screen drew on Wayland and, through XWayland, on X11 (with the window manager's title bar) |
+| Title bar (#650) | GNOME Wayland leaves decorations to the app, so windows draw their own title bar; with a real pointer: drag, minimize, maximize, close, double-click to maximize and restore |
+
+## Page walk (phase 1)
+
+A debug validation build at d1dfc2c with a populated scratch profile and every extension on; 서강대학교 공지 was turned on for one feed sync (approved).
+
+| Area | Observed |
+| --- | --- |
+| First-run setup | All eight steps render and save |
+| Pages | 오늘, 받은 소식, 검색, 보관함, 기회, 과제·마감, 캘린더, 열람실, 식단, 휴지통 and both board pages render; the feed sync stored 69,431 notices in about 35 s; 식단 showed this week and 캘린더 the academic events |
+| Reader | Opens; Esc returns focus to the row; the unread count drops; revisions, attachments, found dates and similar notices show |
+| File reveal | 저장 폴더에서 보기 opens Files with the file selected and never runs it |
+| Settings | All seven panes and 게시판 render |
+| Scrolling | The wheel scrolls pages and the mini window |
+| Tray (ksni, GNOME's AppIndicator extension) | The icon shows; left and right click open the menu; 열람실 현황 expands; 열기 reopens a closed window with 창을 닫아도 계속 실행 on; 종료 quits and leaves no `llama-server` |
+
+## Windows and integrations (phase 2)
+
+| Check | Observed |
+| --- | --- |
+| Window size under the app's frame (#653) | The mini window opened at 382×516 logical (380×480 content plus the 34 px title bar and 1 px border), showed all its content without scrolling, saved 380×480 on 미니 창 닫기 and after closing while maximized, and reopened at that size. The main window reopened from the tray measured 1182×836 (1180×800 content); the first window of a launch still opens at the plain size |
+| Resizing from the frame edges (#660) | With ydotool drags: the main window's corner, left and top edges move only their own sides; the mini window's corner too. At the minimum a reopened main window stops at 642×576 logical (640×540 content) and the mini window at 302×296 (300×260 content); the first main window of a launch still stops at the plain minimum |
+| Login item (#654) | With scratch `XDG_CONFIG_HOME`, from a copy of the build in a folder named with a space, `"`, `$`, `` ` `` and `\`: 로그인 시 자동 시작 wrote `<identifier>.desktop`; GLib's `GDesktopAppInfo` loaded it and its `Exec` parsed to exactly that executable and `--autostart`; the switch read it back as on, `X-GNOME-Autostart-enabled=false` as off with the mismatch note; on rewrote and off removed it; a folder with `%` was refused with the error line. A real login starting the app was not tried |
+| Controls Linux cannot honor (#655) | Before the notification sender, the 알림 switch stayed off with Linux에서는 아직 알림을 보낼 수 없습니다.; the mini window shows no 항상 위에 표시 on Linux |
+| Notifications (#656) | With `dbus-monitor`: a due todo reminder went out as one `Notify` (할 일 알림, its time, the `default` action 열기) and GNOME showed it; a click delivered `ActivationToken`, `ActionInvoked(default)` and `NotificationClosed(2)` and opened 캘린더 on that day; closing one with its X sent only `NotificationClosed` and it was not sent again; no test suite sends a `Notify`. 설정 › 알림·백그라운드 read 허용됨 with only the refresh button |
+| Reduced motion (#659) | With a temporary probe (not committed): GNOME's `reduced-motion` = `reduce` turned the app's flag on and off within 200 ms while running and about 0.5 s after a launch; `enable-animations` alone changes nothing (user decision) |
+| Raising windows (#662, #663) | With the build identifier as every window's `app_id`: 미니 창 열기 and 기본 창 열기 bring the other window forward, also from minimized; a clicked reminder brought the minimized or covered main window forward on 캘린더 with GNOME's token, where a control build without the token left it behind GNOME's "is ready" notice; the tray's 열기 brings it forward with the token the AppIndicator extension sends (`ProvideXdgActivationToken`) |
+| Cybercampus login in the Secret Service (#664) | GNOME Keyring: `live_os_store_round_trip` (ignored, run once by hand) saved, read back and deleted a made-up login; with a made-up login stored and no eClass request, 설정 › 사이버캠퍼스 read 20269999 계정 저장됨 and 저장된 로그인 정보 삭제 removed it |
+| Studium seat TLS on OpenSSL (#658) | Live, approved: the live seat test passed with only the pinned root (`SSL_CERT_FILE=/dev/null`); one 지금 확인 of 로욜라 인벤토 II finished (빈 좌석 29석, numbers included); OpenSSL offers one of the seat server's three suites |
+
+## AppImage (phase 3)
+
+| Check | Observed |
+| --- | --- |
+| Build (#666) | `npm run desktop:build -- --debug` built the validation AppImage with the pinned appimagetool and runtime; `ldd` in its AppDir resolved the app's OpenSSL from `usr/lib` and `llama-server`'s OpenSSL 3, libstdc++ and libgomp from its own folder; it mounted through FUSE and drew the 시작 screen. Built on Arch, it bundled OpenSSL 4 |
+| App menu entry (#668) | A debug validation AppImage at a path with a space wrote `<identifier>.desktop` (`desktop-file-validate` passed; GLib parsed `Exec` back to the image) and both icons; the dash showed the icon and notification banners read Rhythm Validation with the icon, where they had read Unknown; launched from another folder, the entry followed the image |
+| Second launch (#668) | A launch from Activities while the window sat behind another app forwarded GNOME's token and brought the running window forward with no second process; a launch from a terminal without a token showed only GNOME's "is ready" notice |
+| In-app update (#667, #670) | Two release validation AppImages, 3.0.7 and 3.0.8, with a disposable key and a loopback `latest.json` holding only `linux-x86_64-appimage`. From a read-only folder: announced, downloaded and verified, then the unwritable-folder guidance with the image unchanged. From a writable folder: the image at the same path became 3.0.8, 3.0.7 exited 0 and 3.0.8 started from that path within a second on the same profile (버전 3.0.8, 최신 버전입니다), no staged file left. The first run found #669 (the old image's mount and helper stayed until the new app quit); after the fix only the new mount remained |
+| Removal | Deleting the image, its menu entry and icons removes the app; the profile stays |
+
+## Not verified
+
+- An AppImage built on Ubuntu 22.04 (CI or release) running on a desktop; the production app on any desktop; an AppImage update from a published release with the production key.
+- Other distributions and desktops: KDE (KWallet, its tray and notifications), an X11 session past the setup screen.
+- A real eClass login and sync, a real login starting the app, notification digests and seat alerts, embedding with a real model on Linux.
+- The startup (refused-open) window's title bar, and always-on-top on X11 (hidden by user decision).
