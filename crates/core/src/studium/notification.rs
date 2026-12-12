@@ -64,8 +64,10 @@ struct PendingActivation {
 
 pub struct Notifications {
     store: SharedStore,
+    #[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))] // Linux sender: #647
     controller: Weak<Controller>,
     gate: Arc<AdmissionGate>,
+    #[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))] // Linux sender: #647
     shell: Option<Ui>,
     /// Where the receiver runs; `start` may be called outside any runtime.
     runtime: Handle,
@@ -472,6 +474,7 @@ impl Notifications {
     }
 
     /// Caller holds Store before locking the controller, matching publication.
+    #[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))] // Linux sender: #647
     fn current(&self, run: &Run, candidate: &AlertCandidate) -> Result<bool, String> {
         self.gate.ensure_open()?;
         Ok(!self.cancelled(run)
@@ -497,6 +500,7 @@ impl Notifications {
         self.activate(&run, token).await
     }
 
+    #[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))] // Linux sender: #647
     async fn activate(&self, run: &Arc<Run>, token: &str) -> Result<bool, String> {
         let _lease = self.gate.shared().await?;
         let _callback = self
@@ -570,6 +574,7 @@ pub fn token_from_uri(uri: &str) -> Option<&str> {
     crate::windows_identity::current().studium_token_from_uri(uri)
 }
 
+#[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))] // Linux sender: #647
 fn text(candidate: &AlertCandidate) -> Result<(String, String), String> {
     let room = rooms::get(&candidate.room_id)?;
     Ok((
