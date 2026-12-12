@@ -1,27 +1,36 @@
-//! Pretendard 1.3.9, bundled as four static faces from the npm package
-//! (SIL OFL 1.1, `assets/licenses/Pretendard-OFL.txt`). The design's
-//! in-between weights round up to a loaded face.
+//! Interlude 1.3.1 (Inter's Latin, Pretendard's CJK; SIL OFL 1.1,
+//! `assets/licenses/Interlude-OFL.txt`), bundled unmodified as five static
+//! faces from the release's `Interlude-1.3.1-ttf.zip`: the text family in
+//! four weights and the Display family (optical size 32) in Bold for the two
+//! large title styles (#637). The design's in-between weights round up to a
+//! loaded face.
 
 use gpui_kit::{App, FontWeight};
 use std::borrow::Cow;
 
-pub(crate) const FAMILY: &str = "Pretendard";
+/// The text family (optical size 14), for everything but the large titles.
+pub(crate) const FAMILY: &str = "Interlude";
+
+/// The Display family (optical size 32), loaded in Bold only: the page title
+/// and the pane title (`theme::text::DISPLAY`, `PANE_TITLE`).
+pub(crate) const DISPLAY_FAMILY: &str = "Interlude Display";
 
 /// The code face uses a system monospace font on macOS and Windows.
 pub(crate) const MONO: &str = if cfg!(windows) { "Consolas" } else { "Menlo" };
 
-const FACES: [&[u8]; 4] = [
-    include_bytes!("../assets/fonts/Pretendard-Regular.otf"),
-    include_bytes!("../assets/fonts/Pretendard-Medium.otf"),
-    include_bytes!("../assets/fonts/Pretendard-SemiBold.otf"),
-    include_bytes!("../assets/fonts/Pretendard-Bold.otf"),
+const FACES: [&[u8]; 5] = [
+    include_bytes!("../assets/fonts/Interlude-Regular.ttf"),
+    include_bytes!("../assets/fonts/Interlude-Medium.ttf"),
+    include_bytes!("../assets/fonts/Interlude-SemiBold.ttf"),
+    include_bytes!("../assets/fonts/Interlude-Bold.ttf"),
+    include_bytes!("../assets/fonts/InterludeDisplay-Bold.ttf"),
 ];
 
 /// Registers the faces. Text falls back to the system font without them.
 pub(crate) fn register(cx: &mut App) {
     let faces = FACES.iter().map(|face| Cow::Borrowed(*face)).collect();
     if let Err(error) = cx.text_system().add_fonts(faces) {
-        eprintln!("Pretendard 글꼴을 불러오지 못했습니다: {error:#}");
+        eprintln!("Interlude 글꼴을 불러오지 못했습니다: {error:#}");
     }
 }
 

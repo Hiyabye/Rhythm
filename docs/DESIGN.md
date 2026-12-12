@@ -46,36 +46,36 @@ colors:
   family-other-dark: "#98989f"
 typography:
   display:
-    fontFamily: "Pretendard Variable, Pretendard, -apple-system, BlinkMacSystemFont, sans-serif"
+    fontFamily: "Interlude Display, Interlude Variable, Interlude, -apple-system, BlinkMacSystemFont, sans-serif"
     fontSize: "26px"
     fontWeight: 700
     lineHeight: 1.25
     letterSpacing: "-0.02em"
   headline:
-    fontFamily: "Pretendard Variable, Pretendard, -apple-system, BlinkMacSystemFont, sans-serif"
+    fontFamily: "Interlude Variable, Interlude, -apple-system, BlinkMacSystemFont, sans-serif"
     fontSize: "15px"
     fontWeight: 650
   title:
-    fontFamily: "Pretendard Variable, Pretendard, -apple-system, BlinkMacSystemFont, sans-serif"
+    fontFamily: "Interlude Variable, Interlude, -apple-system, BlinkMacSystemFont, sans-serif"
     fontSize: "14px"
     fontWeight: 500
     lineHeight: 1.45
   body:
-    fontFamily: "Pretendard Variable, Pretendard, -apple-system, BlinkMacSystemFont, sans-serif"
+    fontFamily: "Interlude Variable, Interlude, -apple-system, BlinkMacSystemFont, sans-serif"
     fontSize: "13px"
     fontWeight: 400
     lineHeight: 1.5
   meta:
-    fontFamily: "Pretendard Variable, Pretendard, -apple-system, BlinkMacSystemFont, sans-serif"
+    fontFamily: "Interlude Variable, Interlude, -apple-system, BlinkMacSystemFont, sans-serif"
     fontSize: "12px"
     fontWeight: 400
     fontFeature: "tnum"
   label:
-    fontFamily: "Pretendard Variable, Pretendard, -apple-system, BlinkMacSystemFont, sans-serif"
+    fontFamily: "Interlude Variable, Interlude, -apple-system, BlinkMacSystemFont, sans-serif"
     fontSize: "11px"
     fontWeight: 600
   pane-title:
-    fontFamily: "Pretendard Variable, Pretendard, -apple-system, BlinkMacSystemFont, sans-serif"
+    fontFamily: "Interlude Display, Interlude Variable, Interlude, -apple-system, BlinkMacSystemFont, sans-serif"
     fontSize: "20px"
     fontWeight: 700
     lineHeight: 1.3
@@ -327,11 +327,12 @@ Row controls wrap below their title whenever they do not fit.
 
 ## Typography and layout
 
-The app embeds the four static Pretendard faces (400, 500, 600, 700; `apps/desktop/assets/fonts/`, registered by `fonts.rs`) and never loads a font from the network. Its SIL Open Font License is retained at `assets/licenses/Pretendard-OFL.txt` and bundled as an application resource. GPUI cannot pick weights from a variable font, so the app rounds the in-between weights of the tokens up: 550 → 600, 650 and 750 → 700. It does not apply letter spacing yet. Each window's root view sets the app's font features (`theme::text::features`), so all text in the app inherits them: tabular numerals, not only where the Tabular Count Rule names them, and none of Pretendard's contextual alternates and ligatures (`calt`, `clig` off), which would draw an `x` between digits as `×` (an error code 0x80070001 as 0×80070001) and `->` as an arrow; text shows exactly the characters it holds. The confirmation dialog, which gpui-component draws outside those views, sets them on its heading and message; its buttons keep the defaults.
+The app's typeface is [Interlude](https://github.com/avanturation/interlude) 1.3.1 (user decision 2026-12-12, #637): Inter's Latin and Pretendard's Hangul, balanced for interface text. The app embeds five static faces, unmodified (`apps/desktop/assets/fonts/`, registered by `fonts.rs`), and never loads a font from the network: the text family Interlude (optical size 14) in 400, 500, 600 and 700 for all text, and Interlude Display Bold (optical size 32) for the two large titles, the page title and the pane title. Its SIL Open Font License is retained at `assets/licenses/Interlude-OFL.txt` and bundled as an application resource. GPUI cannot pick weights from a variable font, so the app rounds the in-between weights of the tokens up: 550 → 600, 650 and 750 → 700. It does not apply letter spacing yet. Each window's root view sets the app's font features (`theme::text::features`), so all text in the app inherits them: none of the font's contextual alternates and ligatures (`calt`, `clig` off), which would draw `->` as an arrow; text shows exactly the characters it holds. Tabular numerals (`tnum`) are set only on the elements that show the counts, dates and times of the Tabular Count Rule (`theme::text::Tabular`), because Interlude's `tnum` also gives hyphens, parentheses, `+`, `:` and the space tabular widths: in prose, `GPL-3.0-or-later` would open gaps around its hyphens (user decision 2026-12-12, #637). The confirmation dialog, which gpui-component draws outside those views, sets them on its heading and message; its buttons keep the defaults.
 
 Type sits at macOS system sizes on a 13 px base (line height 1.5). Hierarchy comes from size and weight, not colour or decoration:
 
-- **Page title** (700, 26 px, line height 1.25, −0.02em): one per view, in the page header.
+- **Page title** (Interlude Display 700, 26 px, line height 1.25, −0.02em): one per view, in the page header and the setup steps.
+- **Pane title** (Interlude Display 700, 20 px, line height 1.3, −0.015em): a settings pane's heading.
 - **Pane heading** (650, 15 px): 나를 위한 소식, 앞으로 7일, with a 12 px secondary note on the same baseline.
 - **Row title** (500, 14 px, line height 1.45; 650 when unread): pick titles (one line, ellipsis).
 - **Body** (400, 13 px): sidebar items, banners, buttons.

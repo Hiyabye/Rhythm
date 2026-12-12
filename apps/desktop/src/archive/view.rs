@@ -8,6 +8,7 @@ use super::{
     },
     ArchiveList, ListEvent, Sort,
 };
+use crate::theme::text::Tabular as _;
 use crate::{
     a11y::{self, LiveRegion as _, Press as _},
     icon::{icon, Name},
@@ -403,6 +404,7 @@ impl ArchiveList {
                         div()
                             .text_size(px(12.5))
                             .text_color(palette.secondary)
+                            .tabular()
                             .child(count(self.result.total)),
                     ),
             )
@@ -813,7 +815,7 @@ impl ArchiveList {
                     .line_height(relative(1.5))
                     .text_color(palette.secondary)
                     .child(self.row_source(item, cx))
-                    .child(published)
+                    .child(div().tabular().child(published))
                     .when_some(item.category.clone(), |this, category| this.child(category))
                     .when_some(deadline, |this, deadline| {
                         let label = deadline_label(deadline, today, self.clock);
@@ -822,6 +824,7 @@ impl ArchiveList {
                         this.child(
                             div()
                                 .font_weight(crate::fonts::weight(if closed { 400 } else { 600 }))
+                                .tabular()
                                 .text_color(if closed {
                                     palette.muted
                                 } else if near {
@@ -1008,10 +1011,7 @@ impl ArchiveList {
                         this.paginate(-1, window, cx)
                     })),
             )
-            .child(a11y::label(
-                "page-range",
-                format!("{first}–{last} / {total}"),
-            ))
+            .child(a11y::label("page-range", format!("{first}–{last} / {total}")).tabular())
             .child(
                 Button::new("page-next")
                     .small()

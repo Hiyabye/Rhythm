@@ -9,6 +9,7 @@ use super::{
     notice_date_todo, Calendar, CalendarEvent, Form, Layer, TodoPrefill,
 };
 use crate::a11y::RevealExt as _;
+use crate::theme::text::Tabular as _;
 use crate::{
     a11y::{self, LiveRegion as _, Opener, Press as _},
     clock,
@@ -57,7 +58,8 @@ impl Calendar {
                     format!("{}년 {}월", self.selected.year(), self.selected.month()),
                 )
                 .text_size(px(17.))
-                .font_weight(FontWeight::SEMIBOLD),
+                .font_weight(FontWeight::SEMIBOLD)
+                .tabular(),
             )
             .child(
                 div()
@@ -316,6 +318,7 @@ impl Calendar {
                             .justify_center()
                             .rounded_full()
                             .text_size(px(13.))
+                            .tabular()
                             .when(today, |number| {
                                 number
                                     .bg(palette.accent_fill)
@@ -348,7 +351,9 @@ impl Calendar {
                     }))
                     .when(items.len() > CELL_LIMIT, |content| {
                         content.child(
-                            footnote(palette, format!("+{}", items.len() - CELL_LIMIT)).px_1(),
+                            footnote(palette, format!("+{}", items.len() - CELL_LIMIT))
+                                .px_1()
+                                .tabular(),
                         )
                     }),
             )
@@ -403,6 +408,7 @@ impl Calendar {
                             .flex_wrap()
                             .text_size(px(15.))
                             .font_weight(FontWeight::SEMIBOLD)
+                            .tabular()
                             .child(day_label(self.selected))
                             .when(self.selected == self.today, |heading| {
                                 heading.child(

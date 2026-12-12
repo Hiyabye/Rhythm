@@ -13,6 +13,7 @@ mod format;
 mod text;
 
 use crate::a11y::RevealExt as _;
+use crate::theme::text::Tabular as _;
 use crate::{
     a11y,
     backend::Backend,
@@ -1278,7 +1279,10 @@ impl NoticeReader {
                     .gap_x(px(10.))
                     .text_size(px(12.))
                     .text_color(palette.secondary)
-                    .children(meta.into_iter().flatten())
+                    // The first item is the published date.
+                    .children(meta.into_iter().enumerate().flat_map(|(index, item)| {
+                        item.map(|item| div().when(index == 0, |date| date.tabular()).child(item))
+                    }))
                     .when_some(classification, |this, label| {
                         this.child(div().text_size(px(11.)).child(label))
                     }),
@@ -1428,7 +1432,12 @@ impl NoticeReader {
                     .text_size(px(15.))
                     .font_weight(crate::fonts::weight(600))
                     .child(title)
-                    .child(div().text_color(palette.muted).child(count.to_string())),
+                    .child(
+                        div()
+                            .text_color(palette.muted)
+                            .tabular()
+                            .child(count.to_string()),
+                    ),
             )
             .child(footnote(palette, note))
     }
@@ -1464,6 +1473,7 @@ impl NoticeReader {
                 div()
                     .text_size(px(11.))
                     .text_color(palette.secondary)
+                    .tabular()
                     .child(when.clone())
                     .into_any_element()
             };
@@ -2053,6 +2063,7 @@ fn mark(palette: &Palette, text: String) -> Div {
         .font_weight(crate::fonts::weight(600))
         .line_height(px(16.))
         .text_color(palette.secondary)
+        .tabular()
         .child(text)
 }
 

@@ -133,7 +133,10 @@ pub(crate) mod text {
     use gpui_kit::{px, relative, FontFeatures, FontWeight, Pixels, Styled};
     use std::sync::{Arc, LazyLock};
 
-    static FEATURES: LazyLock<FontFeatures> = LazyLock::new(|| {
+    static FEATURES: LazyLock<FontFeatures> =
+        LazyLock::new(|| FontFeatures(Arc::new(vec![("calt".into(), 0), ("clig".into(), 0)])));
+
+    static TABULAR: LazyLock<FontFeatures> = LazyLock::new(|| {
         FontFeatures(Arc::new(vec![
             ("tnum".into(), 1),
             ("calt".into(), 0),
@@ -141,16 +144,34 @@ pub(crate) mod text {
         ]))
     });
 
-    /// The app's OpenType features: tabular numerals (`tnum`, the Tabular
-    /// Count Rule) and none of Pretendard's contextual alternates and
-    /// ligatures (`calt`, `clig`), which draw an `x` between digits as `×`
-    /// (an error code 0x80070001 read 0×80070001, #616) and `->` as an arrow,
-    /// so text shows the characters it holds. Each window's root sets them,
-    /// so all text inherits them; text outside those roots (the seat map's
-    /// own `Font`, the confirmation dialog) sets them again.
+    /// The app's OpenType features: none of the font's contextual
+    /// alternates and ligatures (`calt`, `clig`), which draw `->` as an
+    /// arrow in Interlude (and turned 0x80070001 into 0×80070001 in the
+    /// earlier font, #616), so text shows the characters it holds. Each
+    /// window's root sets them, so all text inherits them; text outside
+    /// those roots (the seat map's own `Font`, the confirmation dialog) sets
+    /// them again.
     pub(crate) fn features() -> FontFeatures {
         FEATURES.clone()
     }
+
+    /// [`features`] plus tabular numerals (`tnum`), for the counts, dates
+    /// and times of the Tabular Count Rule only: Interlude's `tnum` also
+    /// sets hyphens, parentheses, `+`, `:` and the space to tabular widths,
+    /// so prose keeps proportional figures (#637).
+    pub(crate) fn tabular() -> FontFeatures {
+        TABULAR.clone()
+    }
+
+    /// Tabular numerals on an element that shows a count, date or time.
+    /// A child's features replace its parent's, so this sets the whole set.
+    pub(crate) trait Tabular: Styled + Sized {
+        fn tabular(self) -> Self {
+            self.font_features(tabular())
+        }
+    }
+
+    impl<E: Styled> Tabular for E {}
 
     #[derive(Clone, Copy, Debug)]
     pub(crate) struct Type {
@@ -158,6 +179,8 @@ pub(crate) mod text {
         pub weight: FontWeight,
         /// A multiple of the size; 1.5 where the design inherits the body's.
         pub line_height: f32,
+        /// A family other than the one every window root sets.
+        pub family: Option<&'static str>,
     }
 
     impl Type {
@@ -166,24 +189,37 @@ pub(crate) mod text {
                 size: px(size),
                 weight: fonts::weight(weight),
                 line_height,
+                family: None,
+            }
+        }
+
+        /// The large title styles, in Interlude Display (loaded in Bold).
+        const fn display(size: f32, line_height: f32) -> Self {
+            Self {
+                family: Some(fonts::DISPLAY_FAMILY),
+                ..Self::new(size, 700, line_height)
             }
         }
 
         pub(crate) fn apply<E: Styled>(self, element: E) -> E {
-            element
+            let element = element
                 .text_size(self.size)
                 .font_weight(self.weight)
-                .line_height(relative(self.line_height))
+                .line_height(relative(self.line_height));
+            match self.family {
+                Some(family) => element.font_family(family),
+                None => element,
+            }
         }
     }
 
-    pub(crate) const DISPLAY: Type = Type::new(26., 700, 1.25);
+    pub(crate) const DISPLAY: Type = Type::display(26., 1.25);
     pub(crate) const HEADLINE: Type = Type::new(15., 650, 1.5);
     pub(crate) const TITLE: Type = Type::new(14., 500, 1.45);
     pub(crate) const BODY: Type = Type::new(13., 400, 1.5);
     pub(crate) const META: Type = Type::new(12., 400, 1.5);
     pub(crate) const LABEL: Type = Type::new(11., 600, 1.5);
-    pub(crate) const PANE_TITLE: Type = Type::new(20., 700, 1.3);
+    pub(crate) const PANE_TITLE: Type = Type::display(20., 1.3);
 }
 
 /// Corner radii (`rounded`).
@@ -348,15 +384,42 @@ mod tests {
     }
 
     #[test]
+    fn only_the_large_titles_use_the_display_face() {
+        use crate::fonts;
+        for title in [text::DISPLAY, text::PANE_TITLE] {
+            assert_eq!(title.family, Some(fonts::DISPLAY_FAMILY));
+            // Interlude Display is loaded in Bold only.
+            assert_eq!(title.weight, fonts::weight(700));
+        }
+        for style in [
+            text::HEADLINE,
+            text::TITLE,
+            text::BODY,
+            text::META,
+            text::LABEL,
+        ] {
+            assert_eq!(style.family, None, "{style:?}");
+        }
+    }
+
+    #[test]
     fn text_shows_the_characters_it_holds() {
-        // Pretendard's `calt` and `clig` turn 0x80070001 into 0×80070001 (#616).
-        let features = text::features();
-        let set: BTreeMap<&str, u32> = features
-            .tag_value_list()
-            .iter()
-            .map(|(tag, value)| (tag.as_str(), *value))
-            .collect();
-        assert_eq!(set, BTreeMap::from([("calt", 0), ("clig", 0), ("tnum", 1)]));
+        // `calt` and `clig` would draw `->` as an arrow (and did turn
+        // 0x80070001 into 0×80070001 in the earlier font, #616).
+        let set = |features: gpui_kit::FontFeatures| -> BTreeMap<String, u32> {
+            features
+                .tag_value_list()
+                .iter()
+                .map(|(tag, value)| (tag.clone(), *value))
+                .collect()
+        };
+        let plain = BTreeMap::from([("calt".to_string(), 0), ("clig".to_string(), 0)]);
+        assert_eq!(set(text::features()), plain);
+        // Tabular numerals only where asked: Interlude's `tnum` also widens
+        // hyphens and parentheses (#637).
+        let mut tabular = plain;
+        tabular.insert("tnum".into(), 1);
+        assert_eq!(set(text::tabular()), tabular);
     }
 
     #[test]

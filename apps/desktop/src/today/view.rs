@@ -5,6 +5,7 @@ use super::{
     Today, TodayEvent,
 };
 use crate::a11y::RevealExt as _;
+use crate::theme::text::Tabular as _;
 use crate::{
     a11y::{self, LiveRegion as _, Press as _},
     archive::PAGE_SIZE,
@@ -393,6 +394,7 @@ impl Today {
                             .flex_shrink_0()
                             .min_w(px(56.))
                             .text_right()
+                            .tabular()
                             .child(published),
                     )
                     // Gives way to the feedback chips, which fade in over it.
@@ -517,7 +519,7 @@ impl Today {
                     .border_color(palette.line)
                     .child(text::HEADLINE.apply(a11y::heading("week-heading", 2, "앞으로 7일")))
                     .child(a11y::text_node(
-                        text::META.apply(div()).text_color(palette.secondary),
+                        text::META.apply(div()).text_color(palette.secondary).tabular(),
                         format::range_note(today, last),
                     )),
             )
@@ -779,6 +781,7 @@ impl Today {
             .rounded_full()
             .text_size(px(15.))
             .font_weight(FontWeight::SEMIBOLD)
+            .tabular()
             .when(is_today, |number| {
                 number
                     .bg(palette.accent_fill)

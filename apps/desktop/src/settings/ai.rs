@@ -11,6 +11,7 @@
 
 use super::widgets::{disclosure, error_line, footnote, group_title, Group, Hint, Row};
 use crate::a11y::RevealExt as _;
+use crate::theme::text::Tabular as _;
 use crate::{
     a11y,
     archive::count,
@@ -649,7 +650,7 @@ impl AiPane {
                                 model.downloaded_bytes as f64,
                                 model.expected_bytes.unwrap_or(0) as f64,
                             ))
-                            .child(a11y::label("ai-download-line", download_line(model))),
+                            .child(a11y::label("ai-download-line", download_line(model)).tabular()),
                     )
                     .control(leading(
                         Button::new("ai-cancel-download")

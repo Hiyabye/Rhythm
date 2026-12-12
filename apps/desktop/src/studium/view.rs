@@ -1,5 +1,6 @@
 use super::{model::*, seat_map::MapInput, Action, Field, StudiumEvent, StudiumPage};
 use crate::a11y::RevealExt as _;
+use crate::theme::text::Tabular as _;
 use crate::{
     a11y::{self, LiveRegion as _},
     archive::count,
@@ -213,6 +214,7 @@ impl StudiumPage {
                     .child(
                         div()
                             .text_color(palette.secondary)
+                            .tabular()
                             .child(format!("{}석", room.capacity)),
                     )
             }));
@@ -468,22 +470,22 @@ impl StudiumPage {
                 .section("studium-remaining", actions().id("studium-remaining").role(Role::Label)
                     .aria_value(format!("빈 좌석 {}석 / 전체 {}석", count(u64::from(data.remaining)), count(u64::from(data.total))))
                     .child("빈 좌석")
-                    .child(div().text_size(px(20.)).font_weight(fonts::weight(650)).child(format!("{}석", count(u64::from(data.remaining)))))
-                    .child(help_style(palette).child(format!("/ 전체 {}석", count(u64::from(data.total))))))
+                    .child(div().text_size(px(20.)).font_weight(fonts::weight(650)).tabular().child(format!("{}석", count(u64::from(data.remaining)))))
+                    .child(help_style(palette).tabular().child(format!("/ 전체 {}석", count(u64::from(data.total))))))
                 .when(old, |detail| detail.section("studium-stale", warning("studium-stale", "오래되었거나 PC 시계와 맞지 않는 정보입니다. 지금 확인을 눌러 다시 확인해 주세요.", palette)))
                 .when_some(search_count, |detail, matches| detail.section("studium-search-count", status("studium-search-count",
                     format!("전체 빈 좌석 {}석 · 검색 결과 {matches}개{}", data.remaining, if old { " · 이전 조회 기준" } else { "" }), palette)))
                 .section("studium-numbers", div().id("studium-numbers").test_support().role(Role::Label).aria_value(format!("빈 좌석 번호: {line}"))
                     .v_flex().gap(px(6.)).child(help_style(palette).child("빈 좌석 번호"))
-                    .child(div().line_height(relative(1.8)).font_weight(fonts::weight(500)).child(preferred_numbers(line, palette))))
+                    .child(div().line_height(relative(1.8)).font_weight(fonts::weight(500)).tabular().child(preferred_numbers(line, palette))))
                 .when(search != Search::Empty && data.seat_numbers.is_none(), |detail| detail.section("studium-search-unavailable", help("좌석 번호를 확인하지 못해 검색할 수 없습니다.", palette)))
                 .child(a11y::reveal("studium-map-unit", self.map.clone()))
                 .when_some(error, |detail, error| {
                     detail.section("studium-result-error", error_line("studium-result-error", error.clone(), palette))
                 })
                 .section("studium-result-ages", div().v_flex().gap(px(7.))
-                    .child(help(format!("원본 기준 시각 · 한국시간  {}", seoul_time(Some(&data.source_time), self.clock)), palette))
-                    .child(help(format!("조회 시각 · 한국시간  {}", seoul_time(checked, self.clock)), palette)))
+                    .child(help(format!("원본 기준 시각 · 한국시간  {}", seoul_time(Some(&data.source_time), self.clock)), palette).tabular())
+                    .child(help(format!("조회 시각 · 한국시간  {}", seoul_time(checked, self.clock)), palette).tabular()))
         } else {
             detail
                 .section(
