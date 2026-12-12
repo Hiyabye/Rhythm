@@ -622,9 +622,25 @@ mod tests {
     #[cfg(feature = "studium")]
     #[tokio::test]
     async fn studium_offers_native_tls_without_alpn() {
-        crate::test_support::client_hello(builder("libseat.sogang.ac.kr", 444, Access::Studium))
-            .await
-            .assert_native_without_alpn();
+        let hello = crate::test_support::client_hello(builder(
+            "libseat.sogang.ac.kr",
+            444,
+            Access::Studium,
+        ))
+        .await;
+        hello.assert_native_without_alpn();
+        // The only suites the seat server accepts (`certificates/README.md`):
+        // ECDHE-RSA-AES128-SHA, AES128-SHA, AES256-SHA. An OS TLS library
+        // that dropped all three could never reach it. Not on Windows: the
+        // CI runner's Windows Server 2025 Schannel offers none of them by
+        // default, while Windows 11 (build 26300) offers all three.
+        #[cfg(not(windows))]
+        assert!(
+            [0xc013, 0x002f, 0x0035]
+                .iter()
+                .any(|suite| hello.cipher_suites.contains(suite)),
+            "offers none of the seat server's suites: {hello:?}"
+        );
     }
     #[test]
     fn community_policy_is_limited_to_current_routes_and_robots_allowed_resources() {
