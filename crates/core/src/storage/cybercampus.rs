@@ -379,8 +379,8 @@ mod tests {
     use crate::storage::{
         UNDO_ALERTS, UNDO_AUTO_TRASH, UNDO_BODY_HASH, UNDO_CALENDAR_EVENTS, UNDO_CLOCK, UNDO_DATES,
         UNDO_FAVORITES, UNDO_FEED, UNDO_FEED_SYNC, UNDO_GROUPS, UNDO_KNOWN_BOARDS,
-        UNDO_LOGIN_GUARD, UNDO_MEALS, UNDO_MINI_GEOMETRY, UNDO_PREVIOUS_MANIFEST, UNDO_REMINDERS,
-        UNDO_STUDIUM, UNDO_TODOS, UNDO_TRASH,
+        UNDO_LEGACY_INTERESTS, UNDO_LOGIN_GUARD, UNDO_MEALS, UNDO_MINI_GEOMETRY,
+        UNDO_PREVIOUS_MANIFEST, UNDO_REMINDERS, UNDO_STUDIUM, UNDO_TODOS, UNDO_TRASH,
     };
     use rusqlite::Connection;
 
@@ -414,7 +414,7 @@ mod tests {
                 .execute_batch(
                     &format!("DROP TABLE cybercampus_tasks; DROP TABLE cybercampus_courses;
                      ALTER TABLE settings DROP COLUMN onboarding_completed;
-                     {UNDO_GROUPS}{UNDO_LOGIN_GUARD}{UNDO_MEALS}{UNDO_CALENDAR_EVENTS}{UNDO_KNOWN_BOARDS}{UNDO_PREVIOUS_MANIFEST}{UNDO_BODY_HASH}{UNDO_FEED_SYNC}{UNDO_FEED}{UNDO_REMINDERS}{UNDO_DATES}{UNDO_TODOS}{UNDO_MINI_GEOMETRY}{UNDO_ALERTS}{UNDO_FAVORITES}{UNDO_STUDIUM}{UNDO_CLOCK}{UNDO_TRASH}{UNDO_AUTO_TRASH}
+                     {UNDO_GROUPS}{UNDO_LEGACY_INTERESTS}{UNDO_LOGIN_GUARD}{UNDO_MEALS}{UNDO_CALENDAR_EVENTS}{UNDO_KNOWN_BOARDS}{UNDO_PREVIOUS_MANIFEST}{UNDO_BODY_HASH}{UNDO_FEED_SYNC}{UNDO_FEED}{UNDO_REMINDERS}{UNDO_DATES}{UNDO_TODOS}{UNDO_MINI_GEOMETRY}{UNDO_ALERTS}{UNDO_FAVORITES}{UNDO_STUDIUM}{UNDO_CLOCK}{UNDO_TRASH}{UNDO_AUTO_TRASH}
                      PRAGMA user_version=17;"),
                 )
                 .unwrap();
@@ -497,7 +497,9 @@ mod tests {
                 .unwrap();
             store
                 .connection
-                .execute_batch(&format!("{UNDO_LOGIN_GUARD}PRAGMA user_version=44;"))
+                .execute_batch(&format!(
+                    "{UNDO_LEGACY_INTERESTS}{UNDO_LOGIN_GUARD}PRAGMA user_version=44;"
+                ))
                 .unwrap();
         }
         let store = Store::open(&path).unwrap();
@@ -524,7 +526,7 @@ mod tests {
         let connection = Connection::open(&path).unwrap();
         connection
             .execute_batch(&format!(
-                "{UNDO_LOGIN_GUARD}PRAGMA user_version=44; CREATE TABLE cybercampus_login_guard(sentinel TEXT);"
+                "{UNDO_LEGACY_INTERESTS}{UNDO_LOGIN_GUARD}PRAGMA user_version=44; CREATE TABLE cybercampus_login_guard(sentinel TEXT);"
             ))
             .unwrap();
         drop(connection);

@@ -480,8 +480,6 @@ impl Store {
             [],
         )
         .map_err(|e| e.to_string())?;
-        tx.execute("UPDATE settings SET interests='' WHERE id=1", [])
-            .map_err(|e| e.to_string())?;
         for table in [
             "personalization_interests",
             "personalization_feedback",

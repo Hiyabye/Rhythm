@@ -318,7 +318,7 @@ impl MainWindow {
 
     /// Saves the general settings with `change` applied to the stored ones.
     fn save(&mut self, change: impl FnOnce(&mut Settings), cx: &mut Context<Self>) {
-        let locked = self.settings_locked(cx);
+        let locked = self.settings_locked();
         let Some(snapshot) = self.snapshot.as_ref().filter(|_| !locked) else {
             return;
         };
@@ -385,7 +385,7 @@ impl MainWindow {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let settings = self.snapshot.as_ref().map(|snapshot| &snapshot.settings);
-        let disabled = settings.is_none() || self.settings_locked(cx);
+        let disabled = settings.is_none() || self.settings_locked();
         let themes = THEMES.map(|theme| Segment {
             icon: theme.icon.filter(|_| !hide_segment_icons),
             ..theme

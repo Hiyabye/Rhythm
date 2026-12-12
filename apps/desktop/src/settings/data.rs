@@ -181,7 +181,7 @@ impl MainWindow {
                             &trash,
                             TRASH_SELECT_WIDTH,
                             "오래된 공지 정리",
-                            self.snapshot.is_none() || self.settings_locked(cx),
+                            self.snapshot.is_none() || self.settings_locked(),
                         )),
                 ),
             )

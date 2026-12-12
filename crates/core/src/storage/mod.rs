@@ -80,13 +80,29 @@ pub fn temp_store() -> (tempfile::TempDir, Store) {
     (directory, store)
 }
 
-pub const SCHEMA_VERSION: i64 = 45;
+pub const SCHEMA_VERSION: i64 = 46;
 
 // Statements that roll a test profile back below the migration that added each
 // object, newest first; a rollback test joins the ones that migration needs
 // and keeps its own `PRAGMA user_version`. 036 needs none: it rebuilds
 // `notice_classifications` and can run again; nor does 040, which only clears
 // data. 037 and later add their fragment here.
+/// Whether `settings` has `column`; migration 046 dropped `interests` (#631).
+#[cfg(test)]
+pub(crate) fn settings_has_column(store: &Store, column: &str) -> bool {
+    store
+        .connection
+        .query_row(
+            "SELECT COUNT(*) FROM pragma_table_info('settings') WHERE name=?1",
+            [column],
+            |row| row.get::<_, i64>(0),
+        )
+        .unwrap()
+        == 1
+}
+#[cfg(any(test, feature = "test-support"))]
+pub const UNDO_LEGACY_INTERESTS: &str =
+    "ALTER TABLE settings ADD COLUMN interests TEXT NOT NULL DEFAULT ''; ";
 #[cfg(any(test, feature = "test-support"))]
 pub const UNDO_LOGIN_GUARD: &str = "DROP TABLE cybercampus_login_guard; ";
 #[cfg(any(test, feature = "test-support"))]
@@ -134,7 +150,7 @@ pub const UNDO_STUDIUM: &str =
 pub const UNDO_GROUPS: &str = "ALTER TABLE sources DROP COLUMN group_id; ALTER TABLE sources DROP COLUMN selected; DROP TABLE source_groups; ";
 
 /// Ordered schema migrations; index `n` upgrades `user_version` n to n+1.
-pub(super) const MIGRATIONS: [&str; 45] = [
+pub(super) const MIGRATIONS: [&str; 46] = [
     include_str!("../../migrations/001_foundation.sql"),
     include_str!("../../migrations/002_archive.sql"),
     include_str!("../../migrations/003_intelligence.sql"),
@@ -180,6 +196,7 @@ pub(super) const MIGRATIONS: [&str; 45] = [
     include_str!("../../migrations/043_calendar_events.sql"),
     include_str!("../../migrations/044_meal_weeks.sql"),
     include_str!("../../migrations/045_cybercampus_login_guard.sql"),
+    include_str!("../../migrations/046_drop_legacy_interests.sql"),
 ];
 
 fn migrate(connection: &mut Connection, version: i64) -> Result<(), String> {
@@ -213,7 +230,6 @@ fn migrate(connection: &mut Connection, version: i64) -> Result<(), String> {
 pub struct Settings {
     pub theme: String,
     pub energy_profile: String,
-    pub interests: String,
     /// `12h` or `24h`; only changes how the UI shows times.
     pub clock_format: String,
     /// Months after publication when a notice moves to 휴지통; 0 never.
@@ -224,7 +240,6 @@ impl Default for Settings {
         Self {
             theme: "system".into(),
             energy_profile: "balanced".into(),
-            interests: String::new(),
             clock_format: "12h".into(),
             auto_trash_months: 0,
         }
@@ -290,15 +305,14 @@ impl Store {
     pub fn settings(&self) -> Result<Settings, String> {
         self.connection
             .query_row(
-                "SELECT theme,energy_profile,interests,clock_format,auto_trash_months FROM settings WHERE id=1",
+                "SELECT theme,energy_profile,clock_format,auto_trash_months FROM settings WHERE id=1",
                 [],
                 |r| {
                     Ok(Settings {
                         theme: r.get(0)?,
                         energy_profile: r.get(1)?,
-                        interests: r.get(2)?,
-                        clock_format: r.get(3)?,
-                        auto_trash_months: r.get(4)?,
+                        clock_format: r.get(2)?,
+                        auto_trash_months: r.get(3)?,
                     })
                 },
             )
@@ -307,7 +321,6 @@ impl Store {
     pub fn save(&self, s: &Settings) -> Result<(), String> {
         if !["system", "light", "dark"].contains(&s.theme.as_str())
             || !["eco", "balanced", "performance"].contains(&s.energy_profile.as_str())
-            || s.interests.chars().count() > 4000
             || !["12h", "24h"].contains(&s.clock_format.as_str())
             || !trash::AUTO_TRASH_MONTHS.contains(&s.auto_trash_months)
         {
@@ -315,14 +328,8 @@ impl Store {
         }
         self.connection
             .execute(
-                "UPDATE settings SET theme=?1,energy_profile=?2,interests=?3,clock_format=?4,auto_trash_months=?5 WHERE id=1",
-                params![
-                    s.theme,
-                    s.energy_profile,
-                    s.interests,
-                    s.clock_format,
-                    s.auto_trash_months
-                ],
+                "UPDATE settings SET theme=?1,energy_profile=?2,clock_format=?3,auto_trash_months=?4 WHERE id=1",
+                params![s.theme, s.energy_profile, s.clock_format, s.auto_trash_months],
             )
             .map_err(|e| e.to_string())?;
         Ok(())
@@ -485,7 +492,6 @@ mod tests {
             db.save(&Settings {
                 theme: "dark".into(),
                 energy_profile: "eco".into(),
-                interests: "보안, 장학금".into(),
                 clock_format: "24h".into(),
                 auto_trash_months: 6,
             })
@@ -496,7 +502,6 @@ mod tests {
         let db = Store::open(&path).unwrap();
         assert_eq!(db.settings().unwrap().theme, "dark");
         assert_eq!(db.settings().unwrap().energy_profile, "eco");
-        assert_eq!(db.settings().unwrap().interests, "보안, 장학금");
         assert_eq!(db.settings().unwrap().clock_format, "24h");
         assert_eq!(db.settings().unwrap().auto_trash_months, 6);
         assert!(!db.enabled("sogang_notices").unwrap());
@@ -516,7 +521,6 @@ mod tests {
             .save(&Settings {
                 theme: "dark".into(),
                 energy_profile: "eco".into(),
-                interests: "보안".into(),
                 ..Settings::default()
             })
             .unwrap();
@@ -524,18 +528,12 @@ mod tests {
         let copy = Connection::open(&snapshot).unwrap();
         let settings = copy
             .query_row(
-                "SELECT theme,energy_profile,interests FROM settings WHERE id=1",
+                "SELECT theme,energy_profile FROM settings WHERE id=1",
                 [],
-                |row| {
-                    Ok((
-                        row.get::<_, String>(0)?,
-                        row.get::<_, String>(1)?,
-                        row.get::<_, String>(2)?,
-                    ))
-                },
+                |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
             )
             .unwrap();
-        assert_eq!(settings, ("dark".into(), "eco".into(), "보안".into()));
+        assert_eq!(settings, ("dark".into(), "eco".into()));
     }
     #[test]
     fn invalid_settings_do_not_change_storage() {
@@ -564,7 +562,7 @@ mod tests {
             .unwrap()
             .connection
             .execute_batch(
-                &format!("{UNDO_LOGIN_GUARD}{UNDO_MEALS}{UNDO_CALENDAR_EVENTS}{UNDO_KNOWN_BOARDS}{UNDO_PREVIOUS_MANIFEST}{UNDO_BODY_HASH}{UNDO_FEED_SYNC}{UNDO_FEED}{UNDO_REMINDERS}{UNDO_DATES}{UNDO_TODO_DOCUMENT}{UNDO_MINI_GEOMETRY}{UNDO_ALERTS}{UNDO_FAVORITES}{UNDO_INTERVAL}{UNDO_AUTO_TRASH}
+                &format!("{UNDO_LEGACY_INTERESTS}{UNDO_LOGIN_GUARD}{UNDO_MEALS}{UNDO_CALENDAR_EVENTS}{UNDO_KNOWN_BOARDS}{UNDO_PREVIOUS_MANIFEST}{UNDO_BODY_HASH}{UNDO_FEED_SYNC}{UNDO_FEED}{UNDO_REMINDERS}{UNDO_DATES}{UNDO_TODO_DOCUMENT}{UNDO_MINI_GEOMETRY}{UNDO_ALERTS}{UNDO_FAVORITES}{UNDO_INTERVAL}{UNDO_AUTO_TRASH}
                  UPDATE settings SET theme='dark',clock_format='24h';
                  PRAGMA user_version=25;"),
             )
@@ -680,7 +678,7 @@ mod tests {
                            VALUES('cybercampus','사이버캠퍼스','서강대학교','','https://eclass.sogang.ac.kr/','cybercampus',1,{subscribed}),
                                  ('sogang-academic','학사','서강대학교','','https://www.sogang.ac.kr/','sogang',1,1);
                          INSERT INTO source_extensions VALUES('cybercampus','sogang_notices'),('sogang-academic','sogang_notices');
-                         {UNDO_GROUPS}{UNDO_LOGIN_GUARD}{UNDO_MEALS}{UNDO_CALENDAR_EVENTS}{UNDO_KNOWN_BOARDS}{UNDO_PREVIOUS_MANIFEST}{UNDO_BODY_HASH}{UNDO_FEED_SYNC}{UNDO_FEED}{UNDO_REMINDERS}{UNDO_DATES}{UNDO_TODOS}{UNDO_MINI_GEOMETRY}{UNDO_ALERTS}{UNDO_FAVORITES}{UNDO_STUDIUM}{UNDO_CLOCK}{UNDO_TRASH}{UNDO_AUTO_TRASH}
+                         {UNDO_GROUPS}{UNDO_LEGACY_INTERESTS}{UNDO_LOGIN_GUARD}{UNDO_MEALS}{UNDO_CALENDAR_EVENTS}{UNDO_KNOWN_BOARDS}{UNDO_PREVIOUS_MANIFEST}{UNDO_BODY_HASH}{UNDO_FEED_SYNC}{UNDO_FEED}{UNDO_REMINDERS}{UNDO_DATES}{UNDO_TODOS}{UNDO_MINI_GEOMETRY}{UNDO_ALERTS}{UNDO_FAVORITES}{UNDO_STUDIUM}{UNDO_CLOCK}{UNDO_TRASH}{UNDO_AUTO_TRASH}
                          PRAGMA user_version=19;",
                         notices = notices as i32,
                         subscribed = subscribed as i32,
@@ -720,7 +718,7 @@ mod tests {
             .unwrap()
             .connection
             .execute_batch(
-                &format!("{UNDO_LOGIN_GUARD}{UNDO_MEALS}{UNDO_CALENDAR_EVENTS}{UNDO_KNOWN_BOARDS}{UNDO_PREVIOUS_MANIFEST}{UNDO_BODY_HASH}{UNDO_FEED_SYNC}{UNDO_FEED}{UNDO_REMINDERS}{UNDO_DATES}{UNDO_TODO_DOCUMENT}{UNDO_MINI_GEOMETRY}{UNDO_ALERTS}{UNDO_FAVORITES}{UNDO_INTERVAL}{UNDO_CLOCK}{UNDO_TRASH}{UNDO_AUTO_TRASH}
+                &format!("{UNDO_LEGACY_INTERESTS}{UNDO_LOGIN_GUARD}{UNDO_MEALS}{UNDO_CALENDAR_EVENTS}{UNDO_KNOWN_BOARDS}{UNDO_PREVIOUS_MANIFEST}{UNDO_BODY_HASH}{UNDO_FEED_SYNC}{UNDO_FEED}{UNDO_REMINDERS}{UNDO_DATES}{UNDO_TODO_DOCUMENT}{UNDO_MINI_GEOMETRY}{UNDO_ALERTS}{UNDO_FAVORITES}{UNDO_INTERVAL}{UNDO_CLOCK}{UNDO_TRASH}{UNDO_AUTO_TRASH}
                  UPDATE settings SET theme='dark',energy_profile='eco',interests='장학금';
                  PRAGMA user_version=23;"),
             )
@@ -732,11 +730,11 @@ mod tests {
             (
                 settings.theme.as_str(),
                 settings.energy_profile.as_str(),
-                settings.interests.as_str(),
                 settings.clock_format.as_str()
             ),
-            ("dark", "eco", "장학금", "12h")
+            ("dark", "eco", "12h")
         );
+        assert!(!settings_has_column(&db, "interests"));
     }
     #[test]
     fn failed_clock_format_migration_keeps_schema_twenty_three() {
@@ -774,7 +772,7 @@ mod tests {
             db.set_enabled("search", true).unwrap();
             db.connection
                 .execute_batch(
-                    &format!("{UNDO_LOGIN_GUARD}{UNDO_MEALS}{UNDO_CALENDAR_EVENTS}{UNDO_KNOWN_BOARDS}{UNDO_PREVIOUS_MANIFEST}{UNDO_BODY_HASH}{UNDO_FEED_SYNC}{UNDO_FEED}{UNDO_REMINDERS}{UNDO_DATES}{UNDO_TODOS}{UNDO_MINI_GEOMETRY}{UNDO_ALERTS}{UNDO_FAVORITES}{UNDO_STUDIUM}{UNDO_CLOCK}{UNDO_TRASH}{UNDO_AUTO_TRASH}
+                    &format!("{UNDO_LEGACY_INTERESTS}{UNDO_LOGIN_GUARD}{UNDO_MEALS}{UNDO_CALENDAR_EVENTS}{UNDO_KNOWN_BOARDS}{UNDO_PREVIOUS_MANIFEST}{UNDO_BODY_HASH}{UNDO_FEED_SYNC}{UNDO_FEED}{UNDO_REMINDERS}{UNDO_DATES}{UNDO_TODOS}{UNDO_MINI_GEOMETRY}{UNDO_ALERTS}{UNDO_FAVORITES}{UNDO_STUDIUM}{UNDO_CLOCK}{UNDO_TRASH}{UNDO_AUTO_TRASH}
                      DELETE FROM extension_preferences WHERE extension_id='calendar';
                      PRAGMA user_version=21;"),
                 )
@@ -824,13 +822,10 @@ mod tests {
         assert_eq!(db.info().unwrap().schema_version, SCHEMA_VERSION);
         let settings = db.settings().unwrap();
         assert_eq!(
-            (
-                settings.theme.as_str(),
-                settings.energy_profile.as_str(),
-                settings.interests.as_str()
-            ),
-            ("dark", "eco", "장학금")
+            (settings.theme.as_str(), settings.energy_profile.as_str()),
+            ("dark", "eco")
         );
+        assert!(!settings_has_column(&db, "interests"));
         assert!(db.update_check_enabled().unwrap());
         assert!(db.update_check_due().unwrap());
     }

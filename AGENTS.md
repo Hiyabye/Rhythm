@@ -88,7 +88,7 @@ Stage `apps/desktop/binaries/llama/` with `node scripts/stage-llama.mjs` before 
 
 The specification (tables, evidence and learning rules, weights, the similarity term, candidate slices, ordering) is `docs/ARCHITECTURE.md` "Personalization and ranking"; change it with the code. Rules that must hold:
 
-- Never rewrite migration 004. Preserve legacy `settings.interests` until an explicit personalization reset. Interests, provenance, feedback, evidence and results stay in SQLite and never enter network calls or diagnostics.
+- Never rewrite migration 004 (046 dropped the legacy `settings.interests` it imported, #631). Interests, provenance, feedback, evidence and results stay in SQLite and never enter network calls or diagnostics.
 - Ranking is deterministic and bounded and must work without an installed/loaded model or network access. AI classifications and extracted dates never create ranking urgency or personalized reasons. The only AI input is the similarity term (#177 PR 7, user decisions 2026-11-20): stored vectors only, never a model call, only while the `ai` extension is on, in both the list and notification scores.
 - `interested` and save are the only evidence; read/open/search never are. Negative feedback stays document-scoped: it must not unsubscribe, hide categories or create inferred dislike. Do not rescan unchanged evidence on every view.
 - Explicit interests are never replaced by learned ones; keep the backend caps on interests and aliases; match Korean/English terms through bounded aliases, not a large ontology. Recommendation explanations must derive from score contributions. Learned topics come only from titles and original categories, never body text or AI output; keep the lexical sensitive-term exclusions.

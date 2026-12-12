@@ -275,7 +275,7 @@ fn populated_schema_two_upgrade_preserves_archive_and_settings() {
     assert_eq!(store.info().unwrap().schema_version, SCHEMA_VERSION);
     assert_eq!(store.settings().unwrap().theme, "dark");
     assert_eq!(store.settings().unwrap().energy_profile, "eco");
-    assert_eq!(store.settings().unwrap().interests, "장학");
+    assert!(!settings_has_column(&store, "interests"));
     assert!(store.enabled("sogang_notices").unwrap());
     let detail = store.document(1, None).unwrap();
     assert_eq!(detail.body_text, "신청 기한 3월 1일");
@@ -1349,7 +1349,7 @@ fn schema_thirty_six_accepts_revised_categories_and_keeps_old_rows() {
     Connection::open(&path)
         .unwrap()
         .execute_batch(&format!(
-            "{UNDO_LOGIN_GUARD}{UNDO_MEALS}{UNDO_CALENDAR_EVENTS}{UNDO_KNOWN_BOARDS}{UNDO_PREVIOUS_MANIFEST}{UNDO_BODY_HASH}{UNDO_FEED_SYNC}{UNDO_FEED}DROP TABLE notice_classifications;
+            "{UNDO_LEGACY_INTERESTS}{UNDO_LOGIN_GUARD}{UNDO_MEALS}{UNDO_CALENDAR_EVENTS}{UNDO_KNOWN_BOARDS}{UNDO_PREVIOUS_MANIFEST}{UNDO_BODY_HASH}{UNDO_FEED_SYNC}{UNDO_FEED}DROP TABLE notice_classifications;
              CREATE TABLE notice_classifications (
               document_id INTEGER NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
               revision_id INTEGER NOT NULL,
