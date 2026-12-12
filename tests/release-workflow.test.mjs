@@ -113,13 +113,17 @@ test('the release refuses the validation switch and checks the production identi
   const workflow = read('.github/workflows/release.yml');
   const macos = steps(workflow, 'desktop');
   const windows = steps(workflow, 'windows');
+  const linux = steps(workflow, 'linux');
   const macBuild = macos['Build DMG and signed updater archive'];
   const windowsBuild = windows['Build NSIS installer and its updater signature'];
+  const linuxBuild = linux['Build AppImage and its updater signature'];
   // Checked inside the build steps, so an env set at any level or through
   // GITHUB_ENV is seen; the workflow never sets the switch itself.
   assert.match(macBuild, /if \[ -n "\$\{RHYTHM_VALIDATION_BUILD\+set\}" \]; then [^\n]+; exit 1; fi\n[\s\S]*npm run desktop:build/);
   assert.match(windowsBuild, /if \(Test-Path Env:RHYTHM_VALIDATION_BUILD\) \{ throw [^\n]+\}\n[\s\S]*npm run desktop:build/);
-  assert.equal(workflow.match(/RHYTHM_VALIDATION_BUILD/g)?.length, 4);
+  const script = (step) => step.split('\n        run: |\n')[1].split('npm run desktop:build')[0];
+  assert.equal(script(linuxBuild), script(macBuild));
+  assert.equal(workflow.match(/RHYTHM_VALIDATION_BUILD/g)?.length, 6);
   assert.doesNotMatch(workflow, /RHYTHM_VALIDATION_BUILD(:|=)/);
 
   const dmg = macos['Check the DMG holds the production app'];
@@ -132,6 +136,13 @@ test('the release refuses the validation switch and checks the production identi
   const installer = windows['Check the installer holds the production app'];
   assert.match(installer, /"target\/release\/distribution\/Rhythm_\$\(\$env:RELEASE_VERSION\)_x64-setup\.exe", 'target\/release\/rhythm\.exe'/);
   assert.match(installer, /VersionInfo\.ProductName\n\s+if \(\$product -cne 'Rhythm'\) \{ throw/);
+  const image = linux['Check the AppImage holds the production app'];
+  assert.match(image, /if \[\[ "\$entries" != 'io\.github\.hiyabye\.rhythm\.desktop' \]\]; then\n[^\n]+\n\s+exit 1/);
+  assert.match(image, /grep -qx 'Name=Rhythm' io\.github\.hiyabye\.rhythm\.desktop\n/);
+  assert.match(image, /grep -qx "X-AppImage-Version=\$\{RELEASE_VERSION\}" io\.github\.hiyabye\.rhythm\.desktop\n/);
+  assert.match(image, /grep -q "\$PWD\/usr\/bin\/\.\.\/lib\/libssl\.so\.3" app\.ldd\n/);
+  assert.match(image, /grep -q "\$PWD\/usr\/share\/rhythm\/llama\/cpu\/libssl\.so\.3" llama\.ldd\n/);
+  assert.match(image, /\n\s+! grep 'not found' app\.ldd llama\.ldd\n?$/);
 
   // Run the macOS refusal itself with npm stubbed out.
   if (process.platform === 'win32') return t.skip('POSIX shell');
@@ -163,27 +174,44 @@ test('the tag release workflow creates a draft from distribution files only', ()
   assert.match(workflow, /gh release create "\$RELEASE_TAG" release-assets\/\* --draft --verify-tag/);
   assert.doesNotMatch(workflow, /gh release (edit|upload)|--draft=false|--latest/);
   assert.doesNotMatch(workflow, /release\/bundle/);
-  assert.equal(workflow.match(/path: target\/release\/distribution\/\*/g)?.length, 2);
+  assert.equal(workflow.match(/path: target\/release\/distribution\/\*/g)?.length, 3);
   // No OS code signing: Apple credentials never reach this workflow.
   assert.doesNotMatch(workflow, /APPLE_|codesign|notarytool|signtool/);
-  // Updater signing secrets reach only the two build steps, in jobs gated
+  // Updater signing secrets reach only the three build steps, in jobs gated
   // by the reviewer-approved `release` environment.
   // The stored secrets keep their original names (#559 renamed only the variables).
-  assert.equal(workflow.match(/RHYTHM_UPDATER_PRIVATE_KEY: \$\{\{ secrets\.TAURI_SIGNING_PRIVATE_KEY }}/g)?.length, 2);
-  assert.equal(workflow.match(/RHYTHM_UPDATER_PRIVATE_KEY_PASSWORD: \$\{\{ secrets\.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}/g)?.length, 2);
-  assert.equal(workflow.match(/secrets\./g)?.length, 4);
-  assert.equal(workflow.match(/environment: release/g)?.length, 2);
-  for (const job of ['desktop', 'windows']) {
+  assert.equal(workflow.match(/RHYTHM_UPDATER_PRIVATE_KEY: \$\{\{ secrets\.TAURI_SIGNING_PRIVATE_KEY }}/g)?.length, 3);
+  assert.equal(workflow.match(/RHYTHM_UPDATER_PRIVATE_KEY_PASSWORD: \$\{\{ secrets\.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}/g)?.length, 3);
+  assert.equal(workflow.match(/secrets\./g)?.length, 6);
+  assert.equal(workflow.match(/environment: release/g)?.length, 3);
+  for (const job of ['desktop', 'windows', 'linux']) {
     assert.match(workflow, new RegExp(`\\n  ${job}:\\n(    .*\\n)*?    environment: release\\n`), job);
   }
   // Missing secrets fail the release instead of dropping updater files.
-  assert.equal(workflow.match(/TAURI_SIGNING_PRIVATE_KEY secret is not configured/g)?.length, 2);
+  assert.equal(workflow.match(/TAURI_SIGNING_PRIVATE_KEY secret is not configured/g)?.length, 3);
+  // The draft waits for every platform and publishes exactly their files.
+  assert.match(workflow, /needs: \[validate, desktop, windows, linux\]/);
+  assert.match(workflow, /"Rhythm_\$\{RELEASE_VERSION\}_x86_64\.AppImage" \\\n\s+"Rhythm_\$\{RELEASE_VERSION\}_x86_64\.AppImage\.sha256" \\\n\s+"Rhythm_\$\{RELEASE_VERSION\}_x86_64\.AppImage\.sig" \| sort\)"/);
   // Write access only in the job that creates the release.
   assert.equal(workflow.match(/contents: write/g)?.length, 1);
   assert.match(workflow, /draft-release:[\s\S]*permissions:\s*\n\s*contents: write/);
   // The DMG bundles the pinned llama.cpp build; no worker backend is compiled.
   assert.match(workflow, /name: Build DMG and signed updater archive\n[\s\S]*?npm run desktop:build/);
   assert.doesNotMatch(workflow, /RHYTHM_AI_BACKEND|metaltoolchain/);
+});
+
+test('release jobs run where and how their CI jobs run, so they share the cache', () => {
+  const ci = read('.github/workflows/ci.yml');
+  const release = read('.github/workflows/release.yml');
+  const job = (workflow, id) => workflow.split(`\n  ${id}:\n`)[1].split('\n    steps:\n')[0];
+  const env = (workflow, id) => job(workflow, id).split('\n    env:\n')[1]?.split(/\n    \w/)[0]
+    .split('\n').filter((line) => !line.trim().startsWith('#')).join('\n');
+  const runner = (workflow, id) => job(workflow, id).match(/runs-on: (\S+)/)[1];
+  for (const id of ['desktop', 'windows', 'linux']) {
+    assert.ok(env(ci, id), id);
+    assert.equal(env(release, id), env(ci, id), id);
+    assert.equal(runner(release, id), runner(ci, id), id);
+  }
 });
 
 test('CI and the release share the Windows build tools, which install no GPU toolchain', () => {

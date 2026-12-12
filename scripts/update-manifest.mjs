@@ -11,12 +11,13 @@ export function buildManifest({ assetsDir, version, repo, tag, now = new Date() 
   });
   const mac = entry('Rhythm.app.tar.gz');
   const windows = entry(`Rhythm_${version}_x64-setup.exe`);
+  const linux = entry(`Rhythm_${version}_x86_64.AppImage`);
   // No notes: Settings shows its own Korean text when the body is absent.
   return {
     version,
     pub_date: now.toISOString(),
     // Only the installer-specific keys: every installed updater looks them up first.
-    platforms: { 'darwin-aarch64-app': mac, 'windows-x86_64-nsis': windows },
+    platforms: { 'darwin-aarch64-app': mac, 'windows-x86_64-nsis': windows, 'linux-x86_64-appimage': linux },
   };
 }
 

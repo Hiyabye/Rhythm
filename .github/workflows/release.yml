@@ -1,12 +1,13 @@
 name: Release (tag, draft)
 
 # A pushed version tag builds the distribution files and signed updater
-# packages on both platforms, generates and verifies `latest.json`, and
-# attaches everything to a draft release. Builds stay without OS code signing;
-# the updater signature (minisign) only proves the package came from us.
-# Installed apps see the update once the verified draft is published
-# (AGENTS.md "Releases"). Signing secrets live in the `release` environment,
-# which requires reviewer approval; the public key is a repository variable.
+# packages on every platform (Linux as a preview, #647), generates and
+# verifies `latest.json`, and attaches everything to a draft release. Builds
+# stay without OS code signing; the updater signature (minisign) only proves
+# the package came from us. Installed apps see the update once the verified
+# draft is published (AGENTS.md "Releases"). Signing secrets live in the
+# `release` environment, which requires reviewer approval; the public key is
+# a repository variable.
 on:
   push:
     tags: ['v*.*.*']
@@ -220,9 +221,91 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  # Linux x86_64 preview (#647). Ubuntu 22.04 sets the AppImage's glibc floor;
+  # job ID and env match ci.yml's linux job for the shared cache.
+  linux:
+    name: Linux x86_64 AppImage (preview)
+    needs: validate
+    runs-on: ubuntu-22.04
+    environment: release
+    env:
+      CARGO_TERM_COLOR: always
+      CARGO_PROFILE_DEV_DEBUG: 0
+      CARGO_PROFILE_TEST_DEBUG: 0
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.validate.outputs.commit }}
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: false
+      # GPUI's fonts, Wayland and keyboard libraries, the OpenSSL the image
+      # bundles, and desktop-file-validate for appimagetool.
+      - name: Install system libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends pkg-config libfontconfig1-dev libfreetype-dev \
+            libwayland-dev libxkbcommon-dev libxkbcommon-x11-dev libssl-dev desktop-file-utils
+      # The updater package is the AppImage itself, with no OS code signature.
+      - name: Build AppImage and its updater signature
+        env:
+          RHYTHM_UPDATER_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          RHYTHM_UPDATER_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          RHYTHM_UPDATER_PUBKEY: ${{ vars.RHYTHM_UPDATER_PUBKEY }}
+        run: |
+          # Releases are production builds; the switch makes a validation app.
+          if [ -n "${RHYTHM_VALIDATION_BUILD+set}" ]; then echo 'RHYTHM_VALIDATION_BUILD is set; a release must be a production build.'; exit 1; fi
+          # A release without updater files would strand installed apps.
+          test -n "$RHYTHM_UPDATER_PRIVATE_KEY" || { echo 'The TAURI_SIGNING_PRIVATE_KEY secret is not configured.'; exit 1; }
+          test -n "$RHYTHM_UPDATER_PUBKEY" || { echo 'RHYTHM_UPDATER_PUBKEY is not configured.'; exit 1; }
+          npm run desktop:build
+      # The runner has no FUSE: unpack the image to check what it holds.
+      - name: Verify updater signature and embedded key
+        env:
+          RHYTHM_UPDATER_PUBKEY: ${{ vars.RHYTHM_UPDATER_PUBKEY }}
+          RELEASE_VERSION: ${{ needs.validate.outputs.version }}
+        run: |
+          set -euo pipefail
+          node scripts/verify-update.mjs artifact --artifact "target/release/distribution/Rhythm_${RELEASE_VERSION}_x86_64.AppImage" --version "$RELEASE_VERSION"
+          extracted="$RUNNER_TEMP/appimage"
+          mkdir "$extracted"
+          (cd "$extracted" && "$GITHUB_WORKSPACE/target/release/distribution/Rhythm_${RELEASE_VERSION}_x86_64.AppImage" --appimage-extract > /dev/null)
+          node scripts/verify-update.mjs binary --file "$extracted/squashfs-root/usr/bin/rhythm"
+      # The image must hold the production app, never a validation build,
+      # and load only libraries it bundles or every system has.
+      - name: Check the AppImage holds the production app
+        env:
+          RELEASE_VERSION: ${{ needs.validate.outputs.version }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/appimage/squashfs-root"
+          entries="$(ls *.desktop)"
+          if [[ "$entries" != 'io.github.hiyabye.rhythm.desktop' ]]; then
+            echo "The AppImage's desktop entry is $entries, not the production app's."
+            exit 1
+          fi
+          grep -qx 'Name=Rhythm' io.github.hiyabye.rhythm.desktop
+          grep -qx "X-AppImage-Version=${RELEASE_VERSION}" io.github.hiyabye.rhythm.desktop
+          ldd usr/bin/rhythm | tee app.ldd
+          ldd usr/share/rhythm/llama/cpu/llama-server | tee llama.ldd
+          # The system has OpenSSL too, so check the image's own copies load.
+          grep -q "$PWD/usr/bin/../lib/libssl.so.3" app.ldd
+          grep -q "$PWD/usr/share/rhythm/llama/cpu/libssl.so.3" llama.ldd
+          ! grep 'not found' app.ldd llama.ldd
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rhythm-linux-x64
+          path: target/release/distribution/*
+          if-no-files-found: error
+          retention-days: 7
+
   draft-release:
     name: Create GitHub draft release (never publish)
-    needs: [validate, desktop, windows]
+    needs: [validate, desktop, windows, linux]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -256,7 +339,10 @@ jobs:
             "Rhythm.app.tar.gz.sig" \
             "Rhythm_${RELEASE_VERSION}_x64-setup.exe" \
             "Rhythm_${RELEASE_VERSION}_x64-setup.exe.sha256" \
-            "Rhythm_${RELEASE_VERSION}_x64-setup.exe.sig" | sort)"
+            "Rhythm_${RELEASE_VERSION}_x64-setup.exe.sig" \
+            "Rhythm_${RELEASE_VERSION}_x86_64.AppImage" \
+            "Rhythm_${RELEASE_VERSION}_x86_64.AppImage.sha256" \
+            "Rhythm_${RELEASE_VERSION}_x86_64.AppImage.sig" | sort)"
           actual="$(ls -A | sort)"
           if [[ "$actual" != "$expected" ]]; then
             printf 'Unexpected release files.\nExpected:\n%s\nActual:\n%s\n' "$expected" "$actual"
@@ -285,6 +371,7 @@ jobs:
           gh release create "$RELEASE_TAG" release-assets/* --draft --verify-tag --title "Rhythm ${RELEASE_VERSION}" --notes-file - <<'NOTES'
           - macOS(Apple Silicon): Ad-hoc 서명이며 Apple Developer ID 서명과 Apple 공증은 없습니다.
           - Windows 11 x64: 설치 파일에 코드 서명이 없어 SmartScreen 경고가 나타날 수 있습니다.
+          - Linux x86_64(미리보기): 아직 정식 지원 플랫폼이 아닙니다. AppImage에는 코드 서명이 없고, `chmod +x`로 실행 권한을 준 뒤 실행하세요. FUSE(`fusermount3`)가 필요하며 glibc 2.35 이상에서 실행됩니다.
           - 설치 전에 같은 이름의 `.sha256` 파일로 체크섬을 확인하세요. 설치와 업데이트 방법은 README를 참고하세요.
-          - `latest.json`, `Rhythm.app.tar.gz`와 `.sig` 파일은 앱 안 업데이트용입니다. `.sig`는 업데이트 서명이며 운영체제 코드 서명이 아닙니다.
+          - `latest.json`, `Rhythm.app.tar.gz`와 `.sig` 파일은 앱 안 업데이트용입니다. AppImage는 내려받는 파일이자 업데이트 파일입니다. `.sig`는 업데이트 서명이며 운영체제 코드 서명이 아닙니다.
           NOTES

@@ -15,6 +15,7 @@ import { pathToFileURL } from 'node:url';
 const PACKAGES = {
   'darwin-aarch64-app': (asset) => asset === 'Rhythm.app.tar.gz',
   'windows-x86_64-nsis': (asset, version) => asset === `Rhythm_${version}_x64-setup.exe`,
+  'linux-x86_64-appimage': (asset, version) => asset === `Rhythm_${version}_x86_64.AppImage`,
 };
 const UPDATER_TARGETS = Object.keys(PACKAGES).sort();
 
@@ -146,7 +147,7 @@ function main(argv) {
     inspectBundle({ archive: options.archive, version: options.version, publicKey, appName: options['app-name'], identifier: options.identifier });
     console.log(`Inspected ${basename(options.archive)} for ${options.version}`);
   } else if (command === 'binary') {
-    // Windows: the installer is compressed, so check the app binary it was built from.
+    // Windows and Linux: the installer or image is compressed, so check the app binary it was built from.
     checkEmbeddedKey(options.file, publicKey);
     console.log(`${basename(options.file)} embeds the updater public key`);
   } else {
