@@ -1,5 +1,7 @@
 //! The eClass login lives only in the OS credential store (user decision, #86):
-//! never in SQLite, backups, diagnostics or logs.
+//! never in SQLite, backups, diagnostics or logs. That is the Keychain on
+//! macOS, the Credential Manager on Windows and the Secret Service (GNOME
+//! Keyring, KWallet) on Linux.
 use serde::{Deserialize, Serialize};
 use std::sync::Mutex;
 
@@ -113,12 +115,12 @@ impl Vault {
 }
 const LOCKED: &str = "사이버캠퍼스 로그인 정보에 접근하지 못했습니다.";
 
-#[cfg(any(target_os = "macos", windows))]
+#[cfg(any(target_os = "macos", windows, target_os = "linux"))]
 fn entry(service: &str) -> Result<keyring::Entry, String> {
     keyring::Entry::new(service, ACCOUNT)
         .map_err(|_| "운영체제 보안 저장소에 접근하지 못했습니다.".to_owned())
 }
-#[cfg(any(target_os = "macos", windows))]
+#[cfg(any(target_os = "macos", windows, target_os = "linux"))]
 fn native_get(service: &str) -> Result<Option<String>, String> {
     match entry(service)?.get_password() {
         Ok(value) if !value.is_empty() => Ok(Some(value)),
@@ -128,29 +130,29 @@ fn native_get(service: &str) -> Result<Option<String>, String> {
         }
     }
 }
-#[cfg(any(target_os = "macos", windows))]
+#[cfg(any(target_os = "macos", windows, target_os = "linux"))]
 fn native_set(service: &str, value: &str) -> Result<(), String> {
     entry(service)?
         .set_password(value)
         .map_err(|_| "로그인 정보를 운영체제 보안 저장소에 저장하지 못했습니다.".to_owned())
 }
-#[cfg(any(target_os = "macos", windows))]
+#[cfg(any(target_os = "macos", windows, target_os = "linux"))]
 fn native_clear(service: &str) -> Result<(), String> {
     match entry(service)?.delete_credential() {
         Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
         Err(_) => Err("로그인 정보를 운영체제 보안 저장소에서 삭제하지 못했습니다.".into()),
     }
 }
-#[cfg(not(any(target_os = "macos", windows)))]
+#[cfg(not(any(target_os = "macos", windows, target_os = "linux")))]
 fn native_get(service: &str) -> Result<Option<String>, String> {
     let _ = (service, ACCOUNT);
     Ok(None)
 }
-#[cfg(not(any(target_os = "macos", windows)))]
+#[cfg(not(any(target_os = "macos", windows, target_os = "linux")))]
 fn native_set(_service: &str, _value: &str) -> Result<(), String> {
     Err("이 운영체제에서는 사이버캠퍼스 로그인 정보를 저장할 수 없습니다.".into())
 }
-#[cfg(not(any(target_os = "macos", windows)))]
+#[cfg(not(any(target_os = "macos", windows, target_os = "linux")))]
 fn native_clear(_service: &str) -> Result<(), String> {
     Ok(())
 }
@@ -158,6 +160,27 @@ fn native_clear(_service: &str) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Writes a made-up login to the real OS store under the validation
+    /// app's service name, reads it back through a fresh vault and deletes it.
+    /// It refuses to run when that entry already holds a login. Run by hand:
+    /// `cargo test --locked -p rhythm-core archive::cybercampus::credentials::tests::live_os_store_round_trip -- --ignored --exact`.
+    #[test]
+    #[ignore = "uses the real OS credential store"]
+    fn live_os_store_round_trip() {
+        const VALIDATION: &str = "io.github.hiyabye.rhythm.gpui.validation";
+        assert!(
+            Vault::native(VALIDATION).load().unwrap().is_none(),
+            "the validation app already has a saved login; not touching it"
+        );
+        let login = Credentials::new("20269999", "made-up 비밀번호!").unwrap();
+        Vault::native(VALIDATION).save(&login).unwrap();
+        let read = Vault::native(VALIDATION).load();
+        let cleared = Vault::native(VALIDATION).clear();
+        assert_eq!(read.unwrap(), Some(login));
+        cleared.unwrap();
+        assert_eq!(Vault::native(VALIDATION).load().unwrap(), None);
+    }
 
     #[test]
     fn each_identifier_has_its_own_service_and_production_is_unchanged() {
