@@ -4,6 +4,8 @@
 //! protocol activation.
 #[cfg(target_os = "linux")]
 mod linux;
+#[cfg(target_os = "linux")]
+pub use linux::take_activation_token;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 pub(crate) mod native;
 pub mod permission;

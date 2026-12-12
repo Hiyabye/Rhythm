@@ -41,6 +41,8 @@ mod tray;
 #[cfg(test)]
 mod ui_test;
 mod updater;
+#[cfg(target_os = "linux")]
+mod wayland_activation;
 mod window;
 mod window_level;
 
@@ -67,6 +69,14 @@ const IDENTIFIER: &str = env!("RHYTHM_BUILD_IDENTIFIER");
 /// identity looks for; only the production app is `Rhythm`, so the
 /// validation app never reads the installed app's.
 const PRODUCT_NAME: &str = env!("RHYTHM_BUILD_PRODUCT_NAME");
+
+/// Every window's `app_id` on Linux: the build's identifier, by which the
+/// desktop groups its windows. GPUI raises a Wayland window
+/// (`activate_window`) only when it has one (#647). Other platforms keep
+/// their own identity (the AUMID on Windows), so it stays unset there.
+fn window_app_id() -> Option<String> {
+    cfg!(target_os = "linux").then(|| IDENTIFIER.into())
+}
 
 fn init_gpui_kit(cx: &mut App) {
     gpui_kit::init(cx);

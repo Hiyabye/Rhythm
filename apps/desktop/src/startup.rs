@@ -63,6 +63,7 @@ pub(crate) fn show(error: OpenError, cx: &mut App) {
             ..Default::default()
         }),
         is_resizable: false,
+        app_id: crate::window_app_id(),
         ..Default::default()
     };
     let opening = gpui_kit::open_window(options, cx, move |window, cx| {

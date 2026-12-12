@@ -57,7 +57,10 @@ use rhythm_core::{
         Settings,
     },
 };
-use std::{sync::Arc, time::Duration};
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 /// The open main window, if any. GPUI keeps no per-window hide, so a closed
 /// window is gone and [`show_main`] opens a new one.
@@ -184,6 +187,44 @@ pub(crate) fn show_main(cx: &mut App) {
     open_main(true, cx).detach();
 }
 
+/// The activation token of a click outside Rhythm (#647), kept for the
+/// window that click asked for.
+struct ActivationToken(String, Instant);
+
+impl Global for ActivationToken {}
+
+/// How long an activation token waits for its window. A raise takes it at
+/// once, or once a new window has opened; an older one may have expired.
+const TOKEN_WAIT: Duration = Duration::from_secs(10);
+
+/// [`show_main`] for a click that came with an activation token.
+pub(crate) fn show_main_activated(token: Option<String>, cx: &mut App) {
+    if let Some(token) = token {
+        cx.set_global(ActivationToken(token, Instant::now()));
+    }
+    show_main(cx);
+}
+
+/// Brings `window` forward with focus. On Wayland it uses the activation
+/// token a click outside Rhythm left, when one waits: GPUI's own request is
+/// tied to the last press inside Rhythm, which the compositor refuses then.
+pub(crate) fn activate(window: &mut Window, cx: &mut App) {
+    let token = cx
+        .has_global::<ActivationToken>()
+        .then(|| cx.remove_global::<ActivationToken>())
+        .filter(|ActivationToken(_, at)| at.elapsed() < TOKEN_WAIT)
+        .map(|ActivationToken(token, _)| token);
+    #[cfg(target_os = "linux")]
+    if let Some(token) = token {
+        if crate::wayland_activation::activate(window, token) {
+            return;
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = token;
+    window.activate_window();
+}
+
 /// Opens the main window without taking focus, for a visible login launch.
 pub(crate) fn reveal_main(cx: &mut App) {
     open_main(false, cx).detach();
@@ -239,7 +280,7 @@ fn open_main(focus: bool, cx: &mut App) -> Task<()> {
             return Task::ready(());
         }
         if window
-            .update(cx, |_, window, _| window.activate_window())
+            .update(cx, |_, window, cx| activate(window, cx))
             .is_ok()
         {
             cx.activate(true);
@@ -260,6 +301,7 @@ fn open_main(focus: bool, cx: &mut App) -> Task<()> {
             ..Default::default()
         }),
         focus,
+        app_id: crate::window_app_id(),
         ..Default::default()
     };
     let page = cx
@@ -285,9 +327,10 @@ fn open_main(focus: bool, cx: &mut App) -> Task<()> {
         cx.update(|cx| {
             let wanted = cx.remove_global::<MainOpening>().focus;
             match opened {
-                // A request for focus joined an open that started without it.
-                Ok((window, _)) if wanted && !focus => {
-                    let _ = window.update(cx, |_, window, _| window.activate_window());
+                // A request for focus joined an open that started without
+                // it, or came with an activation token the new window needs.
+                Ok((window, _)) if wanted && (!focus || cx.has_global::<ActivationToken>()) => {
+                    let _ = window.update(cx, |_, window, cx| activate(window, cx));
                 }
                 Ok(_) => {}
                 Err(error) => eprintln!("메인 창을 열지 못했습니다: {error:#}"),
