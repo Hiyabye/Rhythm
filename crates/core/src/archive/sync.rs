@@ -476,7 +476,14 @@ impl Controller {
                 } else {
                     network::Access::Source
                 };
-                let policy = Robots::load(&client, &url, &controller.cancel, access).await?;
+                let policy = Robots::load(&client, &url, &controller.cancel, access)
+                    .await
+                    .map_err(|error| match access {
+                        network::Access::Source => {
+                            robots_refused(&error).unwrap_or_else(|| error.into())
+                        }
+                        _ => String::from(error),
+                    })?;
                 let bytes = AtomicU64::new(0);
                 download_resource(
                     &store,

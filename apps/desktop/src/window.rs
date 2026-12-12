@@ -250,6 +250,8 @@ fn open_main(focus: bool, cx: &mut App) -> Task<()> {
         Some(display) => fit_main_window(display.visible_bounds()),
         None => Bounds::centered(None, MAIN_SIZE, cx),
     };
+    // A frame the app draws itself takes its room out of the window's size.
+    let bounds = Bounds::centered_at(bounds.center(), bounds.size + crate::decorations::room(cx));
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
         window_min_size: Some(MAIN_MIN_SIZE),
@@ -266,6 +268,7 @@ fn open_main(focus: bool, cx: &mut App) -> Task<()> {
     cx.set_global(MainOpening { focus });
     let opening = gpui_kit::open_window(options, cx, move |window, cx| {
         window.on_window_should_close(cx, should_close);
+        crate::decorations::learn(window, cx);
         let view = cx.new(|cx| MainWindow::new(page.unwrap_or(Page::Today), window, cx));
         // Recorded right after this build, before any other task runs, so a
         // core event that comes before the open task ends reaches this
