@@ -8,8 +8,9 @@ use serde::Deserialize;
 use std::{cmp::Ordering, collections::HashMap};
 use url::Url;
 
-const MAC_KEYS: [&str; 2] = ["darwin-aarch64-app", "darwin-aarch64"];
-const WINDOWS_KEYS: [&str; 2] = ["windows-x86_64-nsis", "windows-x86_64"];
+/// The one manifest key each platform reads (#632): its installer-specific key.
+const MAC_KEY: &str = "darwin-aarch64-app";
+const WINDOWS_KEY: &str = "windows-x86_64-nsis";
 
 pub(super) struct Manifest {
     version: Version,
@@ -79,17 +80,14 @@ impl Manifest {
     }
 
     fn package(&self, endpoint: Option<&Url>) -> Result<Package, Error> {
-        let (kind, keys) = if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
-            (PackageKind::MacAppArchive, MAC_KEYS)
+        let (kind, key) = if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+            (PackageKind::MacAppArchive, MAC_KEY)
         } else if cfg!(all(target_os = "windows", target_arch = "x86_64")) {
-            (PackageKind::WindowsNsis, WINDOWS_KEYS)
+            (PackageKind::WindowsNsis, WINDOWS_KEY)
         } else {
             return Err(Error::NoTarget);
         };
-        let entry = keys
-            .iter()
-            .find_map(|key| self.platforms.get(*key))
-            .ok_or(Error::NoTarget)?;
+        let entry = self.platforms.get(key).ok_or(Error::NoTarget)?;
         let (url, file_name) = match endpoint {
             Some(endpoint) => transport::loopback_package_url(&entry.url, endpoint),
             None => transport::package_url(&entry.url),

@@ -158,10 +158,10 @@ test('the generated manifest covers both platforms and verifies', () => {
   const dir = release('generated');
   const manifest = buildManifest({ assetsDir: dir, version, repo, tag, now: new Date('2026-11-04T00:00:00Z') });
   const base = `https://github.com/${repo}/releases/download/${tag}/`;
-  assert.deepEqual(Object.keys(manifest.platforms).sort(), ['darwin-aarch64', 'darwin-aarch64-app', 'windows-x86_64', 'windows-x86_64-nsis']);
+  assert.deepEqual(Object.keys(manifest.platforms).sort(), ['darwin-aarch64-app', 'windows-x86_64-nsis']);
   assert.equal(manifest.platforms['darwin-aarch64-app'].url, base + asset);
   assert.equal(manifest.platforms['windows-x86_64-nsis'].url, base + installer);
-  assert.equal(manifest.platforms['windows-x86_64'].signature, readFileSync(join(dir, `${installer}.sig`), 'utf8').trim());
+  assert.equal(manifest.platforms['windows-x86_64-nsis'].signature, readFileSync(join(dir, `${installer}.sig`), 'utf8').trim());
   assert.equal(manifest.pub_date, '2026-11-04T00:00:00.000Z');
   verifyManifest({ manifest, assetsDir: dir, publicKey, version, repo, tag });
 });
@@ -217,16 +217,19 @@ test('incorrect manifest metadata is rejected', () => {
   const mutate = (change) => { const manifest = manifestFor(); change(manifest); return manifest; };
   assert.throws(() => verifyWith(mutate((m) => { m.version = '9.9.10'; })), /Manifest version/);
   assert.throws(() => verifyWith(mutate((m) => { m.pub_date = 'yesterday'; })), /pub_date/);
-  assert.throws(() => verifyWith(mutate((m) => { delete m.platforms['darwin-aarch64']; })), /exactly/);
-  assert.throws(() => verifyWith(mutate((m) => { m.platforms['darwin-x86_64'] = m.platforms['darwin-aarch64']; })), /exactly/);
-  assert.throws(() => verifyWith(mutate((m) => { m.platforms['darwin-aarch64'].url = `https://example.com/${asset}`; })), /outside/);
-  assert.throws(() => verifyWith(mutate((m) => { m.platforms['darwin-aarch64'].signature = 'bm9uLWVtcHR5'; })), /differs/);
+  assert.throws(() => verifyWith(mutate((m) => { delete m.platforms['darwin-aarch64-app']; })), /exactly/);
+  assert.throws(() => verifyWith(mutate((m) => { m.platforms['darwin-x86_64'] = m.platforms['darwin-aarch64-app']; })), /exactly/);
+  // The plain keys older releases also published are not accepted any more (#632).
+  assert.throws(() => verifyWith(mutate((m) => { m.platforms['darwin-aarch64'] = m.platforms['darwin-aarch64-app']; })), /exactly/);
+  assert.throws(() => verifyWith(mutate((m) => { m.platforms['windows-x86_64'] = m.platforms['windows-x86_64-nsis']; })), /exactly/);
+  assert.throws(() => verifyWith(mutate((m) => { m.platforms['darwin-aarch64-app'].url = `https://example.com/${asset}`; })), /outside/);
+  assert.throws(() => verifyWith(mutate((m) => { m.platforms['darwin-aarch64-app'].signature = 'bm9uLWVtcHR5'; })), /differs/);
   assert.throws(() => verifyWith(mutate((m) => { delete m.platforms['windows-x86_64-nsis']; })), /exactly/);
   // Each platform must point at its own package, never the other platform's.
-  assert.throws(() => verifyWith(mutate((m) => { m.platforms['windows-x86_64'] = m.platforms['darwin-aarch64']; })), /its updater package/);
-  assert.throws(() => verifyWith(mutate((m) => { m.platforms['darwin-aarch64-app'] = m.platforms['windows-x86_64']; })), /its updater package/);
+  assert.throws(() => verifyWith(mutate((m) => { m.platforms['windows-x86_64-nsis'] = m.platforms['darwin-aarch64-app']; })), /its updater package/);
+  assert.throws(() => verifyWith(mutate((m) => { m.platforms['darwin-aarch64-app'] = m.platforms['windows-x86_64-nsis']; })), /its updater package/);
   // A Windows signature swapped in from the macOS archive does not verify.
-  assert.throws(() => verifyWith(mutate((m) => { m.platforms['windows-x86_64-nsis'].signature = m.platforms['darwin-aarch64'].signature; })), /differs/);
+  assert.throws(() => verifyWith(mutate((m) => { m.platforms['windows-x86_64-nsis'].signature = m.platforms['darwin-aarch64-app'].signature; })), /differs/);
   const manifest = manifestFor();
   writeFileSync(join(dir, installer), 'tampered installer bytes');
   assert.throws(() => verifyWith(manifest), /does not match Rhythm_9\.9\.9_x64-setup\.exe/);

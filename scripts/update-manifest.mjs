@@ -15,7 +15,8 @@ export function buildManifest({ assetsDir, version, repo, tag, now = new Date() 
   return {
     version,
     pub_date: now.toISOString(),
-    platforms: { 'darwin-aarch64': mac, 'darwin-aarch64-app': mac, 'windows-x86_64': windows, 'windows-x86_64-nsis': windows },
+    // Only the installer-specific keys: every installed updater looks them up first.
+    platforms: { 'darwin-aarch64-app': mac, 'windows-x86_64-nsis': windows },
   };
 }
 

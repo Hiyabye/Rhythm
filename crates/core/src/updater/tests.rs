@@ -243,9 +243,7 @@ fn manifest(version: &str) -> Value {
         "notes": "업데이트",
         "platforms": {
             "darwin-aarch64-app": mac,
-            "darwin-aarch64": mac,
-            "windows-x86_64-nsis": windows,
-            "windows-x86_64": windows
+            "windows-x86_64-nsis": windows
         },
         "extra": { "future": true }
     })
@@ -548,11 +546,11 @@ fn only_higher_semver_precedence_is_an_update() {
 }
 
 #[test]
-fn compiled_target_prefers_specific_key_then_falls_back() {
+fn compiled_target_reads_only_its_installer_key() {
     let mut value = manifest("9.9.9");
     let current = Version::new(1, 0, 0);
     let select = |value: &Value| parse(value).unwrap().available(&current, None);
-    let (preferred, fallback, kind) = if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+    let (key, plain, kind) = if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
         (
             "darwin-aarch64-app",
             "darwin-aarch64",
@@ -568,26 +566,15 @@ fn compiled_target_prefers_specific_key_then_falls_back() {
         assert!(matches!(select(&value), Err(Error::NoTarget)));
         return;
     };
-    value["platforms"][preferred]["url"] =
+    value["platforms"][key]["url"] =
         json!("https://github.com/Hiyabye/Rhythm/releases/download/v9.9.9/new%20file");
     let selected = select(&value).unwrap().unwrap().package;
     assert_eq!(selected.kind, kind);
     assert_eq!(selected.file_name, "new file");
-    value["platforms"]
-        .as_object_mut()
-        .unwrap()
-        .remove(preferred);
-    let selected = select(&value).unwrap().unwrap().package;
-    assert_eq!(selected.kind, kind);
-    assert_eq!(
-        selected.file_name,
-        if kind == PackageKind::MacAppArchive {
-            MACOS_FILE
-        } else {
-            WINDOWS_FILE
-        }
-    );
-    value["platforms"].as_object_mut().unwrap().remove(fallback);
+    // The plain `{os}-{arch}` key that older manifests also carried is never read.
+    let entry = value["platforms"][key].clone();
+    value["platforms"][plain] = entry;
+    value["platforms"].as_object_mut().unwrap().remove(key);
     assert!(matches!(select(&value), Err(Error::NoTarget)));
 }
 
