@@ -469,6 +469,17 @@ async fn unavailable_notification_permission_cannot_be_requested(cx: &mut TestAp
             "이 환경에서는 권한을 확인할 수 없습니다."
         ));
         assert_eq!(window.find_by_label(REQUEST).disabled(), Some(true));
+        // Linux has no sender, so 알림 cannot be turned on there (#647);
+        // macOS leaves the switch to the person.
+        let linux = cfg!(not(target_os = "macos"));
+        assert_eq!(
+            window.find_by_label("알림 활성화").disabled() == Some(true),
+            linux
+        );
+        assert_eq!(
+            has_label_text(window, "Linux에서는 아직 알림을 보낼 수 없습니다."),
+            linux
+        );
         click_in(window, "page", REQUEST, cx);
     });
     assert!(
