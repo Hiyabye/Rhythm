@@ -14,7 +14,7 @@ export const macosLicenses = new Map([
     'Tauri-template-MIT.txt',
     'minisign-verify-MIT.txt',
     'semver-MIT.txt',
-    'gpui-pre-Apache-2.0.txt',
+    'gpui-Apache-2.0.txt',
     'gpui-component-Apache-2.0.txt',
     'Lucide-ISC.txt',
   ].map((name) => [name, 'assets/licenses/' + name]),

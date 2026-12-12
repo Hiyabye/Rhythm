@@ -1,26 +1,25 @@
-# gpui-component 0.13.0 (Korean locale patch)
+# gpui-component 0.13.0 from gpui-kit `main` (Korean locale patch)
 
-Rhythm uses this fixed 0.13.0 copy through its root `[patch.crates-io]` entry so the controls supplied by `gpui-kit` =0.13.0 speak Korean. This addresses the English component strings found in the #356 GPUI walkthrough. The crate keeps its upstream `Apache-2.0` license; the text is in `LICENSE-APACHE`. The upstream README is kept unchanged as `README.upstream.md`.
+Rhythm uses this fixed copy through its root `[patch.crates-io]` entry, and while `gpui-kit` itself comes from git (#627, temporary) also through `[patch."https://github.com/longbridge/gpui-kit"]`, so the controls supplied by `gpui-kit` speak Korean. This addresses the English component strings found in the #356 GPUI walkthrough. The crate keeps its upstream `Apache-2.0` license; the text is in `LICENSE-APACHE`. The upstream README is kept unchanged as `README.upstream.md`.
 
 ## Provenance
 
 - Upstream: <https://github.com/longbridge/gpui-kit>
-- Published package: <https://crates.io/crates/gpui-component/0.13.0>
-- Package VCS revision: `24bbe05a8345e463355792e6d070f2269aec2e7a`, at `crates/component` (kept in `.cargo_vcs_info.json`).
-- Original crates.io package SHA-256, confirmed against Rhythm's lockfile before the patch: `e2e4f712c3556b092e2865b46ad21f24f991161420ecdba3ca86ad065c3e9406`.
-- The published files were extracted from that cached `.crate`. Apart from the changes below, they are verbatim, including the license file.
+- Not a crates.io release (temporary, #627): no published `gpui-component` builds on official GPUI yet, so this copy is the package that `cargo package -p gpui-component --no-verify` (Cargo 1.100.1) produced from a clean checkout of gpui-kit `main` at `1bc793c775fe7be41c5c796076630fc7ee3aae85`, at `crates/component` (kept in `.cargo_vcs_info.json`). The same commit is the root manifest's git patch. Replace it with the published package of the release that contains official GPUI, by the steps below, before the #627 pull request merges.
+- SHA-256 of that generated `.crate` (Cargo's packaging is reproducible from the same commit and Cargo version, but no registry checksum confirms it): `cb51a144f54aa55ecc07e2d054a1e8a7d181ef2f57bf7263aeaa9f5cee68053b`.
+- The packaged files were extracted from that `.crate`. Apart from the changes below, they are verbatim, including the license file.
 
 ## Local changes
 
-**Korean locale.** `locales/ui.yml` adds a `ko` entry to every one of its 125 keys. Labels use short Korean macOS-style wording and Rhythm's Edit menu terms; months and weekdays use `1월`…`12월` and `일`…`토`, and sentences use polite Korean. No translation keys or existing locales were changed. A file-header comment records Rhythm's modification.
+**Korean locale.** `locales/ui.yml` adds a `ko` entry to every one of its 131 keys. Labels use short Korean macOS-style wording and Rhythm's Edit menu terms; months and weekdays use `1월`…`12월` and `일`…`토`, and sentences use polite Korean. No translation keys or existing locales were changed. A file-header comment records Rhythm's modification.
 
 **Rebuild tracking.** `build.rs` declares `cargo:rerun-if-changed=locales`, with a comment recording the local patch. Cargo therefore expands the `t!` macros again when a Korean value changes instead of leaving stale strings in an incremental build.
 
-**Eased button hover (Rhythm #570, user decision 2026-12-10).** `src/button/button.rs` is the only patched Rust source. A `Button` no longer switches to its hover colors through a paint-time `.hover()` refinement: an invisible `hover_tracker` child (a `canvas` with its own non-blocking hitbox, since `on_hover` is taken by tooltips and callers and GPUI allows only one) records the pointer in window state, and `eased_colors` mixes the normal colors towards the hover colors by a gpui-base `motion::transition` level (80 ms in, 180 ms out, kept under reduced motion as a color change; RGB mix where a transparent end takes the other end's color). Interactive buttons gain `.relative()` for that child unless the caller set a position (an `.absolute()` button keeps it). Selected, active, disabled and group-hover styling are unchanged. Every change carries a `Rhythm (rhythm#570)` comment.
+**Eased button hover (Rhythm #570, user decision 2026-12-10).** `src/button/button.rs` is the only patched Rust source. A `Button` no longer switches to its hover colors through a paint-time `.hover()` refinement: an invisible `hover_tracker` child (a `canvas` with its own non-blocking hitbox, since `on_hover` is taken by tooltips and callers and GPUI allows only one) records the pointer in window state, and `eased_colors` mixes the normal colors towards the hover colors by a gpui-base `motion::transition` level (80 ms in, 180 ms out, kept under reduced motion as a color change; RGB mix where a transparent end takes the other end's color). Interactive buttons gain `.relative()` for that child unless the caller set a position (an `.absolute()` button keeps it). Selected, pressed (including upstream's caller style from `Button::active`), disabled and group-hover styling are unchanged. Every change carries a `Rhythm (rhythm#570)` comment.
 
 **Vendoring metadata.** The published `README.md` was renamed to `README.upstream.md` so this file could record the patch. `Cargo.toml`, `Cargo.toml.orig`, dependencies, features and the public API are unchanged; apart from `src/button/button.rs` above, so are the Rust sources under `src/`.
 
-**Calendar header limitation.** Korean month and weekday names come from the new locale entries, but `gpui-base` 0.13.0 owns the calendar header and appends its month button before its year button. `gpui-component` only supplies labels and item styling, so this patch does not change that order or claim a year-first `2026년 12월` header. Correcting it requires a separate base-crate change, not a locale-only patch here.
+**Calendar header limitation.** Korean month and weekday names come from the new locale entries, but `gpui-base` (0.13.0, and still at the commit above) owns the calendar header and appends its month button before its year button. `gpui-component` only supplies labels and item styling, so this patch does not change that order or claim a year-first `2026년 12월` header. Correcting it requires a separate base-crate change, not a locale-only patch here.
 
 Rhythm's shared `init_gpui_kit` helper selects the locale with `gpui_kit::component::set_locale("ko")` immediately after `gpui_kit::init` in both the app and its view-test setup.
 
