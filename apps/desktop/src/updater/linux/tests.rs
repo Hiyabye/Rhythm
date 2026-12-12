@@ -144,3 +144,29 @@ fn an_exchange_that_fails_otherwise_leaves_no_staging_file() {
     assert_eq!(fs::read(&current).unwrap(), appimage("old"));
     assert_eq!(names(dir.path()), ["Rhythm_1.0.0_x86_64.AppImage"]);
 }
+
+#[test]
+fn the_relaunched_image_inherits_no_descriptor_above_stderr() {
+    use std::os::fd::AsRawFd as _;
+    unsafe extern "C" {
+        fn fcntl(fd: c_int, command: c_int, ...) -> c_int;
+    }
+    const F_SETFD: c_int = 2;
+    // Without close-on-exec, like the AppImage runtime's own descriptors.
+    let file = fs::File::open("/dev/null").unwrap();
+    let fd = file.as_raw_fd();
+    assert_eq!(unsafe { fcntl(fd, F_SETFD, 0 as c_int) }, 0);
+    let script = format!("[ -e /proc/self/fd/{fd} ] && echo inherited || echo closed");
+    let run = |command: &mut Command| {
+        let output = command.output().unwrap();
+        String::from_utf8(output.stdout).unwrap()
+    };
+
+    let plain = run(Command::new("sh").args(["-c", &script]));
+    let relaunched = run(without_inherited_fds(
+        Command::new("sh").args(["-c", &script]),
+    ));
+    drop(file);
+    assert_eq!(plain, "inherited\n");
+    assert_eq!(relaunched, "closed\n");
+}
