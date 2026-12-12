@@ -23,6 +23,8 @@ mod icon;
 #[cfg(test)]
 mod identity;
 mod instance;
+#[cfg(target_os = "linux")]
+mod launcher;
 mod lifecycle;
 mod meals;
 mod menu;
@@ -132,8 +134,9 @@ fn main() {
         })
     };
     let forward = || {
+        let token = instance::activation_token();
         let handed = rhythm_core::paths::data_root(IDENTIFIER)
-            .map(|root| runtime.block_on(instance::forward(&root, &args)));
+            .map(|root| runtime.block_on(instance::forward(&root, &args, token.as_deref())));
         match handed {
             Ok(Ok(())) => true,
             Ok(Err(error)) | Err(error) => {
@@ -149,6 +152,10 @@ fn main() {
     #[cfg(windows)]
     if opened.is_ok() {
         runtime.spawn_blocking(updater::cleanup_staging);
+    }
+    #[cfg(target_os = "linux")]
+    if opened.is_ok() {
+        runtime.spawn_blocking(launcher::install);
     }
     // Read before the first window, so a saved light or dark theme never
     // flashes the other one.

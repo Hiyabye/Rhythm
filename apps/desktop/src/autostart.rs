@@ -325,14 +325,22 @@ mod platform {
         ))
     }
 
-    /// `Exec`: the executable quoted, then the autostart flag. Inside the
-    /// quotes `"`, `` ` ``, `$` and `\` take a backslash, and the value's own
-    /// string escaping, applied first, doubles every backslash again (GLib
-    /// refuses a lone `\$`). A control character cannot be written, and
-    /// neither can `%`: the spec's `%%` is valid, but GLib looks for the
-    /// program before it expands field codes, so the session would never
-    /// start it.
+    /// `Exec`: the executable quoted, then the autostart flag.
     fn exec_line(exe: &str) -> Option<String> {
+        Some(format!(
+            "{} {}",
+            quoted_program(exe)?,
+            rhythm_core::lifecycle::AUTOSTART_ARG
+        ))
+    }
+
+    /// `exe` quoted as the program of an `Exec` value. Inside the quotes
+    /// `"`, `` ` ``, `$` and `\` take a backslash, and the value's own string
+    /// escaping, applied first, doubles every backslash again (GLib refuses a
+    /// lone `\$`). A control character cannot be written, and neither can
+    /// `%`: the spec's `%%` is valid, but GLib looks for the program before
+    /// it expands field codes, so the desktop would never start it.
+    pub(crate) fn quoted_program(exe: &str) -> Option<String> {
         if exe
             .chars()
             .any(|character| character.is_control() || character == '%')
@@ -351,12 +359,13 @@ mod platform {
             }
         }
         quoted.push('"');
-        Some(format!(
-            "{quoted} {}",
-            rhythm_core::lifecycle::AUTOSTART_ARG
-        ))
+        Some(quoted)
     }
 }
+
+/// The launcher entry (#647) quotes the AppImage the same way.
+#[cfg(target_os = "linux")]
+pub(crate) use platform::quoted_program;
 
 #[cfg(test)]
 mod decision_tests {

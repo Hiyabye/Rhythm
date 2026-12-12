@@ -1,8 +1,9 @@
 //! Single instance (#344). The first launch holds the data-directory lock; a
 //! later one that finds it taken hands its arguments to the first over a
 //! local socket and exits. The first then shows its window, or on Windows
-//! hands a notification click to core. macOS uses a Unix socket in the
-//! private `run/` folder; Windows a named pipe for this identifier and session.
+//! hands a notification click to core. macOS and Linux use a Unix socket in
+//! the private `run/` folder; Windows a named pipe for this identifier and
+//! session.
 
 use gpui_kit::App;
 use rhythm_core::{app::OpenError, lifecycle::LaunchMode};
@@ -19,6 +20,12 @@ const EXCHANGE_FOR: Duration = Duration::from_secs(2);
 /// The first launch's answer once it has the arguments.
 const ACK: u8 = 1;
 pub(crate) const UPDATE_RELAUNCH: &str = "RHYTHM_UPDATE_RELAUNCH";
+/// The last argument of a forwarded launch that came with a Wayland
+/// activation token (#647), which the first launch needs to come forward:
+/// the token is tied to the click that started the later launch. The first
+/// launch takes it off before reading the arguments; a build without this
+/// ignores it like any unknown argument.
+const TOKEN_ARG: &str = "--xdg-activation-token=";
 
 pub(crate) fn take_update_relaunch() -> bool {
     let marked = std::env::var_os(UPDATE_RELAUNCH).is_some();
@@ -162,10 +169,48 @@ mod update_launch_tests {
     }
 }
 
-/// Hands `args` (without the executable) to the running app. An error means
-/// it could not be reached, and the caller explains the taken lock instead.
-pub(crate) async fn forward(data_root: &Path, args: &[String]) -> Result<(), String> {
-    let message = encode(args);
+/// The activation token the desktop gave this launch, which a later launch
+/// forwards. GPUI takes it from the environment for a first launch's window.
+pub(crate) fn activation_token() -> Option<String> {
+    if !cfg!(target_os = "linux") {
+        return None;
+    }
+    std::env::var("XDG_ACTIVATION_TOKEN")
+        .ok()
+        .filter(|token| !token.is_empty())
+}
+
+/// `args` with `token` appended as [`TOKEN_ARG`].
+fn with_token(args: &[String], token: Option<&str>) -> Vec<String> {
+    let mut args = args.to_vec();
+    args.extend(token.map(|token| format!("{TOKEN_ARG}{token}")));
+    args
+}
+
+/// The arguments without [`TOKEN_ARG`], and its token if it ends them.
+fn split_token(args: &[String]) -> (Vec<String>, Option<String>) {
+    let token = args
+        .last()
+        .and_then(|last| last.strip_prefix(TOKEN_ARG))
+        .filter(|token| !token.is_empty())
+        .map(str::to_owned);
+    let args = args
+        .iter()
+        .filter(|argument| !argument.starts_with(TOKEN_ARG))
+        .cloned()
+        .collect();
+    (args, token)
+}
+
+/// Hands `args` (without the executable) and this launch's activation token
+/// to the running app. An error means it could not be reached, and the
+/// caller explains the taken lock instead.
+pub(crate) async fn forward(
+    data_root: &Path,
+    args: &[String],
+    token: Option<&str>,
+) -> Result<(), String> {
+    let message = encode(&with_token(args, token));
     if message.len() > MAX_MESSAGE as usize {
         return Err("요청이 너무 깁니다.".into());
     }
@@ -263,13 +308,14 @@ where
 /// A later launch: a notification click goes to core (Windows); anything else
 /// shows the window, without taking focus for a login launch.
 fn handle(args: &[String], cx: &mut App) {
-    if crate::activation::dispatch(args, cx) {
+    let (args, token) = split_token(args);
+    if crate::activation::dispatch(&args, cx) {
         return;
     }
-    if LaunchMode::from_args(args).autostart {
+    if LaunchMode::from_args(&args).autostart {
         crate::window::reveal_main(cx);
     } else {
-        crate::window::show_main(cx);
+        crate::window::show_main_activated(token, cx);
     }
 }
 
@@ -452,6 +498,21 @@ mod tests {
         }
     }
 
+    #[test]
+    fn only_a_trailing_token_argument_is_taken_and_none_is_left() {
+        let args = vec!["--autostart".to_string()];
+        assert_eq!(
+            split_token(&with_token(&args, Some("a=b"))),
+            (args.clone(), Some("a=b".into()))
+        );
+        assert_eq!(split_token(&with_token(&args, None)), (args.clone(), None));
+        // Typed by hand before other arguments, or empty: no token, and
+        // never an argument for the launch mode.
+        let early = [format!("{TOKEN_ARG}x"), "--autostart".into()];
+        assert_eq!(split_token(&early), (args.clone(), None));
+        assert_eq!(split_token(&with_token(&args, Some(""))), (args, None));
+    }
+
     #[tokio::test]
     async fn a_frame_split_across_writes_is_received_without_a_half_close() {
         let args = vec!["--autostart".to_string(), "두 번째".to_string()];
@@ -504,8 +565,11 @@ mod tests {
             receive(&mut stream).await
         });
         let args = vec!["--autostart".to_string(), "두 번째".to_string()];
-        forward(&root, &args).await.unwrap();
-        assert_eq!(first.await.unwrap().unwrap(), args);
+        forward(&root, &args, Some("토큰")).await.unwrap();
+        assert_eq!(
+            split_token(&first.await.unwrap().unwrap()),
+            (args, Some("토큰".into()))
+        );
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
