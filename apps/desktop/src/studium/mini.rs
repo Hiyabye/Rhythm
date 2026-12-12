@@ -151,10 +151,18 @@ pub(crate) fn placement(saved: Option<&MiniGeometry>, screens: &[Screen]) -> Pla
 /// bounds as the frame, title bar included; saving that would grow the
 /// window by one title bar at each reopen. A maximized or full-screen window
 /// keeps its restore bounds, since the content then fills the screen.
-pub(crate) fn content_bounds(bounds: WindowBounds, content: Size<Pixels>) -> Bounds<Pixels> {
+/// `frame` is the room the window was opened with for a frame the app draws
+/// itself (`decorations::room`), which the content never gets.
+pub(crate) fn content_bounds(
+    bounds: WindowBounds,
+    content: Size<Pixels>,
+    frame: Size<Pixels>,
+) -> Bounds<Pixels> {
     match bounds {
-        WindowBounds::Windowed(bounds) => Bounds::new(bounds.origin, content),
-        WindowBounds::Maximized(bounds) | WindowBounds::Fullscreen(bounds) => bounds,
+        WindowBounds::Windowed(bounds) => Bounds::new(bounds.origin, content - frame),
+        WindowBounds::Maximized(bounds) | WindowBounds::Fullscreen(bounds) => {
+            Bounds::new(bounds.origin, bounds.size - frame)
+        }
     }
 }
 
@@ -178,10 +186,12 @@ pub(crate) struct Owner(pub(crate) Arc<Views>);
 
 impl Global for Owner {}
 
-/// The open mini window: its handle and view.
+/// The open mini window: its handle, view and the room its size took for
+/// its frame.
 struct Open {
     window: AnyWindowHandle,
     view: WeakEntity<MiniView>,
+    frame: Size<Pixels>,
 }
 
 impl Global for Open {}
@@ -334,7 +344,8 @@ fn open_now(
         })
         .collect();
     let placement = placement(saved, &screens);
-    let inner = size(px(placement.width as f32), px(placement.height as f32));
+    let frame = crate::decorations::room(cx);
+    let inner = size(px(placement.width as f32), px(placement.height as f32)) + frame;
     let bounds = match placement.position {
         Some((x, y)) => Bounds::new(point(px(x as f32), px(y as f32)), inner),
         None => Bounds::centered(None, inner, cx),
@@ -350,18 +361,24 @@ fn open_now(
         ..Default::default()
     };
     cx.set_global(Opening { generation });
-    Ok(Some(gpui_kit::open_window(options, cx, |window, cx| {
-        window.on_window_should_close(cx, closing);
-        let view = cx.new(|cx| MiniView::new(window, cx));
-        // Recorded right after this build, before any other task runs, so a
-        // close or refresh that comes before the open task ends reaches it.
-        let open = Open {
-            window: window.window_handle(),
-            view: view.downgrade(),
-        };
-        cx.defer(move |cx| cx.set_global(open));
-        view
-    })))
+    Ok(Some(gpui_kit::open_window(
+        options,
+        cx,
+        move |window, cx| {
+            window.on_window_should_close(cx, closing);
+            crate::decorations::learn(window, cx);
+            let view = cx.new(|cx| MiniView::new(window, cx));
+            // Recorded right after this build, before any other task runs, so a
+            // close or refresh that comes before the open task ends reaches it.
+            let open = Open {
+                window: window.window_handle(),
+                view: view.downgrade(),
+                frame,
+            };
+            cx.defer(move |cx| cx.set_global(open));
+            view
+        },
+    )))
 }
 
 /// Ends an open that `open_now` started.
@@ -402,12 +419,13 @@ fn closing(window: &mut Window, cx: &mut App) -> bool {
 
 /// Saves and forgets the mini window `window`, if it is the open one.
 fn forget(window: &Window, cx: &mut App) {
-    if !cx
+    let Some(frame) = cx
         .try_global::<Open>()
-        .is_some_and(|open| open.window == window.window_handle())
-    {
+        .filter(|open| open.window == window.window_handle())
+        .map(|open| open.frame)
+    else {
         return;
-    }
+    };
     cx.remove_global::<Open>();
     let Some(views) = owner(cx) else {
         return;
@@ -416,7 +434,7 @@ fn forget(window: &Window, cx: &mut App) {
         Ok(state) => state.ticket(),
         Err(_) => return,
     };
-    save_geometry(&views, ticket, window);
+    save_geometry(&views, ticket, window, frame);
     if let Ok(mut state) = views.windows() {
         state.close(ticket);
     }
@@ -438,10 +456,13 @@ pub(crate) fn close(ticket: Ticket, cx: &mut App) {
     if !views.windows().is_ok_and(|state| state.matches(ticket)) {
         return;
     }
-    if let Some(open) = cx.try_global::<Open>().map(|open| open.window) {
+    if let Some((open, frame)) = cx
+        .try_global::<Open>()
+        .map(|open| (open.window, open.frame))
+    {
         cx.remove_global::<Open>();
         let _ = open.update(cx, |_, window, _| {
-            save_geometry(&views, ticket, window);
+            save_geometry(&views, ticket, window, frame);
             window.remove_window();
         });
     }
@@ -462,21 +483,26 @@ pub(crate) fn close_current(cx: &mut App) {
 
 /// Saves the open window's geometry at exit, before core shuts down.
 pub(crate) fn save_on_exit(cx: &mut App) {
-    let (Some(views), Some(open)) = (owner(cx), cx.try_global::<Open>().map(|open| open.window))
-    else {
+    let (Some(views), Some((open, frame))) = (
+        owner(cx),
+        cx.try_global::<Open>()
+            .map(|open| (open.window, open.frame)),
+    ) else {
         return;
     };
     let Ok(ticket) = views.windows().map(|state| state.ticket()) else {
         return;
     };
-    let _ = open.update(cx, |_, window, _| save_geometry(&views, ticket, window));
+    let _ = open.update(cx, |_, window, _| {
+        save_geometry(&views, ticket, window, frame)
+    });
 }
 
 /// Stores the window's geometry while `ticket` is still the current
 /// generation. A short Store write on the UI thread; skipped while the
 /// operation gate is closed.
-fn save_geometry(views: &Views, ticket: Ticket, window: &Window) {
-    let bounds = content_bounds(window.window_bounds(), window.viewport_size());
+fn save_geometry(views: &Views, ticket: Ticket, window: &Window, frame: Size<Pixels>) {
+    let bounds = content_bounds(window.window_bounds(), window.viewport_size(), frame);
     let Some(geometry) = geometry(
         f32::from(bounds.origin.x),
         f32::from(bounds.origin.y),
