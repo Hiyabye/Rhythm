@@ -31,7 +31,7 @@ impl Render for StartupError {
                         .on_click(|_, _, _| refused()),
                 ),
             );
-        crate::decorations::frame(content, crate::PRODUCT_NAME, |_, _| refused(), window)
+        crate::decorations::frame(content, crate::PRODUCT_NAME, |_, _| refused(), window, cx)
     }
 }
 

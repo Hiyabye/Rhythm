@@ -773,6 +773,7 @@ impl Render for MiniView {
             format!("{} · 열람실", crate::PRODUCT_NAME),
             crate::window::close,
             window,
+            cx,
         )
     }
 }

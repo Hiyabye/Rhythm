@@ -2639,7 +2639,7 @@ impl MainWindow {
 impl Render for MainWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let content = self.render_content(window, cx);
-        crate::decorations::frame(content, crate::PRODUCT_NAME, close, window)
+        crate::decorations::frame(content, crate::PRODUCT_NAME, close, window, cx)
     }
 }
 
