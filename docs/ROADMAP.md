@@ -1,6 +1,6 @@
 # Roadmap
 
-Rhythm stays local-first for personal data and Korean-first. The current release is **v3.0.6**. The desktop app is the GPUI app, first released in v3.0.0; earlier releases are not supported (user decision, 2026-12-12). Support targets macOS Apple Silicon and Windows 11 x64; Linux, Intel Macs and ARM Windows are not supported. Planned work is tracked in [GitHub issues](https://github.com/Hiyabye/Rhythm/issues); this page records the current state and what has actually been verified.
+Rhythm stays local-first for personal data and Korean-first. The current release is **v3.0.7**. The desktop app is the GPUI app, first released in v3.0.0; earlier releases are not supported (user decision, 2026-12-12). Support targets macOS Apple Silicon and Windows 11 x64; Linux, Intel Macs and ARM Windows are not supported. Planned work is tracked in [GitHub issues](https://github.com/Hiyabye/Rhythm/issues); this page records the current state and what has actually been verified.
 
 ## Current state
 
