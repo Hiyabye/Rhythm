@@ -44,8 +44,10 @@ impl Dispatch<WlRegistry, GlobalListContents> for State {
 wayland_client::delegate_noop!(State: ignore XdgActivationV1);
 
 thread_local! {
-    /// GPUI's windows live on the UI thread, and so does this.
-    static ACTIVATOR: RefCell<Option<Activator>> = const { RefCell::new(None) };
+    /// GPUI's windows live on the UI thread, and so does this. Leaked, never
+    /// dropped: GPUI closes its display before thread-local storage goes
+    /// away at exit, and destroying the queue after that crashes.
+    static ACTIVATOR: RefCell<Option<&'static Activator>> = const { RefCell::new(None) };
 }
 
 /// Sends `token` to activate `window`. Returns `false`, sending nothing, when
@@ -68,9 +70,9 @@ pub(crate) fn activate(window: &gpui_kit::Window, token: String) -> bool {
             .as_ref()
             .is_none_or(|activator| activator.display != display.display)
         {
-            *activator = bind(display.display);
+            *activator = bind(display.display).map(|bound| &*Box::leak(Box::new(bound)));
         }
-        let Some(activator) = activator.as_ref() else {
+        let Some(activator) = *activator else {
             return false;
         };
         // SAFETY: GPUI hands out the pointer of a live `wl_surface` proxy on
