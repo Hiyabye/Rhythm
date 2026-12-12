@@ -3,6 +3,7 @@ param([switch]$CheckOnly)
 
 $ErrorActionPreference = 'Stop'
 $notUnderSyncRoot = 0x80070186L
+$filterNotAttached = 0x80070001L
 # The application must fail closed when Cloud Files cannot classify its data
 # directory. Prepare the disposable hosted runner instead of bypassing that
 # guard in tests. -CheckOnly is safe for local verification: it never loads or
@@ -78,9 +79,27 @@ try {
     }
     & $fltmc instances -f CldFlt
   }
-  # Accept exactly the same outside-root condition as the application. Neither
-  # a failed driver command nor a generic API error establishes a safe root.
-  if ($status -ne $notUnderSyncRoot) {
+  # Neither a failed driver command nor a generic API error establishes a safe
+  # root. The runner must reach "not under a sync root", so CI tests that path.
+  # -CheckOnly applies the application's rule (#617): a detached filter
+  # (0x80070001) passes only when the user's registered sync roots can be
+  # listed and none contains the directory or lies inside it.
+  if ($status -eq $filterNotAttached -and $CheckOnly) {
+    try {
+      $null = [Windows.Storage.Provider.StorageProviderSyncRootManager, Windows.Storage, ContentType = WindowsRuntime]
+      $roots = @([Windows.Storage.Provider.StorageProviderSyncRootManager]::GetCurrentSyncRoots() | ForEach-Object { $_.Path.Path })
+    } catch {
+      throw ('Cloud Files filter is detached (HRESULT 0x{0:X8}) and the sync roots cannot be listed; use Windows PowerShell 5.1: {1}' -f $status, $_.Exception.Message)
+    }
+    $dir = [IO.Path]::GetFullPath($probe).TrimEnd('\') + '\'
+    foreach ($root in $roots) {
+      $syncDir = if ($root) { [IO.Path]::GetFullPath($root).TrimEnd('\') + '\' } else { '' }
+      if ($dir.StartsWith($syncDir, [StringComparison]::OrdinalIgnoreCase) -or $syncDir.StartsWith($dir, [StringComparison]::OrdinalIgnoreCase)) {
+        throw "The test temporary directory overlaps the registered sync root '$root'."
+      }
+    }
+    Write-Host ('Cloud Files filter is detached (HRESULT 0x{0:X8}); none of the {1} registered sync roots overlaps the directory.' -f $status, $roots.Count)
+  } elseif ($status -ne $notUnderSyncRoot) {
     throw ('Cloud Files cannot validate the restore test directory (HRESULT 0x{0:X8}).' -f $status)
   }
   if (-not $CheckOnly) {
