@@ -9,6 +9,7 @@
 
 use super::widgets::{error_line, Hint};
 use crate::a11y::RevealExt as _;
+use crate::theme::text::Tabular as _;
 use crate::{
     a11y,
     backend::Backend,
@@ -406,6 +407,7 @@ impl Render for FeedPane {
                             .ml(px(6.))
                             .text_size(px(12.))
                             .text_color(palette.secondary)
+                            .tabular()
                             .when_some(state, |line, state| {
                                 line.when(state.spinner, |line| line.child(Spinner::new().xsmall()))
                                     .child(state.text)

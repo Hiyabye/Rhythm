@@ -10,6 +10,7 @@
 //! window's usual paths.
 
 use crate::a11y::RevealExt as _;
+use crate::theme::text::Tabular as _;
 use crate::{
     a11y,
     archive::count,
@@ -1069,7 +1070,7 @@ impl MainWindow {
                                             model.expected_bytes.unwrap_or(0) as f64,
                                         ),
                                 )
-                                .child(div().child(format!(
+                                .child(div().tabular().child(format!(
                                     "{} / {}",
                                     archive_size(Some(model.downloaded_bytes)),
                                     archive_size(Some(model.expected_bytes.unwrap_or(0)))

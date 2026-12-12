@@ -8,6 +8,7 @@
 mod format;
 
 use crate::a11y::RevealExt as _;
+use crate::theme::text::Tabular as _;
 use crate::{
     a11y::{self, Press as _},
     backend::Backend,
@@ -240,6 +241,7 @@ impl MealsPage {
                     .ml(px(4.))
                     .text_size(px(13.))
                     .font_weight(fonts::weight(650))
+                    .tabular()
                     .child(heading),
             )
             .when(next.is_some(), |toolbar| {
@@ -429,7 +431,7 @@ impl MealsPage {
                             })
                             .child(WEEKDAYS[index]),
                     )
-                    .child(div().child(short(&entry.day)))
+                    .child(div().tabular().child(short(&entry.day)))
                     .glide_target(DAY_GLIDE, index, selected)
             }))
     }
@@ -497,6 +499,7 @@ impl MealsPage {
                             div()
                                 .text_size(px(12.))
                                 .text_color(palette.secondary)
+                                .tabular()
                                 .child(wall_time(time, self.clock)),
                         )
                     }),

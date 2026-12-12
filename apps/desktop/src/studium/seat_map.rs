@@ -5,6 +5,7 @@ use super::{
     view::{actions, button, heading, help, status, validation, warning},
 };
 use crate::a11y::{Press as _, RevealExt as _};
+use crate::theme::text::Tabular as _;
 use crate::{
     a11y,
     clock::{self, ClockFormat},
@@ -511,13 +512,16 @@ impl Render for SeatMap {
                     status("studium-map-summary", summary.clone(), &palette)
                         .text_color(palette.text),
                 )
-                .child(help(
-                    format!(
-                        "원본 기준 시각 · 한국시간: {}",
-                        source_clock(&data.source_time, self.clock)
-                    ),
-                    &palette,
-                ))
+                .child(
+                    help(
+                        format!(
+                            "원본 기준 시각 · 한국시간: {}",
+                            source_clock(&data.source_time, self.clock)
+                        ),
+                        &palette,
+                    )
+                    .tabular(),
+                )
                 .when(self.stale, |content| {
                     content.child(warning(
                         "studium-map-stale",
@@ -579,6 +583,7 @@ impl Render for SeatMap {
                                 .min_w(px(40.))
                                 .text_center()
                                 .text_size(px(12.))
+                                .tabular()
                                 .child(format!("{}%", zoom.0)),
                         )
                         .child(
@@ -685,7 +690,7 @@ impl Drawing {
                 let mut font = font(fonts::FAMILY);
                 font.weight = fonts::weight(weight);
                 if number {
-                    font.features = theme::text::features();
+                    font.features = theme::text::tabular();
                 }
                 let run = TextRun {
                     len: value.len(),

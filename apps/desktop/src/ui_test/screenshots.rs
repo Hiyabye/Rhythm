@@ -124,13 +124,19 @@ fn generate() {
         );
         cx.set_reduce_motion(true);
     });
-    for weight in [400, 500, 600, 700] {
-        let mut face = font(fonts::FAMILY);
+    let faces = [400, 500, 600, 700]
+        .map(|weight| (fonts::FAMILY, weight))
+        .into_iter()
+        .chain([(fonts::DISPLAY_FAMILY, 700)]);
+    for (family, weight) in faces {
+        let mut face = font(family);
         face.weight = fonts::weight(weight);
-        let id = text.font_id(&face).expect("a bundled Pretendard face");
+        let id = text
+            .font_id(&face)
+            .unwrap_or_else(|_| panic!("a bundled {family} {weight} face"));
         assert!(
             text.glyph_for_char(id, '장').is_some(),
-            "Pretendard has Hangul glyphs"
+            "{family} {weight} has Hangul glyphs"
         );
     }
 

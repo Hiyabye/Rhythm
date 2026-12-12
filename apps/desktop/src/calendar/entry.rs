@@ -1,5 +1,6 @@
 //! Agenda rows shared by the calendar's day panel and Today's week pane.
 
+use crate::theme::text::Tabular as _;
 use crate::{
     a11y, motion,
     theme::{radius, Palette},
@@ -53,6 +54,7 @@ impl EntryKind {
             .text_size(px(11.))
             .line_height(px(16.))
             .font_weight(FontWeight::SEMIBOLD)
+            .tabular()
             .bg(palette.soft)
             .text_color(match self {
                 Self::Notice => palette.secondary,

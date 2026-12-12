@@ -5,6 +5,7 @@
 //! reader (#346) in place of its page, which keeps its filters and scroll
 //! position.
 
+use crate::theme::text::Tabular as _;
 use crate::{
     a11y::{self, LiveRegion as _, Press as _, RevealExt as _},
     archive::{self, count, group_scope, organization_label, ArchiveList, ListEvent},
@@ -1734,6 +1735,7 @@ impl MainWindow {
                         div()
                             .text_size(px(12.))
                             .text_color(palette.secondary)
+                            .tabular()
                             .child(count(value)),
                     )
                 })
@@ -1901,6 +1903,7 @@ impl MainWindow {
                                             .overflow_hidden()
                                             .text_ellipsis()
                                             .whitespace_nowrap()
+                                            .tabular()
                                             .child(line),
                                     )
                                 }),
@@ -2309,6 +2312,7 @@ impl MainWindow {
                         .mt(px(3.))
                         .text_size(px(13.))
                         .text_color(palette.secondary)
+                        .tabular()
                         .child(subtitle),
                 )
             })

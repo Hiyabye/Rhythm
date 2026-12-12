@@ -1,6 +1,7 @@
 //! The Cybercampus 과제·마감 page.
 
 use crate::a11y::RevealExt as _;
+use crate::theme::text::Tabular as _;
 use crate::{
     a11y,
     backend::Backend,
@@ -307,21 +308,22 @@ impl TasksPage {
                         |line| line.child(div().child(meta.course.clone())),
                     )
                     .when_some(meta.week.clone(), |line, week| {
-                        line.child(div().child(week))
+                        line.child(div().tabular().child(week))
                     })
-                    .child(div().child(meta.due.clone()))
+                    .child(div().tabular().child(meta.due.clone()))
                     .when_some(meta.left.clone(), |line, left| {
                         line.child(
                             div()
                                 .text_color(remaining_color)
                                 .font_weight(fonts::weight(650))
+                                .tabular()
                                 .child(left),
                         )
                     })
                     .when_some(meta.late.clone(), |line, late| {
-                        line.child(div().child(late))
+                        line.child(div().tabular().child(late))
                     })
-                    .child(div().child(meta.progress.clone())),
+                    .child(div().tabular().child(meta.progress.clone())),
             )
             .when_some(
                 (open && self.calendar).then(|| task_todo(task)).flatten(),

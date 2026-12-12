@@ -20,6 +20,7 @@ use super::{
     widgets::{a11y_disabled, disclosure, error_line, footnote, group_title, popover, Hint},
 };
 use crate::a11y::RevealExt as _;
+use crate::theme::text::Tabular as _;
 use crate::{
     a11y::{self, Press as _},
     archive::organization_label,
@@ -1393,6 +1394,7 @@ impl SourcesPane {
                                         .as_ref()
                                         .map_or(palette.secondary, |colors| colors.count),
                                 )
+                                .tabular()
                                 .child(format!("{}/{}", node.on(), node.total.len())),
                         )
                         .child(
@@ -1764,7 +1766,7 @@ fn facts(rows: Vec<(&'static str, String)>, palette: &Palette) -> Div {
                 .justify_between()
                 .gap(px(12.))
                 .child(div().text_color(palette.secondary).child(term))
-                .child(div().child(value))
+                .child(div().tabular().child(value))
         }))
 }
 

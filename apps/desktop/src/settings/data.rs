@@ -6,6 +6,7 @@ use super::widgets::{
     disclosure, footnote, group_heading, sync_select, trailing_select, Choice, Group, Hint, Row,
 };
 use crate::a11y::RevealExt as _;
+use crate::theme::text::Tabular as _;
 use crate::{a11y, icon::beat, reader::tenths, theme, window::MainWindow};
 use gpui_kit::{
     component::{
@@ -200,7 +201,8 @@ impl MainWindow {
                             .flex_shrink_0()
                             .whitespace_nowrap()
                             .text_size(px(12.))
-                            .text_color(palette.secondary),
+                            .text_color(palette.secondary)
+                            .tabular(),
                         ),
                     ),
                 ),

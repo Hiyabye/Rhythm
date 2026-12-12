@@ -68,7 +68,7 @@ Information architecture: every feature beyond the core shell is a built-in exte
 - **Backup:** One `.rhythm-backup` file, unencrypted, without model weights. Restore quits the app and finishes on the next manual launch.
 - **Destructive actions** need a confirmation that names what changes and what is kept.
 - **Distribution:** An ad-hoc-signed macOS DMG (not notarized) and an unsigned per-user Windows installer. These are deliberate choices, not gaps. Releases carry updater-signed packages for in-app updates, which the user confirms before installing. The in-app install path is verified only on macOS under a validation identifier with a loopback manifest (one Mac); on Windows it has not been observed yet. Builds without the key show manual steps.
-- **UI:** GPUI with gpui-component controls; the design tokens live in `apps/desktop/src/theme.rs`, and Pretendard is embedded in the app. The UI loads no remote assets.
+- **UI:** GPUI with gpui-component controls; the design tokens live in `apps/desktop/src/theme.rs`, and the Interlude typeface is embedded in the app. The UI loads no remote assets.
 
 ## Brand Commitments
 

@@ -1,7 +1,7 @@
 export const macosLicenses = new Map([
   ['Rhythm-GPL-3.0.txt', 'LICENSE'],
   ...[
-    'Pretendard-OFL.txt',
+    'Interlude-OFL.txt',
     'eclass-cli-MIT.txt',
     'chrono-LICENSE.txt',
     'encoding_rs-NOTICE.txt',

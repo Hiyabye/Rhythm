@@ -8,6 +8,7 @@ use super::{
     view::{actions, button, help, status},
 };
 use crate::a11y::RevealExt as _;
+use crate::theme::text::Tabular as _;
 use crate::{
     a11y::{self, LiveRegion as _},
     backend::Backend,
@@ -560,12 +561,14 @@ impl MiniView {
                                     div()
                                         .text_size(px(23.))
                                         .font_weight(fonts::weight(700))
+                                        .tabular()
                                         .child(format!("{}석", data.remaining)),
                                 )
                                 .child(
                                     div()
                                         .text_size(px(11.))
                                         .text_color(palette.secondary)
+                                        .tabular()
                                         .child(format!(" / 전체 {}석", data.total)),
                                 ),
                         )
@@ -780,7 +783,7 @@ fn time_row(term: &'static str, value: String) -> Div {
         .gap_x(px(10.))
         .gap_y(px(2.))
         .child(div().min_w(px(80.)).child(term))
-        .child(value)
+        .child(div().tabular().child(value))
 }
 
 fn summary_row(
@@ -827,7 +830,7 @@ fn summary_row(
                 .child(studium_state_label(state))
                 .when_some(data, |values, data| {
                     values
-                        .child(div().text_size(px(11.)).child(format!(
+                        .child(div().text_size(px(11.)).tabular().child(format!(
                             "기준 {} · 한국시간",
                             seoul_clock(Some(&data.source_time), format)
                         )))
