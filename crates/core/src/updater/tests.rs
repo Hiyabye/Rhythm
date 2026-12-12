@@ -25,14 +25,18 @@ const MACOS_SIGNATURE: &str =
     include_str!("../../../../tests/fixtures/updater-signing/payload-macos.sig");
 const WINDOWS_SIGNATURE: &str =
     include_str!("../../../../tests/fixtures/updater-signing/payload-windows.sig");
+const LINUX_SIGNATURE: &str =
+    include_str!("../../../../tests/fixtures/updater-signing/payload-linux.sig");
 pub(crate) const MACOS_FILE: &str = "Rhythm.app.tar.gz";
 pub(crate) const WINDOWS_FILE: &str = "Rhythm GPUI_9.9.9_x64-setup.exe";
+pub(crate) const LINUX_FILE: &str = "Rhythm GPUI_9.9.9_x86_64.AppImage";
 pub(crate) const PAYLOAD: &[u8] =
     include_bytes!("../../../../tests/fixtures/updater-signing/payload.txt");
 const PACKAGE_URL: &str = "https://github.com/Hiyabye/Rhythm/releases/download/v9.9.9/payload.txt";
 pub(crate) const SUPPORTED: bool = cfg!(any(
     all(target_os = "macos", target_arch = "aarch64"),
     all(target_os = "windows", target_arch = "x86_64"),
+    all(target_os = "linux", target_arch = "x86_64"),
 ));
 
 #[tokio::test]
@@ -237,13 +241,15 @@ fn manifest(version: &str) -> Value {
     let entry = |name, signature: &str| json!({ "signature": signature.trim_end(), "url": fixture_url(name), "extra": true });
     let mac = entry(MACOS_FILE, MACOS_SIGNATURE);
     let windows = entry(WINDOWS_FILE, WINDOWS_SIGNATURE);
+    let linux = entry(LINUX_FILE, LINUX_SIGNATURE);
     json!({
         "version": version,
         "pub_date": "2026-12-03T12:00:00.000Z",
         "notes": "업데이트",
         "platforms": {
             "darwin-aarch64-app": mac,
-            "windows-x86_64-nsis": windows
+            "windows-x86_64-nsis": windows,
+            "linux-x86_64-appimage": linux
         },
         "extra": { "future": true }
     })
@@ -318,9 +324,15 @@ fn signed_package_cannot_be_staged_as_the_other_platform_kind() {
         ),
         (
             PackageKind::WindowsNsis,
-            PackageKind::MacAppArchive,
+            PackageKind::LinuxAppImage,
             WINDOWS_FILE,
             WINDOWS_SIGNATURE,
+        ),
+        (
+            PackageKind::LinuxAppImage,
+            PackageKind::WindowsNsis,
+            LINUX_FILE,
+            LINUX_SIGNATURE,
         ),
     ] {
         let version = Version::new(9, 9, 9);
@@ -386,6 +398,31 @@ fn package_names_follow_the_release_filenames() {
         (
             PackageKind::WindowsNsis,
             "Rhythm_9.9.9-rc.1+build_arm64-setup.exe",
+            false,
+        ),
+        (
+            PackageKind::LinuxAppImage,
+            "Rhythm_9.9.9-rc.1+build_x86_64.AppImage",
+            true,
+        ),
+        (
+            PackageKind::LinuxAppImage,
+            "Rhythm Validation_9.9.9-rc.1+build_x86_64.AppImage",
+            true,
+        ),
+        (
+            PackageKind::LinuxAppImage,
+            "Rhythm_9.9.9-rc.1_x86_64.AppImage",
+            false,
+        ),
+        (
+            PackageKind::LinuxAppImage,
+            "Rhythm_9.9.9-rc.1+build_aarch64.AppImage",
+            false,
+        ),
+        (
+            PackageKind::LinuxAppImage,
+            "Rhythm_9.9.9-rc.1+build_x86_64.AppImage.zsync",
             false,
         ),
     ] {
@@ -561,6 +598,12 @@ fn compiled_target_reads_only_its_installer_key() {
             "windows-x86_64-nsis",
             "windows-x86_64",
             PackageKind::WindowsNsis,
+        )
+    } else if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+        (
+            "linux-x86_64-appimage",
+            "linux-x86_64",
+            PackageKind::LinuxAppImage,
         )
     } else {
         assert!(matches!(select(&value), Err(Error::NoTarget)));

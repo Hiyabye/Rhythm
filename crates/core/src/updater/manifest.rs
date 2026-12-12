@@ -11,6 +11,7 @@ use url::Url;
 /// The one manifest key each platform reads (#632): its installer-specific key.
 const MAC_KEY: &str = "darwin-aarch64-app";
 const WINDOWS_KEY: &str = "windows-x86_64-nsis";
+const LINUX_KEY: &str = "linux-x86_64-appimage";
 
 pub(super) struct Manifest {
     version: Version,
@@ -84,6 +85,8 @@ impl Manifest {
             (PackageKind::MacAppArchive, MAC_KEY)
         } else if cfg!(all(target_os = "windows", target_arch = "x86_64")) {
             (PackageKind::WindowsNsis, WINDOWS_KEY)
+        } else if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+            (PackageKind::LinuxAppImage, LINUX_KEY)
         } else {
             return Err(Error::NoTarget);
         };

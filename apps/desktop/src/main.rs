@@ -7,6 +7,8 @@
 
 mod a11y;
 mod activation;
+#[cfg(target_os = "linux")]
+mod appimage;
 mod archive;
 mod autostart;
 mod backend;

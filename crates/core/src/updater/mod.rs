@@ -29,6 +29,8 @@ pub struct UpdateInfo {
 pub enum PackageKind {
     MacAppArchive,
     WindowsNsis,
+    /// The AppImage itself (#647).
+    LinuxAppImage,
 }
 
 impl PackageKind {
@@ -38,6 +40,7 @@ impl PackageKind {
                 .strip_suffix(".app.tar.gz")
                 .is_some_and(|stem| !stem.is_empty()),
             Self::WindowsNsis => file_name.ends_with(&format!("_{version}_x64-setup.exe")),
+            Self::LinuxAppImage => file_name.ends_with(&format!("_{version}_x86_64.AppImage")),
         }
     }
 }

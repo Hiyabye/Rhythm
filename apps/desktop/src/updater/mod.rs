@@ -1,6 +1,8 @@
 //! Install only packages authenticated by core. The UI owns the staged
 //! package until shutdown, so a declined confirmation or failed install can retry.
 
+#[cfg(target_os = "linux")]
+mod linux;
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(any(windows, test))]
@@ -26,7 +28,6 @@ pub(crate) struct Pending {
     kind: PackageKind,
     #[cfg(windows)]
     file_name: String,
-    #[cfg_attr(not(any(target_os = "macos", windows)), allow(dead_code))] // Linux package: #647
     bytes: Vec<u8>,
 }
 
@@ -68,6 +69,8 @@ impl Pending {
             PackageKind::MacAppArchive => macos::install(&self.info.version, &self.bytes),
             #[cfg(windows)]
             PackageKind::WindowsNsis => windows::install(&self.file_name, &self.bytes),
+            #[cfg(target_os = "linux")]
+            PackageKind::LinuxAppImage => linux::install(&self.bytes),
             _ => Err("이 기기에 맞는 업데이트 파일이 아닙니다.".into()),
         }
     }
