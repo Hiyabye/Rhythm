@@ -352,7 +352,9 @@ fn open_now(
     };
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
-        window_min_size: Some(size(px(WIDTHS.0 as f32), px(HEIGHTS.0 as f32))),
+        window_min_size: Some(
+            size(px(WIDTHS.0 as f32), px(HEIGHTS.0 as f32)) + crate::decorations::min_room(cx),
+        ),
         titlebar: Some(TitlebarOptions {
             title: Some(format!("{} · 열람실", crate::PRODUCT_NAME).into()),
             ..Default::default()

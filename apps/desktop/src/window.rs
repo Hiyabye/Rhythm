@@ -295,7 +295,7 @@ fn open_main(focus: bool, cx: &mut App) -> Task<()> {
     let bounds = Bounds::centered_at(bounds.center(), bounds.size + crate::decorations::room(cx));
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
-        window_min_size: Some(MAIN_MIN_SIZE),
+        window_min_size: Some(MAIN_MIN_SIZE + crate::decorations::min_room(cx)),
         titlebar: Some(TitlebarOptions {
             title: Some(crate::PRODUCT_NAME.into()),
             ..Default::default()
