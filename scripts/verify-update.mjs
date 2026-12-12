@@ -10,12 +10,10 @@ import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-// The updater tries `{os}-{arch}-{installer}` first, then `{os}-{arch}`.
-// Each target must name the one package format that platform installs.
+// The app reads only `{os}-{arch}-{installer}` (#632). Each target must name the
+// one package format that platform installs.
 const PACKAGES = {
-  'darwin-aarch64': (asset) => asset === 'Rhythm.app.tar.gz',
   'darwin-aarch64-app': (asset) => asset === 'Rhythm.app.tar.gz',
-  'windows-x86_64': (asset, version) => asset === `Rhythm_${version}_x64-setup.exe`,
   'windows-x86_64-nsis': (asset, version) => asset === `Rhythm_${version}_x64-setup.exe`,
 };
 const UPDATER_TARGETS = Object.keys(PACKAGES).sort();
