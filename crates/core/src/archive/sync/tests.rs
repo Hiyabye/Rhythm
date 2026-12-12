@@ -28,6 +28,8 @@ struct Fake {
     accesses: Mutex<Vec<(String, network::Access)>>,
     /// Extra responses by exact URL.
     extra: Mutex<HashMap<String, ExtraReply>>,
+    /// HTTP refusals by exact URL, answered before anything else.
+    refused: Mutex<HashMap<String, u16>>,
     resources: AtomicBool,
     missing_resources: AtomicBool,
     robots: Mutex<String>,
@@ -43,6 +45,7 @@ impl Fake {
             calls: Mutex::new(Vec::new()),
             accesses: Mutex::new(Vec::new()),
             extra: Mutex::new(HashMap::new()),
+            refused: Mutex::new(HashMap::new()),
             resources: AtomicBool::new(false),
             missing_resources: AtomicBool::new(false),
             robots: Mutex::new("User-agent: *\nAllow: /\n".into()),
@@ -103,6 +106,12 @@ impl Transport for Fake {
             .unwrap()
             .push((url.to_string(), access));
         self.limits.lock().unwrap().push((url.to_string(), limit));
+        if let Some(status) = self.refused.lock().unwrap().get(url.as_str()) {
+            return Err(network::FetchError::http(
+                *status,
+                network::http_refused(*status),
+            ));
+        }
         if let Some(target) = self.redirects.lock().unwrap().get(url.as_str()) {
             return Ok(network::Fetch::Redirect(Url::parse(target).unwrap()));
         }
@@ -1533,6 +1542,91 @@ async fn opening_a_feed_viewer_notice_reads_its_pdf() {
     assert!(fake
         .paths()
         .contains(&"https://scc.sogang.ac.kr/robots.txt".to_string()));
+}
+
+#[tokio::test]
+async fn a_viewer_notice_opens_without_its_pdf_when_the_pdf_host_refuses_robots() {
+    // scc.sogang.ac.kr answered its robots.txt with HTTP 403 (#651).
+    const SCC_ROBOTS_URL: &str = "https://scc.sogang.ac.kr/robots.txt";
+    let (dir, store) = setup();
+    let fake = viewer_fake(&[(551680, VIEWER_PDF)]);
+    fake.refused
+        .lock()
+        .unwrap()
+        .insert(SCC_ROBOTS_URL.into(), 403);
+    let bodies = body::Bodies::default();
+    let id = mirror(&store, 1, 551680, &fake.detail(551680));
+
+    assert!(!bodies.fetch(&store, dir.path(), &fake, id).await.unwrap());
+    let detail = with_store(&store, |s| s.document(id, None)).unwrap();
+    assert!(!detail.summary_only, "the open no longer stays pending");
+    assert!(detail.body_text.is_empty(), "no PDF text without the PDF");
+    let pdf = detail
+        .resources
+        .iter()
+        .find(|r| r.url == VIEWER_PDF)
+        .unwrap();
+    assert_eq!(pdf.status, "failed");
+    let error = pdf.error.as_deref().unwrap();
+    assert!(
+        error.contains("robots.txt") && error.contains("HTTP 403"),
+        "{error}"
+    );
+    assert_eq!(requests(&fake, VIEWER_PDF), 0, "the refusal stays final");
+
+    // Opening it again requests nothing from that host.
+    assert!(!bodies.fetch(&store, dir.path(), &fake, id).await.unwrap());
+    bodies
+        .resources(&store, dir.path(), &fake, id)
+        .await
+        .unwrap();
+    assert_eq!(requests(&fake, SCC_ROBOTS_URL), 1);
+    assert_eq!(requests(&fake, VIEWER_PDF), 0);
+
+    // 다시 내려받기 asks again and gets the same refusal, said the same way.
+    let retry = viewer_fake(&[(551680, VIEWER_PDF)]);
+    retry
+        .refused
+        .lock()
+        .unwrap()
+        .insert(SCC_ROBOTS_URL.into(), 403);
+    let controller = Controller::new();
+    let gate = Arc::new(crate::operation_gate::AdmissionGate::default());
+    controller
+        .retry_admitted(
+            store.clone(),
+            dir.path().to_path_buf(),
+            retry,
+            Arc::new(cybercampus::client::Reqwest::new("Rhythm-test")),
+            pdf.id,
+            gate.shared().await.unwrap(),
+        )
+        .unwrap();
+    controller.wait().await;
+    let message = controller.status().unwrap().message;
+    assert!(message.contains("robots.txt"), "{message}");
+    assert!(
+        !message.contains("공개 자료에 접근할 수 없습니다"),
+        "{message}"
+    );
+}
+
+#[tokio::test]
+async fn a_viewer_notice_stays_pending_when_the_pdf_host_robots_is_unreachable() {
+    let (dir, store) = setup();
+    let fake = viewer_fake(&[(551680, VIEWER_PDF)]);
+    // A connection failure, not a refusal: the next open tries again.
+    fake.extra
+        .lock()
+        .unwrap()
+        .insert("https://scc.sogang.ac.kr/robots.txt".into(), None);
+    let bodies = body::Bodies::default();
+    let id = mirror(&store, 1, 551680, &fake.detail(551680));
+
+    assert!(bodies.fetch(&store, dir.path(), &fake, id).await.is_err());
+    let detail = with_store(&store, |s| s.document(id, None)).unwrap();
+    assert!(detail.summary_only);
+    assert!(detail.resources.iter().all(|r| r.status == "pending"));
 }
 
 fn resource_requests(fake: &Fake) -> usize {

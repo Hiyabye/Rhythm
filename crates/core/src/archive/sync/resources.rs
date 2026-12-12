@@ -3,6 +3,15 @@ use super::*;
 
 pub(super) const BUDGET_REACHED: &str =
     "이번 실행의 첨부 자료 한도(256 MB)에 도달했습니다. 남은 자료는 다음에 이어서 내려받습니다.";
+/// The message for a school host that refuses its robots.txt (HTTP 401/403,
+/// #651), or `None` for any other failure. The refusal is respected: no file
+/// is requested from that host.
+pub(in crate::archive) fn robots_refused(error: &network::FetchError) -> Option<String> {
+    let status = error.status.filter(|_| error.access_denied())?;
+    Some(format!(
+        "학교 서버가 수집 정책(robots.txt) 확인을 거부해 이 파일을 내려받지 않았습니다. (HTTP {status}) 학교 원문에서 확인해 주세요."
+    ))
+}
 /// The robots.txt policy of another image host, loaded once per job. A failed
 /// load is cached too, so one unreachable host costs one request per job.
 pub(super) async fn image_policy<T: Transport>(

@@ -236,7 +236,19 @@ impl Bodies {
         for resource in missing {
             let url =
                 Url::parse(&resource.url).map_err(|_| "첨부 자료 주소가 올바르지 않습니다.")?;
-            let policy = self.robots(transport, &url, cancel).await?;
+            let policy = match self.robots(transport, &url, cancel).await {
+                Ok(policy) => policy,
+                Err(error) => {
+                    // A refused robots.txt would be refused again on the next
+                    // open (#651): the file records why, and the notice opens
+                    // without the PDF's text, as with a scanned PDF. 다시
+                    // 내려받기 asks again. Other failures fail the open, so
+                    // the next one retries.
+                    let refused = robots_refused(&error).ok_or_else(|| String::from(error))?;
+                    record_failure(store, root, cancel, &resource, refused, false).await?;
+                    continue;
+                }
+            };
             download_resource(
                 store,
                 root,
@@ -260,7 +272,7 @@ impl Bodies {
         transport: &T,
         url: &Url,
         cancel: &AtomicBool,
-    ) -> Result<Arc<Robots>, String> {
+    ) -> Result<Arc<Robots>, network::FetchError> {
         let origin = url.origin().ascii_serialization();
         if let Some((loaded, policy)) = self
             .robots
