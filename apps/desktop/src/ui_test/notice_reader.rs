@@ -306,7 +306,9 @@ async fn the_reader_drills_in_from_the_right_and_the_list_returns_from_the_left(
 }
 
 /// Where the row titled `title` rests, and where it is drawn on the first
-/// frame after the reader opened from it closes.
+/// frame after the reader opened from it closes. The reader's read mark is
+/// done before it closes, so the list reread that mark starts cannot begin
+/// after the caller has waited for the list (#673).
 async fn return_from_reader(
     harness: &Harness,
     cx: &mut TestAppContext,
@@ -315,6 +317,7 @@ async fn return_from_reader(
     harness.settle_motion(cx);
     let resting = harness.read(cx, |window, _| row(window, title).bounds().origin);
     open_row(harness, cx, title).await;
+    reader_button(harness, cx, "읽지 않음으로 표시").await;
     harness.settle_motion(cx);
     harness.read(cx, |window, cx| click(window, "← 목록으로 돌아가기", cx));
     harness
@@ -344,6 +347,9 @@ async fn a_turned_page_comes_back_from_the_reader_without_its_turn(cx: &mut Test
     let (resting, returning) = return_from_reader(&harness, cx, notices[0]).await;
     let unturned = resting.x - returning.x;
     assert!(unturned > px(0.), "{resting:?} then {returning:?}");
+    // Closing the reader rereads the list, and 다음 ignores clicks until
+    // that read answers in real time (#673).
+    harness.until(cx, |window, _| enabled(window, "다음")).await;
     harness.settle_motion(cx);
     harness.read(cx, |window, cx| click_in(window, "page", "다음", cx));
     harness
