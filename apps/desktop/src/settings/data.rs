@@ -74,6 +74,29 @@ const MACOS_STEPS: [Step; 6] = [
         None,
     ),
 ];
+const LINUX_STEPS: [Step; 6] = [
+    ("트레이 메뉴에서 Rhythm을 종료합니다.", None),
+    ("필요하면 위의 백업 및 복원에서 백업을 만듭니다.", None),
+    (
+        "github.com/Hiyabye/Rhythm의 Releases에서 최신 AppImage를 받습니다.",
+        None,
+    ),
+    (
+        "터미널의 sha256sum으로 SHA-256을 구해 릴리스에 적힌 값과 비교합니다.",
+        Some("sha256sum"),
+    ),
+    (
+        "기존 AppImage 파일을 새 파일로 바꾸고 chmod +x로 실행 권한을 줍니다.",
+        Some("chmod +x"),
+    ),
+    (
+        "Rhythm을 다시 열어 공지와 설정이 남아 있는지 확인합니다. 데이터는 앱과 따로 저장되어 지워지지 않습니다.",
+        None,
+    ),
+];
+
+const LINUX_FOOTNOTE: &str = "AppImage를 실행하려면 FUSE가 필요합니다. 없으면 --appimage-extract-and-run 옵션을 붙여 실행할 수 있습니다.";
+
 const MACOS_FOOTNOTE: &str = "Apple 공증을 받지 않아 새 버전을 처음 열 때 macOS 보안 경고가 나올 수 있습니다. 여는 방법은 저장소 README에 있습니다.";
 
 /// Storage size uses KB below 1 MiB and MB otherwise, with one decimal.
@@ -97,6 +120,8 @@ fn about_detail() -> String {
 pub(crate) fn update_steps() -> (&'static [Step], &'static str) {
     if cfg!(windows) {
         (&WINDOWS_STEPS, WINDOWS_FOOTNOTE)
+    } else if cfg!(target_os = "linux") {
+        (&LINUX_STEPS, LINUX_FOOTNOTE)
     } else {
         (&MACOS_STEPS, MACOS_FOOTNOTE)
     }
@@ -322,7 +347,8 @@ fn step_line(index: usize, (text, code): Step, cx: &App) -> impl IntoElement {
 #[cfg(test)]
 mod tests {
     use super::{
-        about_detail, storage_size, update_steps, AUTO_TRASH_CHOICES, MACOS_STEPS, WINDOWS_STEPS,
+        about_detail, storage_size, update_steps, AUTO_TRASH_CHOICES, LINUX_STEPS, MACOS_STEPS,
+        WINDOWS_STEPS,
     };
 
     #[test]
@@ -365,12 +391,17 @@ mod tests {
 
     #[test]
     fn each_step_command_is_inside_its_step() {
-        for (text, code) in WINDOWS_STEPS.iter().chain(&MACOS_STEPS) {
+        for (text, code) in WINDOWS_STEPS.iter().chain(&MACOS_STEPS).chain(&LINUX_STEPS) {
             if let Some(code) = code {
                 assert!(text.contains(code), "{text}");
             }
         }
-        let (steps, _) = update_steps();
+        let (steps, footnote) = update_steps();
         assert_eq!(steps.len(), 6);
+        // Linux shows its AppImage steps, not the DMG ones.
+        if cfg!(target_os = "linux") {
+            assert_eq!(steps, &LINUX_STEPS);
+            assert!(footnote.contains("FUSE"));
+        }
     }
 }

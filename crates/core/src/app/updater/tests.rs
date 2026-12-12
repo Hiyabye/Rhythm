@@ -5,7 +5,8 @@ use crate::{
         Config, OpenError,
     },
     updater::tests::{
-        pending_body, response, Script, KEY, MACOS_FILE, PAYLOAD, SUPPORTED, WINDOWS_FILE,
+        pending_body, response, Script, KEY, LINUX_FILE, MACOS_FILE, PAYLOAD, SUPPORTED,
+        WINDOWS_FILE,
     },
 };
 use std::path::Path;
@@ -252,16 +253,20 @@ async fn download_rechecks_with_maintenance_then_releases_on_cancel_and_success(
         kind,
         if cfg!(target_os = "macos") {
             PackageKind::MacAppArchive
-        } else {
+        } else if cfg!(windows) {
             PackageKind::WindowsNsis
+        } else {
+            PackageKind::LinuxAppImage
         }
     );
     assert_eq!(
         name,
         if cfg!(target_os = "macos") {
             MACOS_FILE
-        } else {
+        } else if cfg!(windows) {
             WINDOWS_FILE
+        } else {
+            LINUX_FILE
         }
     );
     assert_eq!(bytes, PAYLOAD);

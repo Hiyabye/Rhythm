@@ -393,6 +393,10 @@ fn open_core(
                     "url": "https://github.com/Hiyabye/Rhythm/releases/download/v9.9.9/Rhythm%20GPUI_9.9.9_x64-setup.exe",
                     "signature": include_str!("../../../tests/fixtures/updater-signing/payload-windows.sig").trim_end()
                 },
+                "linux-x86_64-appimage": {
+                    "url": "https://github.com/Hiyabye/Rhythm/releases/download/v9.9.9/Rhythm%20GPUI_9.9.9_x86_64.AppImage",
+                    "signature": include_str!("../../../tests/fixtures/updater-signing/payload-linux.sig").trim_end()
+                },
             }
         });
         app.script_updates(
@@ -717,7 +721,8 @@ async fn keyed_data_settings_expose_the_persisted_switch_and_latest_status(
 
 #[cfg(any(
     all(target_os = "macos", target_arch = "aarch64"),
-    all(windows, target_arch = "x86_64")
+    all(windows, target_arch = "x86_64"),
+    all(target_os = "linux", target_arch = "x86_64")
 ))]
 #[gpui_kit::test]
 async fn cancelling_update_confirmation_preserves_the_staged_install_action(
@@ -785,8 +790,7 @@ async fn cancelling_update_confirmation_preserves_the_staged_install_action(
 }
 
 mod update_banner {
-    // Some tests below need an updater package for the host (none on Linux yet: #647).
-    #[cfg_attr(target_os = "linux", allow(unused_imports))]
+    // Some tests below need an updater package for the host.
     use super::{
         click, click_in, enabled, focused, open_page, settle, shown, title, window, App, Harness,
         Role, Start, TestAppContext,
@@ -921,7 +925,8 @@ mod update_banner {
 
     #[cfg(any(
         all(target_os = "macos", target_arch = "aarch64"),
-        all(windows, target_arch = "x86_64")
+        all(windows, target_arch = "x86_64"),
+        all(target_os = "linux", target_arch = "x86_64")
     ))]
     #[gpui_kit::test]
     async fn update_banner_reads_core_when_the_window_opens(cx: &mut TestAppContext) {
@@ -945,7 +950,8 @@ mod update_banner {
 
     #[cfg(any(
         all(target_os = "macos", target_arch = "aarch64"),
-        all(windows, target_arch = "x86_64")
+        all(windows, target_arch = "x86_64"),
+        all(target_os = "linux", target_arch = "x86_64")
     ))]
     async fn open_update_settings(cx: &mut TestAppContext, version: &'static str) -> Harness {
         let harness = Harness::open(
@@ -970,7 +976,8 @@ mod update_banner {
 
     #[cfg(any(
         all(target_os = "macos", target_arch = "aarch64"),
-        all(windows, target_arch = "x86_64")
+        all(windows, target_arch = "x86_64"),
+        all(target_os = "linux", target_arch = "x86_64")
     ))]
     #[gpui_kit::test]
     async fn update_banner_clears_when_settings_finds_no_update(cx: &mut TestAppContext) {
@@ -998,7 +1005,8 @@ mod update_banner {
 
     #[cfg(any(
         all(target_os = "macos", target_arch = "aarch64"),
-        all(windows, target_arch = "x86_64")
+        all(windows, target_arch = "x86_64"),
+        all(target_os = "linux", target_arch = "x86_64")
     ))]
     #[gpui_kit::test]
     async fn update_banner_shows_the_version_found_by_settings(cx: &mut TestAppContext) {
@@ -1021,7 +1029,8 @@ mod update_banner {
 
     #[cfg(any(
         all(target_os = "macos", target_arch = "aarch64"),
-        all(windows, target_arch = "x86_64")
+        all(windows, target_arch = "x86_64"),
+        all(target_os = "linux", target_arch = "x86_64")
     ))]
     #[gpui_kit::test]
     async fn update_banner_shows_the_version_of_a_staged_download(cx: &mut TestAppContext) {
@@ -1053,7 +1062,8 @@ mod update_banner {
 
     #[cfg(any(
         all(target_os = "macos", target_arch = "aarch64"),
-        all(windows, target_arch = "x86_64")
+        all(windows, target_arch = "x86_64"),
+        all(target_os = "linux", target_arch = "x86_64")
     ))]
     #[gpui_kit::test]
     async fn update_banner_ignores_a_cached_read_after_an_event_and_dismissal(
@@ -1235,8 +1245,7 @@ mod setup_update {
 }
 
 mod update_retry {
-    // Some tests below need an updater package for the host (none on Linux yet: #647).
-    #[cfg_attr(target_os = "linux", allow(unused_imports))]
+    // Some tests below need an updater package for the host.
     use super::{
         click, click_in, enabled, shown, Duration, Harness, Page, Pane, Start, TestAppContext,
     };
@@ -1324,7 +1333,8 @@ mod update_retry {
 
     #[cfg(any(
         all(target_os = "macos", target_arch = "aarch64"),
-        all(windows, target_arch = "x86_64")
+        all(windows, target_arch = "x86_64"),
+        all(target_os = "linux", target_arch = "x86_64")
     ))]
     #[gpui_kit::test]
     async fn update_retry_repeats_a_failed_download(cx: &mut TestAppContext) {
@@ -1364,7 +1374,8 @@ mod update_retry {
 
     #[cfg(any(
         all(target_os = "macos", target_arch = "aarch64"),
-        all(windows, target_arch = "x86_64")
+        all(windows, target_arch = "x86_64"),
+        all(target_os = "linux", target_arch = "x86_64")
     ))]
     #[gpui_kit::test]
     async fn update_retry_confirms_and_installs_the_staged_package_again(cx: &mut TestAppContext) {

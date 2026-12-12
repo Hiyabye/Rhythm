@@ -234,11 +234,19 @@ mod platform {
         config.join("autostart").join(format!("{name}.desktop"))
     }
 
-    /// The real binary, not a symlink to it.
+    /// The real binary, not a symlink to it; for an AppImage the image
+    /// itself, since the executable's mount is gone after the session.
     fn exe() -> Result<String, String> {
-        let exe = std::env::current_exe()
-            .and_then(|exe| exe.canonicalize())
-            .map_err(|error| error.to_string())?;
+        #[cfg(target_os = "linux")]
+        let appimage = crate::appimage::running();
+        #[cfg(not(target_os = "linux"))]
+        let appimage = None;
+        let exe = match appimage {
+            Some(appimage) => appimage,
+            None => std::env::current_exe()
+                .and_then(|exe| exe.canonicalize())
+                .map_err(|error| error.to_string())?,
+        };
         exe.into_os_string()
             .into_string()
             .map_err(|_| "실행 파일 경로를 읽지 못했습니다.".into())
