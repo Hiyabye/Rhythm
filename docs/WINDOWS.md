@@ -49,11 +49,11 @@ To check a real model on this PC, stage the build and run the opt-in evaluation 
 
 ## Restore checks
 
-Windows restore requires a local fixed NTFS volume and refuses Cloud Files sync roots. The check calls the real Cloud Files API; `0x80070186` (not under a sync root) is the only accepted result. To check your own temp folder without changing anything:
+Windows restore requires a local fixed NTFS volume and refuses Cloud Files sync roots. The check calls the real Cloud Files API and accepts `0x80070186` (not under a sync root). On a PC where no sync provider (such as a signed-in OneDrive) ever registered, the Cloud Files filter has no instance on the volume and the query returns `0x80070001`; restore then lists the user's registered sync roots and proceeds only if none contains the data folder (#617). To check your own temp folder without changing anything, under Windows PowerShell 5.1 (the listing uses a Windows Runtime API that PowerShell 7 cannot load):
 
 ```powershell
 . .\scripts\windows-env.ps1
 & .\scripts\prepare-windows-restore-ci.ps1 -CheckOnly
 ```
 
-On GitHub-hosted runners only, the script may also enable and attach the `CldFlt` filter (retrying the attach up to five times, 3 s apart, when the runner refuses it) before checking again. Restricted tokens can return access denied; any result other than `0x80070186` refuses restore.
+On GitHub-hosted runners only, the script may also enable and attach the `CldFlt` filter (retrying the attach up to five times, 3 s apart, when the runner refuses it) before checking again; there it requires `0x80070186`, so CI covers that path. Restricted tokens can return access denied; any other result, or a sync-root listing that fails, refuses restore.
