@@ -17,6 +17,7 @@ const version = '9.9.9';
 const tag = `v${version}`;
 const asset = 'Rhythm.app.tar.gz';
 const installer = `Rhythm_${version}_x64-setup.exe`;
+const appImage = `Rhythm_${version}_x86_64.AppImage`;
 let root;
 let publicKey;
 let otherPublicKey;
@@ -46,12 +47,14 @@ function stage(name, bytes) {
   return dir;
 }
 
-// Both platforms' signed packages, staged as the release workflow does.
+// Every platform's signed package, staged as the release workflow does.
 function release(name) {
   const dir = stage(name, 'genuine update bytes');
   writeFileSync(join(dir, installer), 'genuine installer bytes');
+  writeFileSync(join(dir, appImage), 'genuine AppImage bytes');
   sign(join(dir, asset));
   sign(join(dir, installer));
+  sign(join(dir, appImage));
   return dir;
 }
 
@@ -154,14 +157,16 @@ test('the Node CLI signs with a key generated with an empty password', () => {
   assert.equal(check(dir, readFileSync(file + '.sig', 'utf8'), { publicKey }).version, version);
 });
 
-test('the generated manifest covers both platforms and verifies', () => {
+test('the generated manifest covers every platform and verifies', () => {
   const dir = release('generated');
   const manifest = buildManifest({ assetsDir: dir, version, repo, tag, now: new Date('2026-11-04T00:00:00Z') });
   const base = `https://github.com/${repo}/releases/download/${tag}/`;
-  assert.deepEqual(Object.keys(manifest.platforms).sort(), ['darwin-aarch64-app', 'windows-x86_64-nsis']);
+  assert.deepEqual(Object.keys(manifest.platforms).sort(), ['darwin-aarch64-app', 'linux-x86_64-appimage', 'windows-x86_64-nsis']);
   assert.equal(manifest.platforms['darwin-aarch64-app'].url, base + asset);
   assert.equal(manifest.platforms['windows-x86_64-nsis'].url, base + installer);
   assert.equal(manifest.platforms['windows-x86_64-nsis'].signature, readFileSync(join(dir, `${installer}.sig`), 'utf8').trim());
+  assert.equal(manifest.platforms['linux-x86_64-appimage'].url, base + appImage);
+  assert.equal(manifest.platforms['linux-x86_64-appimage'].signature, readFileSync(join(dir, `${appImage}.sig`), 'utf8').trim());
   assert.equal(manifest.pub_date, '2026-11-04T00:00:00.000Z');
   verifyManifest({ manifest, assetsDir: dir, publicKey, version, repo, tag });
 });
@@ -225,12 +230,18 @@ test('incorrect manifest metadata is rejected', () => {
   assert.throws(() => verifyWith(mutate((m) => { m.platforms['darwin-aarch64-app'].url = `https://example.com/${asset}`; })), /outside/);
   assert.throws(() => verifyWith(mutate((m) => { m.platforms['darwin-aarch64-app'].signature = 'bm9uLWVtcHR5'; })), /differs/);
   assert.throws(() => verifyWith(mutate((m) => { delete m.platforms['windows-x86_64-nsis']; })), /exactly/);
+  assert.throws(() => verifyWith(mutate((m) => { delete m.platforms['linux-x86_64-appimage']; })), /exactly/);
+  assert.throws(() => verifyWith(mutate((m) => { m.platforms['linux-x86_64'] = m.platforms['linux-x86_64-appimage']; })), /exactly/);
   // Each platform must point at its own package, never the other platform's.
   assert.throws(() => verifyWith(mutate((m) => { m.platforms['windows-x86_64-nsis'] = m.platforms['darwin-aarch64-app']; })), /its updater package/);
   assert.throws(() => verifyWith(mutate((m) => { m.platforms['darwin-aarch64-app'] = m.platforms['windows-x86_64-nsis']; })), /its updater package/);
+  assert.throws(() => verifyWith(mutate((m) => { m.platforms['linux-x86_64-appimage'] = m.platforms['windows-x86_64-nsis']; })), /its updater package/);
   // A Windows signature swapped in from the macOS archive does not verify.
   assert.throws(() => verifyWith(mutate((m) => { m.platforms['windows-x86_64-nsis'].signature = m.platforms['darwin-aarch64-app'].signature; })), /differs/);
   const manifest = manifestFor();
+  writeFileSync(join(dir, appImage), 'tampered AppImage bytes');
+  assert.throws(() => verifyWith(manifest), /does not match Rhythm_9\.9\.9_x86_64\.AppImage/);
+  writeFileSync(join(dir, appImage), 'genuine AppImage bytes');
   writeFileSync(join(dir, installer), 'tampered installer bytes');
   assert.throws(() => verifyWith(manifest), /does not match Rhythm_9\.9\.9_x64-setup\.exe/);
   rmSync(join(dir, `${installer}.sig`));
@@ -250,6 +261,8 @@ test('the release workflow verifies signatures cryptographically, not by presenc
   assert.match(workflow, /verify-update\.mjs bundle --archive target\/release\/distribution\/Rhythm\.app\.tar\.gz/);
   assert.match(workflow, /verify-update\.mjs artifact --artifact "target\/release\/distribution\/Rhythm_\$\(\$env:RELEASE_VERSION\)_x64-setup\.exe"/);
   assert.match(workflow, /verify-update\.mjs binary --file target\/release\/rhythm\.exe/);
+  assert.match(workflow, /verify-update\.mjs artifact --artifact "target\/release\/distribution\/Rhythm_\$\{RELEASE_VERSION\}_x86_64\.AppImage"/);
+  assert.match(workflow, /verify-update\.mjs binary --file "\$extracted\/squashfs-root\/usr\/bin\/rhythm"/);
   // The manifest is generated and verified before the draft is created.
   const generate = workflow.indexOf('update-manifest.mjs');
   const verify = workflow.indexOf('verify-update.mjs manifest --manifest release-assets/latest.json');
