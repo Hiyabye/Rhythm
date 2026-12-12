@@ -14,7 +14,7 @@ use tokio::sync::watch;
 pub fn token_prefix() -> &'static str {
     crate::windows_identity::current().reminder_prefix.as_str()
 }
-#[cfg(any(windows, target_os = "macos"))]
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 const UNCERTAIN: &str = "할 일 알림 전달 결과를 확인하지 못했습니다. 자동 재전송하지 않습니다.";
 
 pub(super) async fn deliver(
@@ -38,10 +38,9 @@ pub(super) async fn deliver(
     if !super::scheduler::notification_authorization_permits(authorization, false) {
         return Ok(());
     }
-    // No sender on Linux yet (#647): nothing is reserved or sent.
-    #[cfg(not(any(windows, target_os = "macos")))]
+    #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
     let _ = (shell, due, clock, stop, notifications);
-    #[cfg(any(windows, target_os = "macos"))]
+    #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
     for reminder in due {
         if *stop.borrow() || notifications.response_tasks.is_full() {
             break;
@@ -63,19 +62,18 @@ pub(super) async fn deliver(
             // The synchronous handoff shares Store with settings and disable.
             crate::notification::windows::show(prepared).map_err(|_| UNCERTAIN.to_string())?;
         }
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
         {
+            // Before the reservation: a desktop without a notification
+            // server leaves the reminder unlatched for a later pass.
+            let sender = crate::notification::native::sender().await?;
             let Some(reminder) =
                 lock_store(store)?.calendar_reminder_reserve(reminder.todo_id, &token, now)?
             else {
                 continue;
             };
             let (title, body) = text(&reminder, &clock);
-            let send = mac_usernotifications::Notification::new()
-                .title(title)
-                .message(body)
-                .timeout(std::time::Duration::from_secs(1_800))
-                .send();
+            let send = sender.send(title, body);
             let mut stopping = stop.clone();
             // The reservation already latched the reminder, so a stopped or
             // timed-out handoff is never sent again.
@@ -98,12 +96,11 @@ pub(super) async fn deliver(
             let operation_gate = notifications.operation_gate.clone();
             let mut stop = stop.clone();
             notifications.response_tasks.spawn(async move {
-                let response = tokio::select! {
+                let activated = tokio::select! {
                     _ = stop.changed() => return,
-                    response = handle.response() => response,
+                    activated = handle.activated() => activated,
                 };
-                let Ok(response) = response else { return };
-                if !crate::notification::is_activation(&response) {
+                if activated != Ok(true) {
                     return;
                 }
                 let Ok(_lease) = operation_gate.shared().await else {
@@ -127,7 +124,6 @@ pub(super) async fn deliver(
 /// Consumes a clicked reminder's token, then shows the window and asks the
 /// calendar to open the todo's day. The day also waits in `pending` for a
 /// window that subscribes later.
-#[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))] // Linux sender: #647
 pub(super) fn activate(
     store: &SharedStore,
     shell: &Ui,
@@ -150,7 +146,6 @@ pub(super) fn activate(
     Ok(true)
 }
 
-#[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))] // Linux sender: #647
 fn token() -> Result<String, String> {
     crate::random_hex::<32>().map_err(|_| "할 일 알림 보안 토큰을 만들지 못했습니다.".to_string())
 }
@@ -161,7 +156,6 @@ pub fn token_from_uri(uri: &str) -> Option<&str> {
 }
 
 /// Title and body in the user's 12/24-hour format, like the calendar shows them.
-#[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))] // Linux sender: #647
 fn text(reminder: &DueReminder, clock: &str) -> (String, String) {
     let day = NaiveDate::parse_from_str(&reminder.day, "%Y-%m-%d")
         .map(|day| day.format("%-m월 %-d일").to_string())
@@ -173,7 +167,6 @@ fn text(reminder: &DueReminder, clock: &str) -> (String, String) {
     ("할 일 알림".into(), format!("{}\n{when}", reminder.title))
 }
 /// Formats a stored time in the user's Korean 12- or 24-hour clock format.
-#[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))] // Linux sender: #647
 fn wall_time(time: &str, clock: &str) -> String {
     if clock == "24h" {
         return time.to_owned();

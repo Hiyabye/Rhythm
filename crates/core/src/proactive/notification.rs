@@ -138,7 +138,6 @@ pub(super) fn local_quiet(store: &Store, settings: &ProactiveSettings) -> Result
         .contains(store.proactive_local_minutes()?))
 }
 
-#[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))] // Linux sender: #647
 pub(super) fn digest_text(items: &[DeliveryItem]) -> Option<(String, String)> {
     let first = items.first()?;
     let title = if items.len() == 1 {
@@ -159,7 +158,7 @@ pub(super) fn digest_text(items: &[DeliveryItem]) -> Option<(String, String)> {
     Some((title, body))
 }
 
-#[cfg(any(target_os = "macos", test))]
+#[cfg(any(target_os = "macos", target_os = "linux", test))]
 pub(super) fn activation_for_items(items: &[DeliveryItem]) -> Option<NotificationActivation> {
     let first = items.first()?;
     Some(NotificationActivation {
@@ -175,23 +174,16 @@ pub(super) fn activation_for_items(items: &[DeliveryItem]) -> Option<Notificatio
     })
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 pub(super) async fn show_digest(
     items: &[DeliveryItem],
-) -> Result<Option<mac_usernotifications::NotificationHandle>, String> {
-    use std::time::Duration;
+) -> Result<Option<crate::notification::native::Sent>, String> {
     let Some((title, body)) = digest_text(items) else {
         return Ok(None);
     };
-    // The crate closes the delivered alert when this elapses and resolves the
-    // response as `Expired`. Thirty minutes keeps the notice visible while the
-    // user is away without leaving a response task pending indefinitely.
-    mac_usernotifications::Notification::new()
-        .title(title)
-        .message(body)
-        .timeout(Duration::from_secs(1_800))
-        .send()
+    crate::notification::native::sender()
+        .await?
+        .send(title, body)
         .await
         .map(Some)
-        .map_err(|error| error.to_string())
 }
