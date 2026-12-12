@@ -4,10 +4,13 @@
 
 use crate::instance::UPDATE_RELAUNCH;
 use std::{
-    ffi::{c_int, CString, OsStr},
+    ffi::{c_int, c_long, c_uint, CString, OsStr},
     fs,
     io::{self, Write as _},
-    os::unix::{ffi::OsStrExt as _, fs::OpenOptionsExt as _, fs::PermissionsExt as _},
+    os::unix::{
+        ffi::OsStrExt as _, fs::OpenOptionsExt as _, fs::PermissionsExt as _,
+        process::CommandExt as _,
+    },
     path::{Path, PathBuf},
     process::Command,
     sync::atomic::{AtomicU64, Ordering},
@@ -31,11 +34,42 @@ mod tests;
 pub(super) fn install(bytes: &[u8]) -> Result<(), String> {
     let current = crate::appimage::running().ok_or(NOT_APPIMAGE)?;
     install_at(&current, bytes, exchange, |path| {
-        Command::new(path)
-            .env(UPDATE_RELAUNCH, std::process::id().to_string())
-            .spawn()
-            .map(|_| ())
+        without_inherited_fds(
+            Command::new(path).env(UPDATE_RELAUNCH, std::process::id().to_string()),
+        )
+        .spawn()
+        .map(|_| ())
     })
+}
+
+/// Starts `command` without this process's descriptors above stderr. The
+/// AppImage runtime leaves the app two without close-on-exec: the read end
+/// of its keep-alive pipe, whose helper serves the mount until no process
+/// holds it, and the mount folder. A relaunched image that inherited them
+/// kept the old image's helper, mount and replaced file alive until it quit
+/// (#669). The child marks every descriptor from 3 up close-on-exec just
+/// before it runs the new image (`close_range` with `CLOSE_RANGE_CLOEXEC`,
+/// Linux 5.11); on an older kernel it starts with them as before.
+fn without_inherited_fds(command: &mut Command) -> &mut Command {
+    const SYS_CLOSE_RANGE: c_long = 436;
+    const CLOSE_RANGE_CLOEXEC: c_uint = 1 << 2;
+    unsafe extern "C" {
+        fn syscall(number: c_long, ...) -> c_long;
+    }
+    // SAFETY: the closure runs in the forked child before exec and makes
+    // one system call, which is async-signal-safe. Marking std's own
+    // exec-error pipe close-on-exec changes nothing: it already is.
+    unsafe {
+        command.pre_exec(|| {
+            syscall(
+                SYS_CLOSE_RANGE,
+                3 as c_uint,
+                c_uint::MAX,
+                CLOSE_RANGE_CLOEXEC,
+            );
+            Ok(())
+        })
+    }
 }
 
 /// An ELF file with the type 2 AppImage magic (`AI\x02` at offset 8).
