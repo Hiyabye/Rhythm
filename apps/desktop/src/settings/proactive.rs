@@ -166,26 +166,49 @@ fn delivers(authorization: Option<Authorization>) -> Option<bool> {
     authorization.map(Authorization::allows_delivery)
 }
 
+/// Whose notification sender the 알림 switch answers to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Sender {
+    MacOs,
+    Windows,
+    /// Linux has none yet (#647).
+    Missing,
+}
+
+impl Sender {
+    const CURRENT: Self = if cfg!(target_os = "macos") {
+        Self::MacOs
+    } else if cfg!(windows) {
+        Self::Windows
+    } else {
+        Self::Missing
+    };
+}
+
 /// The 알림 row's detail: the unavailable reason, or the fallback when
 /// availability could not be read at all.
-fn availability_detail(delivers: Option<bool>, windows: bool) -> Option<&'static str> {
-    match delivers {
-        None => Some("알림 사용 가능 여부를 확인하지 못했습니다."),
-        Some(true) => None,
-        Some(false) if windows => Some("Windows 알림 설정과 앱 설치 상태를 확인해 주세요."),
-        Some(false) => Some("운영체제의 알림 설정에서 Rhythm 알림을 허용해 주세요."),
+fn availability_detail(delivers: Option<bool>, sender: Sender) -> Option<&'static str> {
+    match (delivers, sender) {
+        (None, _) => Some("알림 사용 가능 여부를 확인하지 못했습니다."),
+        (Some(true), _) => None,
+        (Some(false), Sender::Windows) => Some("Windows 알림 설정과 앱 설치 상태를 확인해 주세요."),
+        (Some(false), Sender::Missing) => Some("Linux에서는 아직 알림을 보낼 수 없습니다."),
+        (Some(false), Sender::MacOs) => {
+            Some("운영체제의 알림 설정에서 Rhythm 알림을 허용해 주세요.")
+        }
     }
 }
 
-/// On Windows the 알림 switch cannot be turned on until notifications are
-/// available and authorized; turning it off always works.
+/// Off macOS the 알림 switch cannot be turned on until notifications are
+/// available and authorized, which Linux never is without a sender; turning
+/// it off always works.
 fn notifications_locked(
-    windows: bool,
+    sender: Sender,
     enabled: bool,
     delivers: Option<bool>,
     status: Status,
 ) -> bool {
-    windows && !enabled && !(delivers == Some(true) && status == Status::Granted)
+    sender != Sender::MacOs && !enabled && !(delivers == Some(true) && status == Status::Granted)
 }
 
 /// A history row's event and state.
@@ -1101,7 +1124,7 @@ impl ProactivePane {
                 if windows { "Windows 설정" } else { "시스템 권한" }
             ),
         ));
-        if let Some(detail) = availability_detail(self.delivers, windows) {
+        if let Some(detail) = availability_detail(self.delivers, Sender::CURRENT) {
             notifications = notifications.detail(detail);
         }
         let mut permission = Row::new("운영체제 알림 권한").detail(status_label(status, windows));
@@ -1160,7 +1183,7 @@ impl ProactivePane {
                         .checked(settings.notifications_enabled)
                         .disabled(
                             busy || notifications_locked(
-                                windows,
+                                Sender::CURRENT,
                                 settings.notifications_enabled,
                                 self.delivers,
                                 status,
@@ -1445,7 +1468,7 @@ mod tests {
         scheduler_line_in, status, status_detail, status_label, tray_name, Authorization,
         ClockFormat, NotificationSensitivity, ProactiveEventKind, ProactiveEventState,
         ProactiveHistoryItem, ProactiveSchedulerStatus, ProactiveSettings, QuietHours,
-        SchedulerOutcome, Status, INTERVALS, SENSITIVITIES,
+        SchedulerOutcome, Sender, Status, INTERVALS, SENSITIVITIES,
     };
     use chrono::FixedOffset;
     use rhythm_core::storage::proactive::ProactiveEvent;
@@ -1533,25 +1556,29 @@ mod tests {
             assert_eq!(delivers(Some(authorization)), Some(false));
         }
         assert_eq!(delivers(None), None);
-        for windows in [false, true] {
-            assert_eq!(availability_detail(Some(true), windows), None);
+        for sender in [Sender::MacOs, Sender::Windows, Sender::Missing] {
+            assert_eq!(availability_detail(Some(true), sender), None);
+            assert_eq!(
+                availability_detail(None, sender),
+                Some("알림 사용 가능 여부를 확인하지 못했습니다.")
+            );
         }
         assert_eq!(
-            availability_detail(Some(false), false),
+            availability_detail(Some(false), Sender::MacOs),
             Some("운영체제의 알림 설정에서 Rhythm 알림을 허용해 주세요.")
         );
         assert_eq!(
-            availability_detail(Some(false), true),
+            availability_detail(Some(false), Sender::Windows),
             Some("Windows 알림 설정과 앱 설치 상태를 확인해 주세요.")
         );
         assert_eq!(
-            availability_detail(None, false),
-            Some("알림 사용 가능 여부를 확인하지 못했습니다.")
+            availability_detail(Some(false), Sender::Missing),
+            Some("Linux에서는 아직 알림을 보낼 수 없습니다.")
         );
     }
 
     #[test]
-    fn windows_turns_notifications_on_only_when_available_and_authorized() {
+    fn off_macos_notifications_turn_on_only_when_available_and_authorized() {
         for (delivers, status) in [
             (None, Status::Granted),
             (Some(false), Status::Granted),
@@ -1561,17 +1588,27 @@ mod tests {
             (Some(true), Status::Unavailable),
             (Some(false), Status::Denied),
         ] {
-            assert!(notifications_locked(true, false, delivers, status));
-            // Turning them off always works, and macOS never locks.
-            assert!(!notifications_locked(true, true, delivers, status));
-            assert!(!notifications_locked(false, false, delivers, status));
+            for sender in [Sender::Windows, Sender::Missing] {
+                assert!(notifications_locked(sender, false, delivers, status));
+                // Turning them off always works.
+                assert!(!notifications_locked(sender, true, delivers, status));
+            }
+            // macOS never locks.
+            assert!(!notifications_locked(
+                Sender::MacOs,
+                false,
+                delivers,
+                status
+            ));
         }
-        assert!(!notifications_locked(
-            true,
-            false,
-            Some(true),
-            Status::Granted
-        ));
+        for sender in [Sender::Windows, Sender::Missing] {
+            assert!(!notifications_locked(
+                sender,
+                false,
+                Some(true),
+                Status::Granted
+            ));
+        }
     }
 
     #[test]
