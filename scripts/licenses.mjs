@@ -10,6 +10,8 @@ export const macosLicenses = new Map([
     'tokio-native-tls-MIT.txt',
     'mac-usernotifications-MIT.txt',
     'mac-usernotifications-Apache-2.0.txt',
+    'tray-icon-MIT.txt',
+    'tray-icon-Apache-2.0.txt',
     'llama.cpp-MIT.txt',
     'Tauri-template-MIT.txt',
     'minisign-verify-MIT.txt',
