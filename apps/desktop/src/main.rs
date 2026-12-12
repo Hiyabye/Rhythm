@@ -13,6 +13,7 @@ mod backend;
 mod backup;
 mod calendar;
 mod clock;
+mod decorations;
 mod dialog;
 mod fonts;
 mod icon;
