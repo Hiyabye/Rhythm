@@ -768,7 +768,12 @@ impl Render for MiniView {
                     .section("mini-body", body)
                     .enter("mini-entry", Enter::fade(motion::ENTRY_FADE)),
             );
-        a11y::reveal_scope("mini-scope", &self.scroll, main)
+        crate::decorations::frame(
+            a11y::reveal_scope("mini-scope", &self.scroll, main),
+            format!("{} · 열람실", crate::PRODUCT_NAME),
+            crate::window::close,
+            window,
+        )
     }
 }
 

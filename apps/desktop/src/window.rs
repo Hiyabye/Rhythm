@@ -2638,6 +2638,13 @@ impl MainWindow {
 
 impl Render for MainWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let content = self.render_content(window, cx);
+        crate::decorations::frame(content, crate::PRODUCT_NAME, close, window)
+    }
+}
+
+impl MainWindow {
+    fn render_content(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         if self.page != Page::Settings(Pane::Data) || self.reader.is_some() || self.setup.is_some()
         {
             self.update_pane_open = false;

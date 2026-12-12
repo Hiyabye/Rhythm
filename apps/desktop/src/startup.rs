@@ -13,8 +13,8 @@ struct StartupError {
 }
 
 impl Render for StartupError {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        div()
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let content = div()
             .font_features(crate::theme::text::features())
             .v_flex()
             .size_full()
@@ -30,7 +30,8 @@ impl Render for StartupError {
                         .label("닫기")
                         .on_click(|_, _, _| refused()),
                 ),
-            )
+            );
+        crate::decorations::frame(content, crate::PRODUCT_NAME, |_, _| refused(), window)
     }
 }
 
