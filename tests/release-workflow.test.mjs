@@ -95,16 +95,18 @@ function steps(workflow, job) {
 
 test('CI builds stay validation builds, set on the build steps only', () => {
   const workflow = read('.github/workflows/ci.yml');
-  for (const [job, name] of [['desktop', 'Build macOS app and DMG'], ['windows', 'Build unsigned NSIS installer (no publish)']]) {
+  for (const [job, name] of [['desktop', 'Build macOS app and DMG'], ['windows', 'Build unsigned NSIS installer (no publish)'],
+    ['linux', 'Build validation AppImage (no publish)']]) {
     const step = steps(workflow, job)[name];
     assert.match(step, /\n        env:\n          RHYTHM_VALIDATION_BUILD: '1'\n        run: /, job);
     // The job env must stay identical to release.yml's for the shared cache.
     const jobEnv = workflow.split(`\n  ${job}:\n`)[1].split('\n    steps:\n')[0];
     assert.doesNotMatch(jobEnv, /RHYTHM_VALIDATION_BUILD/, job);
   }
-  assert.equal(workflow.match(/RHYTHM_VALIDATION_BUILD/g)?.length, 2);
-  // The install check expects the validation app the switch built.
+  assert.equal(workflow.match(/RHYTHM_VALIDATION_BUILD/g)?.length, 3);
+  // The install checks expect the validation app the switch built.
   assert.match(steps(workflow, 'windows')['Check validation installer and uninstaller'], /run: \.\/scripts\/ci-install-check\.ps1/);
+  assert.match(steps(workflow, 'linux')["Check the validation AppImage's libraries"], /--appimage-extract/);
 });
 
 test('the release refuses the validation switch and checks the production identity', (t) => {

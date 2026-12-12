@@ -28,3 +28,15 @@ export const windowsLicenses = new Map([
     'Microsoft-VC-Runtime-NOTICE.txt',
   ].map((name) => [name, 'assets/licenses/' + name]),
 ]);
+
+// The AppImage (#647) adds what it bundles beyond the app: the runtime at its
+// start, the build system's OpenSSL, and libstdc++/libgomp beside llama-server.
+// The macOS-only mac-usernotifications notice stays, as it does on Windows.
+export const linuxLicenses = new Map([
+  ...macosLicenses,
+  ...[
+    'AppImage-runtime-NOTICE.txt',
+    'OpenSSL-Apache-2.0.txt',
+    'GCC-Runtime-Library-Exception-3.1.txt',
+  ].map((name) => [name, 'assets/licenses/' + name]),
+]);

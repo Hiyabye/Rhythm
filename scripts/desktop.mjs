@@ -2,20 +2,21 @@ import { spawnSync } from 'node:child_process';
 import { cpSync, rmSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { bundleLinux, RUNPATH } from './bundle-linux.mjs';
 import { bundleMacos, llamaResources } from './bundle-macos.mjs';
 import {
   checkBinaryIdentity, describeIdentity, hasUpdaterKeys, identityKind, packageIdentity, requireTargetDir,
   withoutUpdaterSecrets,
 } from './desktop-package.mjs';
-import { remapFlags } from './release-common.mjs';
+import { addRustFlags, remapFlags } from './release-common.mjs';
 
 if (process.platform === 'win32') {
   const { desktop } = await import('./desktop-windows.mjs');
   await desktop();
   process.exit(0);
 }
-// The Rust host each POSIX platform builds on. Linux (#647) runs and compiles
-// the app; it has no package yet.
+// The Rust host each POSIX platform builds on. Linux (#647) builds an
+// AppImage.
 const hosts = {
   darwin: { name: 'macOS', triple: 'aarch64-apple-darwin', wrongHost: 'Rhythm macOS builds require Apple Silicon (aarch64-apple-darwin).' },
   linux: { name: 'Linux', triple: 'x86_64-unknown-linux-gnu', wrongHost: 'Rhythm Linux builds require x86_64 (x86_64-unknown-linux-gnu).' },
@@ -45,9 +46,6 @@ if (mode !== 'dev' && mode !== 'build') throw new Error(`Unknown ${host.name} de
 if (mode === 'build') {
   const unknown = args.find((arg) => arg !== '--debug' && arg !== '--no-bundle');
   if (unknown !== undefined) throw new Error(`Unknown ${host.name} build flag: ` + unknown);
-  if (process.platform === 'linux' && !args.includes('--no-bundle')) {
-    throw new Error('Linux has no package yet (#647); build with --no-bundle.');
-  }
 }
 
 const release = mode === 'build' && !args.includes('--debug');
@@ -74,6 +72,8 @@ requireTargetDir(targetDir, expectedTargetDir, host.name);
 const identity = packageIdentity(packages, kind);
 console.log(describeIdentity(identity));
 run(process.execPath, [join('scripts', 'stage-llama.mjs')]);
+const linuxBundle = bundle && process.platform === 'linux';
+if (linuxBundle) run(process.execPath, [join('scripts', 'stage-appimage-tools.mjs')]);
 if (mode === 'dev') {
   const llama = join(targetDir, 'debug', 'llama');
   rmSync(llama, { recursive: true, force: true });
@@ -82,13 +82,19 @@ if (mode === 'dev') {
 } else {
   // The most specific remaps come last, since the last matching remap wins.
   const home = homedir();
-  const env = release ? remapFlags(childEnv, [
+  // The AppImage's app finds its bundled libraries in usr/lib.
+  const buildEnv = linuxBundle ? addRustFlags(childEnv, ['-C', `link-arg=-Wl,-rpath,${RUNPATH}`]) : childEnv;
+  const env = release ? remapFlags(buildEnv, [
     [home, '/home'],
     [childEnv.CARGO_HOME ?? join(home, '.cargo'), '/cargo'],
     [resolve('.'), '/rhythm'],
-  ]) : childEnv;
+  ]) : buildEnv;
   run('cargo', ['build', '--locked', ...(release ? ['--release'] : []), '-p', 'rhythm'], { env });
   const profileDir = join(targetDir, release ? 'release' : 'debug');
   checkBinaryIdentity(join(profileDir, 'rhythm'), identity);
-  if (bundle) bundleMacos(profileDir, identity, { distribution, updaterEnv, run });
+  if (linuxBundle) {
+    bundleLinux(profileDir, identity, { distribution, updaterEnv, run, tools: join(targetDir, 'appimage-tools') });
+  } else if (bundle) {
+    bundleMacos(profileDir, identity, { distribution, updaterEnv, run });
+  }
 }

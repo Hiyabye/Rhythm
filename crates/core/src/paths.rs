@@ -62,7 +62,8 @@ pub fn llama(resources: &Path) -> PathBuf {
 
 /// Tauri 2's rule: Windows installs and Cargo output directories keep
 /// resources beside the executable; a macOS bundle keeps them in
-/// `Contents/Resources`.
+/// `Contents/Resources`. The Linux AppImage (#647) keeps them in
+/// `usr/share/rhythm` beside its `usr/bin/rhythm` (`scripts/bundle-linux.mjs`).
 fn resource_dir_from(exe: &Path) -> std::io::Result<PathBuf> {
     let directory = exe
         .parent()
@@ -70,7 +71,12 @@ fn resource_dir_from(exe: &Path) -> std::io::Result<PathBuf> {
     if cfg!(windows) || is_cargo_output(directory) {
         return Ok(directory.to_path_buf());
     }
-    directory.join("../Resources").canonicalize()
+    let bundled = if cfg!(target_os = "linux") {
+        "../share/rhythm"
+    } else {
+        "../Resources"
+    };
+    directory.join(bundled).canonicalize()
 }
 
 /// `target/<profile>` or `target/<triple>/<profile>` with Cargo's lock file.
@@ -164,6 +170,25 @@ mod tests {
             contents.join("Resources").canonicalize().unwrap()
         );
         // A `target` directory without Cargo's lock file is not Cargo output.
+        let fake = workspace.path().join("target").join("debug");
+        std::fs::create_dir_all(&fake).unwrap();
+        assert!(resource_dir_from(&fake.join("rhythm")).is_err());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn appimage_resources_are_in_usr_share_rhythm() {
+        let workspace = tempfile::tempdir().unwrap();
+        let usr = workspace.path().join("Rhythm.AppDir").join("usr");
+        std::fs::create_dir_all(usr.join("bin")).unwrap();
+        std::fs::create_dir_all(usr.join("share").join("rhythm")).unwrap();
+        assert_eq!(
+            resource_dir_from(&usr.join("bin").join("rhythm")).unwrap(),
+            usr.join("share").join("rhythm").canonicalize().unwrap()
+        );
+        // A copied executable without its resources is refused, as is a
+        // `target` directory without Cargo's lock file.
+        assert!(resource_dir_from(&workspace.path().join("rhythm")).is_err());
         let fake = workspace.path().join("target").join("debug");
         std::fs::create_dir_all(&fake).unwrap();
         assert!(resource_dir_from(&fake.join("rhythm")).is_err());
