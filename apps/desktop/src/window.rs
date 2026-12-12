@@ -617,7 +617,7 @@ impl MainWindow {
         self.reader.as_ref().map(|(reader, _)| reader.clone())
     }
 
-    #[cfg(all(test, not(windows)))]
+    #[cfg(all(test, target_os = "macos"))]
     pub(crate) fn notifications_pane_for_test(&self) -> Option<Entity<ProactivePane>> {
         self.proactive
             .as_ref()

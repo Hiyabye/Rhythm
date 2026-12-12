@@ -171,8 +171,8 @@ fn delivers(authorization: Option<Authorization>) -> Option<bool> {
 enum Sender {
     MacOs,
     Windows,
-    /// Linux has none yet (#647).
-    Missing,
+    /// The desktop's notification server over D-Bus.
+    Linux,
 }
 
 impl Sender {
@@ -181,7 +181,7 @@ impl Sender {
     } else if cfg!(windows) {
         Self::Windows
     } else {
-        Self::Missing
+        Self::Linux
     };
 }
 
@@ -192,7 +192,10 @@ fn availability_detail(delivers: Option<bool>, sender: Sender) -> Option<&'stati
         (None, _) => Some("알림 사용 가능 여부를 확인하지 못했습니다."),
         (Some(true), _) => None,
         (Some(false), Sender::Windows) => Some("Windows 알림 설정과 앱 설치 상태를 확인해 주세요."),
-        (Some(false), Sender::Missing) => Some("Linux에서는 아직 알림을 보낼 수 없습니다."),
+        // Linux reads unavailable only when no notification server answers.
+        (Some(false), Sender::Linux) => {
+            Some("알림 서비스에 연결하지 못했습니다. 데스크톱의 알림 설정을 확인해 주세요.")
+        }
         (Some(false), Sender::MacOs) => {
             Some("운영체제의 알림 설정에서 Rhythm 알림을 허용해 주세요.")
         }
@@ -200,7 +203,7 @@ fn availability_detail(delivers: Option<bool>, sender: Sender) -> Option<&'stati
 }
 
 /// Off macOS the 알림 switch cannot be turned on until notifications are
-/// available and authorized, which Linux never is without a sender; turning
+/// available and authorized: neither Windows nor Linux can be asked; turning
 /// it off always works.
 fn notifications_locked(
     sender: Sender,
@@ -575,14 +578,14 @@ impl ProactivePane {
 
     /// Starts an activation read as `window_activated` does, without the
     /// call, and returns the generation its answer will carry.
-    #[cfg(all(test, not(windows)))]
+    #[cfg(all(test, target_os = "macos"))]
     pub(crate) fn start_activation_read_for_test(&mut self) -> u64 {
         self.generation += 1;
         self.generation
     }
 
     /// Delivers an activation read that started at `generation`.
-    #[cfg(all(test, not(windows)))]
+    #[cfg(all(test, target_os = "macos"))]
     pub(crate) fn activation_read_for_test(
         &mut self,
         generation: u64,
@@ -1101,6 +1104,8 @@ impl ProactivePane {
 
     fn notifications(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let windows = cfg!(windows);
+        // Only macOS has a permission prompt to ask for.
+        let prompt = Sender::CURRENT == Sender::MacOs;
         let Some(quiet) = self
             .data
             .as_ref()
@@ -1149,14 +1154,14 @@ impl ProactivePane {
                                 this.test_notification(cx)
                             })),
                     );
-            } else {
+            } else if prompt {
                 permission = permission.control(Hint::new(
                     "권한 요청",
                     "누를 때만 운영체제 권한 요청 창이 뜹니다.",
                 ));
             }
         }
-        if !windows {
+        if prompt {
             permission = permission.control(
                 Button::new("notification-permission")
                     .outline()
@@ -1556,7 +1561,7 @@ mod tests {
             assert_eq!(delivers(Some(authorization)), Some(false));
         }
         assert_eq!(delivers(None), None);
-        for sender in [Sender::MacOs, Sender::Windows, Sender::Missing] {
+        for sender in [Sender::MacOs, Sender::Windows, Sender::Linux] {
             assert_eq!(availability_detail(Some(true), sender), None);
             assert_eq!(
                 availability_detail(None, sender),
@@ -1572,8 +1577,8 @@ mod tests {
             Some("Windows 알림 설정과 앱 설치 상태를 확인해 주세요.")
         );
         assert_eq!(
-            availability_detail(Some(false), Sender::Missing),
-            Some("Linux에서는 아직 알림을 보낼 수 없습니다.")
+            availability_detail(Some(false), Sender::Linux),
+            Some("알림 서비스에 연결하지 못했습니다. 데스크톱의 알림 설정을 확인해 주세요.")
         );
     }
 
@@ -1588,7 +1593,7 @@ mod tests {
             (Some(true), Status::Unavailable),
             (Some(false), Status::Denied),
         ] {
-            for sender in [Sender::Windows, Sender::Missing] {
+            for sender in [Sender::Windows, Sender::Linux] {
                 assert!(notifications_locked(sender, false, delivers, status));
                 // Turning them off always works.
                 assert!(!notifications_locked(sender, true, delivers, status));
@@ -1601,7 +1606,7 @@ mod tests {
                 status
             ));
         }
-        for sender in [Sender::Windows, Sender::Missing] {
+        for sender in [Sender::Windows, Sender::Linux] {
             assert!(!notifications_locked(
                 sender,
                 false,
