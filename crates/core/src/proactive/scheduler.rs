@@ -1,6 +1,8 @@
 use super::notification::{self, DeliveryItem};
 use crate::notification::permission::Authorization;
-use crate::shell::{Event, Ui};
+#[cfg(any(windows, target_os = "macos"))]
+use crate::shell::Event;
+use crate::shell::Ui;
 use crate::storage::proactive::QUIET_HOURS_REASON;
 use crate::{
     archive::{
@@ -1151,6 +1153,9 @@ async fn discover_and_deliver(
             crate::notification::windows::show,
         )?;
     }
+    // No sender on Linux yet (#647); the reserved batch below is not sent.
+    #[cfg(not(any(windows, target_os = "macos")))]
+    let _ = (shell, stop);
     #[cfg(not(windows))]
     let deliver = reserve_delivery_batch(store, deliver)?;
     #[cfg(not(windows))]

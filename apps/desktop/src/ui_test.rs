@@ -777,6 +777,8 @@ async fn cancelling_update_confirmation_preserves_the_staged_install_action(
 }
 
 mod update_banner {
+    // Some tests below need an updater package for the host (none on Linux yet: #647).
+    #[cfg_attr(target_os = "linux", allow(unused_imports))]
     use super::{
         click, click_in, enabled, focused, open_page, settle, shown, title, window, App, Harness,
         Role, Start, TestAppContext,
@@ -1225,6 +1227,8 @@ mod setup_update {
 }
 
 mod update_retry {
+    // Some tests below need an updater package for the host (none on Linux yet: #647).
+    #[cfg_attr(target_os = "linux", allow(unused_imports))]
     use super::{
         click, click_in, enabled, shown, Duration, Harness, Page, Pane, Start, TestAppContext,
     };

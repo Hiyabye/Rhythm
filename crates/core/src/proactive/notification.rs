@@ -138,6 +138,7 @@ pub(super) fn local_quiet(store: &Store, settings: &ProactiveSettings) -> Result
         .contains(store.proactive_local_minutes()?))
 }
 
+#[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))] // Linux sender: #647
 pub(super) fn digest_text(items: &[DeliveryItem]) -> Option<(String, String)> {
     let first = items.first()?;
     let title = if items.len() == 1 {

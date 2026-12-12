@@ -14,8 +14,15 @@ if (process.platform === 'win32') {
   await desktop();
   process.exit(0);
 }
-if (process.platform !== 'darwin') {
-  throw new Error('Rhythm desktop builds support macOS and Windows 11 x64.');
+// The Rust host each POSIX platform builds on. Linux (#647) runs and compiles
+// the app; it has no package yet.
+const hosts = {
+  darwin: { name: 'macOS', triple: 'aarch64-apple-darwin', wrongHost: 'Rhythm macOS builds require Apple Silicon (aarch64-apple-darwin).' },
+  linux: { name: 'Linux', triple: 'x86_64-unknown-linux-gnu', wrongHost: 'Rhythm Linux builds require x86_64 (x86_64-unknown-linux-gnu).' },
+};
+const host = hosts[process.platform];
+if (!host) {
+  throw new Error('Rhythm desktop builds support macOS, Windows 11 x64 and Linux x86_64.');
 }
 
 const childEnv = withoutUpdaterSecrets(process.env);
@@ -34,10 +41,13 @@ function run(command, args, { env = childEnv, envOverrides, capture = false } = 
 
 const mode = process.argv[2] ?? 'dev';
 const args = process.argv.slice(3);
-if (mode !== 'dev' && mode !== 'build') throw new Error('Unknown macOS desktop mode: ' + mode);
+if (mode !== 'dev' && mode !== 'build') throw new Error(`Unknown ${host.name} desktop mode: ` + mode);
 if (mode === 'build') {
   const unknown = args.find((arg) => arg !== '--debug' && arg !== '--no-bundle');
-  if (unknown !== undefined) throw new Error('Unknown macOS build flag: ' + unknown);
+  if (unknown !== undefined) throw new Error(`Unknown ${host.name} build flag: ` + unknown);
+  if (process.platform === 'linux' && !args.includes('--no-bundle')) {
+    throw new Error('Linux has no package yet (#647); build with --no-bundle.');
+  }
 }
 
 const release = mode === 'build' && !args.includes('--debug');
@@ -54,13 +64,13 @@ const rust = spawnSync('rustc', ['-vV'], { encoding: 'utf8', env: childEnv });
 if (rust.status !== 0) {
   throw new Error('Rust toolchain not found. Install Rust and put cargo/rustc on PATH.');
 }
-if (rust.stdout.match(/^host: (.+)$/m)?.[1].trim() !== 'aarch64-apple-darwin') {
-  throw new Error('Rhythm macOS builds require Apple Silicon (aarch64-apple-darwin).');
+if (rust.stdout.match(/^host: (.+)$/m)?.[1].trim() !== host.triple) {
+  throw new Error(host.wrongHost);
 }
 
 const metadata = run('cargo', ['metadata', '--no-deps', '--format-version', '1', '--locked'], { capture: true });
 const { target_directory: targetDir, packages } = JSON.parse(metadata.stdout);
-requireTargetDir(targetDir, expectedTargetDir, 'macOS');
+requireTargetDir(targetDir, expectedTargetDir, host.name);
 const identity = packageIdentity(packages, kind);
 console.log(describeIdentity(identity));
 run(process.execPath, [join('scripts', 'stage-llama.mjs')]);

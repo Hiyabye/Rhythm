@@ -38,6 +38,10 @@ pub(super) async fn deliver(
     if !super::scheduler::notification_authorization_permits(authorization, false) {
         return Ok(());
     }
+    // No sender on Linux yet (#647): nothing is reserved or sent.
+    #[cfg(not(any(windows, target_os = "macos")))]
+    let _ = (shell, due, clock, stop, notifications);
+    #[cfg(any(windows, target_os = "macos"))]
     for reminder in due {
         if *stop.borrow() || notifications.response_tasks.is_full() {
             break;
@@ -116,11 +120,6 @@ pub(super) async fn deliver(
                 }
             });
         }
-        #[cfg(not(any(windows, target_os = "macos")))]
-        {
-            let _ = (shell, &reminder, &clock, token);
-            return Ok(());
-        }
     }
     Ok(())
 }
@@ -128,6 +127,7 @@ pub(super) async fn deliver(
 /// Consumes a clicked reminder's token, then shows the window and asks the
 /// calendar to open the todo's day. The day also waits in `pending` for a
 /// window that subscribes later.
+#[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))] // Linux sender: #647
 pub(super) fn activate(
     store: &SharedStore,
     shell: &Ui,
@@ -150,6 +150,7 @@ pub(super) fn activate(
     Ok(true)
 }
 
+#[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))] // Linux sender: #647
 fn token() -> Result<String, String> {
     crate::random_hex::<32>().map_err(|_| "할 일 알림 보안 토큰을 만들지 못했습니다.".to_string())
 }
@@ -160,6 +161,7 @@ pub fn token_from_uri(uri: &str) -> Option<&str> {
 }
 
 /// Title and body in the user's 12/24-hour format, like the calendar shows them.
+#[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))] // Linux sender: #647
 fn text(reminder: &DueReminder, clock: &str) -> (String, String) {
     let day = NaiveDate::parse_from_str(&reminder.day, "%Y-%m-%d")
         .map(|day| day.format("%-m월 %-d일").to_string())
@@ -171,6 +173,7 @@ fn text(reminder: &DueReminder, clock: &str) -> (String, String) {
     ("할 일 알림".into(), format!("{}\n{when}", reminder.title))
 }
 /// Formats a stored time in the user's Korean 12- or 24-hour clock format.
+#[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))] // Linux sender: #647
 fn wall_time(time: &str, clock: &str) -> String {
     if clock == "24h" {
         return time.to_owned();

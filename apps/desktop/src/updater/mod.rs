@@ -26,6 +26,7 @@ pub(crate) struct Pending {
     kind: PackageKind,
     #[cfg(windows)]
     file_name: String,
+    #[cfg_attr(not(any(target_os = "macos", windows)), allow(dead_code))] // Linux package: #647
     bytes: Vec<u8>,
 }
 

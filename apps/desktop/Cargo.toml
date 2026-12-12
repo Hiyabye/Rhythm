@@ -41,6 +41,13 @@ tray-icon = { version = "0.28", default-features = false }
 # mini window's always-on-top level is set on (`window_level.rs`).
 raw-window-handle = "0.6"
 
+[target.'cfg(target_os = "linux")'.dependencies]
+# GPUI's X11 backend beside its Wayland one, which gpui-kit always builds (#647).
+gpui-kit = { version = "=0.13.0", default-features = false, features = ["x11"] }
+# The StatusNotifierItem tray over D-Bus (ksni) with muda's GTK-free menu
+# snapshots, instead of the default GTK/libappindicator backend (#647).
+tray-icon = { version = "0.28", default-features = false, features = ["ksni"] }
+
 [target.'cfg(target_os = "macos")'.dependencies]
 # The version GPUI uses, for the mini window's NSWindow level.
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSResponder", "NSView", "NSWindow"] }

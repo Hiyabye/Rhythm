@@ -10,8 +10,13 @@ import { pathToFileURL } from 'node:url';
 import { sha256Hex } from './release-common.mjs';
 
 const pinned = JSON.parse(readFileSync(new URL('./llama-cpp.json', import.meta.url), 'utf8'));
-// macOS ships one build (Metal with CPU fallback); Windows ships the CPU build.
-const hostVariants = { 'darwin-arm64': ['metal'], 'win32-x64': ['cpu'] };
+// macOS ships one build (Metal with CPU fallback); Windows and Linux ship the
+// CPU build. Each staged variant names its archive in llama-cpp.json.
+const hostVariants = {
+  'darwin-arm64': [{ variant: 'metal', asset: 'macos-metal' }],
+  'win32-x64': [{ variant: 'cpu', asset: 'windows-cpu' }],
+  'linux-x64': [{ variant: 'cpu', asset: 'linux-cpu' }],
+};
 // The app-local VC runtime that scripts/stage-vc-runtime.ps1 stages (its
 // verifier, vc-runtime.ps1, keeps the same list). The Windows llama.cpp DLLs
 // import it and the archives lack it; the app and its installer ship it too.
@@ -19,7 +24,7 @@ export const vcRuntime = ['msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dl
 
 export function variantsFor(platform, arch) {
   const variants = hostVariants[`${platform}-${arch}`];
-  if (!variants) throw new Error('llama.cpp staging supports macOS Apple Silicon and Windows 11 x64.');
+  if (!variants) throw new Error('llama.cpp staging supports macOS Apple Silicon, Windows 11 x64 and Linux x86_64.');
   return variants;
 }
 
@@ -102,6 +107,28 @@ function macLibraries(directory, run) {
   return [...needed].sort();
 }
 
+// The shared libraries llama-server loads through its $ORIGIN RUNPATH,
+// followed transitively (system libraries are not in the archive), plus the
+// CPU-variant backends ggml loads at runtime. Archive symlinks
+// (libX.so.0 -> libX.so.0.8.0) become regular files under the name the loader
+// asks for.
+function linuxFiles(directory, run, readdir) {
+  const present = new Set(readdir(directory));
+  const needed = new Set();
+  const pending = ['llama-server'];
+  while (pending.length) {
+    const output = run('readelf', ['-d', join(directory, pending.pop())], true).stdout;
+    for (const [, name] of output.matchAll(/\(NEEDED\)\s+Shared library: \[([^\]]+)\]/g)) {
+      if (present.has(name) && !needed.has(name)) {
+        needed.add(name);
+        pending.push(name);
+      }
+    }
+  }
+  const backends = [...present].filter((name) => /^libggml-cpu-[\w-]+\.so$/.test(name));
+  return ['llama-server', 'LICENSE', ...needed, ...backends].sort();
+}
+
 // ggml loads its CPU-variant DLLs at runtime, so keep every DLL except the
 // implementation libraries of the other llama.cpp tools.
 function windowsFiles(directory, readdir) {
@@ -125,8 +152,8 @@ export async function stageLlama({ cwd = process.cwd(), platform = process.platf
   mkdirSync(cache, { recursive: true });
   // Remove earlier variants and builds so the bundle holds exactly this pin.
   rmSync(output, { recursive: true, force: true });
-  for (const variant of variants) {
-    const pin = pins.assets[variant];
+  for (const { variant, asset } of variants) {
+    const pin = pins.assets[asset];
     const archive = join(cache, pin.file);
     if (existsSync(archive) && sha256(archive) !== pin.sha256) rmSync(archive);
     if (!existsSync(archive)) {
@@ -137,9 +164,10 @@ export async function stageLlama({ cwd = process.cwd(), platform = process.platf
     rmSync(unpacked, { recursive: true, force: true });
     mkdirSync(unpacked);
     extract(archive, unpacked, platform, run);
-    // The macOS archive has one top-level folder; the Windows ones are flat.
-    const root = platform === 'darwin' ? join(unpacked, `llama-${pins.build}`) : unpacked;
-    const names = platform === 'darwin' ? ['llama-server', 'LICENSE', ...macLibraries(root, run)] : windowsFiles(root, readdir);
+    // The macOS and Linux archives have one top-level folder; the Windows ones are flat.
+    const root = platform === 'win32' ? unpacked : join(unpacked, `llama-${pins.build}`);
+    const names = platform === 'darwin' ? ['llama-server', 'LICENSE', ...macLibraries(root, run)]
+      : platform === 'linux' ? linuxFiles(root, run, readdir) : windowsFiles(root, readdir);
     const destination = join(output, variant);
     mkdirSync(destination, { recursive: true });
     for (const name of names) copy(join(root, name), join(destination, name));
@@ -149,7 +177,7 @@ export async function stageLlama({ cwd = process.cwd(), platform = process.platf
     rmSync(unpacked, { recursive: true, force: true });
     log(`Staged llama.cpp ${pins.build} (${variant}) in ${destination}.`);
   }
-  return { build: pins.build, variants, output };
+  return { build: pins.build, variants: variants.map(({ variant }) => variant), output };
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) await stageLlama();

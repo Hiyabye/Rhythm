@@ -151,7 +151,7 @@ fn native_set(_service: &str, _value: &str) -> Result<(), String> {
     Err("이 운영체제에서는 사이버캠퍼스 로그인 정보를 저장할 수 없습니다.".into())
 }
 #[cfg(not(any(target_os = "macos", windows)))]
-fn native_clear(service: &str) -> Result<(), String> {
+fn native_clear(_service: &str) -> Result<(), String> {
     Ok(())
 }
 

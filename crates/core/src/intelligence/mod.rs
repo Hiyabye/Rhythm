@@ -236,7 +236,7 @@ const EMBED_CONTEXT: u32 = 8192;
 
 /// Bundled `llama-server` builds below the `llama/` resource directory.
 /// macOS ships one Metal build that can also run entirely on CPU; Windows
-/// ships a CPU build only.
+/// and Linux ship a CPU build only.
 fn bundled(llama: &Path, pooling: &str) -> (Option<Launch>, Launch) {
     let name = format!("llama-server{}", std::env::consts::EXE_SUFFIX);
     let launch = |executable: PathBuf, backend| Launch {
@@ -245,14 +245,14 @@ fn bundled(llama: &Path, pooling: &str) -> (Option<Launch>, Launch) {
         context: EMBED_CONTEXT,
         pooling: pooling.to_owned(),
     };
-    if cfg!(windows) {
-        (None, launch(llama.join("cpu").join(&name), "cpu"))
-    } else {
+    if cfg!(target_os = "macos") {
         let executable = llama.join("metal").join(&name);
         (
             Some(launch(executable.clone(), "metal")),
             launch(executable, "cpu"),
         )
+    } else {
+        (None, launch(llama.join("cpu").join(&name), "cpu"))
     }
 }
 

@@ -148,10 +148,14 @@ if (command === 'tar') {
 }
 
 test('rejects unsupported hosts before staging or Cargo', options, (t) => {
-  const linux = build(t, { platform: 'linux' });
-  assert.notEqual(linux.status, 0);
-  assert.match(linux.stderr, /support macOS and Windows 11 x64/);
-  assert.deepEqual(linux.commands, []);
+  const freebsd = build(t, { platform: 'freebsd' });
+  assert.notEqual(freebsd.status, 0);
+  assert.match(freebsd.stderr, /support macOS, Windows 11 x64 and Linux x86_64/);
+  assert.deepEqual(freebsd.commands, []);
+  const arm = build(t, { platform: 'linux', rustHost: 'aarch64-unknown-linux-gnu', args: ['dev'] });
+  assert.notEqual(arm.status, 0);
+  assert.match(arm.stderr, /Linux builds require x86_64/);
+  assert.deepEqual(arm.commands, ['rustc']);
   const intel = build(t, { rustHost: 'x86_64-apple-darwin' });
   assert.notEqual(intel.status, 0);
   assert.match(intel.stderr, /require Apple Silicon/);
@@ -499,4 +503,24 @@ test('dev replaces stale llama.cpp resources and forwards app args to Cargo', op
   const llama = join(result.root, 'target/debug/llama');
   assert.deepEqual(readdirSync(llama), ['metal']);
   assert.equal(readFileSync(join(llama, 'metal/llama-server'), 'utf8'), 'staged-llama');
+});
+
+test('Linux runs and compiles the app but has no package yet', options, (t) => {
+  const linux = { platform: 'linux', rustHost: 'x86_64-unknown-linux-gnu' };
+  for (const args of [['build'], ['build', '--debug']]) {
+    const result = build(t, { ...linux, args });
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /Linux has no package yet \(#647\); build with --no-bundle/);
+    assert.deepEqual(result.commands, []);
+  }
+  const compiled = build(t, { ...linux, args: ['build', '--debug', '--no-bundle'] });
+  assert.equal(compiled.status, 0, compiled.stderr);
+  assert.deepEqual(compiled.commands, ['rustc', 'cargo', 'stage-llama', 'cargo']);
+  assert.deepEqual(compiled.calls[3].args, ['build', '--locked', '-p', 'rhythm']);
+  const dev = build(t, { ...linux, args: ['dev'] });
+  assert.equal(dev.status, 0, dev.stderr);
+  assert.deepEqual(dev.calls.at(-1).args, ['run', '--locked', '-p', 'rhythm', '--']);
+  // The staged build (the stub stages a macOS layout) sits where a Cargo-output
+  // executable finds its resources.
+  assert.ok(existsSync(join(dev.root, 'target', 'debug', 'llama', 'metal', 'llama-server')));
 });

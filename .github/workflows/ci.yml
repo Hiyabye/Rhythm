@@ -200,12 +200,49 @@ jobs:
         if: needs.changes.outputs.packaging == 'true'
         run: ./scripts/ci-install-check.ps1
 
+  # Linux x86_64 (#647): Clippy and tests on the platform being added. It has
+  # no package yet, so it builds nothing to ship and release.yml has no
+  # Linux job.
+  linux:
+    name: Linux Rust (x86_64)
+    needs: changes
+    if: needs.changes.outputs.rust == 'true' || needs.changes.outputs.packaging == 'true'
+    runs-on: ubuntu-24.04
+    env:
+      CARGO_TERM_COLOR: always
+      CARGO_PROFILE_DEV_DEBUG: 0
+      CARGO_PROFILE_TEST_DEBUG: 0
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      # GPUI's fonts, Wayland and keyboard libraries, and OpenSSL for the
+      # Studium client's native TLS.
+      - name: Install system libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends pkg-config libfontconfig1-dev libfreetype-dev \
+            libwayland-dev libxkbcommon-dev libxkbcommon-x11-dev libssl-dev
+      # The real-server test uses the staged resources.
+      - name: Stage the pinned llama.cpp CPU build
+        run: node scripts/stage-llama.mjs
+      - run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      - name: Run workspace tests (no model weights)
+        run: cargo test --locked --workspace
+
   # The one check the main ruleset requires. Path-skipped jobs count as passed;
   # a failed or cancelled job (or a failed `changes`) fails the gate.
   ci-ok:
     name: CI passed
     if: always()
-    needs: [changes, node, worker, meal-ocr, rust-fmt, desktop, windows]
+    needs: [changes, node, worker, meal-ocr, rust-fmt, desktop, windows, linux]
     runs-on: ubuntu-24.04
     steps:
       - if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
