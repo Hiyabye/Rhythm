@@ -511,7 +511,7 @@ test('the project-local Windows environment keeps Cargo output in the checkout',
   assert.doesNotMatch(env, /CARGO_TARGET_DIR/);
 });
 
-test('a fresh per-user install keeps the v2 default folder under Programs', () => {
+test('a fresh per-user install keeps the default folder under Programs', () => {
   const script = readFileSync(new URL('../scripts/installer-template.nsi', import.meta.url), 'utf8');
   assert.match(script, /StrCpy \$INSTDIR "\$LOCALAPPDATA\\Programs\\\$\{PRODUCTNAME\}"\s+Call RestorePreviousInstallLocation/);
   assert.doesNotMatch(script, /\$LOCALAPPDATA\\\$\{PRODUCTNAME\}/);

@@ -164,7 +164,7 @@ enum Owner {
     /// It starts this executable.
     Ours,
     /// It starts an executable of the same file name at another absolute
-    /// path: this app moved, was reinstalled elsewhere or left a v2.x entry.
+    /// path: this app moved, was reinstalled elsewhere or left an earlier install's entry.
     /// It does not start this executable, so it reads as off, and a change
     /// takes it over.
     StaleOurs,
@@ -340,7 +340,7 @@ mod tests {
                 r#""c:\users\이름\appdata\local\rhythm\RHYTHM.EXE" --autostart"#,
                 Owner::Ours,
             ),
-            // Moved, reinstalled elsewhere or left by a v2.x install.
+            // Moved, reinstalled elsewhere or left by an earlier install.
             (
                 r#""D:\Apps\Rhythm\rhythm.exe" --autostart"#,
                 Owner::StaleOurs,

@@ -4,77 +4,19 @@ What has actually been observed on Windows 11 x64. Build setup is in [Windows](W
 
 ## Sources of evidence
 
-What has been observed of the GPUI app on `main` is under [GPUI app](#gpui-app-465). The other sections record core behaviour on Windows (Rust tests, live transport runs and the core outcome of native runs of earlier releases' app, which ran the same core code); what those runs showed of that app's own windows, installer and updater is not recorded here.
+Everything here was observed with the v3 GPUI app or its code; runs of the v1 and v2 apps are not evidence for v3 and are not recorded (user decision, 2026-12-12).
 
-- **Contributor PC (PR #1 and PR #2), 2026-11-02 to 2026-11-03.** One Windows 11 Home x64 PC (build 26300, Intel Core i5-10300H, 16 GB RAM, NVIDIA GTX 1650 4 GiB, driver 552.44). Most observations used the port's old identifier `app.rhythm.windows` and builds 0.9.2–0.9.4, before the merge into the shared `io.github.hiyabye.rhythm` codebase.
-- **Contributor PC, PR #63 (`llama-server`), 2026-11-03.** The same PC. Workspace Clippy and tests ran on `8354512`.
-- **Contributor PC, #271 (v2 feed and CPU classifier), 2026-11-20.** The same PC. A debug `--no-bundle` build of the v2 app with validation identifier `io.github.hiyabye.rhythm.validation` and an isolated `RHYTHM_VALIDATION_DATA_DIR` (fresh profile, not a copied v1 profile).
 - **School PC, #465 (GPUI app), 2026-11-30.** A second PC: Windows 11 Education 25H2 (build 26200.9974), Intel Core i5-14400, NVIDIA GeForce RTX 4060 (driver 32.0.16.1088), one 1920×1080 monitor at 100 %. A debug `cargo build --locked -p rhythm-desktop` of commit `f8d6500` (Rust 1.100.1, installed for the run and removed afterwards) with the GPUI validation identifier and `RHYTHM_VALIDATION_DATA_DIR` (fresh profile); the full report is in issue #465.
 - **Windows 11 VM, 2026-12-12.** Windows 11 Pro x64 (build 26300, ko-KR, not activated) in QEMU/KVM on the maintainer's Arch Linux desktop: 6 cores (12 threads) of a Ryzen 7 9800X3D, 16 GB, VirtIO disk and network, emulated TPM 2.0, one 1280×800 display at 100 % (work area 1280×752), a local account with OneDrive installed but not signed in. No GPU passthrough, so GPUI rendered through WARP (software). Toolchain from `setup-windows.ps1` (MSVC 14.44, SDK 10.0.26100, Rust 1.100.1, Node 26.15.0) at commit `1c7fad1`. The tester was Claude Code, driving the VM through screenshots, input events and SSH; see [Installed GPUI app in a VM](#installed-gpui-app-in-a-vm).
 - **GitHub CI (`windows-latest`).** Every pull request and push to `main` that touches Rust runs Clippy and tests for the workspace on a hosted Windows Server runner, including supervision tests against a fake `llama-server` and a lifecycle test of the staged real CPU build without model weights. `main` also builds the validation NSIS installer when packaging inputs change and installs and uninstalls it silently (`scripts/ci-install-check.ps1`). These tests check supervision, not inference.
 
+Shown on Windows only by the v1 and v2 apps, so not verified for v3: the Cybercampus login with Windows Credential Manager, its collection and local classification on the CPU build, a model folder chosen at a Korean path, and the full Studium transport runs (counts, numbers and layouts of all seven rooms).
+
 The GPUI app has run on the school PC (a debug build, #465) and, installed, in the VM; no physical PC has run the installed GPUI app, and upgrading a populated profile on Windows has not been observed.
-
-## Automated checks on the contributor PC (PR #2, shared identifier)
-
-The CPU and GPU workers in this table were the former mistral.rs inference crates; the bundled `llama-server` replaced them in PR #63 and they no longer exist.
-
-| Check | Result |
-| --- | --- |
-| `cargo fmt --check`, workspace Clippy with `-D warnings` | Passed |
-| `cargo test --locked --workspace` with the former CPU worker set in `RHYTHM_WORKER_TEST_BIN` | App 348 passed, 13 ignored; CPU worker 10 unit + 4 process passed |
-| Former GPU worker build, Clippy and tests | 14 unit + 4 process passed |
-| Cloud Files preflight (`-CheckOnly`) | `0x80070186` for the local temp folder; native path test passed for Korean/space and verbatim paths |
-| Restore process-abort test at each transition | Passed. Process abort is not power-loss validation |
-
-## Core observations in the old Windows port (builds 0.9.2–0.9.4)
-
-| Area | Observed | Not verified |
-| --- | --- | --- |
-| Archive | Bounded live import of one document per supported source (10 documents, 11 resource references, 7 distinct files); offline reopen, integrity and hash checks passed. Two `eng-research` images on `ee.sogang.ac.kr` were blocked by the allowlist as intended | Full history; revisions |
-| Notifications | The WinRT toast sender (the same code that now lives in `crates/core/src/notification/windows.rs`) returned success for one neutral test toast handoff | Visible display, click navigation and one-use tokens in running, hidden and exited states (click tests deferred by the user) |
-| Model folder (0.9.4) | A chosen folder with a Korean path persisted across a restart, and a reset returned to the default `models` folder | Large downloads to a chosen folder in an installed app |
-| Backup and restore | Confirmed restore with app exit and manual relaunch; empty and populated isolated profiles restored with integrity and hash checks; previous profile retained | Model reconciliation and token invalidation in an installed app; power loss |
-
-## AI on Windows
-
-Observed with the bundled `llama-server` b12068 (PR #63). The embedding classifier, the only model Rhythm runs, ran on Windows in the [#271 run](#v2-feed-and-cpu-classifier-271); Rhythm ships only the CPU build.
-
-| Check | Observed |
-| --- | --- |
-| Staging | `stage-llama.mjs` downloaded the pinned archives; size and SHA-256 matched the pins. VC runtime DLLs version 14.44.35211.0, Microsoft signature valid |
-| Workspace Clippy and tests (`8354512`) | Passed: 369 passed, 13 ignored. `real_server_lifecycle_without_model_weights` (real b12068, not skipped) passed |
-| Unix socket | `llama-server --host <path>.sock` served `GET /health` over a Unix domain socket. The app still uses loopback with a per-launch key on Windows |
-
-Not verified: memory limits, peak RAM, OS-enforced offline operation.
-
-## Studium
-
-Contributor PC, 2026-11-09, on the Studium branch and its reconstruction on v1.9.1 (PRs #182–#186). Rustfmt and locked all-target Clippy with `-D warnings` passed. The full locked Rust run of the reconstruction reported **680 passed, 9 failed, 17 ignored**; the nine failures are native restore tests where this PC's Cloud Files API returns `HRESULT 0x80070001`, and a checkout of released v1.9.0 (`2696a75`) reproduced the same nine failures, so they predate Studium; the API failure's underlying cause is unconfirmed, and the restore security check remains intact. The focused Studium tests reported **114 passed, 2 ignored**.
-
-An explicitly run ignored live test used the production client with Sectigo Root R46 pinned, normal Windows certificate validation, hostname verification and TLS 1.2 minimum: the common page parsed all seven rooms, and room `5` detail parsed total 102, used 54, remaining 48 with source time `2026-11-09T14:44:26Z`. No school HTML was persisted. A separate explicit layout-feature run used exactly nine requests (robots, common and seven details) and validated complete normalized layouts with 113/102/311/101/207/92/174 points for rooms 19/5/6/11/15/16/18, each tied to counts, numbers and source time in the same detail response. It saved no source HTML or individual coordinates. These are transport and parser runs, not app checks.
-
-A Windows debug build of the Studium branch's app (v1.9.0-based) checked the core controller: one manual cycle returned rooms `5` and `6` as `ready` (102/90/12 and 311/55/256 total/used/remaining); changing the displayed room during and after the cycle kept `job_id=1`; relaunching the same profile retained targets `5,6` and display room `6` with `job_id` null and every result `not_checked`; turning the extension off and on retained preferences and started no job.
-
-Seat notification handoff and activation tests use a fake OS sender; native Windows seat-alert display and click were not observed (closed unverified by user decision, #188). No Python differential comparison with the private original ran.
-
-## v2 feed and CPU classifier (#271)
-
-Observed on 2026-11-20 on the contributor PC with a debug `--no-bundle` build of the v2 app (validation identifier `io.github.hiyabye.rhythm.validation`, isolated `RHYTHM_VALIDATION_DATA_DIR`, fresh profile).
-
-| Check | Observed |
-| --- | --- |
-| Live feed sync and cursor update | First feed sync succeeded (45 notices for the subscribed boards); a subsequent cursor update succeeded |
-| Body and files on open | Opening feed notices fetched their bodies and attached files from the school |
-| Semantic search (CPU query embedding) | With Qwen3-Embedding 0.6B on CPU `llama-server`, paraphrase query `"집에가고싶다"` returned 20 meaning-similar notices (including dormitory/housing notices such as 기숙사 입사 절차, 오늘의 집 광고, 겨울학기 기숙사 모집) |
-| Cybercampus CPU classification | Collected and classified 36 Cybercampus notices on CPU `llama-server` in about 10 minutes |
-| Process cleanup on exit | After the app exited, no `llama-server.exe` process remained |
-
-Not verified: upgrading a copied populated v1 profile on Windows (this run used a fresh isolated profile), other Windows PCs or CPUs, and Windows Credential Manager cleanup of retired remote AI keys.
 
 ## GPUI app (#465)
 
-Observed on 2026-11-30 on the school PC (see [Sources of evidence](#sources-of-evidence)) with a debug build of the GPUI app (`apps/desktop`, not shipped yet), validation identifier `io.github.hiyabye.rhythm.gpui.validation` and a fresh `RHYTHM_VALIDATION_DATA_DIR`. The tester was Claude Code on that PC, with the maintainer confirming what was on screen.
+Observed on 2026-11-30 on the school PC (see [Sources of evidence](#sources-of-evidence)) with a debug build of the GPUI app (`apps/desktop`) before v3.0.0, validation identifier `io.github.hiyabye.rhythm.gpui.validation` and a fresh `RHYTHM_VALIDATION_DATA_DIR`. The tester was Claude Code on that PC, with the maintainer confirming what was on screen.
 
 | Check | Observed |
 | --- | --- |
@@ -91,13 +33,13 @@ Observed on 2026-11-30 on the school PC (see [Sources of evidence](#sources-of-e
 | Dialogs | 휴지통 비우기 opens with 취소 focused and Escape cancels; 백업 만들기 opened the Korean save dialog with `Rhythm-backup.rhythm-backup` and wrote a 136.7 MB backup. Restore was not run |
 | Row actions | Hovering a row's trash button hides it; clicking still moves the notice to 휴지통 (#474) |
 | Calendar and 식단 | A todo with a time showed at that time; the 12/24-hour setting changed displayed times; 식단 loaded |
-| Close and tray | With default settings the title-bar X quits (창을 닫아도 계속 실행 is off by default, as in the Tauri app). The tray menu has Rhythm 열기 and Rhythm 종료, plus 열람실 현황 while 열람실 is on; with close to background on, X hides the window and Rhythm 열기 restores it |
+| Close and tray | With default settings the title-bar X quits (창을 닫아도 계속 실행 is off by default). The tray menu has Rhythm 열기 and Rhythm 종료, plus 열람실 현황 while 열람실 is on; with close to background on, X hides the window and Rhythm 열기 restores it |
 | Single instance | A second launch while the first ran (window minimized) timed out: the existing window stayed minimized and the second process showed its start error window until closed; the data lock held (#472) |
 | Login item (registry, approved) | Turning it on wrote the HKCU `Run` value with `--autostart`; turning it off removed it. The `StartupApproved\Run` value Windows wrote stayed behind (harmless; removed by hand). Task Manager listed the debug build as `rhythm-desktop.exe` without a publisher |
 | Mini window | 열람실 지금 확인 loaded seat status; the mini window with 항상 위에 표시 stayed above other apps and reopened at the same position |
 | Quit and relaunch | Rhythm 종료 from the tray exited with code 0 and checkpointed the WAL; a relaunch showed the synced notices at once |
 
-Not verified: a live Windows theme switch, other scales or a second monitor, a real login launch (the `Run` command line does not carry `RHYTHM_VALIDATION_DATA_DIR`), restore, AI and notifications, and the packaged app (#354).
+Not verified: a live Windows theme switch, other scales or a second monitor, a real login launch (the `Run` command line does not carry `RHYTHM_VALIDATION_DATA_DIR`), restore, AI and notifications, and the packaged app (the VM below covers the installed app).
 
 ## Installed GPUI app in a VM
 
@@ -128,7 +70,7 @@ Observed on 2026-12-12 in the Windows 11 VM (see [Sources of evidence](#sources-
 | Installer-specific update key only (#632) | Release-profile validation installers 0.0.0 and 0.0.1 of the #632 branch (`main` at `438b9b4` plus the change) with a disposable updater key (deleted afterwards) and the loopback endpoint; the loopback `latest.json` listed only `windows-x86_64-nsis`. Installed 0.0.0 silently; 업데이트 확인 showed 새 버전 0.0.1, 다운로드 및 설치 fetched the manifest and the 27.0 MB setup (`Rhythm/0.0.0` user agent in the server log) and asked before 설치 및 다시 시작; the passive update installed 0.0.1 (file version 0.0.1) and the app relaunched on its own. Uninstalled silently afterwards |
 | Legacy interests text dropped (#631) | A debug build of the #631 branch (`main` at `bcfec69` plus the change) on a copy of the scratch profile at schema 45: it opened at schema 46 without `settings.interests`, 일반's 24시간 saved (설정을 저장했습니다) and read back from the copy as `24h`; the original profile stayed at schema 45. `cargo clippy --locked --workspace --all-targets -- -D warnings` passed; `cargo test --locked --workspace --no-fail-fast`: `rhythm` 520 passed and core 707 passed, and every failure was a restore test refused with `0x80070001` (#617) |
 
-Not verified: a physical PC; GPU rendering, other scales and monitors, theme colors on real hardware, motion and text quality (#475; GPU passthrough is not possible on this host setup); restore (refused, above); a new-notice notification clicked while the app is not running; live GitHub update requests and a production-identifier installer (checks never build or launch a production-identity app, so only a published release exercises them). The v2.4.1 → v3 update on Windows is not planned: v2 is no longer checked (user decision, 2026-12-12).
+Not verified: a physical PC; GPU rendering, other scales and monitors, theme colors on real hardware, motion and text quality (#475; GPU passthrough is not possible on this host setup); restore (refused, above); a new-notice notification clicked while the app is not running; live GitHub update requests and a production-identifier installer (checks never build or launch a production-identity app, so only a published release exercises them).
 
 ## Restore boundaries
 

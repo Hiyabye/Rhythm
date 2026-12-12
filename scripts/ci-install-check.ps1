@@ -23,7 +23,7 @@ $aumidKey = "HKCU:\Software\Classes\AppUserModelId\$identifier"
 $protocolKey = "HKCU:\Software\Classes\rhythm-win.$identifier"
 $shortcut = Join-Path ([Environment]::GetFolderPath('Programs')) "$product.lnk"
 $desktopShortcut = Join-Path ([Environment]::GetFolderPath('Desktop')) "$product.lnk"
-# The uninstaller removes this value but keeps the key, as v2.x did. On an
+# The uninstaller removes this value but keeps the key, as every release has. On an
 # existing key, Get-ItemPropertyValue throws for a missing value even with
 # -ErrorAction SilentlyContinue, so read it through Get-ItemProperty.
 function Get-InstallPath {

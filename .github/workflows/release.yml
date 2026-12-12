@@ -110,7 +110,7 @@ jobs:
         with:
           save-if: false
       # Stages the pinned llama.cpp build (Metal) and bundles it with the app.
-      # Secrets reach only this build step. The secrets keep their v2.x names:
+      # Secrets reach only this build step. The secrets keep their original names:
       # a stored secret cannot be read back to copy it under a new name.
       - name: Build DMG and signed updater archive
         env:

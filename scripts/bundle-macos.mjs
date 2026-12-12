@@ -52,7 +52,7 @@ export function bundleMacos(profileDir, identity, { distribution, updaterEnv, ru
   const plist = join(contents, 'Info.plist');
 
   mkdirSync(executables, { recursive: true });
-  // Preserve the v2 login item's executable path.
+  // Keep the executable path every release's login item points at.
   copyFileSync(join(profileDir, 'rhythm'), join(executables, 'rhythm'));
   writeFileSync(plist, infoPlist(identity));
   run('plutil', ['-lint', plist]);
@@ -91,9 +91,8 @@ export function bundleMacos(profileDir, identity, { distribution, updaterEnv, ru
     const archive = join(pending, archiveName);
     run('tar', ['--no-mac-metadata', '--no-xattrs', '--no-acls', '--no-fflags', '-czf', archive, '-C', appDir, '--', appName],
       { envOverrides: { COPYFILE_DISABLE: '1' } });
-    // Both updaters refuse hard links: installed v2.x apps (tauri-plugin-updater)
-    // extract entries one by one after stripping the bundle prefix, and the GPUI
-    // updater accepts only files, directories and symlinks (src/updater/macos.rs).
+    // The updater refuses hard links: it accepts only files, directories and
+    // symlinks (apps/desktop/src/updater/macos.rs).
     const listing = run('tar', ['-tvzf', archive], { capture: true });
     if (/^h/m.test(listing.stdout)) throw new Error('Updater archive contains a hard link.');
     signUpdateFile(archive, identity.version, updaterEnv);

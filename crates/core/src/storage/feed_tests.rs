@@ -331,7 +331,7 @@ fn a_committed_removal_still_returns_its_files_when_the_recompute_fails() {
 #[test]
 fn a_snapshot_removes_only_notices_that_came_from_the_feed() {
     let (_directory, store) = database();
-    // A v1 notice the feed never described, and two feed notices.
+    // A notice archived before the feed that it never described, and two feed notices.
     store
         .upsert_article("one", &article("v1", "예전 본문"), false)
         .unwrap();
@@ -1294,7 +1294,7 @@ fn notice_hash(store: &Store, id: i64) -> String {
 #[test]
 fn a_backfill_starts_read_and_later_arrivals_stay_unread() {
     let (_directory, store) = database();
-    // A v1 notice the user has not read, then the first sync.
+    // A notice archived before the feed, unread, then the first sync.
     store
         .upsert_article("one", &article("v1", "예전 본문"), false)
         .unwrap();
@@ -1396,7 +1396,7 @@ fn feed_vectors_and_categories_back_ai_and_local_rows_cover_other_notices() {
         document(&store, "foreign"),
     );
     let revision = |id: i64| store.document(id, None).unwrap().revision_id;
-    // A v1 notice the feed never described keeps the local model's rows, and
+    // A notice archived before the feed that it never described keeps the local model's rows, and
     // a local row on a feed notice is ignored.
     store
         .upsert_article("one", &article("v1", "예전 공지"), false)
