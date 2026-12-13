@@ -496,7 +496,9 @@ impl Worker {
 
 #[cfg(test)]
 impl Worker {
-    /// A CPU-only embedding worker against one test executable.
+    /// A CPU-only embedding worker against one test executable. Its runtime
+    /// folder goes beside the executable, in the test's own temporary folder,
+    /// so it is removed with that folder.
     pub(super) fn embedding(executable: &Path) -> Self {
         let cpu = Launch {
             executable: executable.to_owned(),
@@ -504,16 +506,9 @@ impl Worker {
             context: 4096,
             pooling: "last".into(),
         };
-        Self::with_launches(None, cpu, &test_runtime())
+        let runtime = executable.with_file_name("run");
+        Self::with_launches(None, cpu, &runtime)
     }
-}
-
-/// A fresh runtime directory; short enough for a Unix socket path.
-#[cfg(test)]
-fn test_runtime() -> PathBuf {
-    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let id = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    std::env::temp_dir().join(format!("rhythm-run-{}-{id}", std::process::id()))
 }
 
 /// The staged real build (`node scripts/stage-llama.mjs`), if present.
@@ -755,8 +750,11 @@ mod tests {
             context: 4096,
             pooling: "last".into(),
         };
-        let mut worker =
-            Worker::with_launches(Some(launch("metal")), launch("cpu"), &test_runtime());
+        let mut worker = Worker::with_launches(
+            Some(launch("metal")),
+            launch("cpu"),
+            &directory.path().join("run"),
+        );
         let notify = tokio::sync::Notify::new();
         let interrupt = notify.notified();
         tokio::pin!(interrupt);
@@ -798,8 +796,11 @@ mod tests {
             context: 4096,
             pooling: "last".into(),
         };
-        let mut worker =
-            Worker::with_launches(Some(launch("metal")), launch("cpu"), &test_runtime());
+        let mut worker = Worker::with_launches(
+            Some(launch("metal")),
+            launch("cpu"),
+            &directory.path().join("run"),
+        );
         worker.embed(&model, &one()).await.unwrap();
         let detail = worker.status().detail.unwrap();
         assert!(detail.contains("빌드 백엔드: Metal"), "{detail}");
@@ -808,8 +809,11 @@ mod tests {
         worker.shutdown().await;
 
         std::fs::write(directory.path().join("mode"), "ok").unwrap();
-        let mut worker =
-            Worker::with_launches(Some(launch("metal")), launch("cpu"), &test_runtime());
+        let mut worker = Worker::with_launches(
+            Some(launch("metal")),
+            launch("cpu"),
+            &directory.path().join("run"),
+        );
         worker.embed(&model, &one()).await.unwrap();
         let detail = worker.status().detail.unwrap();
         assert!(detail.contains("실제 불러온 백엔드: Metal"), "{detail}");
@@ -839,7 +843,7 @@ mod tests {
         let (executable, model) = test_worker::fake_engine(directory.path(), "ok");
         std::fs::write(directory.path().join("embed-one"), b"").unwrap();
         // Beyond the Unix socket path limit, the server must use loopback.
-        let runtime = test_runtime().join("r".repeat(120));
+        let runtime = directory.path().join("run").join("r".repeat(120));
         let cpu = Launch {
             executable,
             backend: "cpu",
@@ -862,7 +866,7 @@ mod tests {
             return;
         };
         let directory = tempfile::tempdir().unwrap();
-        let mut worker = Worker::configured(&llama, &test_runtime(), "last");
+        let mut worker = Worker::configured(&llama, &directory.path().join("run"), "last");
         // An invalid model makes the real server exit; it must be reaped.
         let bogus = directory.path().join("bogus.gguf");
         std::fs::write(&bogus, b"not a model").unwrap();
