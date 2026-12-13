@@ -28,21 +28,33 @@ pub(crate) fn is_activation(
         )
 }
 
-/// Installs the macOS notification delegate now and hands the request id of
-/// every click no response task waits for to `on_click` (#625): an alert from
-/// an earlier Rhythm process, or one whose task stopped waiting. The shell
-/// calls it while the app finishes launching, because macOS hands the click
-/// that launched the app only to a delegate set by then, and passes each id
-/// to [`App::reminder_click`](crate::app::App::reminder_click). Does nothing in a
-/// process without a bundle identifier (UserNotifications would crash).
+/// Hands the request id of every click no response task waits for to
+/// `on_click` (#625): an alert from an earlier Rhythm process (also the click
+/// that launched Rhythm), or one whose task stopped waiting; the shell passes
+/// each id to [`App::reminder_click`](crate::app::App::reminder_click).
+///
+/// It also makes Rhythm's delegate the notification center's again: only the
+/// delegate set last receives clicks, and GPUI sets its own when its system
+/// notifications start, so the shell calls this right after
+/// `gpui_component::init`, while the app finishes launching. Does nothing in
+/// a process without a bundle identifier (UserNotifications would crash).
 #[cfg(target_os = "macos")]
 pub fn listen_for_unclaimed_clicks(on_click: impl Fn(String) + Send + Sync + 'static) {
-    let installed = mac_usernotifications::on_unclaimed_response(move |response| {
+    let listening = mac_usernotifications::on_unclaimed_response(move |response| {
         if is_activation(&response) {
             on_click(response.notification_id);
         }
     });
-    if let Err(error) = installed {
+    if let Err(error) = listening {
+        log_unless_unbundled(&error);
+    }
+}
+
+/// An unbundled build (`cargo run`) has no notifications at all, so its
+/// missing bundle is not worth a line on every launch.
+#[cfg(target_os = "macos")]
+fn log_unless_unbundled(error: &mac_usernotifications::Error) {
+    if !matches!(error, mac_usernotifications::Error::NoBundleIdentifier) {
         eprintln!("알림 클릭 수신을 준비하지 못했습니다: {error}");
     }
 }

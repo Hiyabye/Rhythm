@@ -52,8 +52,8 @@ pub(crate) fn dispatch(_: &[String], _: &mut App) -> bool {
 
 /// Clicks on macOS alerts that no response task of this process waits for
 /// (#625): a todo reminder sent before Rhythm last quit, which launched it or
-/// reached it later. Called first thing while the app finishes launching, so
-/// the click that launched the app is not lost; the ids wait here until
+/// reached it later. Called while the app finishes launching, so the click
+/// that launched it is not lost; the ids wait here until
 /// [`serve_unclaimed_clicks`] runs.
 #[cfg(target_os = "macos")]
 pub(crate) fn listen_for_unclaimed_clicks() -> tokio::sync::mpsc::UnboundedReceiver<String> {

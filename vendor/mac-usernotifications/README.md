@@ -1,6 +1,6 @@
 # mac-usernotifications 0.3.1 (local response patches)
 
-Rhythm uses this fixed 0.3.1 copy under `vendor/mac-usernotifications/` for notice and Studium notifications. It keeps the upstream `MIT OR Apache-2.0` license. The license texts are in `LICENSE-MIT` and `LICENSE-Apache`. The upstream README is kept as `README.upstream.md`.
+Rhythm uses this fixed 0.3.1 copy under `vendor/mac-usernotifications/` for notice digest, todo reminder and Studium notifications. It keeps the upstream `MIT OR Apache-2.0` license. The license texts are in `LICENSE-MIT` and `LICENSE-Apache`. The upstream README is kept as `README.upstream.md`.
 
 ## Provenance
 
@@ -21,14 +21,16 @@ This change leaves the public API, version, authorization and native sender beha
 
 **Cancellation.** Cancellation closes the receiver before unregistering it. Registration checks for a closed receiver under the same registry lock. An OS worker queued before cancellation therefore cannot recreate an abandoned registration.
 
-**Unclaimed responses (#625).** Upstream dropped a response with no pending sender ("fire-and-forget"). That includes a click on an alert sent by an earlier process of the app, which macOS delivers to the new process.
+**Unclaimed responses (#625).** Upstream dropped a response with no pending sender ("fire-and-forget"). That includes a click on an alert sent by an earlier process of the app, which macOS delivers to the new process. It also includes the click that launched the app.
 
-- `delegate.rs` now hands such a response to a process-wide handler, set once with the new public `on_unclaimed_response`. The response logic moved into `deliver`, so it can be tested without an OS callback.
-- `on_unclaimed_response` installs the delegate at once, instead of at the first send, because macOS hands the click that launched the app only to a delegate set while launch finishes.
-- It refuses to run (`check_bundle`) in a process without a bundle identifier, where UserNotifications would crash.
+- `delegate.rs` now hands such a response to a process-wide handler, set once with the new public `on_unclaimed_response`.
+- `install` now sets the delegate on every call, not only the first. `on_unclaimed_response` calls it at once, on the worker thread. Only the delegate set last receives clicks, including the launch click. GPUI's macOS platform sets its own delegate when its system notifications start, which `gpui_component::init` does. Upstream took the center back only at the first send. Rhythm calls `on_unclaimed_response` right after that init.
+- `on_unclaimed_response` refuses to run (`check_bundle`) in a process without a bundle identifier, where UserNotifications would crash.
 - Responses that a `NotificationHandle::response` waits for behave as before.
 
 Rhythm puts the reminder's one-use token in the request identifier (`Notification::id`, upstream API), so the handler can route the click.
+
+Native check (2026-12-13, one Mac, a debug validation bundle): with GPUI's delegate set last, no click reached this crate, including the launch click. With this patch, three clicks routed: a launch click after quit, a click on the running process's own alert, and a click on an earlier process's alert while a new process ran.
 
 **Tests.** Four synthetic unit tests register only Rust oneshot channels and handlers. Three check cleanup after dropping a polled or an unpolled response future, and after a late registration that follows cancellation. One checks that only a response with no pending sender reaches the unclaimed handler.
 

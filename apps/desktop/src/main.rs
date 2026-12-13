@@ -195,11 +195,12 @@ fn main() {
     let application = gpui_kit::application().with_assets(gpui_kit::assets::Assets);
     application.on_reopen(window::show_main);
     application.run(move |cx: &mut App| {
-        // Before anything else: macOS hands the alert click that launched
-        // the app only to a delegate set while launching finishes (#625).
+        init_gpui_kit(cx);
+        // Right after `gpui_component::init`, which starts GPUI's system
+        // notifications: their delegate would otherwise take every click,
+        // including the one that launched Rhythm (#625).
         #[cfg(target_os = "macos")]
         let unclaimed_clicks = activation::listen_for_unclaimed_clicks();
-        init_gpui_kit(cx);
         dialog::init(cx);
         a11y::init(cx);
         reader::init(cx);

@@ -32,6 +32,17 @@ fn handle() -> &'static mpsc::Sender<Task> {
     })
 }
 
+/// Rhythm patch (#625): sets the delegate again on the worker thread and
+/// waits for it (the worker installs it once when it starts, too).
+pub(crate) fn install_delegate() {
+    let (installed, done) = mpsc::channel();
+    dispatch(move || {
+        delegate::install();
+        let _ = installed.send(());
+    });
+    let _ = done.recv();
+}
+
 pub(crate) fn dispatch<F: FnOnce() + Send + 'static>(task: F) {
     if handle().send(Box::new(task)).is_err() {
         log::error!("dispatch failed (worker thread is gone)");

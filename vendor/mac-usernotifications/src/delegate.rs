@@ -2,13 +2,17 @@
 //! receives user responses and controls foreground presentation.
 //!
 //! `NotificationDelegate` is a single Objective-C object that lives for the whole process lifetime.
-//! It's installed on `UNUserNotificationCenter` once at worker startup via [`install`].
+//! It's installed on `UNUserNotificationCenter` once at worker startup via [`install`]
+//! (Rhythm patch: [`crate::on_unclaimed_response`] installs it, or takes it back, at any time).
 //!
 //! **Foreground presentation:** macOS silently drops notifications when the app is in the foreground unless the delegate implements `willPresentNotification`.
 //!  This delegate returns `.banner | .sound` so foreground and background notifications look the same.
 //!
 //! **Response handling:** callers register a `oneshot::Sender<NotificationResponse>` keyed by request identifier via [`register_response_sender`].
 //! When macOS fires `didReceiveNotificationResponse`, the delegate looks up and fires that sender.
+//!
+//! Rhythm patch (#625): a response with no registered sender (an alert from an earlier
+//! process) goes to the handler set with [`set_unclaimed_handler`] instead of being dropped.
 //!
 //! Senders for notifications the user never touched are dropped when the app exits.
 //! The receiver resolves to `Err(Canceled)`, which callers treat as a cancelled state.
@@ -151,9 +155,7 @@ define_class!(
             }
 
             deliver(NotificationResponse::from_objc(
-                request_id,
-                action_id,
-                reply_text,
+                request_id, action_id, reply_text,
             ));
 
             completion_handler.call(());
@@ -168,15 +170,17 @@ impl NotificationDelegate {
     }
 }
 
+/// Sets this crate's delegate on the notification center. Rhythm patch
+/// (#625): every call sets it again, so [`crate::on_unclaimed_response`] can
+/// take the center back from a delegate another framework set in between.
 pub(crate) fn install() {
     static DELEGATE: OnceLock<Retained<NotificationDelegate>> = OnceLock::new();
-    DELEGATE.get_or_init(|| {
-        log::debug!("installing NotificationDelegate");
-        let delegate = NotificationDelegate::new();
-        let center = UNUserNotificationCenter::currentNotificationCenter();
-        center.setDelegate(Some(objc2::runtime::ProtocolObject::from_ref(&*delegate)));
-        delegate
+    let delegate = DELEGATE.get_or_init(|| {
+        log::debug!("creating NotificationDelegate");
+        NotificationDelegate::new()
     });
+    UNUserNotificationCenter::currentNotificationCenter()
+        .setDelegate(Some(objc2::runtime::ProtocolObject::from_ref(&**delegate)));
 }
 
 #[cfg(test)]
@@ -210,6 +214,9 @@ mod tests {
         deliver(response("rhythm-synthetic-unclaimed"));
         let claimed = receiver.try_recv().unwrap().unwrap();
         assert_eq!(claimed.notification_id, "rhythm-synthetic-claimed");
-        assert_eq!(*UNCLAIMED_SEEN.lock().unwrap(), ["rhythm-synthetic-unclaimed"]);
+        assert_eq!(
+            *UNCLAIMED_SEEN.lock().unwrap(),
+            ["rhythm-synthetic-unclaimed"]
+        );
     }
 }
