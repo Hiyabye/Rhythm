@@ -2,7 +2,7 @@
 //! ICS the collector fetches (`transport::Access::Calendar`) and its parser.
 //! The collector publishes the events through the feed; the app never fetches
 //! this URL.
-use chrono::{Datelike, NaiveDate};
+use jiff::civil::Date;
 use url::Url;
 
 /// The feed's identity of this calendar (`event.upsert` `calendar_id`).
@@ -179,7 +179,7 @@ fn event(properties: &[(String, String)]) -> Option<Event> {
         },
         None => start,
     };
-    let span = end.signed_duration_since(start).num_days();
+    let span = i64::from((end - start).get_days());
     if !(0..MAX_SPAN_DAYS).contains(&span) {
         return None;
     }
@@ -200,16 +200,17 @@ fn is_date(head: &str) -> bool {
 /// The day of a `DATE` or local `DATE-TIME` value, and whether it is a time
 /// of exactly 00:00:00 there. A UTC time (`Z`) is a Seoul day: the school's
 /// calendar is in Korea (UTC+9, no daylight saving).
-fn day(head: &str, value: &str) -> Option<(NaiveDate, bool)> {
+fn day(head: &str, value: &str) -> Option<(Date, bool)> {
     let value = value.trim();
     if !value.get(0..8)?.bytes().all(|b| b.is_ascii_digit()) {
         return None;
     }
-    let date = NaiveDate::from_ymd_opt(
+    let date = Date::new(
         value[0..4].parse().ok()?,
         value[4..6].parse().ok()?,
         value[6..8].parse().ok()?,
     )
+    .ok()
     .filter(in_range)?;
     if is_date(head) {
         return (value.len() == 8).then_some((date, false));
@@ -226,17 +227,17 @@ fn day(head: &str, value: &str) -> Option<(NaiveDate, bool)> {
     // 15:00 UTC is 00:00 of the next Seoul day.
     let midnight = &clock[2..] == "0000" && hour == if utc { 15 } else { 0 };
     if utc && hour + 9 >= 24 {
-        return Some((date.succ_opt().filter(in_range)?, midnight));
+        return Some((date.tomorrow().ok().filter(in_range)?, midnight));
     }
     Some((date, midnight))
 }
 
-fn in_range(date: &NaiveDate) -> bool {
+fn in_range(date: &Date) -> bool {
     (1900..=2200).contains(&date.year())
 }
 
-fn previous_day(date: NaiveDate) -> Option<NaiveDate> {
-    date.pred_opt().filter(in_range)
+fn previous_day(date: Date) -> Option<Date> {
+    date.yesterday().ok().filter(in_range)
 }
 
 /// RFC 5545 TEXT escapes: `\\`, `\;`, `\,` and `\n`/`\N`.

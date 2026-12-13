@@ -14,7 +14,10 @@
 //! results is read back: what an image is (post, week, hash) comes from the
 //! state.
 use crate::{crawl, sha256_hex, state::Offered, state::State};
-use chrono::{Datelike, Days, NaiveDate, Weekday};
+use jiff::{
+    civil::{Date, Weekday},
+    ToSpan,
+};
 use rhythm_feed::record::{Meal, MealCell, MealDay, MealStatus, MealWeek};
 use rhythm_sources::{
     robots::Robots,
@@ -33,7 +36,7 @@ pub const OCR_VERSION: &str = "meal-ocr-2";
 const MAX_IMAGE_BYTES: usize = 5 * 1024 * 1024;
 const MAX_RESULT_BYTES: u64 = 256 * 1024;
 /// Weeks are offered from the one that holds today to this many days ahead.
-const AHEAD_DAYS: Days = Days::new(28);
+const AHEAD_DAYS: i64 = 28;
 /// A title's week lies this close to the post's publication.
 const NEAR_PUBLICATION_DAYS: i64 = 45;
 /// Narrower menu images (the board's inline PNGs, about 1,088 px) are read
@@ -89,7 +92,12 @@ pub async fn offer<T: Transport>(
         else {
             continue;
         };
-        if week + Days::new(6) < today || week > today + AHEAD_DAYS || weeks.contains(&week) {
+        // `title_week` checked that its Sunday exists; today's horizon may
+        // saturate at 9999-12-31, after every such week.
+        if week + 6.days() < today
+            || week > today.saturating_add(AHEAD_DAYS.days())
+            || weeks.contains(&week)
+        {
             continue;
         }
         weeks.push(week);
@@ -209,7 +217,7 @@ pub fn applied_summary(applied: &Applied) -> String {
 /// The week a title like `11월 23일 ~ 11월 29일 식단` or `3월 12일~18일 식단`
 /// names: its Monday, in the year that puts it nearest to the post's
 /// publication day `published`, when the named end is that Monday's Sunday.
-fn title_week(title: &str, published: NaiveDate) -> Option<NaiveDate> {
+fn title_week(title: &str, published: Date) -> Option<Date> {
     let compact: String = title.split_whitespace().collect();
     let (left, right) = compact.split_once('~')?;
     let (_, after_month) = left.rsplit_once('월')?;
@@ -226,16 +234,17 @@ fn title_week(title: &str, published: NaiveDate) -> Option<NaiveDate> {
     if !rest.starts_with('일') {
         return None;
     }
+    let (month, day) = (month.try_into().ok()?, day.try_into().ok()?);
     let year = published.year();
-    let distance = |date: NaiveDate| date.signed_duration_since(published).num_days().abs();
+    let distance = |date: Date| i64::from((date - published).get_days()).abs();
     let start = [year - 1, year, year + 1]
         .into_iter()
-        .filter_map(|year| NaiveDate::from_ymd_opt(year, month, day))
+        .filter_map(|year| Date::new(year, month, day).ok())
         .min_by_key(|candidate| distance(*candidate))?;
-    let sunday = start + Days::new(6);
-    let named_end =
-        end_day == sunday.day() && end_month.is_none_or(|month| month == sunday.month());
-    (start.weekday() == Weekday::Mon && named_end && distance(start) <= NEAR_PUBLICATION_DAYS)
+    let sunday = start.checked_add(6.days()).ok()?;
+    let named_end = end_day == sunday.day() as u32
+        && end_month.is_none_or(|month| month == sunday.month() as u32);
+    (start.weekday() == Weekday::Monday && named_end && distance(start) <= NEAR_PUBLICATION_DAYS)
         .then_some(start)
 }
 
@@ -364,8 +373,8 @@ fn validate(result: OcrResult, image: &Offered) -> Option<MealWeek> {
     }
     let mut days = Vec::new();
     for (index, (header, cells)) in result.headers.iter().zip(result.days).enumerate() {
-        let date = start + Days::new(index as u64);
-        let (month, day) = (date.month(), date.day());
+        let date = start.checked_add((index as i64).days()).ok()?;
+        let (month, day) = (date.month() as u32, date.day() as u32);
         let header: String = header.concat().split_whitespace().collect();
         let named = number_before(&header, month, "월")
             && number_before(&header, day, "일")
@@ -443,13 +452,15 @@ fn clock(text: &str) -> bool {
 /// Whether the banner writes the week's first day with its year and its last
 /// day, as the OCR step requires: `2026.11.23 ~ 11.29`. Month and day may
 /// each be zero-padded or not (`2026.3.02`).
-fn banner_names_week(banner: &str, start: NaiveDate) -> bool {
+fn banner_names_week(banner: &str, start: Date) -> bool {
     let banner: String = banner.split_whitespace().collect();
     let banner = banner.replace([',', '/', '-'], ".");
     let (year, month, day) = (start.year(), start.month(), start.day());
-    let end = start + Days::new(6);
+    let Ok(end) = start.checked_add(6.days()) else {
+        return false;
+    };
     let (end_month, end_day) = (end.month(), end.day());
-    let named = |prefix: &str, month: u32, day: u32| {
+    let named = |prefix: &str, month: i8, day: i8| {
         [format!("{month}"), format!("{month:02}")]
             .iter()
             .any(|month| {
@@ -488,23 +499,33 @@ fn number_before(text: &str, value: u32, unit: &str) -> bool {
 pub fn korean_day(now: &str) -> Option<String> {
     let day = parse_day(now.get(..10)?)?;
     let hour: i64 = now.get(11..13)?.parse().ok()?;
-    Some(format_day(if hour >= 15 { day.succ_opt()? } else { day }))
+    let day = if hour >= 15 {
+        day.tomorrow().ok()?
+    } else {
+        day
+    };
+    Some(format_day(day))
 }
 
-fn parse_day(text: &str) -> Option<NaiveDate> {
+fn parse_day(text: &str) -> Option<Date> {
     let bytes = text.as_bytes();
     if bytes.len() != 10 || bytes[4] != b'-' || bytes[7] != b'-' {
         return None;
     }
-    NaiveDate::from_ymd_opt(
+    Date::new(
         text[..4].parse().ok()?,
         text[5..7].parse().ok()?,
         text[8..].parse().ok()?,
     )
+    .ok()
 }
 
-fn format_day(date: NaiveDate) -> String {
-    date.format("%Y-%m-%d").to_string()
+/// `YYYY-MM-DD`, with four year digits after the sign of a year before 0
+/// (`-0202-01-01`), where jiff's `%Y` would write `-202`.
+fn format_day(date: Date) -> String {
+    let sign = if date.year() < 0 { "-" } else { "" };
+    let year = date.year().unsigned_abs();
+    format!("{sign}{year:04}-{:02}-{:02}", date.month(), date.day())
 }
 
 #[cfg(test)]

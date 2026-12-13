@@ -2,8 +2,8 @@
 //! one bucket, signed with AWS Signature Version 4 by hand (#174 decision: no
 //! S3 crate). A single PUT covers the whole state (R2 allows 5 GB per object).
 use crate::{hex, sha256_hex};
-use chrono::{DateTime, Utc};
 use hmac::{Hmac, KeyInit, Mac};
+use jiff::Timestamp;
 use reqwest::{Method, StatusCode};
 use sha2::Sha256;
 use std::{
@@ -411,8 +411,9 @@ pub fn authorization(
 
 /// `YYYYMMDDTHHMMSSZ` in UTC, the SigV4 request time and the state version name.
 pub fn amz_date(time: SystemTime) -> String {
-    DateTime::<Utc>::from(time)
-        .format("%Y%m%dT%H%M%SZ")
+    Timestamp::try_from(time)
+        .expect("system time within years -9999 to 9999")
+        .strftime("%Y%m%dT%H%M%SZ")
         .to_string()
 }
 

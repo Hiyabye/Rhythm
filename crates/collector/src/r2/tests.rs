@@ -248,6 +248,15 @@ fn utc_times_format_as_amz_dates() {
             expected
         );
     }
+    // Fractions of a second are dropped, toward the past before 1970.
+    assert_eq!(
+        amz_date(UNIX_EPOCH + Duration::from_millis(999)),
+        "19700101T000000Z"
+    );
+    assert_eq!(
+        amz_date(UNIX_EPOCH - Duration::from_millis(500)),
+        "19691231T235959Z"
+    );
 }
 
 #[test]

@@ -563,3 +563,17 @@ fn an_eligibility_phrase_is_not_an_application() {
         ["2026-11-29"]
     );
 }
+
+#[test]
+fn weekdays_count_from_sunday_and_days_from_1970() {
+    // Expected values from GNU `date -u` (`+%w`, seconds / 86400).
+    for (date, weekday, day) in [
+        ((1900, 1, 1), 1, -25_567),
+        ((1970, 1, 1), 4, 0),
+        ((2026, 12, 13), 0, 20_800),
+        ((2200, 12, 31), 3, 84_370),
+    ] {
+        assert_eq!(weekday_of(date), weekday, "{date:?}");
+        assert_eq!(day_number(date), day, "{date:?}");
+    }
+}

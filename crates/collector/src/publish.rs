@@ -26,7 +26,7 @@ use crate::{
     },
     workers_ai::MODEL,
 };
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use rhythm_feed::{
     manifest::{EmbeddingInfo, Segment, Snapshot},
     record::{self, EventRemoval, Record, Removal},
@@ -641,8 +641,9 @@ fn build(
 
 /// RFC 3339 UTC with milliseconds, the form every stored time takes.
 pub fn timestamp(time: SystemTime) -> String {
-    DateTime::<Utc>::from(time)
-        .format("%Y-%m-%dT%H:%M:%S%.3fZ")
+    Timestamp::try_from(time)
+        .expect("system time within years -9999 to 9999")
+        .strftime("%Y-%m-%dT%H:%M:%S%.3fZ")
         .to_string()
 }
 
