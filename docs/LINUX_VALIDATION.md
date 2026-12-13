@@ -88,6 +88,22 @@ The Arch desktop on 2026-12-13, with a debug build and a debug validation AppIma
 | Replies, app closed | After quitting (exit 0), the launcher answered from the profile within 0.1 s, with the quit's stale sockets still in `run/` |
 | AppImage | From a folder with a space in its path, the launch rewrote the launcher to run the quoted image path, not its mount; replies came with the app running and closed, and no extra mount or process stayed. With the image moved, the launcher printed the `unavailable` reply and exited 1; one launch from the new folder pointed it there |
 
+## Hover previews (#589)
+
+The Arch desktop (GNOME 51 on Wayland and through XWayland) with a debug validation build of `main` at 2b9f3ff, a profile from `write_populated_native_profile` plus seeded courses, tasks and notice dates, and a fresh `HOME` and scratch `XDG_*` folders. Every check passed.
+
+| Check | Observed |
+| --- | --- |
+| Week-pane notice card | No card at 400 ms or earlier, the card at 550 ms or later; still there 120 ms after the pointer left and gone by 600 ms |
+| Near the bottom | The card flipped above its link |
+| Task and course cards | The task card; the course card with its unread count and the late-deadline wording, and #707's empty sentence 해야 할 일이 없습니다 |
+| 캘린더 day panel | The notice card, the card of a task past its deadline, and entries ending in an ellipsis (#705) |
+| 검색 | A row's board link showed the board card; the row itself shows no card |
+| Keyboard | Tab to a link showed its card; Escape closed it and kept focus on the link |
+| Read state | Showing cards left the read count unchanged, on Wayland and on X11 |
+| Excerpts (#704) | No `external_image` leftovers |
+| Themes and X11 | Light and dark; the card under X11 (`WM_CLASS` the validation identifier) |
+
 ## Not verified
 
 - The reader and attachment downloads in the production app; a production AppImage update in the Ubuntu VM or from a read-only folder.
@@ -95,3 +111,4 @@ The Arch desktop on 2026-12-13, with a debug build and a debug validation AppIma
 - A real eClass login and sync, notification digests and seat alerts, embedding with a real model on Linux (`llama-server` never started in these runs because AI 분류 was off).
 - The startup (refused-open) window's title bar, and always-on-top on X11 (hidden by user decision).
 - The agent CLI in a release build, under X11 and in the Ubuntu VM.
+- The reader's similar-notice preview card (it needs AI vectors).
