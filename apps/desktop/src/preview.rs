@@ -37,10 +37,11 @@ use gpui_kit::{
     prelude::FluentBuilder as _,
     *,
 };
+use jiff::Timestamp;
 use rhythm_core::{
     archive::model::{ArchiveQuery, DocumentItem, SourceInfo},
     storage::{
-        cybercampus::{CybercampusCourse, CybercampusTask},
+        cybercampus::{kst_instant, CybercampusCourse, CybercampusTask},
         notice_dates::NoticeDate,
     },
 };
@@ -150,22 +151,35 @@ impl Card {
 
     /// A course's name, the unread notices of its board (when the course is
     /// still listed) and its next open tasks with their deadlines, as the
-    /// 과제·마감 page words them.
+    /// 과제·마감 page words them. A task whose deadline passed at `now` is
+    /// open only until its late deadline, so that is the one it names.
     pub(crate) fn course(
         name: &str,
         course: Option<&CybercampusCourse>,
         open: &[&CybercampusTask],
+        now: Timestamp,
         clock: ClockFormat,
     ) -> Self {
         let entries: Vec<_> = open
             .iter()
             .take(LISTED)
-            .map(|task| Entry {
-                title: task_title(task),
-                when: task.due_at.as_deref().map_or_else(
-                    || "마감 정보 없음".to_owned(),
-                    |due| format!("마감 {}", tasks::when(due, clock)),
-                ),
+            .map(|task| {
+                let passed = task
+                    .due_at
+                    .as_deref()
+                    .and_then(kst_instant)
+                    .is_some_and(|due| due < now);
+                let when = match (task.due_at.as_deref(), task.late_due_at.as_deref()) {
+                    (Some(_), Some(late)) if passed => {
+                        format!("지각 제출 {}까지", tasks::when(late, clock))
+                    }
+                    (Some(due), _) => format!("마감 {}", tasks::when(due, clock)),
+                    (None, _) => "마감 정보 없음".to_owned(),
+                };
+                Entry {
+                    title: task_title(task),
+                    when,
+                }
             })
             .collect();
         Self {
@@ -177,7 +191,7 @@ impl Card {
                 .collect(),
             excerpt: entries
                 .is_empty()
-                .then(|| "마감 전인 할 일이 없습니다.".to_owned()),
+                .then(|| "해야 할 일이 없습니다.".to_owned()),
             entries,
         }
     }
@@ -488,8 +502,9 @@ impl State {
                         .into_iter()
                         .filter(|task| task.course_key == key)
                         .collect();
-                    let (open, _) = tasks::split(&own, clock::utc_now());
-                    Card::course(&name, course, &open, clock)
+                    let now = clock::utc_now();
+                    let (open, _) = tasks::split(&own, now);
+                    Card::course(&name, course, &open, now, clock)
                 }
             };
             let _ = this.update(cx, |state, cx| {
@@ -732,8 +747,14 @@ mod tests {
 
     #[test]
     fn a_course_no_longer_listed_shows_no_unread_count() {
-        let card = Card::course("자료구조", None, &[], TwentyFour);
+        let card = Card::course(
+            "자료구조",
+            None,
+            &[],
+            jiff::Timestamp::UNIX_EPOCH,
+            TwentyFour,
+        );
         assert_eq!(card.label(), "자료구조, 사이버캠퍼스");
-        assert_eq!(card.excerpt.as_deref(), Some("마감 전인 할 일이 없습니다."));
+        assert_eq!(card.excerpt.as_deref(), Some("해야 할 일이 없습니다."));
     }
 }

@@ -530,6 +530,15 @@ async fn the_reader_board_link_previews_its_board(cx: &mut TestAppContext) {
         assert!(focused(window.find("reader-source")));
         assert_eq!(window.find("reader-title").label(), Some(BOARD_NOTICES[3]));
     });
+    // With no card open, Escape passes on and closes the reader.
+    harness.press(cx, "escape");
+    harness.settle_motion(cx);
+    harness.read(cx, |window, _| {
+        assert!(
+            window.try_find("reader-title").is_none(),
+            "the reader closed"
+        );
+    });
     harness.finish(cx).await;
 }
 
@@ -610,9 +619,10 @@ async fn an_inbox_row_s_board_link_previews_its_board_but_the_row_does_not(
 }
 
 const COURSE_DONE: &str = "운영체제";
+const LATE_TASK: &str = "실습 과제 0";
 
 /// Course A1 ([`COURSE`]) with one unread and one read notice, two open
-/// tasks and a submitted one; course B2 ([`COURSE_DONE`]) with only a
+/// tasks, one open only until its late deadline and a submitted one; course B2 ([`COURSE_DONE`]) with only a
 /// submitted task.
 fn seed_courses(store: &Store, _: &str) -> Result<(), String> {
     let course = |key: &str, name: &str| CourseInput {
@@ -647,20 +657,22 @@ fn seed_courses(store: &Store, _: &str) -> Result<(), String> {
             task("2", "실습 과제 3", today() + 2.days(), false),
             task("1", TASK, today() + 1.days(), false),
             task("0", "실습 과제 1", today() + 3.days(), true),
+            // Due yesterday, open through tomorrow's late deadline.
+            TaskInput {
+                late_due_at: Some(format!("{}T23:59", today() + 1.days())),
+                pending: false,
+                ..task("3", LATE_TASK, today() - 1.days(), false)
+            },
         ],
     )?;
     store.cybercampus_replace_tasks("B2", &[task("9", "기말 보고서", today() + 1.days(), true)])
 }
 
-/// "마감 {M}월 {D}일 ({weekday}) 오후 11:59", the 과제·마감 page's wording.
-fn due(day: jiff::civil::Date) -> String {
+/// "{M}월 {D}일 ({weekday}) 오후 11:59", the 과제·마감 page's wording.
+fn at_night(day: jiff::civil::Date) -> String {
     let weekday =
         ["일", "월", "화", "수", "목", "금", "토"][day.weekday().to_sunday_zero_offset() as usize];
-    format!(
-        "마감 {}월 {}일 ({weekday}) 오후 11:59",
-        day.month(),
-        day.day()
-    )
+    format!("{}월 {}일 ({weekday}) 오후 11:59", day.month(), day.day())
 }
 
 #[gpui_kit::test]
@@ -695,13 +707,14 @@ async fn a_task_s_course_link_previews_its_unread_notices_and_open_tasks(cx: &mu
         card.label(),
         Some(
             format!(
-                "{COURSE}, 사이버캠퍼스 · 읽지 않은 공지 1개 · 과제 {TASK} {} · 과제 실습 과제 3 {}",
-                due(today() + 1.days()),
-                due(today() + 2.days())
+                "{COURSE}, 사이버캠퍼스 · 읽지 않은 공지 1개 · 과제 {LATE_TASK} 지각 제출 {}까지 · 과제 {TASK} 마감 {} · 과제 실습 과제 3 마감 {}",
+                at_night(today() + 1.days()),
+                at_night(today() + 1.days()),
+                at_night(today() + 2.days())
             )
             .as_str()
         ),
-        "the open tasks, soonest first; the submitted one is left out"
+        "the open tasks, soonest first, the late one by its late deadline; the submitted one is left out"
     );
     assert_eq!(card.description(), None);
     harness.press(cx, "escape");
@@ -724,7 +737,7 @@ async fn a_task_s_course_link_previews_its_unread_notices_and_open_tasks(cx: &mu
         card.label(),
         Some(format!("{COURSE_DONE}, 사이버캠퍼스 · 읽지 않은 공지 0개").as_str())
     );
-    assert_eq!(card.description(), Some("마감 전인 할 일이 없습니다."));
+    assert_eq!(card.description(), Some("해야 할 일이 없습니다."));
     assert_eq!(
         harness.read(cx, |window, _| title(window)).as_deref(),
         Some("과제·마감")
