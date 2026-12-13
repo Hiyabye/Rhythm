@@ -74,6 +74,8 @@ The published v3.1.0 AppImage as the production app (`io.github.hiyabye.rhythm`,
 
 Only an image started by a `systemd-run` service left dead `/tmp/.mount_*` mounts behind: systemd stops what remains of the unit when the app exits, including the runtime's FUSE helper. That is a property of the test harness; an image started from a shell, the app grid or the login did not.
 
+**In-app update from the published release (2026-12-13).** The published v3.1.0 AppImage (its checksum matched) ran as the production app on the Arch desktop (Wayland) under a fresh scratch home and scratch `XDG_*` folders, with setup skipped and no extension on. About a minute after launch the automatic check read the published `latest.json`, and 데이터 및 정보 showed 새 버전 3.2.0. 다운로드 및 설치 downloaded and verified the v3.2.0 image against the production key and asked to install. 설치 및 다시 시작 replaced the image at the same path (its SHA-256 then matched the release's `.sha256`); 3.1.0 exited 0, and 3.2.0 started from that path within a few seconds on the same profile, with no setup screen, 버전 3.2.0 and 업데이트 확인 answering 최신 버전입니다. The old image's mount and FUSE helper were gone, the new app held no descriptor of them, no staged `.rhythm-update-*` file was left and the menu entry still pointed at the image. After quitting, no process or mount remained.
+
 ## Agent CLI (#585)
 
 The Arch desktop on 2026-12-13, with a debug build and a debug validation AppImage of `main` after #681, a scratch profile and a fresh `HOME` (so the launcher went to a scratch `~/.local/bin`) and scratch `XDG_*` folders. Only local extensions were on; no feed sync ran.
@@ -88,7 +90,7 @@ The Arch desktop on 2026-12-13, with a debug build and a debug validation AppIma
 
 ## Not verified
 
-- An AppImage update from a published release with the production key (the first chance is the release after v3.1.0); the reader and attachment downloads in the production app.
+- The reader and attachment downloads in the production app; a production AppImage update in the Ubuntu VM or from a read-only folder.
 - Other distributions and desktops: KDE (KWallet, its tray and notifications), an Xorg session (as opposed to XWayland).
 - A real eClass login and sync, notification digests and seat alerts, embedding with a real model on Linux (`llama-server` never started in these runs because AI 분류 was off).
 - The startup (refused-open) window's title bar, and always-on-top on X11 (hidden by user decision).
