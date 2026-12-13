@@ -82,7 +82,8 @@ test('every module of the llama.cpp staging that Rust CI runs also runs the Rust
     if (modules.has(name)) continue;
     modules.add(name);
     const source = readFileSync(new URL('../scripts/' + name, import.meta.url), 'utf8');
-    for (const [, local] of source.matchAll(/^import [^;]+ from '\.\/([\w.-]+\.mjs)';$/gm)) pending.push(local);
+    // Static imports, re-exports and dynamic import() of a sibling module.
+    for (const [, , local] of source.matchAll(/(?:\bfrom|\bimport\s*\()\s*(['"])\.\/([\w.-]+\.mjs)\1/g)) pending.push(local);
   }
   assert.ok(modules.size > 1);
   for (const name of modules) assert.equal(classify(['scripts/' + name]).rust, true, name);
