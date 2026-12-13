@@ -1662,11 +1662,16 @@ fn skipped_articles_persist_validate_and_clear_on_archive() {
         title: None,
     };
     let hash = "a".repeat(64);
+    let uppercase = "A".repeat(64);
+    let not_hex = format!("{}a", "가".repeat(21));
     for (source, entry, reason, sha) in [
         ("unsupported", entry("7"), "형식", hash.as_str()),
         ("one", entry("bad/id"), "형식", hash.as_str()),
         ("one", entry("7"), " ", hash.as_str()),
         ("one", entry("7"), "형식", "short"),
+        // 64 bytes, but not a SHA-256 as Rhythm writes it.
+        ("one", entry("7"), "형식", &uppercase),
+        ("one", entry("7"), "형식", &not_hex),
     ] {
         assert!(store
             .record_skipped(source, &entry, true, reason, sha)
