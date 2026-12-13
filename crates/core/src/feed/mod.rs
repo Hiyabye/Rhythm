@@ -427,9 +427,9 @@ impl Controller {
         // Turning the extension off cancels under the Store lock, and only a
         // sync that has already begun: a check made before `begin` could let
         // one start after the switch.
-        if !with_store(store, |s| s.enabled(crate::extensions::NOTICES))? {
-            return Err("서강대학교 공지 기능이 꺼져 있습니다.".into());
-        }
+        with_store(store, |s| {
+            crate::extensions::require(s, crate::extensions::NOTICES)
+        })?;
         let cancel = running.token();
         let outcome = sync(store, data_root, transport, trusted, cancel.flag()).await;
         let wait = match &outcome {

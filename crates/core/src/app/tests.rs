@@ -1376,7 +1376,7 @@ async fn the_feed_status_opens_only_while_notices_is_on() {
     use crate::extensions::NOTICES;
     let directory = tempfile::tempdir().unwrap();
     let app = open(directory.path()).unwrap();
-    let off = |error: String| assert_eq!(error, "서강대학교 공지 기능이 꺼져 있습니다.");
+    let off = |error: String| assert_eq!(error, "서강대학교 공지 확장 기능이 꺼져 있습니다.");
 
     off(app.feed().status().await.unwrap_err());
     off(app.feed().sync().await.unwrap_err());

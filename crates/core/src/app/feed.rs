@@ -3,14 +3,12 @@
 
 use super::App;
 use crate::{
-    extensions::NOTICES,
+    extensions::{require, NOTICES},
     feed::transport::HttpsTransport,
     operation_gate::EXITING,
     storage::{feed::FeedStatus, with_store},
 };
 use std::{future::Future, sync::atomic::Ordering, task::Poll};
-
-const OFF: &str = "서강대학교 공지 기능이 꺼져 있습니다.";
 
 pub struct Feed<'a>(pub(super) &'a App);
 
@@ -22,9 +20,7 @@ impl Feed<'_> {
         self.0.test_call(super::TestCall::FeedStatus)?;
         let app = self.0;
         let _lease = app.operation_gate.shared().await?;
-        if !with_store(&app.store, |s| s.enabled(NOTICES))? {
-            return Err(OFF.into());
-        }
+        with_store(&app.store, |s| require(s, NOTICES))?;
         app.feed.status(&app.store)
     }
 
@@ -38,9 +34,7 @@ impl Feed<'_> {
         if exiting() {
             return Err(EXITING.into());
         }
-        if !with_store(&app.store, |s| s.enabled(NOTICES))? {
-            return Err(OFF.into());
-        }
+        with_store(&app.store, |s| require(s, NOTICES))?;
         let transport = HttpsTransport::new(app.user_agent);
         let mut run = std::pin::pin!(app.feed.run(&app.store, &app.data_root, &transport));
         // The first poll takes the feed's job slot before any await. Exit sets
