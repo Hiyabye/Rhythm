@@ -31,7 +31,7 @@ use gpui_kit::{
     prelude::FluentBuilder as _,
     *,
 };
-use jiff::{civil::Date, ToSpan as _};
+use jiff::{civil::Date, ToSpan as _, ZonedDateTime};
 use rhythm_core::storage::calendar::CalendarTodo;
 
 const CELL_LIMIT: usize = 3;
@@ -74,7 +74,7 @@ impl Calendar {
                             .label("오늘")
                             .accessibility_label("오늘로 이동")
                             .on_click(cx.listener(|this, _, window, cx| {
-                                this.select(crate::clock::local_now().date(), cx);
+                                this.select(ZonedDateTime::now().date(), cx);
                                 this.grid_focus.focus(window, cx);
                             })),
                     )
