@@ -6,7 +6,7 @@ import { bundleLinux, RUNPATH } from './bundle-linux.mjs';
 import { bundleMacos } from './bundle-macos.mjs';
 import {
   cargoIdentity, checkBinaryIdentity, commandRunner, describeIdentity, desktopArgs, hasUpdaterKeys, identityKind,
-  llamaResources, withoutUpdaterSecrets,
+  llamaResources, refuseNativeCpu, withoutUpdaterSecrets,
 } from './desktop-package.mjs';
 import { addRustFlags, builderRemaps } from './release-common.mjs';
 
@@ -36,6 +36,7 @@ if (distribution) rmSync(distribution, { recursive: true, force: true });
 const updaterEnv = distribution && hasUpdaterKeys(process.env) ? process.env : undefined;
 // Cargo reads the same switch from this environment (build.rs).
 const kind = identityKind(release, process.env);
+if (release) refuseNativeCpu(process.env, host.triple, host.name);
 
 const rust = spawnSync('rustc', ['-vV'], { encoding: 'utf8', env: childEnv });
 if (rust.status !== 0) {

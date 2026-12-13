@@ -48,6 +48,18 @@ export function commandRunner({ spawn = spawnSync, cwd, env }) {
 }
 
 /**
+ * A distributed build must run on any CPU of its architecture, so it refuses
+ * `target-cpu=native` in the Rust flags Cargo reads from the environment for
+ * `triple`. Rust flags set in Cargo config files are not visible here.
+ */
+export function refuseNativeCpu(env, triple, platform) {
+  const targetFlags = 'CARGO_TARGET_' + triple.toUpperCase().replaceAll('-', '_') + '_RUSTFLAGS';
+  const flags = [env.RUSTFLAGS, env.CARGO_ENCODED_RUSTFLAGS, env.CARGO_BUILD_RUSTFLAGS, env[targetFlags]]
+    .filter(Boolean).join(' ');
+  if (/target-cpu\s*=\s*native/.test(flags)) throw new Error(`Portable ${platform} releases cannot use target-cpu=native.`);
+}
+
+/**
  * Reads the workspace from `cargo metadata`, refuses a target directory other
  * than the checkout's, and returns it with the identity of the `kind` build.
  */

@@ -193,6 +193,33 @@ test('rejects unsupported hosts before staging or Cargo', options, (t) => {
   assert.deepEqual(intel.commands, ['rustc']);
 });
 
+test('release builds refuse target-cpu=native before any command, on macOS and Linux', options, (t) => {
+  for (const [platform, rustHost, name, triple] of [
+    ['darwin', 'aarch64-apple-darwin', 'macOS', 'AARCH64_APPLE_DARWIN'],
+    ['linux', 'x86_64-unknown-linux-gnu', 'Linux', 'X86_64_UNKNOWN_LINUX_GNU'],
+  ]) {
+    const sources = [['RUSTFLAGS', '-C target-cpu=native'], ['CARGO_ENCODED_RUSTFLAGS', '-C\x1ftarget-cpu=native'],
+      ['CARGO_BUILD_RUSTFLAGS', '-Ctarget-cpu = native'], [`CARGO_TARGET_${triple}_RUSTFLAGS`, '-C target-cpu=native']];
+    for (const [key, value] of sources) {
+      for (const args of [['build'], ['build', '--no-bundle']]) {
+        const result = build(t, { platform, rustHost, args, env: { [key]: value } });
+        assert.notEqual(result.status, 0, key);
+        assert.match(result.stderr, new RegExp(`Portable ${name} releases cannot use target-cpu=native`), key);
+        assert.deepEqual(result.commands, [], key);
+      }
+    }
+    // Debug and dev builds stay on this machine, so they may tune for it.
+    for (const args of [['dev'], ['build', '--debug', '--no-bundle']]) {
+      const local = build(t, { platform, rustHost, args, env: { RUSTFLAGS: '-C target-cpu=native' } });
+      assert.equal(local.status, 0, local.stderr);
+    }
+    // Another target's flags are not this build's.
+    const other = build(t, { platform, rustHost, args: ['build', '--no-bundle'],
+      env: { CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: '-C target-cpu=native' } });
+    assert.equal(other.status, 0, other.stderr);
+  }
+});
+
 test('reads Cargo metadata, then stages llama.cpp before compiling', options, (t) => {
   const result = build(t);
   assert.equal(result.status, 0, result.stderr);

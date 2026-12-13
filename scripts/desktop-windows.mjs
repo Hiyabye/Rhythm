@@ -4,7 +4,7 @@ import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import {
   cargoIdentity, checkBinaryIdentity, commandRunner, describeIdentity, desktopArgs, hasUpdaterKeys, identityKind,
-  llamaResources, withoutUpdaterSecrets,
+  llamaResources, refuseNativeCpu, withoutUpdaterSecrets,
 } from './desktop-package.mjs';
 import { windowsLicenses } from './licenses.mjs';
 import { builderRemaps, publishDistribution } from './release-common.mjs';
@@ -86,9 +86,9 @@ export async function desktop({ platform = process.platform, arch = process.arch
   const kind = identityKind(release, env);
   const childEnv = withoutUpdaterSecrets(env);
   if (platform !== 'win32' || arch !== 'x64') throw new Error('Rhythm Windows builds require Windows 11 x64.');
-  const flags = [env.RUSTFLAGS, env.CARGO_ENCODED_RUSTFLAGS, env.CARGO_BUILD_RUSTFLAGS,
-    env.CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS].filter(Boolean).join(' ');
-  if (/target-cpu\s*=\s*native/.test(flags)) throw new Error('Portable Windows releases cannot use target-cpu=native.');
+  // Every Windows mode refuses it, as it always has: a debug installer can be
+  // shared for testing too.
+  refuseNativeCpu(env, msvcHost, 'Windows');
 
   const run = commandRunner({ spawn, cwd, env: childEnv });
   const host = run('rustc', ['-vV'], { capture: true }).stdout.match(/^host: (.+)$/m)?.[1]?.trim();
