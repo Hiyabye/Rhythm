@@ -40,7 +40,7 @@ pub(super) async fn fetch<T: Transport>(
             return Err("학교의 robots.txt 정책에 따라 수집을 중단했습니다.".into());
         }
         if policy.delay > 0.65 {
-            tokio::select! {_=tokio::time::sleep(std::time::Duration::from_secs_f64(policy.delay))=>{},_=crate::job::cancelled(cancel,std::time::Duration::from_millis(25))=>return Err("동기화를 중단했습니다.".into())}
+            tokio::select! {_=tokio::time::sleep(std::time::Duration::from_secs_f64(policy.delay))=>{},_=crate::job::cancelled(cancel,std::time::Duration::from_millis(25))=>return Err(STOPPED.into())}
         }
         match transport
             .fetch(&target, validators.clone(), limit, cancel, access)

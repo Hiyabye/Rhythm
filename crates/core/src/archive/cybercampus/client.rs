@@ -40,7 +40,7 @@ const ROUTES: [&str; 15] = [
     // `efile_download.acl` redirects the browser here for the file bytes.
     "/ilos/co/file_download_v2.acl",
 ];
-pub const CANCELLED: &str = "동기화를 중단했습니다. 저장된 자료는 유지됩니다.";
+pub const CANCELLED: &str = super::super::sync::STOPPED;
 pub const NO_LOGIN: &str = "설정의 정보원에서 사이버캠퍼스 로그인 정보를 먼저 저장해 주세요.";
 pub const REJECTED: &str =
     "사이버캠퍼스 로그인에 실패했습니다. 아이디와 비밀번호를 확인해 다시 저장해 주세요.";

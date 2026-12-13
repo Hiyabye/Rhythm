@@ -18,21 +18,18 @@ const IMPORT_RESOURCES: u64 = 256 * 1024 * 1024;
 
 pub use crate::storage::{with_store, SharedStore};
 pub use network::Transport;
-// Disabling a source extension sets the cancel flag under the store lock that
-// job admission also takes, and admission resets it only for sources whose
-// extension is on, so the flag alone stops a disabled extension's work.
-pub(super) fn active(cancel: &AtomicBool) -> Result<(), String> {
+/// What a stopped sync, file download or body fetch reports.
+pub(super) const STOPPED: &str = "동기화를 중단했습니다. 저장된 자료는 유지됩니다.";
+/// Refuses once `cancel` is set. Disabling a source extension sets the flag
+/// under the store lock that job admission also takes, and admission resets
+/// it only for sources whose extension is on, so the flag alone stops a
+/// disabled extension's work.
+pub(super) fn ensure_active(cancel: &AtomicBool) -> Result<(), String> {
     if cancel.load(Ordering::Acquire) {
-        Err("동기화를 중단했습니다. 저장된 자료는 유지됩니다.".into())
+        Err(STOPPED.into())
     } else {
         Ok(())
     }
-}
-pub(super) fn ensure_active(cancel: &AtomicBool) -> Result<(), String> {
-    if cancel.load(Ordering::Acquire) {
-        return Err("동기화를 중단했습니다.".into());
-    }
-    Ok(())
 }
 /// Sync jobs of the sources the app still collects itself: only Cybercampus
 /// (#178). Public boards arrive through the feed (`crate::feed`).
@@ -83,11 +80,7 @@ impl JobEnd {
 impl Drop for JobEnd {
     fn drop(&mut self) {
         if !self.ended {
-            self.controller.end(
-                self.task_id,
-                None,
-                "동기화를 중단했습니다. 저장된 자료는 유지됩니다.".into(),
-            );
+            self.controller.end(self.task_id, None, STOPPED.into());
         }
     }
 }

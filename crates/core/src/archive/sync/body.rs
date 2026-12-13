@@ -175,7 +175,7 @@ impl Bodies {
             if let Some(guard) = Downloading::claim(self, id)? {
                 break guard;
             }
-            active(cancel.flag())?;
+            ensure_active(cancel.flag())?;
             tokio::time::sleep(Duration::from_millis(25)).await;
         };
         let Some((definition, entry, resources)) = with_store(store, |s| {
