@@ -715,3 +715,98 @@ async fn a_turned_page_of_rows_enters_from_the_side_it_comes_from(cx: &mut TestA
     }
     harness.finish(cx).await;
 }
+
+#[gpui_kit::test]
+async fn the_inbox_lists_one_named_row_per_notice(cx: &mut TestAppContext) {
+    let harness = Harness::open(
+        cx,
+        Start {
+            page: Page::Inbox,
+            extensions: &[extensions::NOTICES],
+            notices: &NOTICES,
+            ..Start::default()
+        },
+    )
+    .await;
+    harness
+        .until(cx, |window, _| rows(window).len() == NOTICES.len())
+        .await;
+    harness.read(cx, |window, _| {
+        let labels: Vec<_> = rows(window)
+            .iter()
+            .map(|row| row.label().unwrap_or_default().to_owned())
+            .collect();
+        let expected: Vec<_> = NOTICES
+            .iter()
+            .map(|title| format!("{title} 읽지 않음"))
+            .collect();
+        assert_eq!(labels, expected);
+    });
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
+async fn a_row_opens_the_reader_and_escape_returns_focus_to_it(cx: &mut TestAppContext) {
+    let harness = Harness::open(
+        cx,
+        Start {
+            page: Page::Inbox,
+            extensions: &[extensions::NOTICES],
+            notices: &NOTICES,
+            ..Start::default()
+        },
+    )
+    .await;
+    harness
+        .until(cx, |window, _| rows(window).len() == NOTICES.len())
+        .await;
+    // Into the page, then Tab through the list's controls to its first row.
+    harness.press(cx, "tab");
+    harness.press(cx, "enter");
+    let mut presses = 0;
+    while !harness.read(cx, |window, _| {
+        rows(window).iter().any(|row| focused(row.clone()))
+    }) {
+        presses += 1;
+        assert!(presses <= 40, "Tab reaches a notice row");
+        harness.press(cx, "tab");
+    }
+    let first = harness.read(cx, |window, _| {
+        let rows = rows(window);
+        assert!(focused(rows[0].clone()), "the first row is reached first");
+        rows[0].path().to_vec()
+    });
+    harness.press(cx, "enter");
+    harness
+        .until(cx, |window, _| {
+            window
+                .try_find("reader-title")
+                .is_some_and(|title| title.label() == Some(NOTICES[0]))
+        })
+        .await;
+    harness.read(cx, |window, _| {
+        // The reader takes the page title's place.
+        assert!(window.try_find("page-title").is_none());
+        assert!(rows(window).is_empty());
+    });
+    // Opening marks the notice read; the reader shows it once stored.
+    harness
+        .until(cx, |window, _| {
+            window.try_find_by_label("읽지 않음으로 표시").is_some()
+        })
+        .await;
+    harness.press(cx, "escape");
+    harness
+        .until(cx, |window, _| {
+            rows(window)
+                .iter()
+                .any(|row| row.path() == first.as_slice() && focused(row.clone()))
+        })
+        .await;
+    harness.read(cx, |window, _| {
+        assert!(window.try_find("reader-title").is_none());
+        let label = rows(window)[0].label().unwrap_or_default().to_owned();
+        assert_eq!(label, format!("{} 읽음", NOTICES[0]));
+    });
+    harness.finish(cx).await;
+}
