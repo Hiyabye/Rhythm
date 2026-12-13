@@ -6,13 +6,13 @@
 
 ## Verification
 
-<!-- Commands you ran and their results. GPUI view tests, native macOS runs, Windows runs and real school access are separate evidence. -->
+<!-- Commands you ran and their results. GPUI view tests, native macOS runs, Linux runs, Windows runs and real school access are separate evidence. -->
 
 -
 
 Not verified:
 
-<!-- What this PR did not check (native app, Windows, live sources, real model output). -->
+<!-- What this PR did not check (native app, Linux, Windows, live sources, real model output). -->
 
 -
 

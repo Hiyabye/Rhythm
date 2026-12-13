@@ -103,7 +103,7 @@ jobs:
           components: rustfmt
       - run: cargo fmt --all -- --check
 
-  # The desktop/windows job IDs and Cargo env must stay in step with
+  # The desktop/windows/linux job IDs and Cargo env must stay in step with
   # release.yml, which restores the rust-cache these jobs save on main.
   # A packaging-only change also runs clippy and tests; it is rare and main-only.
   desktop:
