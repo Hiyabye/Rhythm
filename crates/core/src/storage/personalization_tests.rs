@@ -2256,3 +2256,28 @@ fn recommendation_snippets_leave_out_image_placeholders() {
     assert_eq!(recommendations.items[0].item.id, 1);
     assert_eq!(recommendations.items[0].item.snippet, "교환학생 신청 안내");
 }
+
+#[test]
+fn a_trashed_notice_stops_teaching_its_topic_at_once_and_teaches_again_when_restored() {
+    let (_directory, store) = store();
+    let learned = |store: &Store| {
+        store
+            .personalization_snapshot()
+            .unwrap()
+            .interests
+            .iter()
+            .any(|interest| interest.origin == "learned" && interest.name == "인공지능")
+    };
+    store.set_document_state(1, None, Some(true)).unwrap();
+    store.set_document_state(2, None, Some(true)).unwrap();
+    assert!(learned(&store));
+    // One saved notice is left, below the two documents learning needs.
+    store.trash_documents(&[1]).unwrap();
+    assert!(!learned(&store));
+    store.restore_documents(&[1]).unwrap();
+    assert!(learned(&store));
+    store.purge_trashed(None).unwrap();
+    store.trash_documents(&[2]).unwrap();
+    store.purge_trashed(Some(&[2])).unwrap();
+    assert!(!learned(&store));
+}

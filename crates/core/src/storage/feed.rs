@@ -334,7 +334,7 @@ impl Store {
         // turn them into an error that drops the orphan list. The next
         // recompute catches up, as after a purge from 휴지통.
         if applied.removed > 0 {
-            if let Err(error) = self.recompute_learned() {
+            if let Err(error) = self.refresh_learned() {
                 eprintln!("Feed: 개인화 학습 결과를 다시 계산하지 못했습니다: {error}");
             }
         }
