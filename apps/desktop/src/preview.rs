@@ -1,6 +1,7 @@
 //! Hover previews (#589): a small card that a link pointing elsewhere (a
-//! calendar entry, the week pane, similar notices, notification history)
-//! shows over the page, so the item can be checked without leaving it.
+//! calendar entry, the week pane, similar notices, notification history, a
+//! board or course link) shows over the page, so the item can be checked
+//! without leaving it.
 //!
 //! The card opens [`OPEN_DELAY`] after the pointer rests on the link, or
 //! after keyboard focus reaches it, and closes [`CLOSE_DELAY`] after the
@@ -12,17 +13,21 @@
 //! the page.
 //!
 //! A preview only reads what is stored: a notice's latest revision and
-//! dates through `archive().document`/`document_dates` (plain reads, no
-//! write or fetch), a task from the page's own copy. It never opens the
-//! reader, marks a notice read or starts a fetch.
+//! dates through `archive().document`/`document_dates`, a board's unread
+//! count and latest notices through `archive().sources`/`query`, a course's
+//! unread count and open tasks through `cybercampus().courses`/`tasks`
+//! (plain reads, no write or fetch), a task from the page's own copy. It
+//! never opens the reader, marks a notice read or starts a fetch.
 
 use crate::{
     a11y,
+    archive::organization_label,
     backend::Backend,
     clock::{self, ClockFormat},
     fonts,
     motion::{self, Enter, EnterExt as _},
     reader::notice_date_time,
+    sidebar::{count_description, UNREAD},
     tasks,
     theme::{self, radius, text, text::Tabular as _, Palette},
 };
@@ -32,9 +37,13 @@ use gpui_kit::{
     prelude::FluentBuilder as _,
     *,
 };
+use jiff::Timestamp;
 use rhythm_core::{
-    archive::model::DocumentItem,
-    storage::{cybercampus::CybercampusTask, notice_dates::NoticeDate},
+    archive::model::{ArchiveQuery, DocumentItem, SourceInfo},
+    storage::{
+        cybercampus::{kst_instant, CybercampusCourse, CybercampusTask},
+        notice_dates::NoticeDate,
+    },
 };
 use std::{rc::Rc, time::Duration};
 
@@ -65,7 +74,16 @@ pub(crate) enum Subject {
     Notice(i64),
     /// A task the page already holds.
     Task(Rc<CybercampusTask>),
+    /// A board (its source ID), read when the card is about to open.
+    Board(String),
+    /// A Cybercampus course (its key and name), read when the card is about
+    /// to open.
+    Course { key: String, name: String },
 }
+
+/// How many notices a board card lists, and at most how many open tasks a
+/// course card lists.
+const LISTED: usize = 3;
 
 impl Subject {
     pub(crate) fn task(task: &CybercampusTask) -> Self {
@@ -73,14 +91,23 @@ impl Subject {
     }
 }
 
-/// What a card shows: a kicker (the board or course), the title, one meta
-/// line and an optional excerpt.
+/// What a card shows: a kicker (the board or course; may be empty), the
+/// title, one meta line, a short list (a board's notices, a course's tasks)
+/// and an optional excerpt (or the note that the list is empty).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Card {
     pub(crate) kicker: String,
     pub(crate) title: String,
     pub(crate) details: Vec<String>,
+    pub(crate) entries: Vec<Entry>,
     pub(crate) excerpt: Option<String>,
+}
+
+/// One line of a card's list: a title and its date or deadline.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Entry {
+    pub(crate) title: String,
+    pub(crate) when: String,
 }
 
 impl Card {
@@ -95,18 +122,84 @@ impl Card {
             kicker: item.source_name.clone(),
             title: item.title.clone(),
             details,
+            entries: Vec::new(),
             excerpt: (!excerpt.is_empty()).then(|| excerpt.to_owned()),
+        }
+    }
+
+    /// A board's name under its organization, its unread count and its
+    /// latest notices with their publication dates.
+    pub(crate) fn board(board: &SourceInfo, latest: &[DocumentItem]) -> Self {
+        let entries: Vec<_> = latest
+            .iter()
+            .take(LISTED)
+            .map(|item| Entry {
+                title: item.title.clone(),
+                when: clock::archive_date(Some(&item.published_at), None),
+            })
+            .collect();
+        Self {
+            kicker: organization_label(&board.definition.organization).to_owned(),
+            title: board.definition.name.clone(),
+            details: vec![count_description(UNREAD, board.unread)],
+            excerpt: entries
+                .is_empty()
+                .then(|| "아직 가져온 공지가 없습니다.".to_owned()),
+            entries,
+        }
+    }
+
+    /// A course's name, the unread notices of its board (when the course is
+    /// still listed) and its next open tasks with their deadlines, as the
+    /// 과제·마감 page words them. A task whose deadline passed at `now` is
+    /// open only until its late deadline, so that is the one it names.
+    pub(crate) fn course(
+        name: &str,
+        course: Option<&CybercampusCourse>,
+        open: &[&CybercampusTask],
+        now: Timestamp,
+        clock: ClockFormat,
+    ) -> Self {
+        let entries: Vec<_> = open
+            .iter()
+            .take(LISTED)
+            .map(|task| {
+                let passed = task
+                    .due_at
+                    .as_deref()
+                    .and_then(kst_instant)
+                    .is_some_and(|due| due < now);
+                let when = match (task.due_at.as_deref(), task.late_due_at.as_deref()) {
+                    (Some(_), Some(late)) if passed => {
+                        format!("지각 제출 {}까지", tasks::when(late, clock))
+                    }
+                    (Some(due), _) => format!("마감 {}", tasks::when(due, clock)),
+                    (None, _) => "마감 정보 없음".to_owned(),
+                };
+                Entry {
+                    title: task_title(task),
+                    when,
+                }
+            })
+            .collect();
+        Self {
+            kicker: "사이버캠퍼스".to_owned(),
+            title: name.to_owned(),
+            details: course
+                .map(|course| count_description(UNREAD, course.unread))
+                .into_iter()
+                .collect(),
+            excerpt: entries
+                .is_empty()
+                .then(|| "해야 할 일이 없습니다.".to_owned()),
+            entries,
         }
     }
 
     /// A task's course, kind and title, deadline (and late deadline) and
     /// submission state, as the 과제·마감 page words them.
     pub(crate) fn task(task: &CybercampusTask, clock: ClockFormat) -> Self {
-        let title = if task.label.is_empty() {
-            task.title.clone()
-        } else {
-            format!("{} {}", task.label, task.title)
-        };
+        let title = task_title(task);
         let mut details = vec![task.due_at.as_deref().map_or_else(
             || "마감 정보 없음".to_owned(),
             |due| format!("마감 {}", tasks::when(due, clock)),
@@ -119,18 +212,26 @@ impl Card {
             kicker: task.course_name.clone(),
             title,
             details,
+            entries: Vec::new(),
             excerpt: None,
         }
     }
 
     /// The card's accessible name: everything it shows but the excerpt.
     pub(crate) fn label(&self) -> String {
-        format!(
-            "{}, {} · {}",
-            self.title,
-            self.kicker,
-            self.details.join(" · ")
-        )
+        let mut label = self.title.clone();
+        if !self.kicker.is_empty() {
+            label = format!("{label}, {}", self.kicker);
+        }
+        let parts = self.details.iter().cloned().chain(
+            self.entries
+                .iter()
+                .map(|entry| format!("{} {}", entry.title, entry.when)),
+        );
+        for part in parts {
+            label = format!("{label} · {part}");
+        }
+        label
     }
 
     fn render(&self, id: ElementId, palette: &Palette, dark: bool) -> a11y::Node {
@@ -161,13 +262,15 @@ impl Card {
             .font_family(fonts::FAMILY)
             .font_features(text::features())
             .text_color(palette.text_2)
-            .child(
-                text::LABEL
-                    .apply(div())
-                    .text_color(palette.secondary)
-                    .truncate()
-                    .child(self.kicker.clone()),
-            )
+            .when(!self.kicker.is_empty(), |card| {
+                card.child(
+                    text::LABEL
+                        .apply(div())
+                        .text_color(palette.secondary)
+                        .truncate()
+                        .child(self.kicker.clone()),
+                )
+            })
             .child(
                 text::TITLE
                     .apply(div())
@@ -178,14 +281,46 @@ impl Card {
                     .text_ellipsis()
                     .child(self.title.clone()),
             )
-            .child(
-                text::META
-                    .apply(div())
-                    .text_color(palette.secondary)
-                    .tabular()
-                    .whitespace_normal()
-                    .child(self.details.join(" · ")),
-            )
+            .when(!self.details.is_empty(), |card| {
+                card.child(
+                    text::META
+                        .apply(div())
+                        .text_color(palette.secondary)
+                        .tabular()
+                        .whitespace_normal()
+                        .child(self.details.join(" · ")),
+                )
+            })
+            .when(!self.entries.is_empty(), |card| {
+                card.child(
+                    div()
+                        .v_flex()
+                        .mt(px(4.))
+                        .gap(px(4.))
+                        .children(self.entries.iter().map(|entry| {
+                            text::META
+                                .apply(div())
+                                .h_flex()
+                                .items_baseline()
+                                .gap(px(8.))
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .text_color(palette.text)
+                                        .truncate()
+                                        .child(entry.title.clone()),
+                                )
+                                .child(
+                                    div()
+                                        .flex_shrink_0()
+                                        .text_color(palette.secondary)
+                                        .tabular()
+                                        .child(entry.when.clone()),
+                                )
+                        })),
+                )
+            })
             .when_some(self.excerpt.clone(), |card, excerpt| {
                 card.child(
                     text::META
@@ -213,6 +348,15 @@ fn deadline<'a>(dates: &'a [NoticeDate], today: &str) -> Option<&'a NoticeDate> 
         .find(|date| date.day.as_str() >= today)
         .or(deadlines.last())
         .copied()
+}
+
+/// A task's title after its kind, as the 과제·마감 page shows them.
+fn task_title(task: &CybercampusTask) -> String {
+    if task.label.is_empty() {
+        task.title.clone()
+    } else {
+        format!("{} {}", task.label, task.title)
+    }
 }
 
 fn deadline_text(date: &NoticeDate, clock: ClockFormat) -> String {
@@ -310,6 +454,57 @@ impl State {
                         return;
                     };
                     Card::notice(&item, &dates, clock)
+                }
+                Subject::Board(id) => {
+                    let Ok(read) = cx.update(|_, cx| {
+                        cx.global::<Backend>().run(move |app| async move {
+                            let archive = app.archive();
+                            let board = archive
+                                .sources()
+                                .await?
+                                .into_iter()
+                                .find(|board| board.definition.id == id)
+                                .ok_or_else(|| "게시판을 찾지 못했습니다.".to_owned())?;
+                            // The board page's own scope: subscribed, outside 휴지통.
+                            let latest = archive
+                                .query(ArchiveQuery {
+                                    source_id: Some(board.definition.id.clone()),
+                                    subscribed_only: true,
+                                    limit: Some(LISTED as u32),
+                                    ..ArchiveQuery::default()
+                                })
+                                .await?
+                                .items;
+                            Ok((board, latest))
+                        })
+                    }) else {
+                        return;
+                    };
+                    let Ok((board, latest)) = read.await else {
+                        return;
+                    };
+                    Card::board(&board, &latest)
+                }
+                Subject::Course { key, name } => {
+                    let Ok(read) = cx.update(|_, cx| {
+                        cx.global::<Backend>().run(move |app| async move {
+                            let cybercampus = app.cybercampus();
+                            Ok((cybercampus.courses().await?, cybercampus.tasks().await?))
+                        })
+                    }) else {
+                        return;
+                    };
+                    let Ok((courses, all)) = read.await else {
+                        return;
+                    };
+                    let course = courses.iter().find(|course| course.course_key == key);
+                    let own: Vec<_> = all
+                        .into_iter()
+                        .filter(|task| task.course_key == key)
+                        .collect();
+                    let now = clock::utc_now();
+                    let (open, _) = tasks::split(&own, now);
+                    Card::course(&name, course, &open, now, clock)
                 }
             };
             let _ = this.update(cx, |state, cx| {
@@ -548,5 +743,18 @@ mod tests {
             Twelve,
         );
         assert_eq!(card.details, ["마감 정보 없음", "제출 기록 없음"]);
+    }
+
+    #[test]
+    fn a_course_no_longer_listed_shows_no_unread_count() {
+        let card = Card::course(
+            "자료구조",
+            None,
+            &[],
+            jiff::Timestamp::UNIX_EPOCH,
+            TwentyFour,
+        );
+        assert_eq!(card.label(), "자료구조, 사이버캠퍼스");
+        assert_eq!(card.excerpt.as_deref(), Some("해야 할 일이 없습니다."));
     }
 }

@@ -4,6 +4,7 @@
 use super::*;
 use crate::preview::{CLOSE_DELAY, OPEN_DELAY};
 use gpui_kit::{point, px};
+use jiff::ToSpan as _;
 use rhythm_core::storage::cybercampus::{CourseInput, TaskInput};
 
 const NOTICE: &str = "장학금 신청 안내";
@@ -435,5 +436,311 @@ async fn archive_list_rows_show_no_preview(cx: &mut TestAppContext) {
     });
     wait(&harness, cx, 2 * OPEN_DELAY.as_millis() as u64);
     assert!(no_preview(&harness, cx));
+    harness.finish(cx).await;
+}
+
+const BOARD_NOTICES: [&str; 4] = [
+    "2027학년도 1학기 수강신청 안내",
+    "겨울 계절학기 등록 안내",
+    "중앙도서관 휴관 안내",
+    "학위수여식 안내",
+];
+
+/// "{title} {date}": how a board card lists the notice published `index`
+/// days before 2026-11-20 (`super::notice`).
+fn listed(index: usize) -> String {
+    let day = jiff::civil::date(2026, 11, 20) - jiff::Span::new().days(index as i64);
+    format!("{} {}", BOARD_NOTICES[index], written_day(day))
+}
+
+/// The board every seeded notice is on: its own name, and the label its
+/// links show.
+fn board_name(harness: &Harness) -> (String, String) {
+    harness.core(async |app| {
+        let item = app
+            .archive()
+            .query(Default::default())
+            .await?
+            .items
+            .remove(0);
+        let board = app
+            .archive()
+            .sources()
+            .await?
+            .into_iter()
+            .find(|source| source.definition.id == item.source_id)
+            .ok_or("the notices' board")?;
+        Ok((board.definition.name, item.source_name))
+    })
+}
+
+/// Every seeded notice is still unread.
+fn all_unread(harness: &Harness) -> bool {
+    harness.core(async |app| {
+        let page = app.archive().query(Default::default()).await?;
+        Ok(page.items.iter().all(|item| !item.is_read))
+    })
+}
+
+#[gpui_kit::test]
+async fn the_reader_board_link_previews_its_board(cx: &mut TestAppContext) {
+    let harness = Harness::open(
+        cx,
+        Start {
+            page: Page::Inbox,
+            extensions: &[extensions::NOTICES],
+            notices: &BOARD_NOTICES,
+            ..Start::default()
+        },
+    )
+    .await;
+    let (board, _) = board_name(&harness);
+    harness
+        .until(cx, |window, _| row_titles(window) == BOARD_NOTICES)
+        .await;
+    harness.settle_motion(cx);
+    harness.read(cx, |window, cx| {
+        let target = row(window, BOARD_NOTICES[3]);
+        click_on(window, &target, cx);
+    });
+    // Opening marks the notice read; the card counts what is left.
+    harness
+        .until(cx, |window, _| shown(window, "읽지 않음으로 표시"))
+        .await;
+    harness.settle_motion(cx);
+    tab_until(&harness, cx, "the reader's board link", |window| {
+        window.try_find("reader-source").is_some_and(focused)
+    });
+
+    let card = until_preview(&harness, cx).await;
+    assert_eq!(card.role(), Some(Role::Tooltip));
+    let label = card.label().unwrap().to_owned();
+    assert!(label.starts_with(&format!("{board}, ")), "{label}");
+    assert!(label.contains(" · 읽지 않은 공지 3개 · "), "{label}");
+    assert!(
+        label.ends_with(&format!(" · {} · {} · {}", listed(0), listed(1), listed(2))),
+        "the latest three, newest first: {label}"
+    );
+
+    // Escape closes the card, not the reader.
+    harness.press(cx, "escape");
+    harness.settle_motion(cx);
+    assert!(no_preview(&harness, cx), "Escape closes the card");
+    harness.read(cx, |window, _| {
+        assert!(focused(window.find("reader-source")));
+        assert_eq!(window.find("reader-title").label(), Some(BOARD_NOTICES[3]));
+    });
+    // With no card open, Escape passes on and closes the reader.
+    harness.press(cx, "escape");
+    harness.settle_motion(cx);
+    harness.read(cx, |window, _| {
+        assert!(
+            window.try_find("reader-title").is_none(),
+            "the reader closed"
+        );
+    });
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
+async fn an_inbox_row_s_board_link_previews_its_board_but_the_row_does_not(
+    cx: &mut TestAppContext,
+) {
+    // The newest notice is in 휴지통, which the board page leaves out.
+    let seed = |store: &Store, board: &str| {
+        let (id, _) = store.upsert_article(board, &notice(0, BOARD_NOTICES[0]), false)?;
+        store.trash_documents(&[id]).map(drop)
+    };
+    let harness = Harness::open(
+        cx,
+        Start {
+            page: Page::Inbox,
+            extensions: &[extensions::NOTICES],
+            notices: &BOARD_NOTICES,
+            seed: Some(&seed),
+            ..Start::default()
+        },
+    )
+    .await;
+    let (board, source) = board_name(&harness);
+    harness
+        .until(cx, |window, _| row_titles(window) == BOARD_NOTICES[1..])
+        .await;
+    harness.settle_motion(cx);
+    let page = harness.read(cx, |window, _| title(window));
+
+    // The row's own title area shows no card.
+    harness.read(cx, |window, cx| {
+        let origin = row(window, BOARD_NOTICES[1]).bounds().origin;
+        window.pointer_move(origin + point(px(60.), px(18.)), None, cx);
+    });
+    wait(&harness, cx, 2 * OPEN_DELAY.as_millis() as u64);
+    assert!(no_preview(&harness, cx), "the row shows no card");
+
+    // Its board link does, by the pointer and by keyboard focus.
+    let link = |window: &mut Window| {
+        window
+            .within("page")
+            .find_all_by_label(&source)
+            .into_iter()
+            .find(|link| link.role() == Some(Role::Link))
+            .unwrap()
+    };
+    harness.read(cx, |window, cx| {
+        let at = link(window).bounds().center();
+        window.pointer_move(at, None, cx);
+    });
+    let card = until_preview(&harness, cx).await;
+    let label = card.label().unwrap().to_owned();
+    assert!(label.starts_with(&format!("{board}, ")), "{label}");
+    assert!(label.contains(" · 읽지 않은 공지 3개 · "), "{label}");
+    assert!(
+        label.ends_with(&format!(" · {} · {} · {}", listed(1), listed(2), listed(3))),
+        "the latest three outside 휴지통: {label}"
+    );
+    harness.read(cx, |window, cx| window.pointer_move(away(), None, cx));
+    harness.settle_motion(cx);
+    assert!(no_preview(&harness, cx));
+
+    tab_until(&harness, cx, "the row's board link", |window| {
+        focused(link(window))
+    });
+    until_preview(&harness, cx).await;
+    harness.press(cx, "escape");
+    harness.settle_motion(cx);
+    assert!(no_preview(&harness, cx), "Escape closes the card");
+    harness.read(cx, |window, _| {
+        assert!(focused(link(window)));
+        assert!(window.try_find("reader-title").is_none());
+        assert_eq!(title(window), page);
+    });
+    assert!(all_unread(&harness), "a preview marks nothing read");
+    harness.finish(cx).await;
+}
+
+const COURSE_DONE: &str = "운영체제";
+const LATE_TASK: &str = "실습 과제 0";
+
+/// Course A1 ([`COURSE`]) with one unread and one read notice, two open
+/// tasks, one open only until its late deadline and a submitted one; course B2 ([`COURSE_DONE`]) with only a
+/// submitted task.
+fn seed_courses(store: &Store, _: &str) -> Result<(), String> {
+    let course = |key: &str, name: &str| CourseInput {
+        key: key.into(),
+        name: name.into(),
+        year: today().year().into(),
+        term: "2".into(),
+    };
+    let task = |id: &str, title: &str, due: jiff::civil::Date, submitted: bool| TaskInput {
+        category: "report".into(),
+        item_id: id.into(),
+        label: "과제".into(),
+        title: title.into(),
+        due_at: Some(format!("{due}T23:59")),
+        submitted_at: submitted.then(|| format!("{}T10:00", today())),
+        pending: !submitted,
+        ..TaskInput::default()
+    };
+    store.subscribe("cybercampus", true)?;
+    store.cybercampus_set_courses(&[course("A1", COURSE), course("B2", COURSE_DONE)])?;
+    for index in 0..2 {
+        let mut article = notice(10 + index, &format!("{COURSE} 공지 {index}"));
+        article.category = Some(COURSE.into());
+        let (id, _) = store.upsert_article("cybercampus", &article, false)?;
+        if index == 1 {
+            store.set_document_state(id, Some(true), None)?;
+        }
+    }
+    store.cybercampus_replace_tasks(
+        "A1",
+        &[
+            task("2", "실습 과제 3", today() + 2.days(), false),
+            task("1", TASK, today() + 1.days(), false),
+            task("0", "실습 과제 1", today() + 3.days(), true),
+            // Due yesterday, open through tomorrow's late deadline.
+            TaskInput {
+                late_due_at: Some(format!("{}T23:59", today() + 1.days())),
+                pending: false,
+                ..task("3", LATE_TASK, today() - 1.days(), false)
+            },
+        ],
+    )?;
+    store.cybercampus_replace_tasks("B2", &[task("9", "기말 보고서", today() + 1.days(), true)])
+}
+
+/// "{M}월 {D}일 ({weekday}) 오후 11:59", the 과제·마감 page's wording.
+fn at_night(day: jiff::civil::Date) -> String {
+    let weekday =
+        ["일", "월", "화", "수", "목", "금", "토"][day.weekday().to_sunday_zero_offset() as usize];
+    format!("{}월 {}일 ({weekday}) 오후 11:59", day.month(), day.day())
+}
+
+#[gpui_kit::test]
+async fn a_task_s_course_link_previews_its_unread_notices_and_open_tasks(cx: &mut TestAppContext) {
+    let harness = Harness::open(
+        cx,
+        Start {
+            page: Page::Tasks,
+            extensions: &[extensions::CYBERCAMPUS],
+            seed: Some(&seed_courses),
+            ..Start::default()
+        },
+    )
+    .await;
+    let course_link = |window: &mut Window, name: &str| {
+        window
+            .within("page")
+            .find_all_by_label(name)
+            .into_iter()
+            .find(|link| link.role() == Some(Role::Link))
+    };
+    harness
+        .until(cx, |window, _| course_link(window, COURSE).is_some())
+        .await;
+    harness.settle_motion(cx);
+    tab_until(&harness, cx, "the course link", |window| {
+        course_link(window, COURSE).is_some_and(focused)
+    });
+    let card = until_preview(&harness, cx).await;
+    assert_eq!(card.role(), Some(Role::Tooltip));
+    assert_eq!(
+        card.label(),
+        Some(
+            format!(
+                "{COURSE}, 사이버캠퍼스 · 읽지 않은 공지 1개 · 과제 {LATE_TASK} 지각 제출 {}까지 · 과제 {TASK} 마감 {} · 과제 실습 과제 3 마감 {}",
+                at_night(today() + 1.days()),
+                at_night(today() + 1.days()),
+                at_night(today() + 2.days())
+            )
+            .as_str()
+        ),
+        "the open tasks, soonest first, the late one by its late deadline; the submitted one is left out"
+    );
+    assert_eq!(card.description(), None);
+    harness.press(cx, "escape");
+    harness.settle_motion(cx);
+    assert!(no_preview(&harness, cx), "Escape closes the card");
+
+    // A course with nothing left to do says so.
+    harness.read(cx, |window, cx| {
+        click(window, "제출했거나 마감이 지난 항목 2개", cx)
+    });
+    harness
+        .until(cx, |window, _| course_link(window, COURSE_DONE).is_some())
+        .await;
+    harness.settle_motion(cx);
+    tab_until(&harness, cx, "the other course link", |window| {
+        course_link(window, COURSE_DONE).is_some_and(focused)
+    });
+    let card = until_preview(&harness, cx).await;
+    assert_eq!(
+        card.label(),
+        Some(format!("{COURSE_DONE}, 사이버캠퍼스 · 읽지 않은 공지 0개").as_str())
+    );
+    assert_eq!(card.description(), Some("해야 할 일이 없습니다."));
+    assert_eq!(
+        harness.read(cx, |window, _| title(window)).as_deref(),
+        Some("과제·마감")
+    );
     harness.finish(cx).await;
 }
