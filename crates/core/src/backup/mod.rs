@@ -819,6 +819,8 @@ impl Operation {
     }
 }
 
+mod models;
 mod restore;
+use models::reconcile_model_inventory;
 use restore::*;
 pub use restore::{recover_pending_restore, remove_stale_backup_snapshots, RestoreOutcome};
