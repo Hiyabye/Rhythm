@@ -129,6 +129,7 @@ impl EntryRow<'_> {
                                     .max_w_full()
                                     .whitespace_normal()
                                     .line_clamp(2)
+                                    .text_ellipsis()
                                     .when(self.unread, |title| {
                                         title.font_weight(crate::fonts::weight(650))
                                     })
