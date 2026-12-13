@@ -79,6 +79,8 @@ pub mod intelligence;
 mod intelligence_tests;
 pub mod meals;
 pub mod notice_dates;
+#[cfg(test)]
+mod notice_dates_tests;
 #[cfg(any(windows, test, feature = "test-support"))]
 pub mod notification_activation;
 pub mod personalization;
@@ -90,6 +92,8 @@ mod proactive_tests;
 pub mod studium;
 pub mod studium_alerts;
 pub mod trash;
+#[cfg(test)]
+mod trash_tests;
 /// A fresh store in a temporary directory that lives as long as the guard.
 #[cfg(any(test, feature = "test-support"))]
 pub fn temp_store() -> (tempfile::TempDir, Store) {
