@@ -268,19 +268,19 @@ fn path_entry(state: State, launcher: Option<&Path>, enabled: bool) -> State {
     if cfg!(test) {
         return state;
     }
-    match (&state, enabled) {
+    match (state, enabled) {
         (State::Installed, true) => match rhythm_core::windows_path::add(folder) {
-            Ok(()) => state,
+            Ok(()) => State::Installed,
             Err(error) => State::Failed(error),
         },
         (State::Removed, false) => {
             let _ = fs::remove_dir(folder);
             match rhythm_core::windows_path::remove(folder) {
-                Ok(()) => state,
+                Ok(()) => State::Removed,
                 Err(error) => State::Failed(error),
             }
         }
-        _ => state,
+        (state, _) => state,
     }
 }
 
