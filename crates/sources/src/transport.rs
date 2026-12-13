@@ -130,22 +130,28 @@ impl Client {
         if max_bytes == 0 || max_bytes > 20 * 1024 * 1024 {
             return Err("허용된 다운로드 크기를 초과했습니다.".into());
         }
-        let _permit = tokio::select! {value=self.inflight.acquire()=>value.map_err(|_|"다운로드 작업이 종료되었습니다.")?, _=cancelled(cancel)=>return Err("사용자가 동기화를 중단했습니다.".into())};
+        let _permit = tokio::select! {
+            value = self.inflight.acquire() => value.map_err(|_| "다운로드 작업이 종료되었습니다.")?,
+            _ = cancelled(cancel) => return Err(CANCELLED.into()),
+        };
         let attempts = if is_studium(access) { 1 } else { 3 };
         for attempt in 0..attempts {
             if cancel.load(Ordering::Acquire) {
-                return Err("사용자가 동기화를 중단했습니다.".into());
+                return Err(CANCELLED.into());
             }
             let outcome = tokio::select! {
-                result=self.attempt(url,validators.clone(),max_bytes,cancel,access)=>result,
-                _=cancelled(cancel)=>return Err("사용자가 동기화를 중단했습니다.".into()),
+                result = self.attempt(url, validators.clone(), max_bytes, cancel, access) => result,
+                _ = cancelled(cancel) => return Err(CANCELLED.into()),
             };
             match outcome {
                 Ok(value) => return Ok(value),
                 Err(Failure::Fatal(message)) => return Err(message),
                 Err(Failure::Retry(message)) if attempt + 1 == attempts => return Err(message),
                 Err(Failure::Retry(_)) => {
-                    tokio::select! {_=tokio::time::sleep(Duration::from_secs(1<<attempt))=>{},_=cancelled(cancel)=>return Err("사용자가 동기화를 중단했습니다.".into())}
+                    tokio::select! {
+                        _ = tokio::time::sleep(Duration::from_secs(1 << attempt)) => {}
+                        _ = cancelled(cancel) => return Err(CANCELLED.into()),
+                    }
                 }
             }
         }
@@ -165,9 +171,15 @@ impl Client {
             .entry(server)
             .or_insert_with(|| Arc::new(Mutex::new(Instant::now() - Duration::from_secs(1))))
             .clone();
-        let mut last = tokio::select! {last=gate.lock_owned()=>last,_=cancelled(cancel)=>return Err(Failure::Fatal("사용자가 동기화를 중단했습니다.".into()))};
+        let mut last = tokio::select! {
+            last = gate.lock_owned() => last,
+            _ = cancelled(cancel) => return Err(Failure::Fatal(CANCELLED.into())),
+        };
         let delay = Duration::from_millis(650).saturating_sub(last.elapsed());
-        tokio::select! {_=tokio::time::sleep(delay)=>{},_=cancelled(cancel)=>return Err(Failure::Fatal("사용자가 동기화를 중단했습니다.".into()))};
+        tokio::select! {
+            _ = tokio::time::sleep(delay) => {}
+            _ = cancelled(cancel) => return Err(Failure::Fatal(CANCELLED.into())),
+        };
         *last = Instant::now();
         Ok(last)
     }
@@ -213,13 +225,12 @@ impl Client {
     }
     async fn attempt(
         &self,
-        original: &Url,
+        url: &Url,
         validators: Option<(Option<String>, Option<String>)>,
         max_bytes: usize,
         cancel: &AtomicBool,
         access: Access,
     ) -> Result<Fetch, Failure> {
-        let url = original;
         validate(url, access).map_err(|error| Failure::Fatal(error.into()))?;
         let host = url
             .host_str()
@@ -263,16 +274,14 @@ impl Client {
         if is_studium(access) {
             request = request.header(header::CACHE_CONTROL, "no-cache");
         }
-        // Conditional headers are tied to the original document, never forwarded
-        // across an origin-changing redirect.
-        if url.origin() == original.origin() {
-            if let Some((etag, last_modified)) = &validators {
-                if let Some(etag) = etag {
-                    request = request.header(header::IF_NONE_MATCH, etag);
-                }
-                if let Some(last_modified) = last_modified {
-                    request = request.header(header::IF_MODIFIED_SINCE, last_modified);
-                }
+        // Redirects are returned, never followed, so the validators always
+        // go to the document they belong to.
+        if let Some((etag, last_modified)) = &validators {
+            if let Some(etag) = etag {
+                request = request.header(header::IF_NONE_MATCH, etag);
+            }
+            if let Some(last_modified) = last_modified {
+                request = request.header(header::IF_MODIFIED_SINCE, last_modified);
             }
         }
         let response = tokio::time::timeout(HEADER_WAIT, self.send(request, access))
@@ -289,14 +298,9 @@ impl Client {
             && (status.is_redirection() || status.is_client_error())
             && !matches!(status.as_u16(), 401 | 403 | 429)
         {
-            return Ok(Fetch::Body {
-                bytes: Vec::new(),
-                etag: None,
-                last_modified: None,
-                mime: Some("text/plain".into()),
-            });
+            return Ok(no_robots_rules());
         }
-        if [301, 302, 307, 308].contains(&status.as_u16()) || status.as_u16() == 303 {
+        if [301, 302, 303, 307, 308].contains(&status.as_u16()) {
             if is_studium(access) {
                 return Err(Failure::Fatal(
                     "좌석 서버의 이동 응답을 거부했습니다.".into(),
@@ -340,12 +344,7 @@ impl Client {
         // Authentication failures and rate limits must never become allow-all.
         if is_studium(access) && url.path() == "/robots.txt" && matches!(status.as_u16(), 404 | 410)
         {
-            return Ok(Fetch::Body {
-                bytes: Vec::new(),
-                etag: None,
-                last_modified: None,
-                mime: Some("text/plain".into()),
-            });
+            return Ok(no_robots_rules());
         }
         // A school host that has no robots.txt at all (#80 step 4):
         // only these exact hosts, only for a missing file.
@@ -356,12 +355,7 @@ impl Client {
                 .host_str()
                 .is_some_and(|host| ABSENT_ROBOTS_HOSTS.contains(&host))
         {
-            return Ok(Fetch::Body {
-                bytes: Vec::new(),
-                etag: None,
-                last_modified: None,
-                mime: Some("text/plain".into()),
-            });
+            return Ok(no_robots_rules());
         }
         // RFC 9309: an unavailable (4xx) robots.txt places no restrictions. Only
         // other hosts get this reading; a school host's error stays an error.
@@ -371,12 +365,7 @@ impl Client {
             && validate_url(url).is_err()
             && third_party_image(url)
         {
-            return Ok(Fetch::Body {
-                bytes: Vec::new(),
-                etag: None,
-                last_modified: None,
-                mime: Some("text/plain".into()),
-            });
+            return Ok(no_robots_rules());
         }
         if !status.is_success() {
             return Err(Failure::Fatal(FetchError::http(
@@ -428,7 +417,7 @@ impl Client {
             }
             bytes.extend_from_slice(&chunk);
             if cancel.load(Ordering::Acquire) {
-                return Err(Failure::Fatal("사용자가 동기화를 중단했습니다.".into()));
+                return Err(Failure::Fatal(CANCELLED.into()));
             }
         }
         Ok(Fetch::Body {
@@ -442,6 +431,16 @@ impl Client {
 enum Failure {
     Fatal(FetchError),
     Retry(FetchError),
+}
+/// An empty robots.txt: the answer for the exact cases where a missing file
+/// means no rules.
+fn no_robots_rules() -> Fetch {
+    Fetch::Body {
+        bytes: Vec::new(),
+        etag: None,
+        last_modified: None,
+        mime: Some("text/plain".into()),
+    }
 }
 async fn cancelled(cancel: &AtomicBool) {
     while !cancel.load(Ordering::Acquire) {
@@ -511,16 +510,17 @@ fn studium_root() -> Result<reqwest::Certificate, String> {
     reqwest::Certificate::from_pem(STUDIUM_ROOT)
         .map_err(|_| "좌석 서버 인증서 정보를 준비하지 못했습니다.".into())
 }
-/// A 429 response. The sync stops the board on it instead of requesting the
-/// rest of the page from a server that asked it to slow down.
 /// A response over the caller's byte limit.
 pub const TOO_LARGE: &str = "파일이 다운로드 크기 제한을 초과했습니다.";
+/// A 429 response. The sync stops the board on it instead of requesting the
+/// rest of the page from a server that asked it to slow down.
 pub const RATE_LIMITED: &str =
     "학교 서버가 요청을 제한했습니다. 잠시 기다린 후 다시 동기화해 주세요.";
 /// Message for an unsuccessful HTTP status.
 pub fn http_refused(status: u16) -> String {
     format!("공개 자료에 접근할 수 없습니다. (HTTP {status})")
 }
+const CANCELLED: &str = "사용자가 동기화를 중단했습니다.";
 const TIMED_OUT: &str = "학교 서버 응답 시간이 초과되었습니다.";
 /// Time for the response headers, and the longest pause within a body.
 const HEADER_WAIT: Duration = Duration::from_secs(20);
