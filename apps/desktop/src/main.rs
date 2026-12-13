@@ -271,7 +271,7 @@ mod packaging_tests {
             !button.contains(".hover(|this| {"),
             "vendored Button switches hover colors instantly again"
         );
-        let motion = include_str!("motion.rs");
+        let motion = include_str!("motion/mod.rs");
         for constant in [
             "RHYTHM_HOVER_IN_MS: u64 = 80;",
             "RHYTHM_HOVER_OUT_MS: u64 = 180;",

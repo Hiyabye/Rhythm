@@ -103,11 +103,15 @@ pub(crate) struct Card {
     pub(crate) excerpt: Option<String>,
 }
 
-/// One line of a card's list: a title and its date or deadline.
+/// One item of a card's list: a title and its date or deadline.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Entry {
     pub(crate) title: String,
     pub(crate) when: String,
+    /// `when` goes on its own line under the title, which then gets the
+    /// card's full width: a task's deadline is too long to share a line. A
+    /// notice's short date stays beside its title.
+    pub(crate) stacked: bool,
 }
 
 impl Card {
@@ -136,6 +140,7 @@ impl Card {
             .map(|item| Entry {
                 title: item.title.clone(),
                 when: clock::archive_date(Some(&item.published_at), None),
+                stacked: false,
             })
             .collect();
         Self {
@@ -179,6 +184,7 @@ impl Card {
                 Entry {
                     title: task_title(task),
                     when,
+                    stacked: true,
                 }
             })
             .collect();
@@ -293,32 +299,12 @@ impl Card {
             })
             .when(!self.entries.is_empty(), |card| {
                 card.child(
-                    div()
-                        .v_flex()
-                        .mt(px(4.))
-                        .gap(px(4.))
-                        .children(self.entries.iter().map(|entry| {
-                            text::META
-                                .apply(div())
-                                .h_flex()
-                                .items_baseline()
-                                .gap(px(8.))
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .text_color(palette.text)
-                                        .truncate()
-                                        .child(entry.title.clone()),
-                                )
-                                .child(
-                                    div()
-                                        .flex_shrink_0()
-                                        .text_color(palette.secondary)
-                                        .tabular()
-                                        .child(entry.when.clone()),
-                                )
-                        })),
+                    div().v_flex().mt(px(4.)).gap(px(4.)).children(
+                        self.entries
+                            .iter()
+                            .enumerate()
+                            .map(|(index, entry)| entry.render(index, palette)),
+                    ),
                 )
             })
             .when_some(self.excerpt.clone(), |card, excerpt| {
@@ -332,6 +318,34 @@ impl Card {
                         .child(excerpt),
                 )
             })
+    }
+}
+
+impl Entry {
+    fn render(&self, index: usize, palette: &Palette) -> a11y::Node {
+        let title = div()
+            .id(("preview-entry-title", index))
+            .test_support()
+            .min_w_0()
+            .text_color(palette.text)
+            .truncate()
+            .child(self.title.clone());
+        let when = div()
+            .id(("preview-entry-when", index))
+            .test_support()
+            .text_color(palette.secondary)
+            .tabular()
+            .child(self.when.clone());
+        let row = text::META.apply(div().id(("preview-entry", index)).test_support());
+        if self.stacked {
+            row.v_flex().child(title).child(when.whitespace_normal())
+        } else {
+            row.h_flex()
+                .items_baseline()
+                .gap(px(8.))
+                .child(title.flex_1())
+                .child(when.flex_shrink_0())
+        }
     }
 }
 

@@ -1,0 +1,427 @@
+//! The page under the sidebar: making each page's view when it opens, the
+//! reader over it, navigation and where focus lands.
+
+use super::{MainWindow, PageFocus};
+use crate::{
+    a11y,
+    archive::{self, ArchiveList, ListEvent},
+    calendar::TodoPrefill,
+    meals::{MealsEvent, MealsPage},
+    nav::{self, Link, Page, Pane},
+    reader::{NoticeReader, ReaderEvent},
+    sidebar,
+    studium::{StudiumEvent, StudiumPage},
+    tasks::{TasksEvent, TasksPage},
+    today::{Today, TodayEvent},
+};
+use gpui_kit::*;
+use rhythm_core::extensions;
+
+impl MainWindow {
+    /// Opens a notice (a revision of it, or the latest) in the reader;
+    /// focus returns to `opener` when it closes, else to the notice's row.
+    pub(super) fn open_reader(
+        &mut self,
+        id: i64,
+        revision: Option<i64>,
+        opener: a11y::Opener,
+        cx: &mut Context<Self>,
+    ) {
+        let enabled = self.enabled();
+        let clock = self.clock();
+        let scroll = self.scroll.clone();
+        let owner = cx.weak_entity();
+        let reader = cx.new(|cx| {
+            let mut reader = NoticeReader::new(id, revision, enabled, clock, scroll, owner, cx);
+            reader.set_sources(self.sources.clone(), cx);
+            reader
+        });
+        let subscription = cx.subscribe(&reader, |this, _, event, cx| match event {
+            ReaderEvent::Close => {
+                this.reader = None;
+                this.route = None;
+                this.focus_to = Some(match this.reader_return.take() {
+                    Some((opener, notice)) => PageFocus::Return { opener, notice },
+                    None => PageFocus::Main,
+                });
+                // Back where the row was; a reader opened by a notification
+                // starts its page at the top.
+                this.scroll
+                    .set_offset(this.page_offset.take().unwrap_or_default());
+                this.refresh_after_reader_write(cx);
+                cx.notify();
+            }
+            ReaderEvent::Open(id) => {
+                this.route = None;
+                // Its button goes with this reader: focus returns to the
+                // new notice's row.
+                this.open_reader(*id, None, a11y::Opener::default(), cx);
+                cx.notify();
+            }
+            ReaderEvent::Calendar(prefill) => this.open_calendar_prefill(prefill, cx),
+            ReaderEvent::Link(link) => this.open_link(link, cx),
+        });
+        self.reader = Some((reader, subscription));
+        self.reader_return = Some((opener, id));
+        // The page under the reader keeps its view but not its motion
+        // state, so a stored page turn or month slide would replay over
+        // the return from the left.
+        if let Some((list, _)) = &self.list {
+            list.update(cx, |list, _| list.settle_rows());
+        }
+        self.calendar
+            .update(cx, |calendar, _| calendar.settle_month());
+        // A notice starts at its top.
+        self.scroll.set_offset(point(px(0.), px(0.)));
+    }
+
+    /// Rereads the sidebar, list and calendar when a reader write finishes,
+    /// even when the reader has closed.
+    pub(crate) fn refresh_after_reader_write(&mut self, cx: &mut Context<Self>) {
+        self.refresh_context(cx);
+        self.refresh_list(cx);
+        self.calendar.update(cx, |calendar, cx| calendar.reload(cx));
+    }
+
+    /// The reader's read mark: the list's row reads 읽음 at once, then
+    /// everything rereads as after any reader write.
+    pub(crate) fn reader_marked_read(&mut self, id: i64, cx: &mut Context<Self>) {
+        if let Some((list, _)) = &self.list {
+            list.update(cx, |list, cx| list.show_read(id, cx));
+        }
+        self.refresh_after_reader_write(cx);
+    }
+
+    pub(super) fn refresh_list(&mut self, cx: &mut Context<Self>) {
+        if let Some((list, _)) = &self.list {
+            list.update(cx, |list, cx| list.refresh(cx));
+        }
+    }
+
+    /// Makes the list of a list page, or drops it on another page.
+    pub(super) fn sync_list(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !archive::lists(self.page) {
+            self.list = None;
+            return;
+        }
+        if self
+            .list
+            .as_ref()
+            .is_some_and(|(list, _)| list.read(cx).page() == self.page)
+        {
+            return;
+        }
+        let (page, enabled, clock) = (self.page, self.enabled(), self.clock());
+        let (scope, category) = (self.scope.clone(), self.scope_category.clone());
+        let list = cx.new(|cx| ArchiveList::new(page, scope, category, enabled, clock, window, cx));
+        let feed = self.feed.clone();
+        list.update(cx, |list, cx| {
+            list.set_feed(feed, cx);
+            list.set_link_sources(self.sources.clone(), cx);
+        });
+        let subscription =
+            cx.subscribe_in(&list, window, |this, _, event, window, cx| match event {
+                ListEvent::Open(id) => {
+                    this.open_row(*id, a11y::Opener::record(window, cx), cx);
+                }
+                ListEvent::Link(link) => this.open_link(link, cx),
+                ListEvent::Changed => this.refresh_context(cx),
+                ListEvent::Paged => this.scroll.set_offset(point(px(0.), px(0.))),
+                ListEvent::Settings(pane) => this.open_settings(*pane, cx),
+                ListEvent::Scope(scope, category) => {
+                    this.scope = scope.clone();
+                    this.scope_category = category.clone();
+                    cx.notify();
+                }
+            });
+        self.list = Some((list, subscription));
+    }
+
+    pub(super) fn sync_today(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.page != Page::Today || self.snapshot.is_none() {
+            self.today = None;
+            return;
+        }
+        let (today, _) = self.today.get_or_insert_with(|| {
+            let today = cx.new(|cx| Today::new(cx));
+            let subscription =
+                cx.subscribe_in(&today, window, |this, _, event, window, cx| match event {
+                    TodayEvent::Open(id) => {
+                        this.open_row(*id, a11y::Opener::record(window, cx), cx)
+                    }
+                    TodayEvent::Tasks(key) => {
+                        if this.reachable(Page::Tasks) {
+                            this.navigate(Page::Tasks, String::new(), String::new(), cx);
+                            this.sync_tasks_page(cx);
+                            if let Some((page, _)) = &this.tasks_page {
+                                page.update(cx, |page, cx| {
+                                    page.reveal_task(key.clone(), this.main_focus.clone(), cx);
+                                });
+                            }
+                        }
+                    }
+                    TodayEvent::Inbox => {
+                        if nav::shown(Page::Inbox, &this.enabled(), this.trashed()) {
+                            this.navigate(Page::Inbox, String::new(), String::new(), cx);
+                        }
+                    }
+                    TodayEvent::Link(link) => this.open_link(link, cx),
+                    TodayEvent::CalendarDay(day) => this.open_link(&Link::Day(day.clone()), cx),
+                    TodayEvent::Settings(pane) => this.open_settings(*pane, cx),
+                    TodayEvent::Setup => this.resume_setup(cx),
+                    TodayEvent::RetryContext => this.refresh_context(cx),
+                });
+            // The wide agenda is a sibling of the page scroll, so repaint
+            // the window when its data changes.
+            let repaint = cx.observe(&today, |_, _, cx| cx.notify());
+            (today, [subscription, repaint])
+        });
+        let today = today.clone();
+        let enabled = self.enabled();
+        let archive_empty = self
+            .summary
+            .as_ref()
+            .is_some_and(|summary| summary.documents == 0);
+        let tasks = self
+            .show_tasks(enabled.contains(&extensions::CYBERCAMPUS))
+            .then(|| self.tasks.clone());
+        today.update(cx, |today, cx| {
+            today.set_context_error(
+                self.context_error
+                    .as_ref()
+                    .or(self.status_error.as_ref())
+                    .cloned(),
+                cx,
+            );
+            today.update_context(
+                &enabled,
+                archive_empty,
+                &self.sources,
+                tasks,
+                self.clock(),
+                cx,
+            );
+        });
+    }
+
+    pub(super) fn open_row(&mut self, id: i64, opener: a11y::Opener, cx: &mut Context<Self>) {
+        self.page_offset = Some(self.scroll.offset());
+        self.route = None;
+        self.open_reader(id, None, opener, cx);
+        cx.notify();
+    }
+
+    /// Follows a board, course or date link shown on a page (#587); a
+    /// target that is no longer reachable leaves the page as it is.
+    pub(crate) fn open_link(&mut self, link: &Link, cx: &mut Context<Self>) {
+        let Some((page, scope, category)) =
+            sidebar::link_target(link, &self.enabled(), &self.sources)
+        else {
+            return;
+        };
+        self.navigate(page, scope, category, cx);
+        if let Link::Day(day) = link {
+            self.calendar
+                .update(cx, |calendar, cx| calendar.show_day(day, cx));
+        }
+    }
+
+    fn open_calendar_prefill(&mut self, prefill: &TodoPrefill, cx: &mut Context<Self>) {
+        if self.reachable(Page::Calendar) {
+            self.navigate(Page::Calendar, String::new(), String::new(), cx);
+            self.scroll.set_offset(Point::default());
+            self.calendar
+                .update(cx, |calendar, cx| calendar.prefill(prefill.clone(), cx));
+        }
+    }
+
+    pub(super) fn sync_tasks_page(&mut self, cx: &mut Context<Self>) {
+        if self.page != Page::Tasks || self.snapshot.is_none() || self.reader.is_some() {
+            self.tasks_page = None;
+            return;
+        }
+        let enabled = self.enabled();
+        let calendar = self.reachable(Page::Calendar);
+        let clock = self.clock();
+        let (page, _) = self.tasks_page.get_or_insert_with(|| {
+            let page = cx.new(|cx| TasksPage::new(calendar, clock, cx));
+            let subscription = cx.subscribe(&page, |this, _, event, cx| match event {
+                TasksEvent::Settings => this.open_settings(Pane::Cybercampus, cx),
+                TasksEvent::Calendar(prefill) => this.open_calendar_prefill(prefill, cx),
+                TasksEvent::Link(link) => this.open_link(link, cx),
+            });
+            (page, subscription)
+        });
+        page.update(cx, |page, cx| {
+            page.set_context(calendar, clock, enabled, &self.sources, cx);
+        });
+    }
+
+    pub(super) fn sync_studium(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.page != Page::Studium || self.snapshot.is_none() || self.reader.is_some() {
+            self.studium = None;
+            return;
+        }
+        let proactive = self.enabled().contains(&extensions::PROACTIVE);
+        let clock = self.clock();
+        let (page, _) = self.studium.get_or_insert_with(|| {
+            let page = cx.new(|cx| StudiumPage::new(proactive, clock, window, cx));
+            let subscription = cx.subscribe(&page, |this, _, event, cx| match event {
+                StudiumEvent::Settings => {
+                    let pane = if this.enabled().contains(&extensions::PROACTIVE) {
+                        Pane::Notifications
+                    } else {
+                        Pane::Extensions
+                    };
+                    this.open_settings(pane, cx);
+                }
+                StudiumEvent::Activation(activation) => this.follow_activation(activation, cx),
+            });
+            (page, subscription)
+        });
+        page.update(cx, |page, cx| page.set_context(proactive, clock, cx));
+    }
+
+    pub(super) fn sync_meals(&mut self, cx: &mut Context<Self>) {
+        if self.page != Page::Meals || self.snapshot.is_none() || self.reader.is_some() {
+            self.meals = None;
+            return;
+        }
+        let notices = self.enabled().contains(&extensions::NOTICES);
+        let clock = self.clock();
+        let (page, _) = self.meals.get_or_insert_with(|| {
+            let page = cx.new(|cx| MealsPage::new(notices, clock, cx));
+            let subscription = cx.subscribe(&page, |this, _, event, cx| match event {
+                MealsEvent::Settings => this.open_settings(Pane::Extensions, cx),
+            });
+            (page, subscription)
+        });
+        page.update(cx, |page, cx| page.set_context(notices, clock, cx));
+    }
+
+    /// Opens a page from the sidebar, optionally scoped to a board, group or
+    /// course; it starts with no filters.
+    pub(crate) fn navigate(
+        &mut self,
+        page: Page,
+        scope: String,
+        category: String,
+        cx: &mut Context<Self>,
+    ) {
+        if page != Page::Tasks {
+            self.tasks_page = None;
+        }
+        if page != Page::Studium {
+            self.studium = None;
+        }
+        if page != Page::Meals {
+            self.meals = None;
+        }
+        self.page = page;
+        self.notice = None;
+        self.scope = scope;
+        self.scope_category = category;
+        self.route = None;
+        self.reader = None;
+        self.list = None;
+        self.page_offset = None;
+        self.reveal_history = false;
+        self.reader_return = None;
+        // The new page starts at its top, with focus on the page
+        // column. The page left takes its controls, text fields included,
+        // with it, so this takes focus from nothing the user still uses.
+        self.scroll.set_offset(Point::default());
+        self.focus_to = Some(PageFocus::Main);
+        self.refresh_context(cx);
+        cx.notify();
+    }
+
+    /// A settings pane opened from elsewhere, with focus on
+    /// its title.
+    pub(super) fn open_settings(&mut self, pane: Pane, cx: &mut Context<Self>) {
+        self.navigate(Page::Settings(pane), String::new(), String::new(), cx);
+        self.focus_to = Some(PageFocus::PaneTitle);
+    }
+
+    /// Moves focus where the last page change, pane opening or reader close
+    /// sends it, once the page it lands on has been made.
+    pub(super) fn apply_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(request) = self.focus_to.take() else {
+            return;
+        };
+        let target = match request {
+            PageFocus::Main => self.main_focus.clone(),
+            PageFocus::PaneTitle => self.pane_title_focus.clone(),
+            PageFocus::About => self.about_focus.clone(),
+            // A reader opened meanwhile takes focus itself.
+            PageFocus::Return { .. } if self.reader.is_some() => return,
+            PageFocus::Return { opener, notice } => opener
+                .handle()
+                .or_else(|| self.notice_focus(notice, cx))
+                .or_else(|| self.fallback_focus(cx).into_iter().next())
+                .unwrap_or_else(|| self.main_focus.clone()),
+        };
+        a11y::focus(&target, window, cx);
+    }
+
+    /// The row or pick of notice `id` on the page under the reader.
+    fn notice_focus(&self, id: i64, cx: &App) -> Option<FocusHandle> {
+        if let Some((list, _)) = &self.list {
+            return list.read(cx).row_focus(id, cx);
+        }
+        match &self.today {
+            Some((today, _)) if self.page == Page::Today => today.read(cx).pick_focus(id, cx),
+            _ => None,
+        }
+    }
+
+    /// Where focus goes when the element it was on is gone: the list's
+    /// heading, 오늘's or the calendar day's, else the page
+    /// column.
+    pub(super) fn fallback_focus(&self, cx: &App) -> Vec<FocusHandle> {
+        let mut targets = Vec::new();
+        if self.reader.is_none() {
+            if let Some((list, _)) = &self.list {
+                targets.push(list.read(cx).heading_focus());
+            } else if let (Page::Today, Some((today, _))) = (self.page, &self.today) {
+                targets.push(today.read(cx).heading_focus());
+            } else if self.page == Page::Calendar {
+                targets.push(self.calendar.read(cx).day_heading());
+            }
+        }
+        targets.push(self.main_focus.clone());
+        targets
+    }
+
+    pub(super) fn trashed(&self) -> u64 {
+        self.summary.as_ref().map_or(0, |summary| summary.trashed)
+    }
+
+    /// Whether `page` can stay open: its extension is on (or 휴지통 still
+    /// holds notices), or 받은 소식 is scoped to a subscribed board, which
+    /// keeps it for Cybercampus alone.
+    pub(super) fn reachable(&self, page: Page) -> bool {
+        nav::shown(page, &self.enabled(), self.trashed())
+            || (page == Page::Inbox && sidebar::keeps_inbox(&self.scope, &self.sources))
+    }
+
+    /// Leaves a page whose extension was turned off or an emptied 휴지통.
+    pub(super) fn leave_unreachable(&mut self) {
+        if !self.reachable(self.page) {
+            self.page = Page::Today;
+            self.scope.clear();
+            self.scope_category.clear();
+            self.reader = None;
+            self.reader_return = None;
+            self.focus_to = Some(PageFocus::Main);
+        }
+    }
+
+    pub(super) fn show_tasks(&self, cybercampus: bool) -> bool {
+        cybercampus
+            && self
+                .sources
+                .iter()
+                .any(|source| source.subscribed && sidebar::is_cybercampus(source))
+    }
+}

@@ -6,6 +6,7 @@
 //! fold under their first row and search adds notices similar in meaning.
 
 mod format;
+mod rows;
 mod view;
 
 use crate::{

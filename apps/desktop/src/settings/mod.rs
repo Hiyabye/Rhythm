@@ -1,8 +1,8 @@
 //! The 설정 page (#351) has the pane list, the pane frame (title, loading
 //! line, save notice) and the 확장 기능 and 일반 panes. 데이터 및 정보 is in
-//! `data.rs`, 알림·백그라운드 in `proactive.rs`, 개인화 in `personalization.rs`
-//! (its picker in `interest_picker.rs`), AI in `ai.rs`, 게시판 and
-//! 사이버캠퍼스 in `feed.rs` (공지 피드) and `boards.rs` (the board manager),
+//! `data.rs`, 알림·백그라운드 in `proactive/`, 개인화 in `personalization/`
+//! (its picker in `interest_picker.rs`), AI in `ai/`, 게시판 and
+//! 사이버캠퍼스 in `feed.rs` (공지 피드) and `boards/` (the board manager),
 //! the shared rows and controls in `widgets.rs`.
 
 pub(crate) mod agent;
