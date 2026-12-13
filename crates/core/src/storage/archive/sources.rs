@@ -1,6 +1,6 @@
 //! Boards and their settings groups: catalog refresh, subscriptions, the
 //! effective subscription under groups, collection progress and skipped notices.
-use super::super::{feed::state::FAILING_AFTER, Store, NOW};
+use super::super::{feed::state::FAILING_AFTER, is_sha256_hex, Store, NOW};
 use super::{public_url, require_changed, valid_id};
 use crate::archive::model::*;
 use rusqlite::{params, Row};
@@ -247,7 +247,7 @@ impl Store {
             || !public_url(&entry.url)
             || reason.trim().is_empty()
             || reason.len() > 1024
-            || response_sha256.len() != 64
+            || !is_sha256_hex(response_sha256)
         {
             return Err("가져오지 못한 공지 정보를 확인해 주세요.".into());
         }
