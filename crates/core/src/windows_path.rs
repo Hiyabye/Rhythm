@@ -82,8 +82,8 @@ mod registry {
                 if !matches!(kind, Type::String | Type::ExpandString) {
                     return Err("PATH 값의 형식을 읽을 수 없어 바꾸지 않았습니다.".into());
                 }
-                let text = registry_string(&value.to_vec())
-                    .ok_or("PATH 값을 읽을 수 없어 바꾸지 않았습니다.")?;
+                let text =
+                    registry_string(&value).ok_or("PATH 값을 읽을 수 없어 바꾸지 않았습니다.")?;
                 (kind, text)
             }
             Err(error) if error.code() == ERROR_FILE_NOT_FOUND.to_hresult() => {
