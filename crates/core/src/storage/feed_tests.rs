@@ -398,7 +398,7 @@ fn a_snapshot_removes_only_notices_that_came_from_the_feed() {
 }
 
 #[test]
-fn a_v1_notice_keeps_its_body_when_the_feed_describes_the_same_revision() {
+fn a_notice_archived_before_the_feed_keeps_its_body_when_the_feed_describes_the_same_revision() {
     let (_directory, store) = database();
     let same = article("same", "같은 본문");
     let changed = article("changed", "예전 본문");
@@ -1250,7 +1250,7 @@ fn only_pending_feed_notices_are_fetched_and_a_pdf_body_keeps_the_feed_hash() {
             &Default::default(),
         )
         .unwrap();
-    // A v1 body is here, and the school deleted the saved notice.
+    // A body archived before the feed is here, and the school deleted the saved notice.
     assert!(store
         .pending_body(document(&store, "v1"))
         .unwrap()
@@ -2198,4 +2198,211 @@ fn a_feed_summary_leaves_out_image_placeholders() {
         })
         .unwrap();
     assert_eq!(stored, notice.excerpt, "the mirror keeps the feed's text");
+}
+
+/// A local model's vector and category for `document`'s latest revision.
+fn local_vector(store: &Store, document: i64) {
+    store
+        .connection
+        .execute_batch(&format!(
+            "INSERT INTO notice_embeddings(document_id,revision_id,model_sha256,dim,vector)
+               SELECT {document},MAX(id),'{model}',1,x'0000803f' FROM document_revisions WHERE document_id={document};
+             INSERT INTO notice_classifications(document_id,revision_id,model_sha256,config_hash,category,score,margin,low_confidence)
+               SELECT {document},MAX(id),'{model}','{config}','장학',0.9,0.2,0 FROM document_revisions WHERE document_id={document};",
+            model = "b".repeat(64),
+            config = "c".repeat(64),
+        ))
+        .unwrap();
+}
+fn local_vectors(store: &Store, document: i64) -> (i64, i64) {
+    let count = |table: &str| -> i64 {
+        store
+            .connection
+            .query_row(
+                &format!("SELECT COUNT(*) FROM {table} WHERE document_id=?1"),
+                [document],
+                |r| r.get(0),
+            )
+            .unwrap()
+    };
+    (count("notice_embeddings"), count("notice_classifications"))
+}
+
+#[test]
+fn opening_a_feed_notice_drops_only_its_local_vectors_of_the_excerpt() {
+    let (_directory, store) = database();
+    let body = "2026년 11월 25일까지 신청서를 제출하세요.";
+    let notice = feed_notice("1", body);
+    let other = feed_notice("2", "다른 공지");
+    store
+        .feed_apply_snapshot(
+            3,
+            &[
+                upsert(1, &notice),
+                upsert(2, &other),
+                embedding(3, &notice, 0),
+            ],
+            &vectors(1),
+        )
+        .unwrap();
+    let (id, other) = (document(&store, "1"), document(&store, "2"));
+    local_vector(&store, id);
+    local_vector(&store, other);
+
+    store
+        .fill_feed_body(id, &fetched("1", body, &[ATTACHMENT]), true)
+        .unwrap();
+    // The excerpt's local vector is recomputed from the body; the feed's
+    // vector and other notices' vectors stay.
+    assert_eq!(local_vectors(&store, id), (0, 0));
+    assert_eq!(local_vectors(&store, other), (1, 1));
+    assert_eq!(count(&store, "SELECT COUNT(*) FROM feed_embeddings"), 1);
+}
+
+/// `(revision, status, local_path)` of each resource row of `document`.
+fn resource_rows(store: &Store, document: i64) -> Vec<(i64, String, Option<String>)> {
+    store
+        .connection
+        .prepare("SELECT revision_id,status,local_path FROM resources WHERE document_id=?1 ORDER BY revision_id")
+        .unwrap()
+        .query_map([document], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap()
+}
+fn downloaded(store: &Store, document: i64) {
+    store
+        .connection
+        .execute(
+            "UPDATE resources SET status='downloaded',mime='application/pdf',local_path='resources/ab/cd',bytes=1,sha256=?2
+             WHERE document_id=?1",
+            params![document, "0".repeat(64)],
+        )
+        .unwrap();
+}
+
+#[test]
+fn a_feed_revision_reuses_the_file_its_last_revision_downloaded() {
+    let (_directory, store) = database();
+    store
+        .feed_apply_snapshot(1, &[upsert(1, &feed_notice("2", "옛 본문"))], &[])
+        .unwrap();
+    let id = document(&store, "2");
+    downloaded(&store, id);
+
+    // The new revision lists the same attachment.
+    store
+        .feed_apply_segment(
+            1,
+            2,
+            &[upsert(2, &feed_notice("2", "고친 본문"))],
+            &[],
+            false,
+            &Default::default(),
+        )
+        .unwrap();
+    let rows = resource_rows(&store, id);
+    assert_eq!(rows.len(), 2, "{rows:?}");
+    assert!(rows[0].0 < rows[1].0);
+    assert_eq!(
+        (rows[1].1.as_str(), rows[1].2.as_deref()),
+        ("downloaded", Some("resources/ab/cd")),
+        "no second download of the same file"
+    );
+    let latest = store.document(id, None).unwrap();
+    assert_eq!(latest.resources[0].status, "downloaded");
+}
+
+#[test]
+fn a_feed_removal_keeps_a_file_another_notice_still_uses() {
+    let (_directory, store) = database();
+    let gone = feed_notice("gone", "사라질 공지");
+    let kept = feed_notice("kept", "남는 공지");
+    store
+        .feed_apply_snapshot(2, &[upsert(1, &gone), upsert(2, &kept)], &[])
+        .unwrap();
+    // Files are content-addressed: both notices hold the same bytes.
+    downloaded(&store, document(&store, "gone"));
+    downloaded(&store, document(&store, "kept"));
+
+    let applied = store
+        .feed_apply_snapshot(3, &[upsert(3, &kept)], &[])
+        .unwrap();
+    assert_eq!(applied.removed, 1);
+    assert!(applied.orphaned.is_empty(), "{:?}", applied.orphaned);
+
+    let applied = store.feed_apply_snapshot(4, &[], &[]).unwrap();
+    assert_eq!(applied.removed, 1);
+    assert_eq!(applied.orphaned, vec!["resources/ab/cd".to_string()]);
+}
+
+#[test]
+fn feed_dates_keep_their_kind_label_and_extractor_version() {
+    let (_directory, store) = database();
+    let mut notice = feed_notice("1", "본문");
+    let date = |day: &str, label: &str, kind| NoticeDate {
+        day: day.into(),
+        time: None,
+        end_day: None,
+        end_time: None,
+        label: label.into(),
+        kind,
+    };
+    notice.dates = vec![
+        date("2026-11-20", "신청 마감", DateKind::Deadline),
+        date("2026-11-10", "신청 시작", DateKind::Start),
+        date("2026-11-25", "설명회", DateKind::Date),
+    ];
+    notice.dates_version = 7;
+    store
+        .feed_apply_snapshot(1, &[upsert(1, &notice)], &[])
+        .unwrap();
+    let id = document(&store, "1");
+    let stored: Vec<_> = store
+        .notice_dates(id)
+        .unwrap()
+        .into_iter()
+        .map(|d| (d.day, d.label, d.kind))
+        .collect();
+    let expected: Vec<(String, String, String)> = [
+        ("2026-11-20", "신청 마감", "deadline"),
+        ("2026-11-10", "신청 시작", "start"),
+        ("2026-11-25", "설명회", "date"),
+    ]
+    .into_iter()
+    .map(|(day, label, kind)| (day.into(), label.into(), kind.into()))
+    .collect();
+    assert_eq!(stored, expected);
+    // The extraction row records the feed's revision and extractor version.
+    let extraction: (String, i64) = store
+        .connection
+        .query_row(
+            "SELECT content_hash,version FROM notice_date_extractions WHERE document_id=?1",
+            [id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(extraction, (notice.revision_hash.clone(), 7));
+}
+
+#[test]
+fn a_stored_menu_keeps_the_keys_released_versions_read() {
+    let (_directory, store) = database();
+    store
+        .feed_apply_snapshot(
+            1,
+            &[week_entry(1, menu_week("2099-11-09", "now", "된장국"))],
+            &[],
+        )
+        .unwrap();
+    let menu: String = store
+        .connection
+        .query_row("SELECT menu FROM meal_weeks", [], |r| r.get(0))
+        .unwrap();
+    let menu: serde_json::Value = serde_json::from_str(&menu).unwrap();
+    let mut keys: Vec<_> = menu.as_object().unwrap().keys().cloned().collect();
+    keys.sort();
+    assert_eq!(keys, ["breakfast_common", "days", "drinks"]);
+    assert_eq!(menu["days"].as_array().unwrap().len(), 7);
+    assert_eq!(menu["drinks"]["items"][0], "우유");
 }

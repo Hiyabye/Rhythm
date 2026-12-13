@@ -2561,3 +2561,58 @@ fn shown_excerpts_leave_out_image_placeholders_but_stored_text_keeps_them() {
         "an archived body is not a summary"
     );
 }
+
+#[test]
+fn filling_an_empty_body_drops_only_that_revisions_title_only_vectors() {
+    let (_directory, store) = database();
+    store
+        .catalog(&[definition("sogang-academic", true)])
+        .unwrap();
+    let mut empty = article("1", "PDF 공지", "", "2026-11-02");
+    empty.body_html.clear();
+    empty.unsupported_body = true;
+    let (id, _) = store
+        .upsert_article("sogang-academic", &empty, false)
+        .unwrap();
+    let (other, _) = store
+        .upsert_article(
+            "sogang-academic",
+            &article("2", "다른 공지", "본문", "2026-11-02"),
+            false,
+        )
+        .unwrap();
+    let count = |table: &str, document: i64| -> i64 {
+        store
+            .connection
+            .query_row(
+                &format!("SELECT COUNT(*) FROM {table} WHERE document_id=?1"),
+                [document],
+                |r| r.get(0),
+            )
+            .unwrap()
+    };
+    for document in [id, other] {
+        store
+            .connection
+            .execute_batch(&format!(
+                "INSERT INTO notice_embeddings(document_id,revision_id,model_sha256,dim,vector)
+                   SELECT {document},MAX(id),'{model}',1,x'0000803f' FROM document_revisions WHERE document_id={document};
+                 INSERT INTO notice_classifications(document_id,revision_id,model_sha256,config_hash,category,score,margin,low_confidence)
+                   SELECT {document},MAX(id),'{model}','{config}','장학',0.9,0.2,0 FROM document_revisions WHERE document_id={document};",
+                model = "b".repeat(64),
+                config = "c".repeat(64),
+            ))
+            .unwrap();
+    }
+
+    let filled = article("1", "PDF 공지", "첨부에서 읽은 본문", "2026-11-02");
+    assert!(store.fill_body(id, &filled).unwrap());
+    for table in ["notice_embeddings", "notice_classifications"] {
+        assert_eq!(count(table, id), 0, "{table}: recomputed from the body");
+        assert_eq!(
+            count(table, other),
+            1,
+            "{table}: another notice keeps its own"
+        );
+    }
+}

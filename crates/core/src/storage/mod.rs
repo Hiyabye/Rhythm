@@ -504,6 +504,32 @@ mod tests {
     use super::*;
 
     #[test]
+    fn hashes_and_tokens_are_64_lowercase_hex_digits() {
+        let digest = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+        assert!(is_sha256_hex(digest));
+        assert!(is_sha256_hex(&"0".repeat(64)));
+        for refused in [
+            digest.to_uppercase(),
+            digest[..63].to_owned(),
+            format!("{digest}0"),
+            format!("{}g", &digest[..63]),
+            format!("{} ", &digest[..63]),
+            String::new(),
+        ] {
+            assert!(!is_sha256_hex(&refused), "{refused}");
+        }
+    }
+
+    #[test]
+    fn a_click_token_is_stored_as_its_sha256_in_lowercase_hex() {
+        // Stored tokens outlive an update: the digest must stay plain SHA-256.
+        assert_eq!(
+            token_digest("abc"),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+    }
+
+    #[test]
     fn store_uses_bundled_sqlite_3_54_1() {
         let (_directory, store) = temp_store();
         let version: String = store
