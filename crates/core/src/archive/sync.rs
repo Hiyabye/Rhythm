@@ -74,10 +74,10 @@ impl JobEnd {
             ended: false,
         }
     }
-    /// The task's own end, with the tracked job's outcome.
-    fn finish(mut self, outcome: Option<TaskOutcome>, message: String) {
+    /// The task's own end, with the tracked job's result.
+    fn finish(mut self, result: Option<Result<(), String>>, message: String) {
         self.ended = true;
-        self.controller.end(self.task_id, outcome, message);
+        self.controller.end(self.task_id, result, message);
     }
 }
 impl Drop for JobEnd {
@@ -287,7 +287,9 @@ impl Controller {
         }
         self.busy.store(false, Ordering::Release);
     }
-    fn finish_task(&self, task_id: u64, outcome: TaskOutcome, message: String) {
+    /// Records a tracked job's result; whether it counts as cancelled is read
+    /// from the cancel flag here, under the admission lock.
+    fn finish_task(&self, task_id: u64, result: Result<(), String>, message: String) {
         let Ok(_admission) = self.admission.lock() else {
             let _ = self.active_task_id.compare_exchange(
                 task_id,
@@ -299,11 +301,8 @@ impl Controller {
             self.notify_task_completion(task_id);
             return;
         };
-        let cancelled = outcome.result.is_err() && self.cancel.load(Ordering::Acquire);
-        let outcome = TaskOutcome {
-            result: outcome.result,
-            cancelled,
-        };
+        let cancelled = result.is_err() && self.cancel.load(Ordering::Acquire);
+        let outcome = TaskOutcome { result, cancelled };
         if let Ok(mut outcomes) = self.task_outcomes.lock() {
             if let Some(result) = outcomes.get_mut(&task_id) {
                 *result = Some(outcome);
@@ -332,17 +331,15 @@ impl Controller {
             self.notify_task_completion(task_id);
         }
     }
-    fn end(&self, task_id: Option<u64>, outcome: Option<TaskOutcome>, message: String) {
-        match (task_id, outcome) {
-            (Some(task_id), Some(outcome)) => self.finish_task(task_id, outcome, message),
-            (Some(task_id), None) => {
-                let outcome = TaskOutcome {
-                    result: Err(message.clone()),
-                    cancelled: false,
-                };
-                self.finish_task(task_id, outcome, message);
+    /// Ends the job: a tracked one with `result`, or with `message` as its
+    /// error when the task ended without one.
+    fn end(&self, task_id: Option<u64>, result: Option<Result<(), String>>, message: String) {
+        match task_id {
+            Some(task_id) => {
+                let result = result.unwrap_or_else(|| Err(message.clone()));
+                self.finish_task(task_id, result, message);
             }
-            (None, _) => self.finish(message),
+            None => self.finish(message),
         }
     }
     fn notify_task_completion(&self, task_id: u64) {
@@ -451,15 +448,11 @@ impl Controller {
             if let Err(error) = with_store(&store, |store| store.auto_trash_old()) {
                 eprintln!("Archive: 오래된 공지를 휴지통으로 옮기지 못했습니다: {error}");
             }
-            let task_outcome = TaskOutcome {
-                result: outcome.clone(),
-                cancelled: outcome.is_err() && controller.cancel.load(Ordering::Acquire),
-            };
             let message = match &outcome {
                 Ok(()) => "동기화 작업이 끝났습니다. 정보원별 결과를 확인해 주세요.".into(),
                 Err(error) => error.clone(),
             };
-            end.finish(Some(task_outcome), message);
+            end.finish(Some(outcome), message);
         });
         Ok((self.status()?, task_id))
     }
