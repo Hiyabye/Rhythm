@@ -1,6 +1,6 @@
 ---
 name: Rhythm
-description: Korean-first, local-first desktop command center for Sogang notices (macOS Apple Silicon and Windows 11), drawn in native Mac system grammar.
+description: Korean-first, local-first desktop command center for Sogang notices (macOS Apple Silicon, Linux and Windows 11), drawn in native Mac system grammar.
 colors:
   bg: "#ffffff"
   sidebar: "#f0f0f2"
