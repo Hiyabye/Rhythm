@@ -2240,3 +2240,19 @@ fn failed_legacy_text_migration_keeps_schema_forty_five_and_the_text() {
         .unwrap();
     assert_eq!(structured, 1);
 }
+
+#[test]
+fn recommendation_snippets_leave_out_image_placeholders() {
+    let (_directory, store) = store();
+    store
+        .connection
+        .execute(
+            "UPDATE documents SET title='해외 교환 안내',body_text='external_image 교환학생 신청 안내' WHERE id=1",
+            [],
+        )
+        .unwrap();
+    save_interest(&store, "교환", 5);
+    let recommendations = store.personalization_recommendations(3).unwrap();
+    assert_eq!(recommendations.items[0].item.id, 1);
+    assert_eq!(recommendations.items[0].item.snippet, "교환학생 신청 안내");
+}
