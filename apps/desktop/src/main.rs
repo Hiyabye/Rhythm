@@ -196,6 +196,11 @@ fn main() {
     application.on_reopen(window::show_main);
     application.run(move |cx: &mut App| {
         init_gpui_kit(cx);
+        // Right after `gpui_component::init`, which starts GPUI's system
+        // notifications: their delegate would otherwise take every click,
+        // including the one that launched Rhythm (#625).
+        #[cfg(target_os = "macos")]
+        let unclaimed_clicks = activation::listen_for_unclaimed_clicks();
         dialog::init(cx);
         a11y::init(cx);
         reader::init(cx);
@@ -231,6 +236,8 @@ fn main() {
         instance::serve_cli(app.clone(), &runtime);
         lifecycle::start(&app, cx);
         activation::dispatch(&args, cx);
+        #[cfg(target_os = "macos")]
+        activation::serve_unclaimed_clicks(unclaimed_clicks, app.clone(), &runtime);
         #[cfg(unix)]
         lifecycle::quit_on_signal(&runtime, cx);
         app.start(Some(studium::worker::Views::new(

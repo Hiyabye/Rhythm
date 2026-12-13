@@ -496,43 +496,50 @@ async fn a_clicked_reminder_is_handed_over_once_and_only_while_the_calendar_is_o
     app.shutdown().await;
 }
 
+/// A todo reminder sent by an earlier Rhythm process, with the token its
+/// click carries and the todo's day: what a click while Rhythm was closed
+/// finds after the next launch.
+#[cfg(any(windows, target_os = "macos"))]
+async fn reminder_sent_before_quitting(directory: &std::path::Path) -> (String, String) {
+    use crate::archive::sync::with_store;
+    use crate::extensions::{CALENDAR, PROACTIVE};
+    use crate::storage::calendar::TodoInput;
+    let token = "ab".repeat(32);
+    let tomorrow = jiff::ZonedDateTime::now().date().tomorrow().unwrap();
+    let day = tomorrow.to_string();
+    let app = open(directory).unwrap();
+    app.settings().set_extension(CALENDAR, true).await.unwrap();
+    app.settings().set_extension(PROACTIVE, true).await.unwrap();
+    with_store(app.store_for_test(), |s| {
+        let mut settings = s.proactive_settings()?;
+        settings.notifications_enabled = true;
+        settings.quiet_hours.enabled = false;
+        s.proactive_save_settings(&settings)?;
+        let todo = s.calendar_create_todo(&TodoInput {
+            title: "보고서".into(),
+            day: day.clone(),
+            time: Some("09:00".into()),
+            reminder_minutes: Some(1440),
+            ..TodoInput::default()
+        })?;
+        let sent = tomorrow.yesterday().unwrap().at(9, 5, 0, 0);
+        s.calendar_reminder_reserve(todo.id, &token, sent)?
+            .ok_or_else(|| "not reserved".to_string())?;
+        Ok(())
+    })
+    .unwrap();
+    app.shutdown().await;
+    (token, day)
+}
+
 /// A reminder toast clicked while Rhythm is closed launches a new process
 /// with its URI (#623): the token outlives the process that sent the toast,
 /// and the click opens the todo's day once, for the window to read.
 #[cfg(windows)]
 #[tokio::test]
 async fn a_reminder_clicked_while_closed_opens_its_day_after_launch() {
-    use crate::archive::sync::with_store;
-    use crate::extensions::{CALENDAR, PROACTIVE};
-    use crate::storage::calendar::TodoInput;
     let directory = tempfile::tempdir().unwrap();
-    let token = "ab".repeat(32);
-    let tomorrow = jiff::ZonedDateTime::now().date().tomorrow().unwrap();
-    let day = tomorrow.to_string();
-    {
-        let app = open(directory.path()).unwrap();
-        app.settings().set_extension(CALENDAR, true).await.unwrap();
-        app.settings().set_extension(PROACTIVE, true).await.unwrap();
-        with_store(app.store_for_test(), |s| {
-            let mut settings = s.proactive_settings()?;
-            settings.notifications_enabled = true;
-            settings.quiet_hours.enabled = false;
-            s.proactive_save_settings(&settings)?;
-            let todo = s.calendar_create_todo(&TodoInput {
-                title: "보고서".into(),
-                day: day.clone(),
-                time: Some("09:00".into()),
-                reminder_minutes: Some(1440),
-                ..TodoInput::default()
-            })?;
-            let sent = tomorrow.yesterday().unwrap().at(9, 5, 0, 0);
-            s.calendar_reminder_reserve(todo.id, &token, sent)?
-                .ok_or_else(|| "not reserved".to_string())?;
-            Ok(())
-        })
-        .unwrap();
-        app.shutdown().await;
-    }
+    let (token, day) = reminder_sent_before_quitting(directory.path()).await;
     let app = open(directory.path()).unwrap();
     let uri = format!("{}{token}", crate::proactive::reminder_prefix());
     assert!(app.notification_activation(&uri).await.unwrap());
@@ -541,6 +548,30 @@ async fn a_reminder_clicked_while_closed_opens_its_day_after_launch() {
         Some(day)
     );
     assert!(!app.notification_activation(&uri).await.unwrap(), "one use");
+    app.shutdown().await;
+}
+
+/// The macOS form of the same click (#625): the alert's request id carries
+/// the token, and it reaches the next process through the notification
+/// delegate with no response task waiting. Other alerts' ids do nothing.
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn a_macos_reminder_clicked_while_closed_opens_its_day_after_launch() {
+    let directory = tempfile::tempdir().unwrap();
+    let (token, day) = reminder_sent_before_quitting(directory.path()).await;
+    let app = open(directory.path()).unwrap();
+    // A seat alert or notice digest from the earlier process: a UUID id.
+    assert!(!app
+        .reminder_click("5F0A6C3E-2B7D-4E8A-9C1F-0D2E3B4A5C6D")
+        .await
+        .unwrap());
+    let id = format!("reminder.{token}");
+    assert!(app.reminder_click(&id).await.unwrap());
+    assert_eq!(
+        app.calendar().reminder_activation().await.unwrap(),
+        Some(day)
+    );
+    assert!(!app.reminder_click(&id).await.unwrap(), "one use");
     app.shutdown().await;
 }
 

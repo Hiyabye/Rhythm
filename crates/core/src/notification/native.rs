@@ -25,10 +25,15 @@ impl Sender {
     /// Hands the notification to the OS. Both senders start the handoff on
     /// the first poll (macOS always, Linux whenever the bus takes the message
     /// at once), which the seat alerts make under their Store boundary.
+    ///
+    /// `id` names the macOS request, so a click that reaches a later process
+    /// still says which alert it was (#625); without one the crate makes a
+    /// UUID. Linux ignores it: its clicks never outlive the sending process.
     pub(crate) fn send(
         self,
         title: String,
         body: String,
+        id: Option<&str>,
     ) -> impl Future<Output = Result<Sent, String>> {
         #[cfg(target_os = "macos")]
         {
@@ -36,15 +41,19 @@ impl Sender {
             // resolves the response as `Expired`. Thirty minutes keeps it
             // visible while the user is away without leaving a response task
             // pending indefinitely.
-            let sending = mac_usernotifications::Notification::new()
+            let mut notification = mac_usernotifications::Notification::new()
                 .title(title)
                 .message(body)
-                .timeout(std::time::Duration::from_secs(1_800))
-                .send();
+                .timeout(std::time::Duration::from_secs(1_800));
+            if let Some(id) = id {
+                notification = notification.id(id);
+            }
+            let sending = notification.send();
             async move { sending.await.map(Sent).map_err(|error| error.to_string()) }
         }
         #[cfg(target_os = "linux")]
         {
+            let _ = id;
             let sender = self.0;
             async move { sender.send(title, body).await.map(Sent) }
         }

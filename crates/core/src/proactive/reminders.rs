@@ -13,6 +13,31 @@ use tokio::sync::watch;
 pub fn token_prefix() -> &'static str {
     crate::windows_identity::current().reminder_prefix.as_str()
 }
+/// Names a reminder's macOS request (#625): a click that reaches a later
+/// process (`didReceiveNotificationResponse` with no response task waiting)
+/// carries only the request id, so the id holds the one-use token, like the
+/// Windows toast's launch URI.
+#[cfg(any(target_os = "macos", test))]
+const MACOS_ID_PREFIX: &str = "reminder.";
+
+#[cfg(any(target_os = "macos", test))]
+fn macos_request_id(token: &str) -> String {
+    format!("{MACOS_ID_PREFIX}{token}")
+}
+
+/// The token of a reminder's macOS request id, or `None` for any other alert
+/// (notice digests and seat alerts get the crate's UUIDs).
+#[cfg(any(target_os = "macos", test))]
+pub(super) fn token_from_request_id(id: &str) -> Option<&str> {
+    let token = id.strip_prefix(MACOS_ID_PREFIX)?;
+    // `token()`'s 64 lowercase hex digits.
+    let valid = token.len() == 64
+        && token
+            .bytes()
+            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'));
+    valid.then_some(token)
+}
+
 #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 const UNCERTAIN: &str = "할 일 알림 전달 결과를 확인하지 못했습니다. 자동 재전송하지 않습니다.";
 
@@ -72,7 +97,11 @@ pub(super) async fn deliver(
                 continue;
             };
             let (title, body) = text(&reminder, &clock);
-            let send = sender.send(title, body);
+            #[cfg(target_os = "macos")]
+            let id = Some(macos_request_id(&token));
+            #[cfg(target_os = "linux")]
+            let id: Option<String> = None;
+            let send = sender.send(title, body, id.as_deref());
             let mut stopping = stop.clone();
             // The reservation already latched the reminder, so a stopped or
             // timed-out handoff is never sent again.
@@ -234,5 +263,29 @@ mod tests {
         );
         assert_eq!(token_from_uri(&format!("{prefix}{}", "g".repeat(64))), None);
         assert_eq!(token_from_uri(prefix), None);
+    }
+
+    #[test]
+    fn only_reminder_request_ids_carry_a_token() {
+        let token = "a".repeat(64);
+        assert_eq!(
+            token_from_request_id(&macos_request_id(&token)),
+            Some(token.as_str())
+        );
+        // Notice digests and seat alerts keep the crate's UUID ids.
+        assert_eq!(
+            token_from_request_id("5F0A6C3E-2B7D-4E8A-9C1F-0D2E3B4A5C6D"),
+            None
+        );
+        assert_eq!(token_from_request_id(&token), None);
+        assert_eq!(
+            token_from_request_id(&format!("reminder.{}", "A".repeat(64))),
+            None
+        );
+        assert_eq!(
+            token_from_request_id(&format!("reminder.{}", "a".repeat(63))),
+            None
+        );
+        assert_eq!(token_from_request_id("reminder."), None);
     }
 }
