@@ -197,6 +197,8 @@ pub(crate) struct NoticeReader {
     similar: Vec<SimilarNotice>,
     /// The similar notices' 읽기 buttons, which show a hover preview.
     similar_focus: a11y::Handles<i64>,
+    /// The board link under the title, which shows a hover preview.
+    source_focus: FocusHandle,
     revision_select: Option<RevisionSelect>,
     /// Drops the answers of loads that a newer one replaced.
     generation: u64,
@@ -270,6 +272,7 @@ impl NoticeReader {
             classification: None,
             similar: Vec::new(),
             similar_focus: a11y::Handles::default(),
+            source_focus: cx.focus_handle(),
             revision_select: None,
             generation: 0,
             requested: revision,
@@ -1193,14 +1196,23 @@ impl NoticeReader {
             div()
                 .h_flex()
                 .child(
-                    Button::new("reader-source")
-                        .link()
-                        .xsmall()
-                        .label(source_name)
-                        .max_w_full()
-                        .on_click(cx.listener(move |_, _, _, cx| {
-                            cx.emit(ReaderEvent::Link(board.clone()));
-                        })),
+                    Preview::new(
+                        "reader-source-preview",
+                        Subject::Board(detail.item.source_id.clone()),
+                        self.clock,
+                        &self.source_focus,
+                        Button::new("reader-source")
+                            .track_focus(&self.source_focus)
+                            .link()
+                            .xsmall()
+                            .label(source_name)
+                            .max_w_full()
+                            .on_click(cx.listener(move |_, _, _, cx| {
+                                cx.emit(ReaderEvent::Link(board.clone()));
+                            })),
+                    )
+                    .min_w_0()
+                    .max_w_full(),
                 )
                 .into_any_element()
         } else {

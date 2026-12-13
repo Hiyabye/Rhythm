@@ -11,6 +11,7 @@ use crate::{
     icon::{icon, Name},
     motion::{self, Enter, EnterExt as _},
     nav::Link,
+    preview::{Preview, Subject},
     reader::archive_error,
     settings::widgets::{disclosure, error_line, footnote, group_title},
     sidebar::link_target,
@@ -77,6 +78,8 @@ pub(crate) struct TasksPage {
     target: Option<TaskKey>,
     focus_from: Option<FocusHandle>,
     row_focus: FocusHandle,
+    /// The rows' course links (by row ID), which show a hover preview.
+    course_focus: a11y::Handles<SharedString>,
     highlight: Option<Task<()>>,
     clock: ClockFormat,
     now: Timestamp,
@@ -104,6 +107,7 @@ impl TasksPage {
             target: None,
             focus_from: None,
             row_focus: cx.focus_handle(),
+            course_focus: a11y::Handles::default(),
             highlight: None,
             clock,
             now: crate::clock::utc_now(),
@@ -289,22 +293,36 @@ impl TasksPage {
                     .when_else(
                         link_target(&course, &self.enabled, &self.sources).is_some(),
                         |line| {
+                            let focus = self.course_focus.get(id.clone(), cx);
+                            let subject = Subject::Course {
+                                key: task.course_key.clone(),
+                                name: meta.course.clone(),
+                            };
                             line.child(
-                                Button::new("task-course")
-                                    .link()
-                                    .max_w_full()
-                                    .accessibility_label(meta.course.clone())
-                                    .child(
-                                        div()
-                                            .min_w_0()
-                                            .whitespace_normal()
-                                            .text_size(px(12.))
-                                            .line_height(relative(1.5))
-                                            .child(meta.course.clone()),
-                                    )
-                                    .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
-                                        cx.emit(TasksEvent::Link(course.clone()));
-                                    })),
+                                Preview::new(
+                                    "task-course-preview",
+                                    subject,
+                                    self.clock,
+                                    &focus,
+                                    Button::new("task-course")
+                                        .track_focus(&focus)
+                                        .link()
+                                        .max_w_full()
+                                        .accessibility_label(meta.course.clone())
+                                        .child(
+                                            div()
+                                                .min_w_0()
+                                                .whitespace_normal()
+                                                .text_size(px(12.))
+                                                .line_height(relative(1.5))
+                                                .child(meta.course.clone()),
+                                        )
+                                        .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
+                                            cx.emit(TasksEvent::Link(course.clone()));
+                                        })),
+                                )
+                                .min_w_0()
+                                .max_w_full(),
                             )
                         },
                         |line| line.child(div().child(meta.course.clone())),
@@ -352,6 +370,7 @@ impl TasksPage {
 impl Render for TasksPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = theme::palette(cx);
+        self.course_focus.prune(window);
         // Every part is scrolled into view as keyboard focus reaches it.
         let page = div()
             .v_flex()
@@ -504,7 +523,7 @@ fn empty(palette: &Palette, cx: &Context<TasksPage>) -> Div {
         ))
 }
 
-fn split(
+pub(crate) fn split(
     tasks: &[CybercampusTask],
     now: Timestamp,
 ) -> (Vec<&CybercampusTask>, Vec<&CybercampusTask>) {

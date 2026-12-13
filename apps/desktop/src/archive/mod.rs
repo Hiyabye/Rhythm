@@ -176,6 +176,8 @@ pub(crate) struct ArchiveList {
     /// The rows' open buttons, kept while the reader covers the list so
     /// focus returns to the row that opened it.
     row_focus: a11y::Handles<i64>,
+    /// The rows' board links, which show a hover preview.
+    source_focus: a11y::Handles<i64>,
     /// A removal waiting for the read that shows it, then where focus goes.
     removal: Option<Removal<i64>>,
     focus_after: Option<(Opener, AfterRemoval<i64>)>,
@@ -278,6 +280,7 @@ impl ArchiveList {
             search,
             heading_focus: cx.focus_handle(),
             row_focus: a11y::Handles::default(),
+            source_focus: a11y::Handles::default(),
             removal: None,
             focus_after: None,
             bulk_ending: false,

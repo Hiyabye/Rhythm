@@ -14,6 +14,7 @@ use crate::{
     icon::{icon, Name},
     motion::{self, EnterExt as _, FlipExt as _, HoverOpacityExt as _},
     nav::{Link, Page, Pane},
+    preview::{Preview, Subject},
     sidebar,
     theme::{self, radius, text, Palette},
 };
@@ -869,7 +870,9 @@ impl ArchiveList {
         {
             return name.into_any_element();
         }
-        Button::new(("notice-source", item.id as u64))
+        let focus = self.source_focus.get(item.id, cx);
+        let button = Button::new(("notice-source", item.id as u64))
+            .track_focus(&focus)
             .link()
             .xsmall()
             .line_height(relative(1.5))
@@ -881,8 +884,19 @@ impl ArchiveList {
                 // The link sits inside the row's reader-opening hitbox.
                 cx.stop_propagation();
                 cx.emit(ListEvent::Link(link.clone()));
-            }))
-            .into_any_element()
+            }));
+        // The row itself shows no preview: it already shows what a notice
+        // card would. Its board link points elsewhere, so it does.
+        Preview::new(
+            ("notice-source-preview", item.id as u64),
+            Subject::Board(item.source_id.clone()),
+            self.clock,
+            &focus,
+            button,
+        )
+        .min_w_0()
+        .max_w_full()
+        .into_any_element()
     }
 
     fn row_actions(
@@ -1094,6 +1108,7 @@ impl Render for ArchiveList {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.sync_filters(window, cx);
         self.row_focus.prune(window);
+        self.source_focus.prune(window);
         self.apply_focus(window, cx);
         // The banner's 14 px below it is padding, so it folds away with it.
         let feed_banner = motion::presence("feed-banner-presence", self.feed_state(), window, cx)
