@@ -1,13 +1,14 @@
 # Linux validation
 
-What has actually been observed on Linux x86_64 (#647). Linux is a **preview**: the release workflow builds an AppImage (#671), but Linux is not a supported platform until a release-built AppImage has run on the maintainer's Arch desktop (Wayland and X11) and in a fresh Ubuntu 24.04 VM (user decision, 2026-12-13). How the AppImage is built and updated is in [Architecture](ARCHITECTURE.md#packaging-and-ci).
+What has actually been observed on Linux x86_64 (#647). Linux is supported since the v3.1.0 release AppImage, built on Ubuntu 22.04, ran on the maintainer's Arch desktop (Wayland and X11) and in a fresh Ubuntu 24.04 VM, the support bar set by the user on 2026-12-13 (see [Release AppImage](#release-appimage-phase-4)). How the AppImage is built and updated is in [Architecture](ARCHITECTURE.md#packaging-and-ci).
 
 ## Sources of evidence
 
 - **Arch Linux desktop, 2026-12-12 to 2026-12-13.** The maintainer's desktop: Arch Linux (rolling, glibc 2.44, kernel 7.3 zen), GNOME Shell 51 on Wayland, one 2560×1440 monitor at 125 %, AMD Ryzen 7 9800X3D, NVIDIA GeForce RTX 5070 Ti (driver 620.85), 30 GB, OpenSSL 4.1.1, fuse3 3.18. Debug and release **validation** builds (`io.github.hiyabye.rhythm.gpui.validation`), always with a scratch profile (`RHYTHM_VALIDATION_DATA_DIR`) and, where a check writes desktop files, scratch `XDG_CONFIG_HOME`/`XDG_DATA_HOME`. Driven with ydotool and read from portal screenshots and `dbus-monitor`; some steps were clicked by the maintainer.
+- **Arch Linux desktop, 2026-12-13, production app.** The same desktop running the published v3.1.0 AppImage (downloaded from the release, checksum checked) as the production app, by the narrow exception in `AGENTS.md`: with a fresh `HOME`, `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_CACHE_HOME` and `XDG_STATE_HOME` in a scratch folder, deleted afterwards, so nothing reached the real home. Once on Wayland and once under X11. GNOME 51 ships no Xorg session, so X11 means XWayland with `WAYLAND_DISPLAY` unset (`xprop` listed the window with `WM_CLASS` `io.github.hiyabye.rhythm` and the app's pid).
+- **Ubuntu 24.04 VM, 2026-12-13, production app.** A fresh Ubuntu 24.04.5 LTS desktop (GNOME Shell 46 on Wayland, glibc 2.39, OpenSSL 3.0.13, fuse3 3.14, Korean locale) in QEMU/KVM on that desktop, with virtio-vga and no 3D, so GPUI rendered in software. The published v3.1.0 AppImage ran as-is from `~/다운로드` in the user's own home; the VM was reset to its clean snapshot afterwards. Driven through QEMU input events and read from screenshots and `dbus-monitor`.
 - **GitHub CI (`ubuntu-22.04`).** Every pull request and push to `main` that touches Rust runs workspace Clippy and tests there (the AppImage's glibc floor), and builds and unpacks a validation AppImage when packaging inputs change, checking that it loads its bundled OpenSSL. Compilation and tests on a runner are not a run of the app.
 
-No production build and no AppImage built on Ubuntu 22.04 has run on a desktop yet.
 
 ## Build and run (#649, #650)
 
@@ -56,9 +57,26 @@ A debug validation build at d1dfc2c with a populated scratch profile and every e
 | In-app update (#667, #670) | Two release validation AppImages, 3.0.7 and 3.0.8, with a disposable key and a loopback `latest.json` holding only `linux-x86_64-appimage`. From a read-only folder: announced, downloaded and verified, then the unwritable-folder guidance with the image unchanged. From a writable folder: the image at the same path became 3.0.8, 3.0.7 exited 0 and 3.0.8 started from that path within a second on the same profile (버전 3.0.8, 최신 버전입니다), no staged file left. The first run found #669 (the old image's mount and helper stayed until the new app quit); after the fix only the new mount remained |
 | Removal | Deleting the image, its menu entry and icons removes the app; the profile stays |
 
+## Release AppImage (phase 4)
+
+The published v3.1.0 AppImage as the production app (`io.github.hiyabye.rhythm`, `Rhythm`), on the Arch desktop under a scratch home and as-is in the Ubuntu 24.04 VM. 서강대학교 공지 (one feed sync per launch) and one 열람실 check were approved; no model was downloaded, no notice was opened in the reader and no eClass login was used.
+
+| Check | Arch, Wayland | Arch, X11 (XWayland) | Ubuntu 24.04 VM |
+| --- | --- | --- | --- |
+| Launch | Mounted through FUSE and drew the 시작 screen with the app's title bar; profile, menu entry and icons went to the scratch `XDG_DATA_HOME` (`desktop-file-validate` passed) | Relaunch on the same profile skipped setup; the window manager drew the title bar; a stale `run/instance.sock` from the last quit was replaced | Mounted and drew the 시작 screen in the light system theme with software rendering; the menu entry's `Exec` and the autostart entry quoted the path inside `~/다운로드` |
+| Setup and pages | All seven steps; the feed sync stored 69,427 notices (7,696 in the three subscribed boards); 오늘, 받은 소식, 검색, 보관함, 캘린더, 열람실, 식단, 휴지통 and 설정 drew real data | Every page again; the launch sync added two notices | All seven steps and the same pages with real data |
+| Network paths | 열람실 지금 확인 found 빈 좌석 2석 through the image's own OpenSSL 3 on a system with OpenSSL 4; 업데이트 확인 read the published `latest.json`: 최신 버전입니다 (버전 3.1.0) | — | — |
+| Notification | A due reminder went out as `Notify` from `Rhythm`; the banner read Rhythm (a generic icon, since the menu entry was only in the scratch home); a click sent GNOME's `ActivationToken` and `ActionInvoked` and brought the window forward on 캘린더 | Same `Notify`; the click made the window the active X11 window on 캘린더 | The banner read Rhythm with the app icon; a click reopened the hidden window on 캘린더 (GNOME 46 sends no activation token) |
+| Window closed, tray | With 창을 닫아도 계속 실행 the app stayed in the tray (StatusNotifierItem); 열기 brought the window forward; 종료 quit with exit 0 | 열기 made the window active; 종료 quit with exit 0 | Ubuntu's AppIndicator extension showed the icon; 열기 brought the window forward; 종료 quit |
+| Menu entry, second launch | — | — | The dock and the app grid showed the icon; launching Rhythm from the app grid while it ran brought the window back with no second process |
+| Login item | 로그인 시 자동 시작 wrote the entry to the scratch `XDG_CONFIG_HOME`; GLib's `GDesktopAppInfo` loaded it and parsed `Exec` to the image and `--autostart` | — | After a reboot, the automatic login started the image with `--autostart` in its own GNOME app scope and opened the window |
+| After quitting | No process, FUSE mount or `llama-server` left | Same | After the login-started run: no process or mount left |
+
+Only an image started by a `systemd-run` service left dead `/tmp/.mount_*` mounts behind: systemd stops what remains of the unit when the app exits, including the runtime's FUSE helper. That is a property of the test harness; an image started from a shell, the app grid or the login did not.
+
 ## Not verified
 
-- An AppImage built on Ubuntu 22.04 (CI or release) running on a desktop; the production app on any desktop; an AppImage update from a published release with the production key.
-- Other distributions and desktops: KDE (KWallet, its tray and notifications), an X11 session past the setup screen.
-- A real eClass login and sync, a real login starting the app, notification digests and seat alerts, embedding with a real model on Linux.
+- An AppImage update from a published release with the production key (the first chance is the release after v3.1.0); the reader and attachment downloads in the production app.
+- Other distributions and desktops: KDE (KWallet, its tray and notifications), an Xorg session (as opposed to XWayland).
+- A real eClass login and sync, notification digests and seat alerts, embedding with a real model on Linux (`llama-server` never started in these runs because AI 분류 was off).
 - The startup (refused-open) window's title bar, and always-on-top on X11 (hidden by user decision).

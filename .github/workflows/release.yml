@@ -1,7 +1,7 @@
 name: Release (tag, draft)
 
 # A pushed version tag builds the distribution files and signed updater
-# packages on every platform (Linux as a preview, #647), generates and
+# packages on every platform (macOS, Windows, Linux), generates and
 # verifies `latest.json`, and attaches everything to a draft release. Builds
 # stay without OS code signing; the updater signature (minisign) only proves
 # the package came from us. Installed apps see the update once the verified
@@ -221,10 +221,10 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  # Linux x86_64 preview (#647). Ubuntu 22.04 sets the AppImage's glibc floor;
+  # Linux x86_64 (#647). Ubuntu 22.04 sets the AppImage's glibc floor;
   # job ID and env match ci.yml's linux job for the shared cache.
   linux:
-    name: Linux x86_64 AppImage (preview)
+    name: Linux x86_64 AppImage
     needs: validate
     runs-on: ubuntu-22.04
     environment: release
@@ -371,7 +371,7 @@ jobs:
           gh release create "$RELEASE_TAG" release-assets/* --draft --verify-tag --title "Rhythm ${RELEASE_VERSION}" --notes-file - <<'NOTES'
           - macOS(Apple Silicon): Ad-hoc 서명이며 Apple Developer ID 서명과 Apple 공증은 없습니다.
           - Windows 11 x64: 설치 파일에 코드 서명이 없어 SmartScreen 경고가 나타날 수 있습니다.
-          - Linux x86_64(미리보기): 아직 정식 지원 플랫폼이 아닙니다. AppImage에는 코드 서명이 없고, `chmod +x`로 실행 권한을 준 뒤 실행하세요. FUSE(`fusermount3`)가 필요하며 glibc 2.35 이상에서 실행됩니다.
+          - Linux x86_64: AppImage에는 코드 서명이 없고, `chmod +x`로 실행 권한을 준 뒤 실행하세요. FUSE(`fusermount3`)가 필요하며 glibc 2.35 이상에서 실행됩니다.
           - 설치 전에 같은 이름의 `.sha256` 파일로 체크섬을 확인하세요. 설치와 업데이트 방법은 README를 참고하세요.
           - `latest.json`, `Rhythm.app.tar.gz`와 `.sig` 파일은 앱 안 업데이트용입니다. AppImage는 내려받는 파일이자 업데이트 파일입니다. `.sig`는 업데이트 서명이며 운영체제 코드 서명이 아닙니다.
           NOTES

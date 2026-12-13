@@ -6,7 +6,7 @@
 
 web
 
-Rhythm is a native desktop app written in Rust with the GPUI toolkit (`apps/desktop`), which draws the whole UI itself (Metal on macOS, DirectX on Windows). Supported targets are macOS on Apple Silicon and Windows 11 x64. It is not a website and not a native iOS/Android app.
+Rhythm is a native desktop app written in Rust with the GPUI toolkit (`apps/desktop`), which draws the whole UI itself (Metal on macOS, DirectX on Windows, wgpu on Linux). Supported targets are macOS on Apple Silicon, Linux x86_64 (Wayland and X11) and Windows 11 x64. It is not a website and not a native iOS/Android app.
 
 ## Users
 
@@ -42,7 +42,7 @@ Success: the user trusts Rhythm to bring forward what matters at the right time,
 
 The moments that matter most:
 
-1. **Background and alerts.** Rhythm runs from the menu bar (the notification area on Windows) with the window closed. Feed sync, the opt-in Cybercampus sync and native notifications interrupt the user only when something matters. Sensitivity modes, quiet hours, deduplication and rate limits control this.
+1. **Background and alerts.** Rhythm runs from the menu bar (the notification area on Windows, the desktop's tray on Linux) with the window closed. Feed sync, the opt-in Cybercampus sync and native notifications interrupt the user only when something matters. Sensitivity modes, quiet hours, deduplication and rate limits control this.
 2. **Planning hub.** Rhythm is the center of the day, more so as planning extensions arrive.
 
 Secondary: a quick look at Today, deep reading of long notices with tables and attachments, and archive search.
@@ -62,12 +62,12 @@ Information architecture: every feature beyond the core shell is a built-in exte
 - **Sources:** 172 cataloged public boards (catalog: `crates/sources/AGENTS.md`), delivered through the feed. The opt-in Cybercampus source is collected by the app with the user's own login. Unsupported sources are shown as unsupported, never as working.
 - **Board controls:** Public boards have no collect controls in the app. Board settings show the feed's age, the last check and each board's collector health. A stale feed or an unreadable feed format is shown, never hidden. Cybercampus keeps **새로고침**, and its progress shows real counts and phases, never made-up percentages.
 - **Reader:** Sanitized local content only. No scripts, iframes, remote images or live school pages. Original links open in the OS browser on explicit action. Attachments are revealed in Finder or File Explorer, never executed. Iframe-only notices keep metadata only and say why. The exception is a school PDF-viewer body, which shows the PDF's extracted text with the PDF attached.
-- **AI:** Feed notices carry the collector's Qwen3-Embedding 0.6B vectors and categories, so categories and similar notices need no local model. The same model, installed by the user as a GGUF and run by the bundled llama.cpp server (Metal or CPU on macOS, CPU on Windows), embeds search queries for meaning-based search and classifies Cybercampus notices. AI summaries and the remote engine are retired. Calendar dates come from deterministic text rules, not a model. Classification and dates can be wrong, and the UI must say to check the original.
+- **AI:** Feed notices carry the collector's Qwen3-Embedding 0.6B vectors and categories, so categories and similar notices need no local model. The same model, installed by the user as a GGUF and run by the bundled llama.cpp server (Metal or CPU on macOS, CPU on Windows and Linux), embeds search queries for meaning-based search and classifies Cybercampus notices. AI summaries and the remote engine are retired. Calendar dates come from deterministic text rules, not a model. Classification and dates can be wrong, and the UI must say to check the original.
 - **Personalization:** Explicit interests, per-notice interested/not interested feedback, topics learned only from saves and positive feedback, 180-day expiry, full reset.
 - **Lifecycle:** Close-to-background, login start, hidden login start, the scheduler and notifications are all off by default. The automatic update check (only in builds with the updater key) is on by default by user decision. It only announces, and installing always needs confirmation.
 - **Backup:** One `.rhythm-backup` file, unencrypted, without model weights. Restore quits the app and finishes on the next manual launch.
 - **Destructive actions** need a confirmation that names what changes and what is kept.
-- **Distribution:** An ad-hoc-signed macOS DMG (not notarized) and an unsigned per-user Windows installer. These are deliberate choices, not gaps. Releases carry updater-signed packages for in-app updates, which the user confirms before installing. The in-app install path is verified only on macOS under a validation identifier with a loopback manifest (one Mac); on Windows it has not been observed yet. Builds without the key show manual steps.
+- **Distribution:** An ad-hoc-signed macOS DMG (not notarized), an unsigned per-user Windows installer and an unsigned Linux AppImage. These are deliberate choices, not gaps. Releases carry updater-signed packages for in-app updates, which the user confirms before installing. The in-app install path is verified only on macOS under a validation identifier with a loopback manifest (one Mac); on Windows it has not been observed yet. Builds without the key show manual steps.
 - **UI:** GPUI with gpui-component controls; the design tokens live in `apps/desktop/src/theme.rs`, and the Interlude typeface is embedded in the app. The UI loads no remote assets.
 
 ## Brand Commitments
