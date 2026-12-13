@@ -9,11 +9,9 @@ use crate::{
     proactive::{preserve_lifecycle_settings, snapshot, ProactiveSnapshot},
     storage::{
         proactive::{ProactiveHistoryItem, ProactiveSettings},
-        with_store, Store,
+        Store,
     },
 };
-
-const OFF: &str = "알림·백그라운드 확장 기능이 꺼져 있습니다.";
 
 pub struct Proactive<'a>(pub(super) &'a App);
 
@@ -95,12 +93,6 @@ impl Proactive<'_> {
         operation: impl FnOnce(&Store, &App) -> Result<T, String>,
     ) -> Result<T, String> {
         let app = self.0;
-        let _lease = app.operation_gate.shared().await?;
-        with_store(&app.store, |s| {
-            if !s.enabled(PROACTIVE)? {
-                return Err(OFF.into());
-            }
-            operation(s, app)
-        })
+        app.with_extension(PROACTIVE, |s| operation(s, app)).await
     }
 }

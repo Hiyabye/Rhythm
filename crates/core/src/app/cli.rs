@@ -9,7 +9,9 @@ use crate::time::KST;
 use crate::{
     archive::model::{ArchiveQuery, DocumentItem},
     cli::{self, Command, Error, ErrorCode, Reply},
-    extensions::{self, CALENDAR, CLI, CYBERCAMPUS, MEALS, NOTICES, RECOMMENDATIONS, WEEK},
+    extensions::{
+        self, off_message, CALENDAR, CLI, CYBERCAMPUS, MEALS, NOTICES, RECOMMENDATIONS, WEEK,
+    },
     storage::{
         calendar::CalendarTodo,
         cybercampus::CybercampusTask,
@@ -352,11 +354,6 @@ impl Cli<'_> {
             })).collect::<Vec<_>>(),
         }))
     }
-}
-
-fn off_message(id: &str) -> String {
-    let name = extensions::declaration(id).map_or(id, |e| e.display_name);
-    format!("{name} 확장 기능이 꺼져 있습니다.")
 }
 
 fn require(on: bool, id: &str) -> Result<(), Error> {

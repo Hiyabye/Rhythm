@@ -583,6 +583,20 @@ impl App {
         }
     }
 
+    /// Runs `operation` under a shared lease and the Store lock, refused while
+    /// extension `id` is off.
+    async fn with_extension<T>(
+        &self,
+        id: &str,
+        operation: impl FnOnce(&Store) -> Result<T, String>,
+    ) -> Result<T, String> {
+        let _lease = self.operation_gate.shared().await?;
+        crate::storage::with_store(&self.store, |s| {
+            extensions::require(s, id)?;
+            operation(s)
+        })
+    }
+
     fn views(&self) -> Option<&Arc<dyn StudiumViews>> {
         self.views.get()
     }
