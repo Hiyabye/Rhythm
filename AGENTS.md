@@ -74,7 +74,7 @@ python3 -m unittest discover -s crates/collector/meal-ocr -p 'test_*.py'  # menu
 # a new tests/*.test.mjs must be listed in package.json's test:desktop or test:release (a test enforces it)
 cargo fmt --all
 cargo clippy --locked --workspace --all-targets -- -D warnings
-cargo test --locked --workspace
+TZ=Asia/Seoul cargo test --locked --workspace  # view tests read "today" in the local zone; CI sets the same zone
 ```
 
 Stage `apps/desktop/binaries/llama/` with `node scripts/stage-llama.mjs` before running the real-server test. Windows stages `apps/desktop/binaries/vc-runtime/` first because llama.cpp needs those DLLs.
