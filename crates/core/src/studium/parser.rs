@@ -1,7 +1,8 @@
 //! Parses the library's bounded legacy HTML into seat data for the UI.
 //! Tests use synthetic pages.
 use super::{model::SeatData, rooms};
-use chrono::{DateTime, FixedOffset, SecondsFormat, TimeZone, Utc};
+use crate::time::{self, KST};
+use jiff::{civil::DateTime, tz::Offset, Timestamp};
 use scraper::{ElementRef, Html, Selector};
 use std::{collections::BTreeMap, sync::LazyLock};
 use url::Url;
@@ -120,30 +121,42 @@ fn parse_time(text: &str, now: i64) -> Result<String, String> {
         }
         let month = number(date[1])?;
         let day = number(date[2])?;
-        let time = FixedOffset::east_opt(9 * 3600)
-            .unwrap()
-            .with_ymd_and_hms(year, month, day, hour, minute, second)
-            .single()
-            .ok_or("페이지 시각이 잘못되었습니다.")?;
-        let age = now.saturating_sub(time.timestamp());
+        let time = (|| {
+            let local = DateTime::new(
+                year.try_into().ok()?,
+                month.try_into().ok()?,
+                day.try_into().ok()?,
+                hour.try_into().ok()?,
+                minute.try_into().ok()?,
+                second.try_into().ok()?,
+                0,
+            )
+            .ok()?;
+            KST.to_timestamp(local).ok()
+        })()
+        .ok_or("페이지 시각이 잘못되었습니다.")?;
+        let age = now.saturating_sub(time.as_second());
         if !(-60..=300).contains(&age) {
             return Err("페이지 시각이 오래되었거나 PC 시계와 맞지 않습니다.".into());
         }
-        return Ok(time
-            .with_timezone(&Utc)
-            .to_rfc3339_opts(SecondsFormat::Secs, true));
+        return Ok(utc_seconds(time));
     }
     Err("페이지 기준 시각을 찾지 못했습니다.".into())
 }
 
 pub fn timestamp_seconds(value: &str) -> Result<i64, String> {
-    DateTime::parse_from_rfc3339(value)
-        .map(|time| time.timestamp())
-        .map_err(|_| "페이지 기준 시각을 해석할 수 없습니다.".into())
+    time::parse_rfc3339(value)
+        .map(time::unix_seconds)
+        .ok_or_else(|| "페이지 기준 시각을 해석할 수 없습니다.".into())
 }
 
 pub fn now_timestamp() -> String {
-    Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true)
+    utc_seconds(Timestamp::now())
+}
+
+/// `YYYY-MM-DDTHH:MM:SSZ`, the fraction dropped.
+fn utc_seconds(at: Timestamp) -> String {
+    time::rfc3339(at, Offset::UTC, time::Seconds::Whole, true)
 }
 
 fn document(html: &str) -> Result<Html, String> {

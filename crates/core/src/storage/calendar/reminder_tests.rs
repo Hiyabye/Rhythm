@@ -28,8 +28,8 @@ fn todo(store: &Store, title: &str, day: &str, time: Option<&str>, minutes: Opti
         .unwrap()
         .id
 }
-fn at(value: &str) -> NaiveDateTime {
-    NaiveDateTime::parse_from_str(value, "%Y-%m-%d %H:%M").unwrap()
+fn at(value: &str) -> DateTime {
+    time::parse_date_time(&value.replacen(' ', "T", 1)).unwrap()
 }
 fn due(store: &Store, now: &str) -> Vec<String> {
     store
@@ -346,9 +346,9 @@ fn advance_clock(store: &Store, to: &str) {
 fn a_click_token_lasts_until_the_end_of_the_todo_day() {
     let (_directory, store) = fixture();
     // Days relative to the real clock, which the token expiry follows.
-    let today = chrono::Local::now().date_naive();
-    let ahead = (today + Duration::days(2)).format("%Y-%m-%d").to_string();
-    let reminded = at(&format!("{} 09:05", today + Duration::days(1)));
+    let today = jiff::ZonedDateTime::now().date();
+    let ahead = time::iso_date(today + 2.days());
+    let reminded = at(&format!("{} 09:05", time::iso_date(today + 1.day())));
     let first = todo(&store, "첫째", &ahead, Some("09:00"), Some(1440));
     let second = todo(&store, "둘째", &ahead, Some("09:00"), Some(1440));
     for (id, seed) in [(first, 1), (second, 2)] {
@@ -359,11 +359,8 @@ fn a_click_token_lasts_until_the_end_of_the_todo_day() {
     }
     let end = day_end_utc(&ahead).unwrap();
     assert_eq!(expiry(&store, 1), end);
-    let instant = chrono::DateTime::parse_from_rfc3339(&end).unwrap();
-    let before = (instant - Duration::milliseconds(1))
-        .with_timezone(&chrono::Utc)
-        .format("%Y-%m-%dT%H:%M:%S%.3fZ")
-        .to_string();
+    let instant = time::parse_rfc3339(&end).unwrap();
+    let before = time::utc_millis(instant - SignedDuration::from_millis(1));
     advance_clock(&store, &before);
     assert_eq!(
         store
@@ -532,4 +529,58 @@ fn the_cap_applies_after_the_window_filter() {
     }
     todo(&store, "지금", "2026-11-10", Some("23:00"), Some(0));
     assert_eq!(due(&store, "2026-11-10 23:00"), ["지금"]);
+}
+
+#[test]
+fn a_day_ends_at_the_first_local_midnight_or_an_hour_after_a_skipped_one() {
+    // The values the code before #690 gave with `TZ` set to each zone.
+    for (zone, day, expected) in [
+        // Midnight skipped on 2018-11-04: the day ends at 01:00 -02:00.
+        (
+            "America/Sao_Paulo",
+            "2018-11-03",
+            Some("2018-11-04T03:00:00.000Z"),
+        ),
+        (
+            "America/Sao_Paulo",
+            "2018-11-04",
+            Some("2018-11-05T02:00:00.000Z"),
+        ),
+        // Midnight of 2026-11-01 comes twice: the first, at -04:00, counts.
+        (
+            "America/Havana",
+            "2026-10-31",
+            Some("2026-11-01T04:00:00.000Z"),
+        ),
+        (
+            "America/Havana",
+            "2026-11-01",
+            Some("2026-11-02T04:00:00.000Z"),
+        ),
+        // Midnight skipped on 2026-03-08: 01:00 -04:00.
+        (
+            "America/Havana",
+            "2026-03-07",
+            Some("2026-03-08T05:00:00.000Z"),
+        ),
+        (
+            "America/New_York",
+            "2026-03-08",
+            Some("2026-03-09T04:00:00.000Z"),
+        ),
+        (
+            "America/New_York",
+            "2026-11-01",
+            Some("2026-11-02T05:00:00.000Z"),
+        ),
+        ("Asia/Seoul", "2026-11-14", Some("2026-11-14T15:00:00.000Z")),
+        ("Asia/Seoul", "x", None),
+    ] {
+        let zone_db = TimeZone::get(zone).unwrap();
+        assert_eq!(
+            day_end_utc_in(day, &zone_db).as_deref(),
+            expected,
+            "{zone} {day}"
+        );
+    }
 }

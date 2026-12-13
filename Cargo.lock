@@ -7068,12 +7068,12 @@ version = "0.0.0"
 dependencies = [
  "base64 0.23.1",
  "block2 0.6.2",
- "chrono",
  "dirs 7.0.0",
  "encoding_rs",
  "fs4",
  "futures-core",
  "getrandom 0.4.3",
+ "jiff 1.1.0",
  "keyring",
  "mac-usernotifications",
  "minisign-verify",

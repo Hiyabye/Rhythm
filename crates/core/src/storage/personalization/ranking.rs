@@ -39,13 +39,11 @@ pub(super) fn date_days(date: &str) -> Option<i64> {
     if parts.next().is_some() {
         return None;
     }
-    let date = chrono::NaiveDate::from_ymd_opt(year, month, day)?;
-    Some(
-        chrono::Utc::now()
-            .date_naive()
-            .signed_duration_since(date)
-            .num_days(),
-    )
+    let date = jiff::civil::Date::new(year, month, day).ok()?;
+    let today = jiff::tz::Offset::UTC
+        .to_datetime(jiff::Timestamp::now())
+        .date();
+    Some(i64::from((today - date).get_days()))
 }
 
 pub(super) struct Candidate {
@@ -982,5 +980,31 @@ impl Store {
                 })
             })
             .collect())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::date_days;
+
+    #[test]
+    fn dates_read_as_before_for_freshness() {
+        // Which shapes give an age ran first against the code before #690.
+        for (date, readable) in [
+            ("2026-11-20", true),
+            ("2026-11-20T09:00:00+09:00", true),
+            ("+202-+1-+5", true),
+            ("0000-01-01", true),
+            ("2024-02-29", true),
+            ("2026-02-29", false),
+            ("2026-13-01", false),
+            ("2026-1-5", false),
+            ("2026/11/20", false),
+            ("2026-11-2x", false),
+            ("2026-11-20-1", true),
+            ("", false),
+        ] {
+            assert_eq!(date_days(date).is_some(), readable, "{date}");
+        }
     }
 }

@@ -104,8 +104,10 @@ fn open(root: &Path, shell: Arc<CountingShell>) -> Result<App, OpenError> {
 }
 
 /// Monday 2026-12-14, 09:00 in Korea.
-fn now() -> DateTime<FixedOffset> {
-    DateTime::parse_from_rfc3339("2026-12-14T09:00:00+09:00").unwrap()
+fn now() -> ZonedDateTime {
+    time::parse_rfc3339("2026-12-14T09:00:00+09:00")
+        .unwrap()
+        .to_zoned_datetime(jiff::tz::TimeZone::fixed(KST))
 }
 
 fn off(name: &str) -> Value {

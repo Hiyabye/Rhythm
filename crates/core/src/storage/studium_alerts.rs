@@ -83,8 +83,11 @@ fn valid_fresh_data(room_id: &str, data: &SeatData) -> bool {
     let Ok(source_time) = parser::timestamp_seconds(&data.source_time) else {
         return false;
     };
-    if !(-60..=300).contains(&chrono::Utc::now().timestamp().saturating_sub(source_time))
-        || data.total != room.capacity
+    if !(-60..=300).contains(
+        &jiff::Timestamp::now()
+            .as_second()
+            .saturating_sub(source_time),
+    ) || data.total != room.capacity
         || data.used.checked_add(data.remaining) != Some(room.capacity)
         || data.source_url
             != if data.seat_numbers.is_some() {

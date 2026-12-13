@@ -89,7 +89,7 @@ impl Command {
             Some("calendar") => {
                 let from = args.date("from")?.ok_or_else(|| missing("from"))?;
                 let to = args.date("to")?.ok_or_else(|| missing("to"))?;
-                let span = (day(&to) - day(&from)).num_days();
+                let span = i64::from((day(&to) - day(&from)).get_days());
                 if !(0..=MAX_CALENDAR_DAYS).contains(&span) {
                     return Err(Error::invalid(format!(
                         "기간은 시작일부터 {MAX_CALENDAR_DAYS}일 안으로 정해 주세요."
@@ -157,12 +157,12 @@ fn missing(name: &str) -> Error {
 }
 
 fn valid_day(text: &str) -> bool {
-    text.len() == 10 && chrono::NaiveDate::parse_from_str(text, "%Y-%m-%d").is_ok()
+    text.len() == 10 && crate::time::parse_date(text).is_some()
 }
 
 /// A day that [`valid_day`] accepted.
-pub(crate) fn day(text: &str) -> chrono::NaiveDate {
-    chrono::NaiveDate::parse_from_str(text, "%Y-%m-%d").expect("checked by valid_day")
+pub(crate) fn day(text: &str) -> jiff::civil::Date {
+    crate::time::parse_date(text).expect("checked by valid_day")
 }
 
 /// Why a request got no data.

@@ -395,7 +395,7 @@ impl Controller {
     }
 
     pub fn status(&self, store: &SharedStore) -> Result<FeedStatus, String> {
-        let mut status = with_store(store, |s| s.feed_status(chrono::Utc::now()))?;
+        let mut status = with_store(store, |s| s.feed_status(jiff::Timestamp::now()))?;
         status.running = self.running();
         Ok(status)
     }

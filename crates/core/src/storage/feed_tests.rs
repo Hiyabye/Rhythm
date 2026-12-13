@@ -494,10 +494,10 @@ fn menu_week(monday: &str, external_id: &str, korean: &str) -> rhythm_feed::reco
     let start = calendar::day_number(monday).unwrap();
     let days = (0..7)
         .map(|offset| {
-            let day = chrono::NaiveDate::from_ymd_opt(1970, 1, 1).unwrap()
-                + chrono::Duration::days(start + offset);
+            let day =
+                jiff::civil::Date::constant(1970, 1, 1) + jiff::Span::new().days(start + offset);
             MealDay {
-                day: day.format("%Y-%m-%d").to_string(),
+                day: day.to_string(),
                 breakfast_korean: meal(MealCell::Available, &[korean, "배추김치"]),
                 breakfast_simple: meal(MealCell::Unknown, &[]),
                 cup_rice: rhythm_feed::record::Meal {
@@ -967,11 +967,7 @@ fn the_status_reports_feed_age_and_subscribed_failing_boards() {
         .unwrap();
     store.subscribe("one", true).unwrap();
     store.subscribe("two", true).unwrap();
-    let at = |text: &str| {
-        chrono::DateTime::parse_from_rfc3339(text)
-            .unwrap()
-            .with_timezone(&chrono::Utc)
-    };
+    let at = |text: &str| crate::time::parse_rfc3339(text).unwrap();
     let empty = store.feed_status(at("2026-11-18T12:00:00Z")).unwrap();
     assert_eq!(
         (empty.generated_at, empty.result, empty.stale),
@@ -1078,7 +1074,10 @@ fn a_schema_37_profile_upgrades_and_a_failed_upgrade_rolls_back() {
     assert_eq!(store.info().unwrap().schema_version, SCHEMA_VERSION);
     assert_eq!(store.feed_cursor().unwrap(), Some(3));
     assert_eq!(store.feed_state().unwrap().base, None);
-    assert_eq!(store.feed_status(chrono::Utc::now()).unwrap().result, None);
+    assert_eq!(
+        store.feed_status(jiff::Timestamp::now()).unwrap().result,
+        None
+    );
     drop(store);
 
     // A table left behind makes 038 fail; the open changes nothing.
@@ -1829,22 +1828,20 @@ fn a_feed_revision_of_a_crawled_notice_compares_with_the_crawled_body() {
 fn opportunities_list_open_deadlines_first_within_their_categories() {
     // The store reads its own local today, so the run must not cross local
     // midnight: close to it, start just after it instead.
-    let now = chrono::Local::now().naive_local();
-    let midnight = (now.date() + chrono::Duration::days(1))
-        .and_hms_opt(0, 0, 0)
-        .unwrap();
-    if let Ok(left) = (midnight - now).to_std() {
+    let now = jiff::ZonedDateTime::now().datetime();
+    let midnight = now
+        .date()
+        .tomorrow()
+        .unwrap()
+        .to_datetime(jiff::civil::Time::midnight());
+    if let Ok(left) = std::time::Duration::try_from(now.duration_until(midnight)) {
         if left < std::time::Duration::from_secs(30) {
             std::thread::sleep(left + std::time::Duration::from_secs(1));
         }
     }
-    let today = chrono::Local::now().date_naive();
+    let today = jiff::ZonedDateTime::now().date();
     let (_directory, store) = database();
-    let day = |offset: i64| {
-        (today + chrono::Duration::days(offset))
-            .format("%Y-%m-%d")
-            .to_string()
-    };
+    let day = |offset: i64| (today + jiff::Span::new().days(offset)).to_string();
     let deadline = |offset: i64, time: Option<&str>| NoticeDate {
         day: day(offset),
         time: time.map(Into::into),

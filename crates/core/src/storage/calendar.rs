@@ -4,7 +4,12 @@
 //! An optional reminder (#189) is sent through the native notification path
 //! while Rhythm is open; see [`Store::calendar_due_reminders`].
 use super::{proactive, Store};
-use chrono::{Duration, NaiveDate, NaiveDateTime, NaiveTime};
+use crate::time;
+use jiff::{
+    civil::{Date, DateTime, Time},
+    tz::TimeZone,
+    SignedDuration, ToSpan,
+};
 use rusqlite::{params, OptionalExtension, Row};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -18,7 +23,7 @@ const MAX_RANGE_DAYS: i64 = 62;
 /// day and offers only the same morning or the morning before.
 const TIMED_REMINDERS: [i64; 5] = [0, 10, 30, 60, 1440];
 const UNTIMED_REMINDERS: [i64; 2] = [0, 1440];
-const UNTIMED_REMINDER_HOUR: u32 = 9;
+const UNTIMED_REMINDER_HOUR: i8 = 9;
 /// Click tokens kept at once; a new reminder replaces the one that expires first.
 const MAX_REMINDER_TOKENS: i64 = 64;
 /// A click token lasts until the end of its todo's day, and at least this long.
@@ -74,13 +79,13 @@ pub(super) fn day_number(value: &str) -> Option<i64> {
             .all(|b| b.is_ascii_digit())
             .then(|| part.parse().ok())?
     };
-    let date = NaiveDate::from_ymd_opt(
+    let date = Date::new(
         digits(0..4)?.try_into().ok()?,
         digits(5..7)?.try_into().ok()?,
         digits(8..10)?.try_into().ok()?,
-    )?;
-    // `NaiveDate::default()` is 1970-01-01.
-    let days = date.signed_duration_since(NaiveDate::default()).num_days();
+    )
+    .ok()?;
+    let days = i64::from((date - Date::constant(1970, 1, 1)).get_days());
     (days >= 0).then_some(days)
 }
 fn valid_time(value: &str) -> bool {
@@ -130,31 +135,30 @@ fn validated(input: &TodoInput) -> Result<(String, Option<&str>, String), String
 /// time (a few minutes after it for an on-time reminder), or the end of an
 /// untimed todo's day. A reminder missed while Rhythm was closed is still sent
 /// late within that window, never after it.
-fn reminder_window(
-    day: &str,
-    time: Option<&str>,
-    minutes: i64,
-) -> Option<(NaiveDateTime, NaiveDateTime)> {
-    let day = NaiveDate::parse_from_str(day, "%Y-%m-%d").ok()?;
+fn reminder_window(day: &str, time: Option<&str>, minutes: i64) -> Option<(DateTime, DateTime)> {
+    let day = time::parse_date(day)?;
     let (anchor, until) = match time {
-        Some(time) => {
-            let at = day.and_time(NaiveTime::parse_from_str(time, "%H:%M").ok()?);
+        Some(at) => {
+            let at = day.to_datetime(time::parse_time(at)?);
             // An on-time reminder would otherwise have an empty window.
             let grace = if minutes == 0 {
                 ON_TIME_GRACE_MINUTES
             } else {
                 0
             };
-            (at, at + Duration::minutes(grace))
+            (at, at.checked_add(SignedDuration::from_mins(grace)).ok()?)
         }
         None => (
-            day.and_hms_opt(UNTIMED_REMINDER_HOUR, 0, 0)?,
-            (day + Duration::days(1)).and_hms_opt(0, 0, 0)?,
+            day.at(UNTIMED_REMINDER_HOUR, 0, 0, 0),
+            day.tomorrow().ok()?.to_datetime(Time::midnight()),
         ),
     };
-    Some((anchor - Duration::minutes(minutes), until))
+    let from = anchor
+        .checked_sub(SignedDuration::from_mins(minutes))
+        .ok()?;
+    Some((from, until))
 }
-fn due_reminder(row: &Row, now: NaiveDateTime) -> rusqlite::Result<Option<DueReminder>> {
+fn due_reminder(row: &Row, now: DateTime) -> rusqlite::Result<Option<DueReminder>> {
     let reminder = DueReminder {
         todo_id: row.get(0)?,
         title: row.get(1)?,
@@ -180,25 +184,20 @@ fn valid_token(token: &str) -> bool {
 /// reminder's click token stops opening the day. `None` for a day that is not
 /// a date or whose midnight does not exist locally even an hour later.
 fn day_end_utc(day: &str) -> Option<String> {
-    use chrono::TimeZone;
-    let midnight = NaiveDate::parse_from_str(day, "%Y-%m-%d")
+    day_end_utc_in(day, &TimeZone::system())
+}
+fn day_end_utc_in(day: &str, zone: &TimeZone) -> Option<String> {
+    let midnight = time::parse_date(day)?
+        .tomorrow()
         .ok()?
-        .succ_opt()?
-        .and_time(NaiveTime::MIN);
+        .to_datetime(Time::midnight());
     // A clock change can skip local midnight; then the day ends an hour later.
-    let end = chrono::Local
-        .from_local_datetime(&midnight)
-        .earliest()
-        .or_else(|| {
-            chrono::Local
-                .from_local_datetime(&(midnight + Duration::hours(1)))
-                .earliest()
-        })?;
-    Some(
-        end.with_timezone(&chrono::Utc)
-            .format("%Y-%m-%dT%H:%M:%S%.3fZ")
-            .to_string(),
-    )
+    // A repeated midnight ends the day at its first occurrence.
+    let end = time::earliest(zone, midnight).or_else(|| {
+        let later = midnight.checked_add(SignedDuration::from_hours(1)).ok()?;
+        time::earliest(zone, later)
+    })?;
+    Some(time::utc_millis(end))
 }
 fn digest(token: &str) -> String {
     crate::sha256_hex(Sha256::digest(token.as_bytes()))
@@ -364,7 +363,7 @@ impl Store {
     }
     /// Reminders due at local `now`, while the 캘린더 extension and notifications
     /// are on. A sent reminder stays latched until the todo moves.
-    pub fn calendar_due_reminders(&self, now: NaiveDateTime) -> Result<Vec<DueReminder>, String> {
+    pub fn calendar_due_reminders(&self, now: DateTime) -> Result<Vec<DueReminder>, String> {
         if !self.reminders_allowed()? {
             return Ok(Vec::new());
         }
@@ -381,8 +380,8 @@ impl Store {
         let rows = statement
             .query_map(
                 [
-                    (today - Duration::days(1)).to_string(),
-                    (today + Duration::days(1)).to_string(),
+                    time::iso_date(today - 1.day()),
+                    time::iso_date(today + 1.day()),
                 ],
                 |row| due_reminder(row, now),
             )
@@ -407,7 +406,7 @@ impl Store {
         &self,
         todo_id: i64,
         token: &str,
-        now: NaiveDateTime,
+        now: DateTime,
     ) -> Result<Option<DueReminder>, String> {
         if !valid_token(token) {
             return Err("알림 활성화 정보가 올바르지 않습니다.".into());

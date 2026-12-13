@@ -199,14 +199,19 @@ impl Controller {
                         + interval
                 };
                 let delay = deadline.saturating_duration_since(tokio::time::Instant::now());
-                let wall_deadline = chrono::Utc::now()
-                    + chrono::Duration::from_std(delay)
+                let wall_deadline = jiff::Timestamp::now()
+                    + jiff::SignedDuration::try_from(delay)
                         .map_err(|_| "자동 확인 간격을 계산하지 못했습니다.")?;
                 if let Some(current) = state.automatic.as_mut() {
                     current.next_check_at = if running.is_some() {
                         None
                     } else {
-                        Some(wall_deadline.to_rfc3339())
+                        Some(crate::time::rfc3339(
+                            wall_deadline,
+                            jiff::tz::Offset::UTC,
+                            crate::time::Seconds::Auto,
+                            false,
+                        ))
                     };
                 }
                 (
@@ -306,7 +311,7 @@ impl Controller {
 /// Waits for whichever deadline comes first. Tokio's monotonic clock stops
 /// while macOS sleeps, so after wake the shown wall-clock time also counts; a
 /// clock moved backward still ends at the monotonic deadline.
-pub(super) async fn due(deadline: tokio::time::Instant, wall: chrono::DateTime<chrono::Utc>) {
+pub(super) async fn due(deadline: tokio::time::Instant, wall: jiff::Timestamp) {
     const STEP: Duration = Duration::from_secs(30);
     loop {
         let step = tokio::time::Instant::now() + STEP;
@@ -315,7 +320,7 @@ pub(super) async fn due(deadline: tokio::time::Instant, wall: chrono::DateTime<c
             return;
         }
         tokio::time::sleep_until(step).await;
-        if chrono::Utc::now() >= wall {
+        if jiff::Timestamp::now() >= wall {
             return;
         }
     }

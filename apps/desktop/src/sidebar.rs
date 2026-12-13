@@ -158,12 +158,25 @@ pub(crate) fn count_description(label: &str, count: u64) -> String {
     format!("{label} {count}개")
 }
 
-pub(crate) use rhythm_core::storage::cybercampus::kst_instant;
+/// Core's eClass time in Korea as a chrono time: core speaks `jiff`, the app
+/// still `chrono` (#690). jiff keeps the seconds and their fraction signed alike.
+pub(crate) fn kst_instant(value: &str) -> Option<DateTime<Utc>> {
+    let at = rhythm_core::storage::cybercampus::kst_instant(value)?;
+    let (seconds, nanos) = (at.as_second(), at.subsec_nanosecond());
+    if nanos < 0 {
+        DateTime::from_timestamp(seconds - 1, (nanos + 1_000_000_000) as u32)
+    } else {
+        DateTime::from_timestamp(seconds, nanos as u32)
+    }
+}
 
 /// Still to do: unsubmitted, and pending or not past its (late) deadline.
 /// The 과제·마감 count uses it.
 pub(crate) fn open_task(task: &CybercampusTask, now: DateTime<Utc>) -> bool {
-    task.open(now)
+    // `now` is the clock's time, which both crates hold exactly as a `SystemTime`.
+    std::time::SystemTime::from(now)
+        .try_into()
+        .is_ok_and(|now| task.open(now))
 }
 
 /// The newest of the checks behind the subscribed boards: the feed's last

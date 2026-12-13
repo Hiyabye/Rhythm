@@ -4,7 +4,6 @@ use crate::{
     archive::network::{Access, Fetch, FetchError},
     operation_gate::AdmissionGate,
 };
-use chrono::{Datelike, Timelike};
 use std::{collections::VecDeque, path::PathBuf};
 use tokio::sync::Semaphore;
 use url::Url;
@@ -187,8 +186,8 @@ impl Harness {
 }
 
 fn clock(offset: i64) -> String {
-    let now = chrono::Utc::now() + chrono::Duration::seconds(offset);
-    let now = now.with_timezone(&chrono::FixedOffset::east_opt(9 * 3600).unwrap());
+    let now = jiff::Timestamp::now() + jiff::SignedDuration::from_secs(offset);
+    let now = crate::time::KST.to_datetime(now);
     let hour = now.hour() % 12;
     format!(
         "{:04}-{:02}-{:02} {} {}:{:02}:{:02} 현재",
@@ -343,7 +342,7 @@ async fn a_new_cycle_clears_and_replaces_the_complete_layout_number_and_time_res
     assert_ne!(data.layout, old_data.layout);
     assert_eq!(
         *data,
-        parser::parse_seats(&new_detail, "5", chrono::Utc::now().timestamp()).unwrap()
+        parser::parse_seats(&new_detail, "5", jiff::Timestamp::now().as_second()).unwrap()
     );
     fake.exhausted();
     assert_eq!(fake.requests().len(), 3);
@@ -456,7 +455,7 @@ async fn a_late_valid_layout_from_an_old_job_cannot_populate_a_new_loading_gener
     let data = parser::parse_seats(
         &positioned_map("5", &[4], &clock(0), 12),
         "5",
-        chrono::Utc::now().timestamp(),
+        jiff::Timestamp::now().as_second(),
     )
     .unwrap();
     assert!(data.layout.is_some());

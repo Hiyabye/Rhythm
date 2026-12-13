@@ -22,7 +22,10 @@ tokio = { version = "1", features = ["process", "io-util", "time", "sync", "rt-m
 # eClass login.
 reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "form"] }
 getrandom = "0.4"
-chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
+# The system time zone (`ZonedDateTime::now`): `tz-system` finds it, `tzdb-zoneinfo`
+# reads macOS and Linux `/usr/share/zoneinfo`, `tzdb-bundle-platform` bundles
+# the database only on Windows, which has none.
+jiff = { version = "1.1", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo", "tzdb-bundle-platform"] }
 url = "2"
 tempfile = { version = "3", optional = true }
 base64 = "0.23"

@@ -389,7 +389,7 @@ impl Controller {
     ) -> Result<(), FetchError> {
         let mut session = Session::new(transport, &job.cancel).await?;
         let html = session.html(rooms::STATUS_URL, &job.cancel).await?;
-        let mut summaries = parser::parse_status(&html, chrono::Utc::now().timestamp())?;
+        let mut summaries = parser::parse_status(&html, jiff::Timestamp::now().as_second())?;
         for id in &preferences.room_ids {
             if job.cancel.load(Ordering::Acquire) {
                 return Err("좌석 확인을 취소했습니다.".into());
@@ -404,7 +404,7 @@ impl Controller {
                         .html(&rooms::get(id)?.url(), &job.cancel)
                         .await
                         .and_then(|html| {
-                            parser::parse_seats(&html, id, chrono::Utc::now().timestamp())
+                            parser::parse_seats(&html, id, jiff::Timestamp::now().as_second())
                                 .map_err(FetchError::from)
                         });
                     if let Err(error) = &detail {

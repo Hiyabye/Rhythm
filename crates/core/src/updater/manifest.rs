@@ -2,7 +2,6 @@
 //! (MIT OR Apache-2.0, MIT notice in assets/licenses/Tauri-template-MIT.txt).
 
 use super::{transport, Available, Error, PackageKind, UpdateInfo, MANIFEST_LIMIT};
-use chrono::{DateTime, Datelike, Timelike, Utc};
 use semver::Version;
 use serde::Deserialize;
 use std::{cmp::Ordering, collections::HashMap};
@@ -108,16 +107,13 @@ fn validate_pub_date(text: &str) -> Result<(), Error> {
     if !matches!(text.as_bytes().get(10), Some(b'T' | b't')) {
         return Err(Error::InvalidManifest);
     }
-    let date = DateTime::parse_from_rfc3339(text).map_err(|_| Error::InvalidManifest)?;
-    if date.nanosecond() >= 1_000_000_000 {
-        // Chrono represents :60 as an extra nanosecond range on :59. As in
-        // Tauri's RFC 3339 parser, permit it only at the last second of a UTC month.
-        let utc = date.with_timezone(&Utc);
-        if utc.num_seconds_from_midnight() != 86_399
-            || !utc
-                .date_naive()
-                .succ_opt()
-                .is_some_and(|next| next.day() == 1)
+    let (date, leap) = crate::time::parse_rfc3339_leap(text).ok_or(Error::InvalidManifest)?;
+    if leap {
+        // A leap second reads as the end of :59. As in Tauri's RFC 3339
+        // parser, permit it only at the last second of a UTC month.
+        let utc = jiff::tz::Offset::UTC.to_datetime(date);
+        if (utc.hour(), utc.minute(), utc.second()) != (23, 59, 59)
+            || utc.day() != utc.date().days_in_month()
         {
             return Err(Error::InvalidManifest);
         }
@@ -131,4 +127,46 @@ pub(super) fn parse_version(text: &str) -> Result<Version, Error> {
 
 pub(super) fn is_newer(version: &Version, current: &Version) -> bool {
     version.cmp_precedence(current) == Ordering::Greater
+}
+
+#[cfg(test)]
+mod tests {
+    use super::validate_pub_date;
+
+    #[test]
+    fn pub_dates_are_accepted_and_rejected_as_before() {
+        for (text, accepted) in [
+            ("2026-12-03T12:00:00.000Z", true),
+            ("2026-12-03t12:00:00z", true),
+            ("2026-12-03T12:00:00-00:00", true),
+            ("2026-12-03T12:00:00.1234567891Z", true),
+            ("2026-12-03T12:00:00\u{2212}05:00", true),
+            ("2026-12-31T23:59:60Z", true),
+            ("2026-12-31T23:59:60.5Z", true),
+            ("2026-06-30T23:59:60Z", true),
+            ("2027-01-01T08:59:60+09:00", true),
+            ("2026-02-28T23:59:60Z", true),
+            ("2024-02-29T23:59:60Z", true),
+            ("2024-02-28T23:59:60Z", false),
+            ("2026-12-31T22:59:60Z", false),
+            ("2026-12-30T23:59:60Z", false),
+            ("2027-01-01T08:59:60+08:00", false),
+            ("2026-12-03 12:00:00Z", false),
+            ("2026-12-03T12:00:00", false),
+            ("2026-12-03T12:00Z", false),
+            ("2026-12-03T12:00:00.Z", false),
+            ("2026-12-03T12:00:00+24:00", false),
+            ("2026-12-03T12:00:00+0900", false),
+            ("2026-12-03T12:00:00Z ", false),
+            (" 2026-12-03T12:00:00Z", false),
+            ("2026-12-03T12:00:00Z[UTC]", false),
+            ("2026-12-03T12:00:00+09:00[Asia/Seoul]", false),
+            ("20261203T120000Z", false),
+            ("2026-12-03T12:00:61Z", false),
+            ("+002026-12-03T12:00:00Z", false),
+            ("", false),
+        ] {
+            assert_eq!(validate_pub_date(text).is_ok(), accepted, "{text}");
+        }
+    }
 }

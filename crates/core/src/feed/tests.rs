@@ -176,7 +176,7 @@ fn status(store: &SharedStore) -> FeedStatus {
     store
         .lock()
         .unwrap()
-        .feed_status(chrono::Utc::now())
+        .feed_status(jiff::Timestamp::now())
         .unwrap()
 }
 const BASE: &str = transport::DEFAULT_BASE;

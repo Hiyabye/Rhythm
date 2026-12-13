@@ -1565,5 +1565,5 @@ impl Store {
 
 /// The local calendar day; `notice_dates` holds local wall-clock days.
 fn local_today() -> String {
-    chrono::Local::now().format("%Y-%m-%d").to_string()
+    crate::time::iso_date(jiff::ZonedDateTime::now().date())
 }

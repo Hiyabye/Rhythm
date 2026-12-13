@@ -9,7 +9,6 @@ use crate::{
     notification::permission::Authorization,
     studium::{jobs::start_with_transport, model::AlertRuleInput},
 };
-use chrono::{Datelike, Timelike};
 use std::sync::atomic::AtomicU32;
 use tokio::sync::Semaphore;
 use url::Url;
@@ -128,7 +127,7 @@ impl Transport for Fake {
 }
 
 fn summary(remaining: u32) -> String {
-    let now = chrono::Utc::now().with_timezone(&chrono::FixedOffset::east_opt(9 * 3600).unwrap());
+    let now = crate::time::KST.to_datetime(jiff::Timestamp::now());
     let hour = now.hour() % 12;
     let clock = format!(
         "{:04}-{:02}-{:02} {} {}:{:02}:{:02} 현재",

@@ -3,7 +3,7 @@
 //! replaced per course on every successful sync.
 use super::trash::NOT_TRASHED;
 use super::Store;
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use rusqlite::{params, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -51,7 +51,7 @@ pub struct CybercampusTask {
 }
 impl CybercampusTask {
     /// Still to do: unsubmitted, and pending or not past its (late) deadline.
-    pub fn open(&self, now: DateTime<Utc>) -> bool {
+    pub fn open(&self, now: Timestamp) -> bool {
         self.submitted_at.is_none()
             && (self.pending
                 || self.due_at.as_deref().is_some_and(|due| {
@@ -62,15 +62,13 @@ impl CybercampusTask {
 }
 /// eClass shows Korean local time without an offset (`YYYY-MM-DDTHH:MM` or
 /// `YYYY-MM-DD`, the end of that day); read it as KST on any device.
-pub fn kst_instant(value: &str) -> Option<DateTime<Utc>> {
+pub fn kst_instant(value: &str) -> Option<Timestamp> {
     let text = if value.len() == 10 {
         format!("{value}T23:59:59+09:00")
     } else {
         format!("{value}:00+09:00")
     };
-    DateTime::parse_from_rfc3339(&text)
-        .ok()
-        .map(|at| at.with_timezone(&Utc))
+    crate::time::parse_rfc3339(&text)
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct CybercampusCourse {
@@ -407,6 +405,55 @@ mod tests {
         UNDO_PREVIOUS_MANIFEST, UNDO_REMINDERS, UNDO_STUDIUM, UNDO_TODOS, UNDO_TRASH,
     };
     use rusqlite::Connection;
+
+    #[test]
+    fn eclass_times_read_as_korean_time_like_before() {
+        // Expectations ran first against the code before #690.
+        let seconds = |value: &str| kst_instant(value).map(crate::time::unix_seconds);
+        for (value, expected) in [
+            ("2026-11-20", Some(1_795_186_799)),
+            ("2026-11-20T09:30", Some(1_795_134_600)),
+            ("2026-11-20t09:30", Some(1_795_134_600)),
+            ("2026-11-20 09:30", Some(1_795_134_600)),
+            ("0000-01-01", Some(-62_167_219_200 + 86_399 - 32_400)),
+            ("2026-11-20T09:30:15", None),
+            ("2026-11-20T9:30", None),
+            ("2026-11-20T24:00", None),
+            ("2026-11-20T09:60", None),
+            ("2026-1-20", None),
+            ("2026-02-30", None),
+            ("+2026-11-20", None),
+            ("2026-11-20 ", None),
+            ("", None),
+        ] {
+            assert_eq!(seconds(value), expected, "{value:?}");
+        }
+        let at = |text: &str| crate::time::parse_rfc3339(text).unwrap();
+        let due = CybercampusTask {
+            course_key: "A1".into(),
+            course_name: "강좌".into(),
+            category: "report".into(),
+            item_id: "1".into(),
+            label: "과제".into(),
+            title: "과제".into(),
+            week: None,
+            opens_at: None,
+            due_at: Some("2026-11-20".into()),
+            late_due_at: None,
+            status: None,
+            submitted_at: None,
+            pending: false,
+            updated_at: String::new(),
+        };
+        assert!(due.open(at("2026-11-20T14:59:59Z")));
+        assert!(!due.open(at("2026-11-20T15:00:00Z")));
+        let late = CybercampusTask {
+            late_due_at: Some("2026-11-21T09:00".into()),
+            ..due.clone()
+        };
+        assert!(late.open(at("2026-11-21T00:00:00Z")));
+        assert!(!late.open(at("2026-11-21T00:00:00.001Z")));
+    }
 
     fn task(item: &str, due: Option<&str>) -> TaskInput {
         TaskInput {
