@@ -526,10 +526,11 @@ fn requests_stay_on_approved_eclass_routes() {
             "{blocked}"
         );
     }
-    assert!(owns(
-        "https://eclass.sogang.ac.kr/ilos/co/efile_download.acl?FILE_SEQ=A"
-    ));
-    assert!(!owns("https://www.sogang.ac.kr/file.pdf"));
+    assert!(client::validate(
+        &Url::parse("https://eclass.sogang.ac.kr/ilos/co/efile_download.acl?FILE_SEQ=A").unwrap()
+    )
+    .is_ok());
+    assert!(client::validate(&Url::parse("https://www.sogang.ac.kr/file.pdf").unwrap()).is_err());
 }
 
 #[test]

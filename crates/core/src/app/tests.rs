@@ -944,7 +944,6 @@ fn every_extension_is_declared_once_and_its_links_exist() {
     ids.dedup();
     assert_eq!(ids.len(), BUILT_IN.len());
     for extension in BUILT_IN {
-        assert!(crate::extensions::is_built_in(extension.id));
         // Everything a disable awaits it also signals.
         for work in extension.settles {
             assert!(

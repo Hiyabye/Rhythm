@@ -5,9 +5,6 @@
 use serde::{Deserialize, Serialize};
 use std::sync::Mutex;
 
-/// The production bundle identifier; its service name is the one every saved
-/// login already uses.
-pub const PRODUCTION_IDENTIFIER: &str = "io.github.hiyabye.rhythm";
 const ACCOUNT: &str = "eclass";
 
 #[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -185,13 +182,13 @@ mod tests {
     #[test]
     fn each_identifier_has_its_own_service_and_production_is_unchanged() {
         assert_eq!(
-            service_name(PRODUCTION_IDENTIFIER),
+            service_name(crate::paths::IDENTIFIER),
             "io.github.hiyabye.rhythm.cybercampus"
         );
         let check = service_name("io.github.hiyabye.rhythm.corecheck");
         let other = service_name("io.github.hiyabye.rhythm.updatecheck");
         assert_eq!(check, "io.github.hiyabye.rhythm.corecheck.cybercampus");
-        assert_ne!(check, service_name(PRODUCTION_IDENTIFIER));
+        assert_ne!(check, service_name(crate::paths::IDENTIFIER));
         assert_ne!(check, other);
     }
 }

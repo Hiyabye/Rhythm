@@ -64,9 +64,11 @@ pub struct TaskOutcome {
     pub cancelled: bool,
 }
 impl Controller {
-    /// A controller whose eClass login lives under the production identifier.
+    /// A controller with the in-memory eClass login, for tests: they never
+    /// reach the operating system's credential store.
+    #[cfg(test)]
     pub fn new() -> Arc<Self> {
-        Self::for_identifier(cybercampus::credentials::PRODUCTION_IDENTIFIER)
+        Self::with_connector(cybercampus::Connector::memory())
     }
     /// The eClass login is kept per bundle identifier, so a validation build
     /// never reads or changes the production login.

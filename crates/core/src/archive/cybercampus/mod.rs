@@ -105,11 +105,6 @@ impl Connector {
     }
 }
 
-/// True for resources this connector downloads with the session.
-pub fn owns(url: &str) -> bool {
-    Url::parse(url).is_ok_and(|url| client::validate(&url).is_ok())
-}
-
 fn canonical_url() -> String {
     format!("{}/ilos/main/main_form.acl", parser::ORIGIN)
 }

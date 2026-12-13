@@ -1,6 +1,6 @@
 //! Explicit opt-in checks only. No captured HTML or results are persisted.
 use super::{network::Session, parser, rooms};
-use crate::archive::Client;
+use crate::archive::network::Client;
 
 use std::sync::atomic::AtomicBool;
 

@@ -239,10 +239,6 @@ pub fn list(store: &Store) -> Result<Vec<ExtensionInfo>, String> {
         .collect()
 }
 
-pub fn is_built_in(id: &str) -> bool {
-    declaration(id).is_some()
-}
-
 /// What [`Registry::change`] leaves to await outside the Store lock.
 pub struct Changed<T> {
     pub studium: Option<crate::studium::controller::CompletionHandle>,
