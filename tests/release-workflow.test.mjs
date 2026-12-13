@@ -179,8 +179,8 @@ test('the tag release workflow creates a draft from distribution files only', ()
   assert.doesNotMatch(workflow, /APPLE_|codesign|notarytool|signtool/);
   // Updater signing secrets reach only the three build steps, in jobs gated
   // by the reviewer-approved `release` environment.
-  // The stored secrets carry the variables' names; the old TAURI_SIGNING_* secrets
-  // are no longer read.
+  // The stored secrets carry the variables' names; the old TAURI_SIGNING_*
+  // secrets were deleted after v3.3.0 signed with these (2026-12-14).
   assert.equal(workflow.match(/RHYTHM_UPDATER_PRIVATE_KEY: \$\{\{ secrets\.RHYTHM_UPDATER_PRIVATE_KEY }}/g)?.length, 3);
   assert.equal(workflow.match(/RHYTHM_UPDATER_PRIVATE_KEY_PASSWORD: \$\{\{ secrets\.RHYTHM_UPDATER_PRIVATE_KEY_PASSWORD }}/g)?.length, 3);
   assert.equal(workflow.match(/secrets\./g)?.length, 6);
