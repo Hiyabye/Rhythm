@@ -160,8 +160,12 @@ pub(super) fn unused_files(
     connection: &Connection,
     paths: Vec<String>,
 ) -> Result<Vec<String>, String> {
+    let mut seen = std::collections::HashSet::new();
     let mut orphaned = Vec::new();
     for path in paths {
+        if !seen.insert(path.clone()) {
+            continue;
+        }
         let used: bool = connection
             .query_row(
                 "SELECT EXISTS(SELECT 1 FROM resources WHERE local_path=?1)",
@@ -169,7 +173,7 @@ pub(super) fn unused_files(
                 |row| row.get(0),
             )
             .map_err(|e| e.to_string())?;
-        if !used && !orphaned.contains(&path) {
+        if !used {
             orphaned.push(path);
         }
     }
