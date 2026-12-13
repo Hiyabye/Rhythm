@@ -8,6 +8,7 @@ use crate::archive::model::*;
 use rhythm_embed::CATEGORIES;
 use rusqlite::{params, params_from_iter, types::Value, OptionalExtension, Row};
 use sha2::{Digest, Sha256};
+use std::borrow::Cow;
 
 /// The error for a notice id that is not in the archive.
 pub(crate) const NOTICE_MISSING: &str = "보관된 공지를 찾을 수 없습니다.";
@@ -25,9 +26,13 @@ macro_rules! item_columns {
 }
 /// The snippet column is the whole body, which `excerpt` narrows around a match.
 const ITEM_COLUMNS: &str = item_columns!("d.body_text");
-/// Without search terms the excerpt is the body's first 240 characters, so one
-/// more is enough to tell whether it was cut. Avoids loading every full body.
-const ITEM_PREVIEW_COLUMNS: &str = item_columns!("substr(d.body_text,1,241)");
+/// Without search terms the excerpt is the body's first 240 characters after
+/// `without_image_placeholders`. Twice that, plus one to tell whether the body
+/// goes on, leaves room for the placeholders it drops. Avoids loading every
+/// full body. Keep the length in step with `PREVIEW_CHARS`.
+const ITEM_PREVIEW_COLUMNS: &str = item_columns!("substr(d.body_text,1,481)");
+/// The characters of `ITEM_PREVIEW_COLUMNS`' body prefix, without its extra one.
+const PREVIEW_CHARS: usize = 480;
 const ITEM_FROM: &str = "documents d JOIN sources s ON s.id=d.source_id LEFT JOIN document_state u ON u.document_id=d.id";
 /// The AI categories the 기회 page lists (user decision, #87).
 pub const OPPORTUNITY_CATEGORIES: [&str; 4] =
@@ -298,7 +303,60 @@ fn push_like_filters(terms: &[&str], filters: &mut Vec<String>, values: &mut Vec
 fn id_list(ids: &[i64]) -> String {
     ids.iter().map(i64::to_string).collect::<Vec<_>>().join(",")
 }
-fn excerpt(text: &str, terms: &[&str]) -> String {
+/// The school's CrossEditor writes images with `alt="external_image"` (or the
+/// file name), and the parser keeps alts in `body_text`. Revision hashes cover
+/// that text, so the leftovers are dropped only where an excerpt is shown
+/// (#702), never in storage. Whole whitespace-separated tokens only; the
+/// whitespace before a dropped run is kept, so line breaks survive.
+pub(super) fn without_image_placeholders(text: &str) -> Cow<'_, str> {
+    if !text.split_whitespace().any(image_placeholder) {
+        return Cow::Borrowed(text);
+    }
+    let lead = text.len() - text.trim_start().len();
+    let mut out = String::from(&text[..lead]);
+    let mut rest = &text[lead..];
+    // The whitespace before the current token, and before a dropped run.
+    let mut space = "";
+    let mut dropped: Option<&str> = None;
+    let mut kept = false;
+    while !rest.is_empty() {
+        let end = rest.find(char::is_whitespace).unwrap_or(rest.len());
+        let (token, after) = rest.split_at(end);
+        if image_placeholder(token) {
+            dropped.get_or_insert(space);
+        } else {
+            let before = dropped.take().unwrap_or(space);
+            if kept {
+                out.push_str(before);
+            }
+            out.push_str(token);
+            kept = true;
+        }
+        let gap = after.len() - after.trim_start().len();
+        (space, rest) = after.split_at(gap);
+    }
+    if dropped.is_none() {
+        out.push_str(space);
+    }
+    Cow::Owned(out)
+}
+/// `external_image` or an image file name such as `20261120171034423_KF60TXFT.png`.
+fn image_placeholder(token: &str) -> bool {
+    if token.eq_ignore_ascii_case("external_image") {
+        return true;
+    }
+    token.rsplit_once('.').is_some_and(|(stem, extension)| {
+        !stem.is_empty()
+            && !stem.contains(['/', '\\'])
+            && ["png", "jpg", "jpeg", "gif", "webp", "bmp"]
+                .iter()
+                .any(|known| extension.eq_ignore_ascii_case(known))
+    })
+}
+/// About 240 characters of `text` around the first search term, without image
+/// placeholders. `cut`: `text` is a prefix of a body that goes on.
+fn excerpt(text: &str, terms: &[&str], cut: bool) -> String {
+    let text = without_image_placeholders(text);
     let folded = text.to_lowercase();
     let at = terms
         .iter()
@@ -310,7 +368,7 @@ fn excerpt(text: &str, terms: &[&str]) -> String {
     if index > 0 {
         result.insert(0, '…');
     }
-    if text.chars().count() > index + 240 {
+    if cut || text.chars().count() > index + 240 {
         result.push('…');
     }
     result
@@ -946,7 +1004,8 @@ impl Store {
             .collect::<Result<Vec<_>, _>>()
             .map_err(|e| e.to_string())?;
         for item in &mut items {
-            item.snippet = excerpt(&item.snippet, &terms);
+            let cut = terms.is_empty() && item.snippet.chars().count() > PREVIEW_CHARS;
+            item.snippet = excerpt(&item.snippet, &terms, cut);
         }
         let deadlines = if query.opportunities {
             self.item_deadlines(&items, &today)?
@@ -1291,7 +1350,7 @@ impl Store {
                 .collect::<Vec<_>>()
         };
         for item in &mut items {
-            item.snippet = excerpt(&item.snippet, &terms);
+            item.snippet = excerpt(&item.snippet, &terms, false);
         }
         Ok(ArchivePage {
             items,
@@ -1387,7 +1446,13 @@ impl Store {
             "missing_resources"
         }
         .into();
-        item.snippet = excerpt(&body_text, &[]);
+        item.snippet = excerpt(&body_text, &[], false);
+        // Before its body is fetched the reader shows this text as the summary.
+        let body_text = if summary_only {
+            without_image_placeholders(&body_text).into_owned()
+        } else {
+            body_text
+        };
         let removed = self
             .connection
             .query_row(

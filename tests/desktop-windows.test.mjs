@@ -518,6 +518,15 @@ test('the CI install check covers the passive update and the real uninstaller ex
   assert.doesNotMatch(check, /Get-ItemPropertyValue -LiteralPath \$manufacturerKey/);
 });
 
+test('the CI install check expects the Windows license notices, not every assets/licenses file', () => {
+  const check = readFileSync(new URL('../scripts/ci-install-check.ps1', import.meta.url), 'utf8');
+  // Linux-only notices are in assets/licenses/ but not in the installer (#698).
+  assert.match(check, /Join-Path \$PSScriptRoot 'licenses\.mjs'/);
+  assert.match(check, /const \{ windowsLicenses \} = await import\(process\.argv\[1\]\)/);
+  assert.match(check, /\$licenseNames -cnotcontains 'Rhythm-GPL-3\.0\.txt'/);
+  assert.doesNotMatch(check, /assets\\licenses/);
+});
+
 test('the project-local Windows environment keeps Cargo output in the checkout', () => {
   // Desktop builds refuse any target directory but the checkout's target/.
   const env = readFileSync(new URL('../scripts/windows-env.ps1', import.meta.url), 'utf8');

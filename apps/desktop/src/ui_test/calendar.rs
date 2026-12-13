@@ -616,9 +616,15 @@ async fn task_course_links_to_the_course_while_its_board_is_subscribed(cx: &mut 
         },
     )
     .await;
+    // The course becomes a link only once the window's own read has loaded the
+    // sources, which can land after the page's task read (#700).
     harness
         .until(cx, |window, _| {
-            window.try_find("course-report-target").is_some()
+            window
+                .within("page")
+                .find_all_by_role(Role::Link)
+                .iter()
+                .any(|link| link.label() == Some(COURSE))
         })
         .await;
     harness.settle_motion(cx);

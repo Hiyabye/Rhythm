@@ -42,9 +42,12 @@ $files = @('rhythm.exe', 'uninstall.exe', 'msvcp140.dll', 'vcruntime140.dll', 'v
 $files += Get-ChildItem -LiteralPath $stagedLlama -File -Recurse | ForEach-Object {
     'llama\' + $_.FullName.Substring($stagedLlama.Length + 1)
 }
-$files += Get-ChildItem -LiteralPath (Join-Path $root 'assets\licenses') -File | ForEach-Object {
-    'licenses\' + $_.Name
-}
+# The notices the installer bundles, not every file of assets/licenses (some are Linux-only).
+$licensesModule = [Uri]::new((Join-Path $PSScriptRoot 'licenses.mjs')).AbsoluteUri
+$licenseNames = @(node --input-type=module -e 'const { windowsLicenses } = await import(process.argv[1]); for (const name of windowsLicenses.keys()) console.log(name);' $licensesModule)
+if ($LASTEXITCODE -ne 0) { throw "Could not read the Windows license list ($LASTEXITCODE)." }
+if ($licenseNames -cnotcontains 'Rhythm-GPL-3.0.txt') { throw 'The Windows license list is empty or lacks the app license.' }
+$files += $licenseNames | ForEach-Object { 'licenses\' + $_ }
 $files = $files | Sort-Object -Unique
 
 function Test-Installation([string] $stage) {
