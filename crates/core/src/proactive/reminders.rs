@@ -30,7 +30,12 @@ fn macos_request_id(token: &str) -> String {
 #[cfg(any(target_os = "macos", test))]
 pub(super) fn token_from_request_id(id: &str) -> Option<&str> {
     let token = id.strip_prefix(MACOS_ID_PREFIX)?;
-    crate::storage::notification_activation::valid_token(token).then_some(token)
+    // `token()`'s 64 lowercase hex digits.
+    let valid = token.len() == 64
+        && token
+            .bytes()
+            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'));
+    valid.then_some(token)
 }
 
 #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
