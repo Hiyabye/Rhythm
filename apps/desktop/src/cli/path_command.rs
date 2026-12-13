@@ -109,15 +109,19 @@ fn target() -> Result<PathBuf, String> {
 /// The launcher's folder. Tests use their own, never the user's.
 fn folder(target: Result<&Path, &String>) -> Option<PathBuf> {
     if cfg!(test) {
-        return Some(
-            std::env::temp_dir().join(format!("rhythm-path-command-{}", std::process::id())),
-        );
+        return Some(test_folder());
     }
     if cfg!(windows) {
         return target.ok()?.parent().map(|folder| folder.join("bin"));
     }
     let home = PathBuf::from(std::env::var_os("HOME")?);
     home.is_absolute().then(|| home.join(".local/bin"))
+}
+
+/// The folder every test build writes its launcher to; the view test that
+/// turns `cli` on removes it when it is done.
+pub(crate) fn test_folder() -> PathBuf {
+    std::env::temp_dir().join(format!("rhythm-path-command-{}", std::process::id()))
 }
 
 /// The line that marks a launcher as Rhythm's own.
