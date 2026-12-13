@@ -3,11 +3,10 @@
 // Archives are downloaded once into target/llama-cache/ and must match the
 // size and SHA-256 recorded in scripts/llama-cpp.json before anything is used.
 import { spawnSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
-import { closeSync, copyFileSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, rmSync, writeSync } from 'node:fs';
+import { copyFileSync, mkdirSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { sha256Hex } from './release-common.mjs';
+import { ensurePinned, systemTar } from './pinned-download.mjs';
 
 const pinned = JSON.parse(readFileSync(new URL('./llama-cpp.json', import.meta.url), 'utf8'));
 // macOS ships one build (Metal with CPU fallback); Windows and Linux ship the
@@ -28,65 +27,9 @@ export function variantsFor(platform, arch) {
   return variants;
 }
 
-const sha256 = (file) => sha256Hex(readFileSync(file));
-
-// GitHub's release CDN intermittently answers CI runners with 5xx or 429; retry
-// those and network errors with backoff, but fail at once on any other status.
-// The NSIS stage (stage-nsis.mjs) downloads from the same CDN.
-const DOWNLOAD_ATTEMPTS = 5;
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-
-async function fetchWithRetry(url, fetchImpl = fetch, wait = sleep, log = console.log) {
-  for (let attempt = 1; ; attempt += 1) {
-    let failure;
-    try {
-      const response = await fetchImpl(url);
-      if (response.ok) return response;
-      failure = new Error(`Download failed (${response.status}): ${url}`);
-      if (response.status !== 429 && response.status < 500) throw failure;
-    } catch (error) {
-      if (error === failure) throw error;
-      failure = error;
-    }
-    if (attempt === DOWNLOAD_ATTEMPTS) throw failure;
-    const delay = 5000 * 2 ** (attempt - 1);
-    log(`${failure.message}; retrying in ${delay / 1000} s (${attempt}/${DOWNLOAD_ATTEMPTS - 1}).`);
-    await wait(delay);
-  }
-}
-
-// Streams `url` into `destination` through a `.part` file, published only when
-// it matches the pinned size and SHA-256. Shared with stage-nsis.mjs.
-export async function downloadPinned(url, destination, { bytes, sha256: expected }, fetchImpl = fetch, wait = sleep, log = console.log) {
-  const response = await fetchWithRetry(url, fetchImpl, wait, log);
-  const partial = `${destination}.part`;
-  const hash = createHash('sha256');
-  let received = 0;
-  const file = openSync(partial, 'w');
-  let complete = false;
-  try {
-    for await (const chunk of response.body) {
-      received += chunk.length;
-      if (received > bytes) throw new Error(`Download is larger than the pinned ${bytes} bytes: ${url}`);
-      hash.update(chunk);
-      writeSync(file, chunk);
-    }
-    if (received !== bytes || hash.digest('hex') !== expected) {
-      throw new Error(`Downloaded archive does not match its pinned size and SHA-256: ${url}`);
-    }
-    complete = true;
-  } finally {
-    closeSync(file);
-    if (complete) renameSync(partial, destination);
-    else rmSync(partial, { force: true });
-  }
-}
-
-// System tar: bsdtar on macOS and in System32 on Windows reads both formats.
-// On Windows, PATH may put Git's GNU tar first, which cannot read zip files.
+// Extracts with the system tar, which reads both the tar and zip archives.
 function systemExtract(archive, directory, platform, run) {
-  const tar = platform === 'win32' ? join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'tar.exe') : 'tar';
-  run(tar, ['-xf', archive, '-C', directory]);
+  run(systemTar(platform, process.env), ['-xf', archive, '-C', directory]);
 }
 
 // The libraries llama-server loads through @rpath, followed transitively.
@@ -145,7 +88,7 @@ function defaultRun(command, args, capture = false) {
 
 export async function stageLlama({ cwd = process.cwd(), platform = process.platform, arch = process.arch,
   pins = pinned, fetchImpl = fetch, run = defaultRun, extract = systemExtract, readdir = readdirSync,
-  copy = copyFileSync, log = console.log, wait = sleep } = {}) {
+  copy = copyFileSync, log = console.log, wait } = {}) {
   const variants = variantsFor(platform, arch);
   const cache = resolve(cwd, 'target', 'llama-cache');
   const output = resolve(cwd, 'apps', 'desktop', 'binaries', 'llama');
@@ -155,11 +98,8 @@ export async function stageLlama({ cwd = process.cwd(), platform = process.platf
   for (const { variant, asset } of variants) {
     const pin = pins.assets[asset];
     const archive = join(cache, pin.file);
-    if (existsSync(archive) && sha256(archive) !== pin.sha256) rmSync(archive);
-    if (!existsSync(archive)) {
-      log(`Downloading llama.cpp ${pins.build} (${variant}).`);
-      await downloadPinned(`https://github.com/ggml-org/llama.cpp/releases/download/${pins.build}/${pin.file}`, archive, pin, fetchImpl, wait, log);
-    }
+    await ensurePinned(`https://github.com/ggml-org/llama.cpp/releases/download/${pins.build}/${pin.file}`, archive, pin,
+      { fetchImpl, wait, log, what: `llama.cpp ${pins.build} (${variant})` });
     const unpacked = join(cache, `${pins.build}-${variant}`);
     rmSync(unpacked, { recursive: true, force: true });
     mkdirSync(unpacked);
