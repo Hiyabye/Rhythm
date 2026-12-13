@@ -209,7 +209,7 @@ fn migrate(connection: &mut Connection, version: i64) -> Result<(), String> {
         let transaction = connection.transaction().map_err(|e| e.to_string())?;
         // 033 drops the remote engine's origin, the only pointer to its API key.
         if index == 32 {
-            intelligence::clear_retired_remote_key(&transaction);
+            intelligence::retired_key::clear_retired_remote_key(&transaction);
         }
         transaction
             .execute_batch(migration)
