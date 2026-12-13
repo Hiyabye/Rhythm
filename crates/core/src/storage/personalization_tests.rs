@@ -2276,8 +2276,38 @@ fn a_trashed_notice_stops_teaching_its_topic_at_once_and_teaches_again_when_rest
     assert!(!learned(&store));
     store.restore_documents(&[1]).unwrap();
     assert!(learned(&store));
-    store.purge_trashed(None).unwrap();
-    store.trash_documents(&[2]).unwrap();
-    store.purge_trashed(Some(&[2])).unwrap();
-    assert!(!learned(&store));
+}
+
+#[test]
+fn a_purge_clears_the_suppression_of_a_topic_it_left_without_evidence() {
+    let (_directory, store) = store();
+    store.set_document_state(1, None, Some(true)).unwrap();
+    store.set_document_state(2, None, Some(true)).unwrap();
+    let id = store
+        .personalization_snapshot()
+        .unwrap()
+        .interests
+        .into_iter()
+        .find(|interest| interest.origin == "learned" && interest.name == "인공지능")
+        .unwrap()
+        .id;
+    store.personalization_remove_interest(id).unwrap();
+    let suppressed = |store: &Store| -> bool {
+        store
+            .connection
+            .query_row(
+                // The removed interest's topic and aliases; only 1 and 2 hold evidence.
+                "SELECT EXISTS(SELECT 1 FROM personalization_suppressed)",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap()
+    };
+    assert!(suppressed(&store));
+    // In 휴지통 the evidence rows still exist, so the suppression stays.
+    store.trash_documents(&[1, 2]).unwrap();
+    assert!(suppressed(&store));
+    // Purging deletes the evidence; the topic's suppression goes with it.
+    store.purge_trashed(Some(&[1, 2])).unwrap();
+    assert!(!suppressed(&store));
 }
