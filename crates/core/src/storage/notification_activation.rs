@@ -1,7 +1,7 @@
 //! Durable, one-use Windows notification activation capabilities.
+use super::token_digest;
 use super::Store;
 use rusqlite::{params, OptionalExtension};
-use sha2::{Digest, Sha256};
 use std::collections::HashSet;
 
 const MAX_TOKENS: i64 = 1024;
@@ -15,14 +15,7 @@ pub struct ActivatedBatch {
 }
 
 pub fn valid_token(token: &str) -> bool {
-    token.len() == 64
-        && token
-            .bytes()
-            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-}
-
-fn digest(token: &str) -> String {
-    crate::sha256_hex(Sha256::digest(token.as_bytes()))
+    super::is_sha256_hex(token)
 }
 
 impl Store {
@@ -65,7 +58,7 @@ impl Store {
             }
         }
         let data = serde_json::to_string(attempts).map_err(|e| e.to_string())?;
-        tx.execute("INSERT INTO notification_activation_tokens(token_hash,attempts_json,expires_at) VALUES(?1,?2,strftime('%Y-%m-%dT%H:%M:%fZ','now','+7 days'))", params![digest(token), data]).map_err(|e| e.to_string())?;
+        tx.execute("INSERT INTO notification_activation_tokens(token_hash,attempts_json,expires_at) VALUES(?1,?2,strftime('%Y-%m-%dT%H:%M:%fZ','now','+7 days'))", params![token_digest(token), data]).map_err(|e| e.to_string())?;
         tx.commit().map_err(|e| e.to_string())
     }
 
@@ -76,7 +69,7 @@ impl Store {
         self.connection
             .execute(
                 "DELETE FROM notification_activation_tokens WHERE token_hash=?1",
-                [digest(token)],
+                [token_digest(token)],
             )
             .map_err(|e| e.to_string())?;
         Ok(())
@@ -91,7 +84,7 @@ impl Store {
         if !valid_token(token) {
             return Ok(None);
         }
-        let hash = digest(token);
+        let hash = token_digest(token);
         let tx = self
             .connection
             .unchecked_transaction()
@@ -290,7 +283,7 @@ mod tests {
         store
             .notification_token_create(&expired, &[(2, 2)])
             .unwrap();
-        store.connection.execute("UPDATE notification_activation_tokens SET expires_at='2000-01-01T00:00:00.000Z' WHERE token_hash=?1", [digest(&expired)]).unwrap();
+        store.connection.execute("UPDATE notification_activation_tokens SET expires_at='2000-01-01T00:00:00.000Z' WHERE token_hash=?1", [token_digest(&expired)]).unwrap();
         let before_expired = db_rows(&store);
         assert_eq!(store.notification_token_consume(&expired).unwrap(), None);
         assert_eq!(db_rows(&store), before_expired);

@@ -2,10 +2,10 @@
 //! relevance-ordered queries, AI category counts, 기회 deadlines and the
 //! summary counts.
 use super::super::intelligence::{
-    cosine, decode_vector, valid_hash, vector_join, CURRENT_CATEGORY, FEED_MODEL, HAS_VECTOR,
-    LATEST_REVISION, SIMILARITY_WINDOW, VECTOR_COLUMNS,
+    cosine, decode_vector, vector_join, CURRENT_CATEGORY, FEED_MODEL, HAS_VECTOR, LATEST_REVISION,
+    SIMILARITY_WINDOW, VECTOR_COLUMNS,
 };
-use super::super::{trash::NOT_TRASHED, Store};
+use super::super::{is_sha256_hex, trash::NOT_TRASHED, Store};
 use super::excerpt::excerpt;
 use super::{item_row, ITEM_COLUMNS, ITEM_FROM, ITEM_PREVIEW_COLUMNS, PREVIEW_CHARS};
 use crate::archive::model::*;
@@ -405,7 +405,7 @@ impl Store {
         model_sha256: &str,
         vector: &[f32],
     ) -> Result<Vec<i64>, String> {
-        if !valid_hash(model_sha256) {
+        if !is_sha256_hex(model_sha256) {
             return Err("검색 모델 식별자가 올바르지 않습니다.".into());
         }
         let (filters, filter_values) = self.archive_filters(query)?;

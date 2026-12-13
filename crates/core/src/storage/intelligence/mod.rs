@@ -2,7 +2,7 @@
 //! picks a notice's feed or local one. The model inventory and preferences
 //! are in `inventory`, similar notices in `similar`. No filesystem or
 //! inference work.
-use super::{trash::NOT_TRASHED, Store};
+use super::{is_sha256_hex, trash::NOT_TRASHED, Store};
 use rhythm_embed::config_hash;
 use rusqlite::{params, params_from_iter, types::Value as SqlValue, OptionalExtension, Row};
 use serde::{Deserialize, Serialize};
@@ -212,7 +212,7 @@ fn classification_row(row: &Row<'_>) -> rusqlite::Result<AiClassification> {
     })
 }
 fn valid_local(local: Option<(&str, &str)>) -> bool {
-    local.is_none_or(|(model, config)| valid_hash(model) && valid_hash(config))
+    local.is_none_or(|(model, config)| is_sha256_hex(model) && is_sha256_hex(config))
 }
 /// The values `classification_join` binds.
 fn classification_values(local: Option<(&str, &str)>) -> Vec<SqlValue> {
@@ -223,13 +223,6 @@ fn classification_values(local: Option<(&str, &str)>) -> Vec<SqlValue> {
         config.map_or(SqlValue::Null, |v| SqlValue::Text(v.into())),
     ]
 }
-pub(super) fn valid_hash(value: &str) -> bool {
-    value.len() == 64
-        && value
-            .bytes()
-            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
-}
-
 mod inventory;
 pub(super) mod retired_key;
 mod similar;
@@ -247,7 +240,7 @@ impl Store {
         config_hash: &str,
         limit: u32,
     ) -> Result<Vec<(i64, i64)>, String> {
-        if !valid_hash(model_sha256) || !valid_hash(config_hash) {
+        if !is_sha256_hex(model_sha256) || !is_sha256_hex(config_hash) {
             return Err("분류 모델 정보가 올바르지 않습니다.".into());
         }
         self.connection
@@ -297,7 +290,7 @@ impl Store {
         revision_id: i64,
         model_sha256: &str,
     ) -> Result<Option<StoredEmbedding>, String> {
-        if !valid_hash(model_sha256) {
+        if !is_sha256_hex(model_sha256) {
             return Err("분류 모델 정보가 올바르지 않습니다.".into());
         }
         let row: Option<(i64, Vec<u8>)> = self
@@ -325,7 +318,7 @@ impl Store {
         model_sha256: &str,
         vector: &[f32],
     ) -> Result<(), String> {
-        if !valid_hash(model_sha256)
+        if !is_sha256_hex(model_sha256)
             || vector.is_empty()
             || vector.len() > MAX_EMBEDDING_DIM
             || vector.iter().any(|value| !value.is_finite())
@@ -348,8 +341,8 @@ impl Store {
         Ok(())
     }
     pub fn ai_save_classification(&self, value: &ClassificationWrite<'_>) -> Result<(), String> {
-        if !valid_hash(value.model_sha256)
-            || !valid_hash(value.config_hash)
+        if !is_sha256_hex(value.model_sha256)
+            || !is_sha256_hex(value.config_hash)
             || value.category.is_empty()
             || value.category.len() > 32
             || !value.score.is_finite()

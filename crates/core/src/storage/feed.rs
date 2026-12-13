@@ -14,7 +14,7 @@
 //! notice's body is filled by `body`; the sync state is in `state`.
 use super::{
     archive::{insert_resource, public_url, unused_files, valid_id, valid_reference},
-    notice_dates, proactive, Store,
+    is_sha256_hex, notice_dates, proactive, Store,
 };
 use rhythm_embed::CATEGORIES;
 use rhythm_feed::{
@@ -431,7 +431,7 @@ fn feed_document(
 
 fn valid_notice(notice: &Notice) -> bool {
     valid_id(&notice.external_id)
-        && is_sha256(&notice.revision_hash)
+        && is_sha256_hex(&notice.revision_hash)
         && !notice.title.trim().is_empty()
         && notice.title.len() <= MAX_TEXT
         && notice.author.as_ref().is_none_or(|a| a.len() <= MAX_TEXT)
@@ -439,7 +439,7 @@ fn valid_notice(notice: &Notice) -> bool {
         && public_url(&notice.canonical_url)
         && super::calendar::day_number(&notice.published_at).is_some()
         && notice.excerpt.len() <= MAX_TEXT
-        && notice.body_hash.as_deref().is_none_or(is_sha256)
+        && notice.body_hash.as_deref().is_none_or(is_sha256_hex)
         && notice.resources.len() <= MAX_RESOURCES
         && notice
             .resources
@@ -471,10 +471,6 @@ fn valid_date_time(value: &str) -> bool {
 /// Text that names something: present, at most 512 bytes, no control characters.
 fn short_text(text: &str) -> bool {
     !text.is_empty() && text.len() <= 512 && !text.contains(char::is_control)
-}
-
-fn is_sha256(text: &str) -> bool {
-    text.len() == 64 && text.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
 fn kind_name(kind: ResourceKind) -> &'static str {

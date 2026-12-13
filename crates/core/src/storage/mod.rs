@@ -1,5 +1,6 @@
 use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
+use sha2::Digest;
 use std::{
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
@@ -46,6 +47,19 @@ macro_rules! sql_text_enum {
     };
 }
 pub(crate) use sql_text_enum;
+
+/// 64 lowercase hex digits: a SHA-256 as Rhythm writes it, or a click token.
+pub(crate) fn is_sha256_hex(value: &str) -> bool {
+    value.len() == 64
+        && value
+            .bytes()
+            .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+/// The stored form of a one-use click token: only its SHA-256 is kept.
+fn token_digest(token: &str) -> String {
+    crate::sha256_hex(sha2::Sha256::digest(token.as_bytes()))
+}
 
 /// The current UTC time as every stored timestamp writes it.
 const NOW: &str = "strftime('%Y-%m-%dT%H:%M:%fZ','now')";

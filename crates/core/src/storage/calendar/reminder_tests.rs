@@ -326,7 +326,7 @@ fn expiry(store: &Store, seed: u8) -> String {
         .connection
         .query_row(
             "SELECT expires_at FROM calendar_reminder_tokens WHERE token_hash=?1",
-            [digest(&token(seed))],
+            [token_digest(&token(seed))],
             |row| row.get(0),
         )
         .unwrap()
@@ -410,7 +410,7 @@ fn a_full_token_set_gives_up_the_click_that_expires_first() {
                 "INSERT INTO calendar_reminder_tokens(token_hash,todo_id,expires_at,created_at)
                  VALUES(?1,?2,?3,'2026-01-01T00:00:00.000Z')",
                 params![
-                    digest(&token(seed as u8 + 10)),
+                    token_digest(&token(seed as u8 + 10)),
                     filler,
                     format!("9999-01-01T00:00:00.{seed:03}Z")
                 ],
@@ -430,7 +430,7 @@ fn a_full_token_set_gives_up_the_click_that_expires_first() {
         .connection
         .query_row(
             "SELECT COUNT(*) FROM calendar_reminder_tokens WHERE token_hash=?1",
-            [digest(&token(10))],
+            [token_digest(&token(10))],
             |row| row.get(0),
         )
         .unwrap();

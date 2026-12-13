@@ -1,7 +1,7 @@
 //! The model inventory (managed and external GGUF files, retired vision
 //! projectors) and the AI preferences. Rows only: the caller owns files.
-use super::super::Store;
-use super::{valid_hash, AiModel, AiPreferences, AiProjector};
+use super::super::{is_sha256_hex, Store};
+use super::{AiModel, AiPreferences, AiProjector};
 use rusqlite::{params, OptionalExtension, Row};
 
 const PROJECTOR_COLUMNS: &str = "model_id,path,sha256,expected_sha256,expected_bytes,bytes,status,downloaded_bytes,resume_etag,error";
@@ -102,11 +102,11 @@ impl Store {
             || model.name.len() > 512
             || model.path.is_empty()
             || model.path.len() > MAX_FIELD_BYTES
-            || model.sha256.as_deref().is_some_and(|h| !valid_hash(h))
+            || model.sha256.as_deref().is_some_and(|h| !is_sha256_hex(h))
             || model
                 .expected_sha256
                 .as_deref()
-                .is_some_and(|h| !valid_hash(h))
+                .is_some_and(|h| !is_sha256_hex(h))
             || (model.status == "installed"
                 && (model.sha256.is_none()
                     || model.bytes == 0
@@ -207,8 +207,11 @@ impl Store {
             || projector.expected_bytes > i64::MAX as u64
             || projector.bytes > i64::MAX as u64
             || projector.downloaded_bytes > i64::MAX as u64
-            || !valid_hash(&projector.expected_sha256)
-            || projector.sha256.as_deref().is_some_and(|h| !valid_hash(h))
+            || !is_sha256_hex(&projector.expected_sha256)
+            || projector
+                .sha256
+                .as_deref()
+                .is_some_and(|h| !is_sha256_hex(h))
             || projector
                 .error
                 .as_ref()

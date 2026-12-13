@@ -437,7 +437,7 @@ fn capabilities_are_bounded_and_shared_clock_prunes_both_attempt_ledgers() {
         .unwrap();
     let first = candidate(&store, "5", 3);
     for number in 1..=MAX_TOKENS {
-        store.connection.execute("INSERT INTO studium_alert_tokens VALUES(?1,'5',?2,strftime('%Y-%m-%dT%H:%M:%fZ','now','+30 minutes'),strftime('%Y-%m-%dT%H:%M:%fZ','now'))", params![digest(&token(number as u64)), first.version]).unwrap();
+        store.connection.execute("INSERT INTO studium_alert_tokens VALUES(?1,'5',?2,strftime('%Y-%m-%dT%H:%M:%fZ','now','+30 minutes'),strftime('%Y-%m-%dT%H:%M:%fZ','now'))", params![token_digest(&token(number as u64)), first.version]).unwrap();
     }
     assert!(!store.studium_alert_reserve(&first, &token(100)).unwrap());
     assert_eq!(count(&store, "studium_alert_tokens"), MAX_TOKENS);

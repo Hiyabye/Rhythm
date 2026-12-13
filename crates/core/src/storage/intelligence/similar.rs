@@ -1,9 +1,9 @@
 //! Similar and duplicate notices: the cosine of latest-revision vectors,
 //! with a duplicate also needing the same title and the same digit runs.
-use super::super::{trash::NOT_TRASHED, Store};
+use super::super::{is_sha256_hex, trash::NOT_TRASHED, Store};
 use super::{
-    cosine, decode_vector, valid_hash, vector_join, SimilarNotice, FEED_MODEL, HAS_VECTOR,
-    LATEST_REVISION, SIMILARITY_WINDOW, VECTOR_COLUMNS,
+    cosine, decode_vector, vector_join, SimilarNotice, FEED_MODEL, HAS_VECTOR, LATEST_REVISION,
+    SIMILARITY_WINDOW, VECTOR_COLUMNS,
 };
 use rusqlite::{params, OptionalExtension};
 
@@ -163,7 +163,7 @@ impl Store {
             return Ok(Vec::new());
         }
         if document_ids.len() > 200
-            || !local_model.is_none_or(valid_hash)
+            || !local_model.is_none_or(is_sha256_hex)
             || limit == 0
             || limit > 50
         {
