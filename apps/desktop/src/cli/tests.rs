@@ -146,7 +146,25 @@ impl Profile {
         open: impl FnMut() -> Result<Rhythm, OpenError>,
         wait: impl FnMut(Duration),
     ) -> (i32, Value) {
-        let reply = ask_or_open(&self.runtime, &self.data, &command.request(), open, wait);
+        let not_asked = || -> bool { panic!("only a locked profile looks for another session") };
+        self.ask_locked(command, open, not_asked, wait)
+    }
+
+    fn ask_locked(
+        &self,
+        command: &Command,
+        open: impl FnMut() -> Result<Rhythm, OpenError>,
+        in_other_session: impl FnMut() -> bool,
+        wait: impl FnMut(Duration),
+    ) -> (i32, Value) {
+        let reply = ask_or_open(
+            &self.runtime,
+            &self.data,
+            &command.request(),
+            open,
+            in_other_session,
+            wait,
+        );
         (
             reply.exit_code(),
             serde_json::from_str(reply.json()).unwrap(),
@@ -237,18 +255,33 @@ fn a_holder_that_never_answers_ends_in_locked() {
     let _holder = profile.open().unwrap();
     let opens = AtomicUsize::new(0);
     let mut waited = Duration::ZERO;
-    let (status, reply) = profile.ask(
+    let (status, reply) = profile.ask_locked(
         &Command::Today,
         || {
             opens.fetch_add(1, Ordering::SeqCst);
             profile.open()
         },
+        || false,
         |interval| waited += interval,
     );
     assert_eq!(status, 1);
     assert_eq!(reply["error"]["code"], "locked", "{reply}");
+    assert_eq!(reply["error"]["message"], NOT_ANSWERING, "{reply}");
     assert_eq!(waited, LOCKED_FOR);
     assert_eq!(opens.load(Ordering::SeqCst), 51);
+}
+
+/// Windows: the app runs in another session, out of this one's reach (#684).
+/// Waiting would not help, so the reply says where it runs at once, with the
+/// same code.
+#[test]
+fn an_app_in_another_session_is_named_at_once() {
+    let profile = Profile::new("elsewhere");
+    let _holder = profile.open().unwrap();
+    let (status, reply) = profile.ask_locked(&Command::Today, || profile.open(), || true, no_wait);
+    assert_eq!(status, 1);
+    assert_eq!(reply["error"]["code"], "locked", "{reply}");
+    assert_eq!(reply["error"]["message"], IN_OTHER_SESSION, "{reply}");
 }
 
 #[test]

@@ -28,6 +28,13 @@ pub(crate) const REMOVE_COMMAND: &str = "--remove-cli-command";
 const LOCKED_FOR: Duration = Duration::from_secs(5);
 const RETRY_EVERY: Duration = Duration::from_millis(100);
 
+const NOT_ANSWERING: &str = "Rhythm이 응답하지 않습니다. 다시 시작해 주세요.";
+/// The app runs in another Windows session, such as the desktop while the
+/// caller is in an SSH login (#684); waiting would not help.
+const IN_OTHER_SESSION: &str =
+    "Rhythm이 다른 Windows 세션에서 실행 중이라 이 세션에서는 읽을 수 없습니다. \
+그 세션에서 명령을 실행하거나 Rhythm을 종료한 뒤 다시 시도해 주세요.";
+
 const USAGE: &str = "쓸 수 있는 명령: today, tasks, calendar --from YYYY-MM-DD --to YYYY-MM-DD, \
 notices [--since YYYY-MM-DD] [--limit N], notice <번호>, interests, meals";
 
@@ -74,18 +81,20 @@ fn run(args: &[String]) -> Reply {
         &data_root,
         &command.request(),
         open,
+        instance::cli_in_other_session,
         std::thread::sleep,
     )
 }
 
 /// Asks the running app; with no listener opens the profile itself. While
 /// another launch holds the profile without answering, both are retried for
-/// [`LOCKED_FOR`].
+/// [`LOCKED_FOR`], unless `in_other_session` finds the app out of reach.
 fn ask_or_open(
     runtime: &tokio::runtime::Runtime,
     data_root: &Path,
     request: &str,
     mut open: impl FnMut() -> Result<Rhythm, OpenError>,
+    mut in_other_session: impl FnMut() -> bool,
     mut wait: impl FnMut(Duration),
 ) -> Reply {
     let attempts = LOCKED_FOR.as_millis() / RETRY_EVERY.as_millis();
@@ -108,16 +117,16 @@ fn ask_or_open(
                     reply
                 })
             }
+            Err(OpenError::Locked(_)) if in_other_session() => {
+                return Reply::error(Error::new(ErrorCode::Locked, IN_OTHER_SESSION))
+            }
             Err(OpenError::Locked(_)) => {}
             Err(error) => {
                 return Reply::error(Error::new(ErrorCode::Unavailable, error.to_string()))
             }
         }
     }
-    Reply::error(Error::new(
-        ErrorCode::Locked,
-        "Rhythm이 응답하지 않습니다. 다시 시작해 주세요.",
-    ))
+    Reply::error(Error::new(ErrorCode::Locked, NOT_ANSWERING))
 }
 
 /// The closed-app path's shell. Core shows a window only for user actions,
