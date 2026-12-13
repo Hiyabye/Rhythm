@@ -46,7 +46,7 @@ impl Store {
         unique.sort_unstable();
         unique.dedup();
         if found != unique.len() as i64 {
-            return Err("보관된 공지를 찾을 수 없습니다.".into());
+            return Err(super::NOTICE_MISSING.into());
         }
         tx.execute(
             &format!(

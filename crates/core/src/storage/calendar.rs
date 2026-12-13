@@ -88,7 +88,8 @@ pub(super) fn day_number(value: &str) -> Option<i64> {
     let days = i64::from((date - Date::constant(1970, 1, 1)).get_days());
     (days >= 0).then_some(days)
 }
-fn valid_time(value: &str) -> bool {
+/// `HH:MM` on a 24-hour clock.
+pub(super) fn valid_time(value: &str) -> bool {
     let bytes = value.as_bytes();
     bytes.len() == 5
         && bytes[2] == b':'

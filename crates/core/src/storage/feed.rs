@@ -14,7 +14,7 @@ use super::{
         check_article, drop_local_vectors, insert_resource, meaningful_hash, public_url, valid_id,
         valid_reference, web_url,
     },
-    notice_dates, proactive, Store,
+    notice_dates, proactive, Store, NOTICE_MISSING,
 };
 use crate::archive::model::{ArticleInput, ListingEntry, ResourceRecord};
 use rhythm_embed::CATEGORIES;
@@ -90,11 +90,10 @@ impl Store {
 
     /// Applies a snapshot through `through_seq` (FEED.md "Applying the feed",
     /// step 4). Notices from the feed that it no longer lists were removed;
-    /// Notices archived before the feed that it never described stay (user
-    /// decision, 2026-11-18).
-    /// Its vectors and categories replace every earlier one, and nothing it
-    /// carries becomes a notification candidate, and the notices it adds
-    /// start read: a first sync is a backfill, not news.
+    /// notices archived before the feed that it never described stay (user
+    /// decision, 2026-11-18). Its vectors and categories replace every
+    /// earlier one, nothing it carries becomes a notification candidate and
+    /// the notices it adds start read: a first sync is a backfill, not news.
     pub fn feed_apply_snapshot(
         &self,
         through_seq: u64,
@@ -455,28 +454,20 @@ fn valid_date(date: &NoticeDate) -> bool {
     date.end_day
         .as_deref()
         .is_none_or(|end| super::calendar::day_number(end).is_some_and(|end| end >= day))
-        && date.time.as_deref().is_none_or(valid_time)
-        && date.end_time.as_deref().is_none_or(valid_time)
+        && date.time.as_deref().is_none_or(valid_date_time)
+        && date.end_time.as_deref().is_none_or(valid_date_time)
         && date.label.len() <= 512
 }
 
 /// `HH:MM`, or `24:00`, which the extractor writes for `밤 12시` (the end of
 /// that day).
-fn valid_time(value: &str) -> bool {
-    let bytes = value.as_bytes();
-    let number = |range: std::ops::Range<usize>| {
-        bytes[range.clone()]
-            .iter()
-            .all(u8::is_ascii_digit)
-            .then(|| value[range].parse::<u8>().ok())
-            .flatten()
-    };
-    bytes.len() == 5
-        && bytes[2] == b':'
-        && matches!(
-            (number(0..2), number(3..5)),
-            (Some(hour), Some(minute)) if hour < 24 && minute < 60 || hour == 24 && minute == 0
-        )
+fn valid_date_time(value: &str) -> bool {
+    value == "24:00" || super::calendar::valid_time(value)
+}
+
+/// Text that names something: present, at most 512 bytes, no control characters.
+fn short_text(text: &str) -> bool {
+    !text.is_empty() && text.len() <= 512 && !text.contains(char::is_control)
 }
 
 fn is_sha256(text: &str) -> bool {
@@ -536,9 +527,11 @@ fn upsert(
         Some((id, hash, from_feed)) => {
             let same = match hash {
                 Some(hash) => hash == notice.revision_hash,
-                // A notice archived before the feed, whose archived revision is the one the feed
-                // describes keeps its body and revision.
-                None => !from_feed && v1_revision_hash(connection, id)? == notice.revision_hash,
+                // A notice archived before the feed keeps its body and
+                // revision when that revision is the one the feed describes.
+                None => {
+                    !from_feed && archived_revision_hash(connection, id)? == notice.revision_hash
+                }
             };
             if same {
                 connection
@@ -733,7 +726,7 @@ impl Store {
             .optional()
             .map_err(|e| e.to_string())?;
         match pending {
-            None => Err("보관된 공지를 찾을 수 없습니다.".into()),
+            None => Err(NOTICE_MISSING.into()),
             Some(false) => Ok(None),
             Some(true) => self.document_entry(document_id).map(Some),
         }
@@ -758,7 +751,7 @@ impl Store {
             .optional()
             .map_err(|e| e.to_string())?;
         match ready {
-            None => return Err("보관된 공지를 찾을 수 없습니다.".into()),
+            None => return Err(NOTICE_MISSING.into()),
             Some(false) => return Ok(None),
             Some(true) => {}
         }
@@ -920,7 +913,9 @@ impl Store {
     }
 }
 
-fn v1_revision_hash(connection: &Connection, document_id: i64) -> Result<String, String> {
+/// The feed's `revision_hash` of a notice's latest revision as the app
+/// archived it before the feed: its stored fields and resource references.
+fn archived_revision_hash(connection: &Connection, document_id: i64) -> Result<String, String> {
     let (url, title, author, category, published, body): (
         String,
         String,
@@ -1092,10 +1087,8 @@ fn remove(
 
 /// Stores a calendar event (#319); a malformed one is skipped and counted.
 fn upsert_event(transaction: &Connection, event: &Event) -> Result<bool, String> {
-    let short =
-        |text: &str| !text.is_empty() && text.len() <= 512 && !text.contains(char::is_control);
-    let valid = short(&event.calendar_id)
-        && short(&event.uid)
+    let valid = short_text(&event.calendar_id)
+        && short_text(&event.uid)
         && !event.title.trim().is_empty()
         && event.title.len() <= MAX_TEXT
         && super::calendar::day_number(&event.start_day).is_some()
@@ -1150,12 +1143,10 @@ fn upsert_meal_week(transaction: &Connection, week: &MealWeek) -> Result<bool, S
     let Some(monday) = super::calendar::day_number(&week.week) else {
         return Ok(false);
     };
-    let short =
-        |text: &str| !text.is_empty() && text.len() <= 512 && !text.contains(char::is_control);
     // 1970-01-01 was a Thursday, so day numbers of Mondays are 4 mod 7.
     let valid = monday.rem_euclid(7) == 4
-        && short(&week.source_id)
-        && short(&week.external_id)
+        && short_text(&week.source_id)
+        && short_text(&week.external_id)
         && web_url(&week.image_url, false);
     if !valid {
         return Ok(false);
@@ -1225,16 +1216,6 @@ fn valid_meal(meal: &Meal) -> bool {
         }
         MealCell::Closed | MealCell::Unknown => meal.items.is_empty(),
     };
-    let time = meal.time.as_deref().is_none_or(|time| {
-        let bytes = time.as_bytes();
-        bytes.len() == 5
-            && bytes[2] == b':'
-            && time[..2].parse::<u8>().is_ok_and(|h| h < 24)
-            && time[3..].parse::<u8>().is_ok_and(|m| m < 60)
-            && bytes
-                .iter()
-                .enumerate()
-                .all(|(i, b)| i == 2 || b.is_ascii_digit())
-    });
+    let time = meal.time.as_deref().is_none_or(super::calendar::valid_time);
     items && time
 }
