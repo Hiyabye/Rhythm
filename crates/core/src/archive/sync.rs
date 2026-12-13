@@ -58,6 +58,39 @@ pub struct Controller {
     pub bodies: body::Bodies,
 }
 type RobotsCache = Mutex<HashMap<String, Result<Arc<Robots>, String>>>;
+/// Ends a job when its task ends. A task that panics or is dropped ends it
+/// too: `busy` would otherwise stay set, and every `wait` (exit, maintenance,
+/// the scheduler) would never return.
+struct JobEnd {
+    controller: Arc<Controller>,
+    task_id: Option<u64>,
+    ended: bool,
+}
+impl JobEnd {
+    fn new(controller: &Arc<Controller>, task_id: Option<u64>) -> Self {
+        Self {
+            controller: controller.clone(),
+            task_id,
+            ended: false,
+        }
+    }
+    /// The task's own end, with the tracked job's outcome.
+    fn finish(mut self, outcome: Option<TaskOutcome>, message: String) {
+        self.ended = true;
+        self.controller.end(self.task_id, outcome, message);
+    }
+}
+impl Drop for JobEnd {
+    fn drop(&mut self) {
+        if !self.ended {
+            self.controller.end(
+                self.task_id,
+                None,
+                "동기화를 중단했습니다. 저장된 자료는 유지됩니다.".into(),
+            );
+        }
+    }
+}
 #[derive(Clone, Debug)]
 pub struct TaskOutcome {
     pub result: Result<(), String>,
@@ -299,6 +332,19 @@ impl Controller {
             self.notify_task_completion(task_id);
         }
     }
+    fn end(&self, task_id: Option<u64>, outcome: Option<TaskOutcome>, message: String) {
+        match (task_id, outcome) {
+            (Some(task_id), Some(outcome)) => self.finish_task(task_id, outcome, message),
+            (Some(task_id), None) => {
+                let outcome = TaskOutcome {
+                    result: Err(message.clone()),
+                    cancelled: false,
+                };
+                self.finish_task(task_id, outcome, message);
+            }
+            (None, _) => self.finish(message),
+        }
+    }
     fn notify_task_completion(&self, task_id: u64) {
         if let Ok(notifications) = self.task_notifications.lock() {
             if let Some(notify) = notifications.get(&task_id) {
@@ -383,6 +429,7 @@ impl Controller {
         let controller = self.clone();
         tokio::spawn(async move {
             let _lease = lease;
+            let end = JobEnd::new(&controller, Some(task_id));
             let id = source.definition.id.clone();
             let mut outcome = controller
                 .execute(&store, &root, &*http, source, mode)
@@ -412,7 +459,7 @@ impl Controller {
                 Ok(()) => "동기화 작업이 끝났습니다. 정보원별 결과를 확인해 주세요.".into(),
                 Err(error) => error.clone(),
             };
-            controller.finish_task(task_id, task_outcome, message);
+            end.finish(Some(task_outcome), message);
         });
         Ok((self.status()?, task_id))
     }
@@ -456,6 +503,7 @@ impl Controller {
         let controller = self.clone();
         tokio::spawn(async move {
             let _lease = lease;
+            let end = JobEnd::new(&controller, None);
             let result = async {
                 if from_cybercampus {
                     let bytes = AtomicU64::new(0);
@@ -504,7 +552,8 @@ impl Controller {
                 fill_pdf_body(&store, &root, &controller.cancel, document).await
             }
             .await;
-            controller.finish(
+            end.finish(
+                None,
                 result
                     .map(|_| "첨부 자료 다운로드가 끝났습니다. 저장 상태를 확인해 주세요.".into())
                     .unwrap_or_else(|e| e),
