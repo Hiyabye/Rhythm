@@ -38,7 +38,7 @@ npm run desktop:build
 - The desktop commands stage the VC runtime under `RHYTHM_POWERSHELL` (default `powershell.exe`) before staging llama.cpp. They keep the selected host’s execution policy and use Windows’ `System32\tar.exe` to extract ZIP files.
 - `npm run desktop` copies the staged llama.cpp tree and app-local VC runtime DLLs into `target/debug/` and runs `cargo run --locked -p rhythm` (a debug build, so the validation app) with the supplied app arguments.
 - `npm run desktop:build` builds `rhythm` and writes `<Product>_<version>_x64-setup.exe` and its `.sha256` to `target/release/distribution/`. `--debug` puts a debug installer in `target/debug/bundle/nsis/`. `--no-bundle` compiles the selected profile after staging without creating an installer.
-- The build requires the checkout's `target/` directory and rejects `target-cpu=native` for portability.
+- The build requires the checkout's `target/` directory and rejects `target-cpu=native` for portability in every mode, debug and dev included (macOS and Linux refuse it in release builds only).
 
 ## Embedding server
 

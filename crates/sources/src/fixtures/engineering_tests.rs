@@ -1,11 +1,5 @@
 use super::*;
-use crate::catalog;
-fn source(id: &str) -> SourceDefinition {
-    catalog::definitions()
-        .into_iter()
-        .find(|s| s.id == id)
-        .unwrap()
-}
+use crate::tests::source;
 fn cases() -> Vec<(
     &'static str,
     &'static str,

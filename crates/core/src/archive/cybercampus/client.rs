@@ -40,7 +40,7 @@ const ROUTES: [&str; 15] = [
     // `efile_download.acl` redirects the browser here for the file bytes.
     "/ilos/co/file_download_v2.acl",
 ];
-pub const CANCELLED: &str = "동기화를 중단했습니다. 저장된 자료는 유지됩니다.";
+pub const CANCELLED: &str = super::super::sync::STOPPED;
 pub const NO_LOGIN: &str = "설정의 정보원에서 사이버캠퍼스 로그인 정보를 먼저 저장해 주세요.";
 pub const REJECTED: &str =
     "사이버캠퍼스 로그인에 실패했습니다. 아이디와 비밀번호를 확인해 다시 저장해 주세요.";
@@ -112,7 +112,7 @@ impl Http for Reqwest {
             result = tokio::time::timeout(Duration::from_secs(30), send(url, method, cookie, limit, self.user_agent, cancel)) => {
                 result.map_err(|_| "사이버캠퍼스 응답 시간이 초과되었습니다.".to_string())?
             }
-            _ = cancelled(cancel) => Err(CANCELLED.into()),
+            _ = crate::job::cancelled(cancel, CANCEL_POLL) => Err(CANCELLED.into()),
         }
     }
 }
@@ -234,9 +234,8 @@ fn set_cookie(value: &str) -> Option<(String, String)> {
         && name.bytes().all(|b| b.is_ascii_graphic()))
     .then(|| (name.to_owned(), value.trim().to_owned()))
 }
-async fn cancelled(cancel: &AtomicBool) {
-    crate::job::cancelled(cancel, Duration::from_millis(50)).await;
-}
+/// How often a waiting request looks at its cancel flag.
+const CANCEL_POLL: Duration = Duration::from_millis(50);
 
 struct State {
     cookies: BTreeMap<String, String>,
@@ -299,7 +298,7 @@ impl Session {
                     let delay = self.gap.saturating_sub(last.elapsed());
                     tokio::select! {
                         _ = tokio::time::sleep(delay) => {}
-                        _ = cancelled(cancel) => return Err(CANCELLED.into()),
+                        _ = crate::job::cancelled(cancel, CANCEL_POLL) => return Err(CANCELLED.into()),
                     }
                 }
                 state.last_request = Some(Instant::now());

@@ -3,14 +3,14 @@
 // packed by the pinned appimagetool (scripts/stage-appimage-tools.mjs).
 import { chmodSync, copyFileSync, cpSync, mkdirSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { llamaResources } from './bundle-macos.mjs';
+import { llamaResources } from './desktop-package.mjs';
 import { linuxLicenses } from './licenses.mjs';
 import { publishDistribution } from './release-common.mjs';
 import { signUpdateFile } from './sign-update.mjs';
 
 // Where the app finds its resources beside `usr/bin/rhythm`
 // (`rhythm_core::paths::resource_dir_from`).
-export const RESOURCES = join('usr', 'share', 'rhythm');
+const RESOURCES = join('usr', 'share', 'rhythm');
 
 // The app links against `usr/lib` through this run path, which only package
 // builds compile in.

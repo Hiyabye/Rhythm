@@ -2,6 +2,7 @@
 //! ICS the collector fetches (`transport::Access::Calendar`) and its parser.
 //! The collector publishes the events through the feed; the app never fetches
 //! this URL.
+use crate::dates::MAX_SPAN_DAYS;
 use jiff::civil::Date;
 use url::Url;
 
@@ -20,8 +21,6 @@ pub const MAX_BYTES: usize = 1024 * 1024;
 const MAX_EVENTS: usize = 2000;
 const MAX_UID: usize = 512;
 const MAX_TITLE_CHARS: usize = 200;
-/// Matches the notice date rule (`dates::MAX_SPAN_DAYS`).
-const MAX_SPAN_DAYS: i64 = 366;
 
 /// One all-day event. `end_day` is inclusive and equals `start_day` for a
 /// one-day event.

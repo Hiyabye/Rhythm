@@ -121,9 +121,12 @@ test('Windows preflight requires an x64 Windows MSVC host and portable CPU flags
   await assert.rejects(gnu.run, /Install the x86_64-pc-windows-msvc/);
   assert.deepEqual(gnu.calls.map(([step]) => step), ['host']);
   for (const key of ['RUSTFLAGS', 'CARGO_ENCODED_RUSTFLAGS', 'CARGO_BUILD_RUSTFLAGS', 'CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS']) {
-    const build = fixture(t, { env: { [key]: '-C target-cpu=native' } });
-    await assert.rejects(build.run, /target-cpu=native/);
-    assert.deepEqual(build.calls, []);
+    // Every Windows mode refuses it, not only release builds.
+    for (const args of [['build'], ['build', '--debug'], ['dev']]) {
+      const build = fixture(t, { args, env: { [key]: '-C target-cpu=native' } });
+      await assert.rejects(build.run, /Portable Windows releases cannot use target-cpu=native/);
+      assert.deepEqual(build.calls, []);
+    }
   }
 });
 

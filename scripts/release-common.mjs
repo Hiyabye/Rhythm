@@ -10,18 +10,13 @@ export function addRustFlags(env, flags) {
   return { ...env, CARGO_ENCODED_RUSTFLAGS: [existing, ...flags].filter(Boolean).join('\x1f') };
 }
 
-// Appends --remap-path-prefix flags to the build's Rust flags. `remaps` is a
-// list of [from, to] pairs; the last matching remap wins.
-export function remapFlags(env, remaps) {
-  return addRustFlags(env, remaps.map(([from, to]) => `--remap-path-prefix=${from}=${to}`));
-}
-
-export const sha256Hex = (bytes) => createHash('sha256').update(bytes).digest('hex');
-
-// The `shasum -a 256` line for a distribution file.
-export function checksumLine(name, bytes) {
-  const digest = sha256Hex(bytes);
-  return { digest, text: `${digest}  ${name}\n` };
+// Appends the --remap-path-prefix flags that keep the builder's paths out of a
+// release binary: the home directory, CARGO_HOME and the checkout become
+// folders under `root`. The last matching remap wins, so the most specific
+// comes last.
+export function builderRemaps(env, { home, checkout, root }) {
+  const remaps = [[home, 'home'], [env.CARGO_HOME ?? join(home, '.cargo'), 'cargo'], [checkout, 'rhythm']];
+  return addRustFlags(env, remaps.map(([from, to]) => `--remap-path-prefix=${from}=${root}${to}`));
 }
 
 /**
@@ -35,8 +30,9 @@ export function publishDistribution(distribution, file, name, addUpdaterFiles = 
   try {
     const published = join(pending, name);
     copyFileSync(file, published);
-    const { digest, text } = checksumLine(name, readFileSync(published));
-    writeFileSync(join(pending, name + '.sha256'), text);
+    const digest = createHash('sha256').update(readFileSync(published)).digest('hex');
+    // The `shasum -a 256` format.
+    writeFileSync(join(pending, name + '.sha256'), `${digest}  ${name}\n`);
     const files = [name, name + '.sha256 (' + digest + ')', ...addUpdaterFiles(pending, published)];
     renameSync(pending, distribution);
     console.log('Distribution files in ' + distribution + ':\n  ' + files.join('\n  '));

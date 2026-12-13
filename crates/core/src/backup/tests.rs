@@ -1,3 +1,4 @@
+use super::models::managed_model_matches;
 use super::*;
 
 pub(super) fn database(path: &Path, document_count: u64, resource: Option<(&str, &[u8])>) {

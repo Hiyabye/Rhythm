@@ -216,6 +216,18 @@ test('release jobs run where and how their CI jobs run, so they share the cache'
   }
 });
 
+test('the release installs the Linux system packages CI builds with', () => {
+  // A package CI has but the release lacks would fail only the tagged build.
+  const install = (path) => {
+    const step = steps(read(path), 'linux')['Install system libraries'];
+    assert.ok(step, path);
+    // The steps helper leaves the next step's comment at the end.
+    return step.split('\n        run: |\n')[1].replace(/\n\s*#.*/g, '');
+  };
+  assert.match(install('.github/workflows/ci.yml'), /apt-get install -y --no-install-recommends /);
+  assert.equal(install('.github/workflows/release.yml'), install('.github/workflows/ci.yml'));
+});
+
 test('CI and the release share the Windows build tools, which install no GPU toolchain', () => {
   for (const path of ['.github/workflows/ci.yml', '.github/workflows/release.yml']) {
     const workflow = read(path);

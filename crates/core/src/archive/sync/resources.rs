@@ -72,7 +72,7 @@ pub(super) async fn download_resource<T: Transport>(
     resource: &ResourceRecord,
     total: &AtomicU64,
 ) -> Result<DownloadOutcome, String> {
-    active(cancel)?;
+    ensure_active(cancel)?;
     // Set when the remaining job budget, not the per-file cap, bounds this
     // download. A size failure then says nothing about the file itself.
     let mut budget_bound = false;
@@ -194,7 +194,7 @@ pub(in crate::archive) async fn install_resource(
         }
         mime
     };
-    active(cancel)?;
+    ensure_active(cancel)?;
     let hash = crate::sha256_hex(Sha256::digest(&bytes));
     let extension = if resource.kind == "image" {
         match media.as_deref() {
@@ -342,7 +342,7 @@ pub(in crate::archive) async fn record_failure(
     error: String,
     budget_bound: bool,
 ) -> Result<DownloadOutcome, String> {
-    active(cancel)?;
+    ensure_active(cancel)?;
     if budget_bound && (error == BUDGET_REACHED || error.contains("크기")) {
         // Leave the row as it was (normally pending) for a later run.
         return Ok(DownloadOutcome::Failed(BUDGET_REACHED.into()));

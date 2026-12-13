@@ -1,4 +1,4 @@
-use super::{trash::NOT_TRASHED, Store};
+use super::{trash::NOT_TRASHED, Store, NOW};
 use rusqlite::{params, Connection, OptionalExtension, Row};
 use serde::{Deserialize, Serialize};
 
@@ -15,7 +15,6 @@ pub(crate) const QUIET_HOURS_REASON: &str = "조용한 시간에는 알림을 �
 // no notifications. Notice content is never copied; events reference
 // documents/document_revisions and every method releases its transaction
 // before returning.
-const NOW: &str = "strftime('%Y-%m-%dT%H:%M:%fZ','now')";
 const MIN_SCHEDULER_INTERVAL: u32 = 15;
 const MAX_SCHEDULER_INTERVAL: u32 = 720;
 const MIN_SCHEDULER_RETRY: u32 = 5;
@@ -41,7 +40,7 @@ const MAX_TASK_ID_CHARS: usize = 128;
 /// Advance the persisted rate-window clock monotonically, then discard rows
 /// older than every supported query window. A wall-clock rollback therefore
 /// pauses aging instead of resurrecting deleted attempts.
-pub fn advance_delivery_clock(connection: &Connection) -> Result<String, String> {
+pub(super) fn advance_delivery_clock(connection: &Connection) -> Result<String, String> {
     connection
         .execute(
             &format!(
@@ -60,17 +59,17 @@ pub fn advance_delivery_clock(connection: &Connection) -> Result<String, String>
             |row| row.get(0),
         )
         .map_err(|e| e.to_string())?;
-    connection
-        .execute(
-            "DELETE FROM proactive_delivery_attempts
-             WHERE attempted_at<strftime('%Y-%m-%dT%H:%M:%fZ',?1,'-604800 seconds')",
-            [&watermark],
-        )
-        .map_err(|e| e.to_string())?;
-    for table in ["studium_alert_attempts", "calendar_reminder_attempts"] {
+    // Every notification kind shares one rate window.
+    for table in [
+        "proactive_delivery_attempts",
+        "studium_alert_attempts",
+        "calendar_reminder_attempts",
+    ] {
         connection
             .execute(
-                &format!("DELETE FROM {table} WHERE attempted_at<strftime('%Y-%m-%dT%H:%M:%fZ',?1,'-604800 seconds')"),
+                &format!(
+                    "DELETE FROM {table} WHERE attempted_at<strftime('%Y-%m-%dT%H:%M:%fZ',?1,'-{MAX_RATE_WINDOW_SECONDS} seconds')"
+                ),
                 [&watermark],
             )
             .map_err(|e| e.to_string())?;
@@ -78,7 +77,8 @@ pub fn advance_delivery_clock(connection: &Connection) -> Result<String, String>
     Ok(watermark)
 }
 
-pub fn delivery_attempt_count(
+/// Notification attempts of every kind within `seconds` of `watermark`.
+pub(super) fn delivery_attempt_count(
     connection: &Connection,
     watermark: &str,
     seconds: u64,

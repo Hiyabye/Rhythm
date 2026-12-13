@@ -1,7 +1,7 @@
 use super::*;
 use crate::archive::model::*;
 
-fn definition(id: &str, supported: bool) -> SourceDefinition {
+pub(super) fn definition(id: &str, supported: bool) -> SourceDefinition {
     SourceDefinition {
         id: id.into(),
         name: format!("학사 공지 {id}"),
@@ -13,7 +13,7 @@ fn definition(id: &str, supported: bool) -> SourceDefinition {
         group: None,
     }
 }
-fn article(external_id: &str, title: &str, text: &str, date: &str) -> ArticleInput {
+pub(super) fn article(external_id: &str, title: &str, text: &str, date: &str) -> ArticleInput {
     ArticleInput {
         external_id: external_id.into(),
         canonical_url: format!("https://www.sogang.ac.kr/ko/detail/{external_id}"),
@@ -31,7 +31,7 @@ fn article(external_id: &str, title: &str, text: &str, date: &str) -> ArticleInp
         last_modified: None,
     }
 }
-fn database() -> (tempfile::TempDir, Store) {
+pub(super) fn database() -> (tempfile::TempDir, Store) {
     let directory = tempfile::tempdir().unwrap();
     let store = Store::open(&directory.path().join("db")).unwrap();
     store
@@ -746,7 +746,7 @@ fn list_preview_marks_only_bodies_longer_than_the_excerpt() {
     assert_eq!(snippets[2], "짧은 본문");
 }
 
-fn assert_archive_integrity(store: &Store) {
+pub(super) fn assert_archive_integrity(store: &Store) {
     assert_eq!(
         store
             .connection
@@ -769,7 +769,7 @@ fn assert_archive_integrity(store: &Store) {
         .unwrap();
 }
 
-fn row_count(store: &Store, table: &str) -> i64 {
+pub(super) fn row_count(store: &Store, table: &str) -> i64 {
     // All callers supply test-owned static table names, never external input.
     store
         .connection
@@ -1662,11 +1662,16 @@ fn skipped_articles_persist_validate_and_clear_on_archive() {
         title: None,
     };
     let hash = "a".repeat(64);
+    let uppercase = "A".repeat(64);
+    let not_hex = format!("{}a", "가".repeat(21));
     for (source, entry, reason, sha) in [
         ("unsupported", entry("7"), "형식", hash.as_str()),
         ("one", entry("bad/id"), "형식", hash.as_str()),
         ("one", entry("7"), " ", hash.as_str()),
         ("one", entry("7"), "형식", "short"),
+        // 64 bytes, but not a SHA-256 as Rhythm writes it.
+        ("one", entry("7"), "형식", &uppercase),
+        ("one", entry("7"), "형식", &not_hex),
     ] {
         assert!(store
             .record_skipped(source, &entry, true, reason, sha)
@@ -2181,806 +2186,6 @@ fn every_public_board_belongs_to_a_known_group() {
     }
 }
 #[test]
-fn trash_hides_and_restores_then_purge_leaves_a_tombstone_across_reopen() {
-    let (directory, store) = database();
-    let (kept, _) = store
-        .upsert_article(
-            "one",
-            &article("1", "장학금 안내", "장학 본문", "2026-11-01"),
-            false,
-        )
-        .unwrap();
-    let (trashed, _) = store
-        .upsert_article(
-            "one",
-            &article("2", "휴학 신청", "휴학 본문", "2026-11-02"),
-            false,
-        )
-        .unwrap();
-    store.set_document_state(trashed, None, Some(true)).unwrap();
-    let listed = |store: &Store, trashed: bool| {
-        store
-            .archive_query(&ArchiveQuery {
-                trashed,
-                ..Default::default()
-            })
-            .unwrap()
-            .items
-            .into_iter()
-            .map(|item| item.id)
-            .collect::<Vec<_>>()
-    };
-
-    store.trash_documents(&[trashed, trashed]).unwrap();
-    assert_eq!(listed(&store, false), [kept]);
-    assert_eq!(listed(&store, true), [trashed]);
-    let search = store
-        .archive_query(&ArchiveQuery {
-            query: "휴학".into(),
-            ..Default::default()
-        })
-        .unwrap();
-    assert!(search.items.is_empty());
-    let summary = store.archive_summary().unwrap();
-    assert_eq!(
-        (summary.documents, summary.saved, summary.trashed),
-        (1, 0, 1)
-    );
-    assert!(store
-        .sources()
-        .unwrap()
-        .iter()
-        .any(|s| s.definition.id == "one" && s.unread == 1));
-    // The reader still opens it from 휴지통.
-    let detail = store.document(trashed, None).unwrap();
-    assert!(detail.item.trashed && detail.item.saved);
-    assert!(store.trash_documents(&[999]).is_err());
-    assert!(store.trash_documents(&[]).is_err());
-
-    // Restoring brings back the notice with its saved state.
-    store.restore_documents(&[trashed]).unwrap();
-    assert_eq!(listed(&store, false), [trashed, kept]);
-    assert_eq!(store.archive_summary().unwrap().saved, 1);
-
-    // Only a notice in 휴지통 can be deleted permanently.
-    assert!(store.purge_trashed(Some(&[kept])).is_err());
-    store.trash_documents(&[trashed]).unwrap();
-    store.purge_trashed(None).unwrap();
-    assert!(store.document(trashed, None).is_err());
-    assert!(store.notice_deleted("one", "2").unwrap());
-    assert!(!store.notice_deleted("two", "2").unwrap());
-    assert_eq!(store.archive_summary().unwrap().trashed, 0);
-    assert_archive_integrity(&store);
-    drop(store);
-
-    let store = Store::open(&directory.path().join("db")).unwrap();
-    assert!(store
-        .upsert_article(
-            "one",
-            &article("2", "휴학 신청", "휴학 본문", "2026-11-02"),
-            false
-        )
-        .is_err());
-    // The same external ID on another board is a different notice.
-    assert!(store
-        .upsert_article(
-            "two",
-            &article("2", "휴학 신청", "휴학 본문", "2026-11-02"),
-            false
-        )
-        .is_ok());
-    assert_eq!(listed(&store, false).len(), 2);
-}
-#[test]
-fn trash_lists_the_categories_of_trashed_notices_only() {
-    let (_directory, store) = database();
-    let mut ids = Vec::new();
-    for (external, category, source) in [
-        ("1", "학사", "one"),
-        ("2", "장학", "one"),
-        ("3", "행사", "two"),
-    ] {
-        let mut notice = article(external, "공지", "본문", "2026-10-01");
-        notice.category = Some(category.into());
-        ids.push(store.upsert_article(source, &notice, false).unwrap().0);
-    }
-    store.trash_documents(&[ids[1], ids[2]]).unwrap();
-    let categories = |trashed: bool, source_id: Option<&str>| {
-        store
-            .archive_query(&ArchiveQuery {
-                trashed,
-                source_id: source_id.map(Into::into),
-                ..Default::default()
-            })
-            .unwrap()
-            .categories
-    };
-    assert_eq!(categories(false, None), ["학사"]);
-    assert_eq!(categories(true, None), ["장학", "행사"]);
-    // A board scope still applies inside 휴지통.
-    assert_eq!(categories(true, Some("one")), ["장학"]);
-    // Restoring moves a category back to the other side.
-    store.restore_documents(&[ids[1]]).unwrap();
-    assert_eq!(categories(false, None), ["장학", "학사"]);
-    assert_eq!(categories(true, None), ["행사"]);
-}
-#[test]
-fn auto_trash_moves_only_old_unsaved_notices_and_keeps_them_restorable() {
-    let (_directory, store) = database();
-    // Days away from the month cutoff, so month lengths cannot change the answer.
-    let today = crate::time::KST.to_datetime(jiff::Timestamp::now()).date();
-    let days_ago = |days: i64| (today - jiff::Span::new().days(days)).to_string();
-    let notice = |id: &str, date: String| {
-        store
-            .upsert_article("one", &article(id, "공지", "본문", &date), false)
-            .unwrap()
-            .0
-    };
-    let recent = notice("1", days_ago(80));
-    let old = notice("2", days_ago(100));
-    let saved = notice("3", days_ago(400));
-    let ancient = notice("4", "2001-03-02".into());
-    store.set_document_state(saved, None, Some(true)).unwrap();
-    let trashed = |store: &Store| {
-        let mut ids = store
-            .archive_query(&ArchiveQuery {
-                trashed: true,
-                ..Default::default()
-            })
-            .unwrap()
-            .items
-            .into_iter()
-            .map(|item| item.id)
-            .collect::<Vec<_>>();
-        ids.sort_unstable();
-        ids
-    };
-
-    // 안 함 is the default and moves nothing.
-    assert_eq!(store.auto_trash_old().unwrap(), 0);
-    let mut settings = store.settings().unwrap();
-    settings.auto_trash_months = 3;
-    store.save(&settings).unwrap();
-    assert_eq!(store.auto_trash_old().unwrap(), 2);
-    assert_eq!(trashed(&store), [old, ancient]);
-    // Running again finds nothing new.
-    assert_eq!(store.auto_trash_old().unwrap(), 0);
-
-    // A trashed notice keeps its content and comes back on restore.
-    store.restore_documents(&[old]).unwrap();
-    assert_eq!(store.document(old, None).unwrap().item.title, "공지");
-    settings.auto_trash_months = 12;
-    store.save(&settings).unwrap();
-    assert_eq!(store.auto_trash_old().unwrap(), 0);
-    assert_eq!(trashed(&store), [ancient]);
-    // Unsaving makes an old notice eligible.
-    store.set_document_state(saved, None, Some(false)).unwrap();
-    assert_eq!(store.auto_trash_old().unwrap(), 1);
-    assert_eq!(trashed(&store), [saved, ancient]);
-    assert!(!trashed(&store).contains(&recent));
-    assert_archive_integrity(&store);
-}
-#[test]
-fn purge_returns_only_files_no_other_notice_uses() {
-    let (_directory, store) = database();
-    let mut ids = Vec::new();
-    for external in ["1", "2"] {
-        let (id, _) = store
-            .upsert_article(
-                "one",
-                &article(external, "공지", "본문", "2026-11-01"),
-                false,
-            )
-            .unwrap();
-        ids.push(id);
-    }
-    let revision = |id: i64| store.document(id, None).unwrap().revision_id;
-    let hash = "a".repeat(64);
-    for (id, url, path) in [
-        (
-            ids[0],
-            "https://www.sogang.ac.kr/a.png",
-            "resources/shared.png",
-        ),
-        (
-            ids[1],
-            "https://www.sogang.ac.kr/b.png",
-            "resources/shared.png",
-        ),
-        (
-            ids[0],
-            "https://www.sogang.ac.kr/c.png",
-            "resources/own.png",
-        ),
-    ] {
-        let resource = store
-            .add_resource_for_test(id, revision(id), url, "x.png", "image")
-            .unwrap();
-        store
-            .resource_result(
-                resource,
-                "downloaded",
-                Some("image/png"),
-                Some(1),
-                Some(path),
-                Some(&hash),
-                None,
-            )
-            .unwrap();
-    }
-    store.trash_documents(&[ids[0]]).unwrap();
-    assert_eq!(
-        store.purge_trashed(Some(&[ids[0]])).unwrap(),
-        ["resources/own.png"]
-    );
-    assert_eq!(store.document(ids[1], None).unwrap().resources.len(), 1);
-}
-#[test]
-fn purging_all_of_a_huge_trash_stays_below_the_variable_limit() {
-    let (_directory, store) = database();
-    let (id, _) = store
-        .upsert_article("one", &article("1", "공지", "본문", "2026-11-01"), false)
-        .unwrap();
-    let revision = store.document(id, None).unwrap().revision_id;
-    let resource = store
-        .add_resource_for_test(
-            id,
-            revision,
-            "https://www.sogang.ac.kr/a.png",
-            "x.png",
-            "image",
-        )
-        .unwrap();
-    store
-        .resource_result(
-            resource,
-            "downloaded",
-            Some("image/png"),
-            Some(1),
-            Some("resources/only.png"),
-            Some(&"a".repeat(64)),
-            None,
-        )
-        .unwrap();
-    // Minimal synthetic rows, more than SQLite's default 32,766 variables.
-    store
-        .connection
-        .execute_batch(
-            "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<33000)
-             INSERT INTO documents(source_id,external_id,canonical_url,title,published_at,
-                                   body_html,body_text,content_hash,historical)
-             SELECT 'two','f'||i,'https://www.sogang.ac.kr/'||i,'t','2026-11-01','','','h'||i,1 FROM n;
-             INSERT INTO trashed_documents(document_id)
-             SELECT id FROM documents WHERE source_id='two';",
-        )
-        .unwrap();
-    store.trash_documents(&[id]).unwrap();
-    let orphaned = store.purge_trashed(None).unwrap();
-    assert_eq!(orphaned, ["resources/only.png"]);
-    let count = |sql: &str| -> i64 { store.connection.query_row(sql, [], |r| r.get(0)).unwrap() };
-    assert_eq!(count("SELECT COUNT(*) FROM documents"), 0);
-    assert_eq!(count("SELECT COUNT(*) FROM trashed_documents"), 0);
-    assert_eq!(count("SELECT COUNT(*) FROM deleted_notices"), 33001);
-    assert!(store.notice_deleted("one", "1").unwrap());
-    assert!(store.notice_deleted("two", "f33000").unwrap());
-}
-#[test]
-fn notices_in_trash_have_no_resources_to_download() {
-    let (_directory, store) = database();
-    let mut ids = Vec::new();
-    for external in ["1", "2"] {
-        let (id, _) = store
-            .upsert_article(
-                "one",
-                &article(external, "공지", "본문", "2026-11-01"),
-                false,
-            )
-            .unwrap();
-        let revision = store.document(id, None).unwrap().revision_id;
-        store
-            .add_resource_for_test(
-                id,
-                revision,
-                &format!("https://www.sogang.ac.kr/{external}.png"),
-                "x.png",
-                "image",
-            )
-            .unwrap();
-        ids.push(id);
-    }
-    store.trash_documents(&[ids[0]]).unwrap();
-    assert_eq!(store.documents_missing_resources("one").unwrap(), [ids[1]]);
-    store.restore_documents(&[ids[0]]).unwrap();
-    let mut missing = store.documents_missing_resources("one").unwrap();
-    missing.sort_unstable();
-    assert_eq!(missing, ids);
-}
-#[test]
-fn a_committed_purge_still_returns_its_files_when_the_recompute_fails() {
-    let (_directory, store) = database();
-    let (id, _) = store
-        .upsert_article("one", &article("1", "공지", "본문", "2026-11-01"), false)
-        .unwrap();
-    let revision = store.document(id, None).unwrap().revision_id;
-    let resource = store
-        .add_resource_for_test(
-            id,
-            revision,
-            "https://www.sogang.ac.kr/a.png",
-            "x.png",
-            "image",
-        )
-        .unwrap();
-    store
-        .resource_result(
-            resource,
-            "downloaded",
-            Some("image/png"),
-            Some(1),
-            Some("resources/only.png"),
-            Some(&"a".repeat(64)),
-            None,
-        )
-        .unwrap();
-    store.trash_documents(&[id]).unwrap();
-    // Make the recompute fail after the purge's own transaction.
-    store
-        .connection
-        .execute_batch(
-            "ALTER TABLE personalization_activity RENAME TO personalization_activity_gone;",
-        )
-        .unwrap();
-    assert!(store.recompute_learned().is_err());
-    assert_eq!(store.purge_trashed(None).unwrap(), ["resources/only.png"]);
-    assert!(store.document(id, None).is_err());
-}
-#[test]
-fn trashed_notices_leave_automatic_classification() {
-    let (_directory, store) = database();
-    let (kept, _) = store
-        .upsert_article(
-            "one",
-            &article("1", "장학금 안내", "장학 본문", "2026-11-01"),
-            false,
-        )
-        .unwrap();
-    let (trashed, _) = store
-        .upsert_article(
-            "one",
-            &article("2", "휴학 신청", "휴학 본문", "2026-11-02"),
-            false,
-        )
-        .unwrap();
-    store.trash_documents(&[trashed]).unwrap();
-    // Only Cybercampus notices are embedded locally.
-    store
-        .connection
-        .execute_batch(
-            "INSERT OR IGNORE INTO sources(id,name,organization,description,url,family,supported,subscribed) VALUES('cybercampus','사이버캠퍼스','서강대학교','','https://eclass.sogang.ac.kr/','cybercampus',1,1);
-             UPDATE documents SET source_id='cybercampus';",
-        )
-        .unwrap();
-    let candidates = store
-        .ai_embedding_candidates(&"a".repeat(64), &"b".repeat(64), 10)
-        .unwrap()
-        .into_iter()
-        .map(|(id, _)| id)
-        .collect::<Vec<_>>();
-    assert_eq!(candidates, [kept]);
-}
-
-fn linked_todo(document_id: Option<i64>) -> crate::storage::calendar::TodoInput {
-    crate::storage::calendar::TodoInput {
-        title: "신청 마감".into(),
-        day: "2026-11-20".into(),
-        time: Some("18:00".into()),
-        memo: String::new(),
-        document_id,
-        reminder_minutes: None,
-    }
-}
-
-#[test]
-fn notice_todo_link_follows_trash_and_is_cleared_by_permanent_deletion() {
-    let (_directory, store) = database();
-    store
-        .set_enabled(crate::extensions::CALENDAR, true)
-        .unwrap();
-    let id = store
-        .upsert_article(
-            "one",
-            &article("a", "장학금 신청", "본문", "2026-11-01"),
-            true,
-        )
-        .unwrap()
-        .0;
-    let todo = store.calendar_create_todo(&linked_todo(Some(id))).unwrap();
-    assert_eq!(todo.document_id, Some(id));
-    let listed = || store.calendar_todos("2026-11-20", "2026-11-20").unwrap();
-
-    // A new revision of the notice leaves the user's todo as it was.
-    store
-        .upsert_article(
-            "one",
-            &article("a", "장학금 신청 (수정)", "새 본문", "2026-11-01"),
-            true,
-        )
-        .unwrap();
-    assert_eq!(listed(), std::slice::from_ref(&todo));
-    // Editing keeps the link even when the input names none.
-    let edited = store
-        .calendar_update_todo(
-            todo.id,
-            &crate::storage::calendar::TodoInput {
-                title: "서류 제출".into(),
-                ..linked_todo(None)
-            },
-        )
-        .unwrap();
-    assert_eq!(
-        (edited.title.as_str(), edited.document_id),
-        ("서류 제출", Some(id))
-    );
-
-    store.trash_documents(&[id]).unwrap();
-    assert_eq!(
-        listed()[0].document_id,
-        None,
-        "a trashed notice hides the link"
-    );
-    assert!(
-        store.calendar_create_todo(&linked_todo(Some(id))).is_err(),
-        "a trashed notice cannot be linked"
-    );
-    store.restore_documents(&[id]).unwrap();
-    assert_eq!(listed()[0].document_id, Some(id));
-
-    store.trash_documents(&[id]).unwrap();
-    store.purge_trashed(Some(&[id])).unwrap();
-    let kept = listed();
-    assert_eq!(kept.len(), 1, "permanent deletion keeps the todo");
-    assert_eq!(
-        (kept[0].title.as_str(), kept[0].document_id),
-        ("서류 제출", None)
-    );
-    let stored: Option<i64> = store
-        .connection
-        .query_row(
-            "SELECT document_id FROM calendar_todos WHERE id=?1",
-            [todo.id],
-            |r| r.get(0),
-        )
-        .unwrap();
-    assert_eq!(stored, None, "the trigger clears the stored link");
-    assert!(store.calendar_create_todo(&linked_todo(Some(id))).is_err());
-    assert!(store
-        .calendar_create_todo(&linked_todo(Some(id + 1000)))
-        .is_err());
-}
-
-#[test]
-fn schema_thirty_upgrade_keeps_todos_without_links() {
-    let (directory, store) = database();
-    let path = directory.path().join("db");
-    store
-        .set_enabled(crate::extensions::CALENDAR, true)
-        .unwrap();
-    store.calendar_create_todo(&linked_todo(None)).unwrap();
-    store
-        .connection
-        .execute_batch(&format!(
-            "{UNDO_LEGACY_INTERESTS}{UNDO_LOGIN_GUARD}{UNDO_MEALS}{UNDO_CALENDAR_EVENTS}{UNDO_KNOWN_BOARDS}{UNDO_PREVIOUS_MANIFEST}{UNDO_BODY_HASH}{UNDO_FEED_SYNC}{UNDO_FEED}{UNDO_REMINDERS}{UNDO_DATES}{UNDO_TODO_DOCUMENT}
-             PRAGMA user_version=30;"
-        ))
-        .unwrap();
-    drop(store);
-
-    let upgraded = Store::open(&path).unwrap();
-    assert_eq!(upgraded.info().unwrap().schema_version, SCHEMA_VERSION);
-    let todos = upgraded.calendar_todos("2026-11-20", "2026-11-20").unwrap();
-    assert_eq!(
-        todos
-            .iter()
-            .map(|t| (t.title.as_str(), t.document_id))
-            .collect::<Vec<_>>(),
-        [("신청 마감", None)]
-    );
-}
-
-fn dated(store: &Store, from: &str, to: &str) -> Vec<(String, String, String)> {
-    store
-        .calendar_notice_dates(from, to)
-        .unwrap()
-        .dates
-        .into_iter()
-        .map(|d| (d.title, d.day, d.kind))
-        .collect()
-}
-
-#[test]
-fn notice_dates_follow_content_saved_state_toggle_and_trash() {
-    let (_directory, store) = database();
-    // Every-notice deadlines come only from subscribed sources.
-    store.subscribe("one", true).unwrap();
-    let (id, _) = store
-        .upsert_article(
-            "one",
-            &article(
-                "1",
-                "장학금 안내 (~11/20(금)까지)",
-                "선발 결과는 12월 1일 발표합니다.",
-                "2026-11-02",
-            ),
-            false,
-        )
-        .unwrap();
-    store
-        .upsert_article(
-            "one",
-            &article(
-                "2",
-                "특강",
-                "특강은 11월 25일(수)에 열립니다.",
-                "2026-11-02",
-            ),
-            false,
-        )
-        .unwrap();
-    // Nothing is saved and every-notice deadlines are off: the calendar is empty.
-    assert!(dated(&store, "2026-11-01", "2026-12-31").is_empty());
-    assert_eq!(store.notice_dates(id).unwrap().len(), 2);
-
-    store.set_document_state(id, None, Some(true)).unwrap();
-    assert_eq!(
-        dated(&store, "2026-11-01", "2026-12-31"),
-        [
-            (
-                "장학금 안내 (~11/20(금)까지)".into(),
-                "2026-11-20".into(),
-                "deadline".into()
-            ),
-            (
-                "장학금 안내 (~11/20(금)까지)".into(),
-                "2026-12-01".into(),
-                "date".into()
-            ),
-        ]
-    );
-    // All deadlines adds deadlines only, so the unsaved event stays off.
-    store.set_document_state(id, None, Some(false)).unwrap();
-    store.set_calendar_all_deadlines(true).unwrap();
-    let all = store
-        .calendar_notice_dates("2026-11-01", "2026-12-31")
-        .unwrap();
-    assert!(all.all_deadlines);
-    assert_eq!(
-        all.dates
-            .iter()
-            .map(|d| (d.day.as_str(), d.kind.as_str()))
-            .collect::<Vec<_>>(),
-        [("2026-11-20", "deadline")]
-    );
-    // An unsubscribed board's deadlines leave the calendar; a saved notice keeps its dates.
-    store.subscribe("one", false).unwrap();
-    assert!(store
-        .calendar_notice_dates("2026-11-01", "2026-12-31")
-        .unwrap()
-        .dates
-        .is_empty());
-    store.set_document_state(id, None, Some(true)).unwrap();
-    assert_eq!(dated(&store, "2026-11-01", "2026-12-31").len(), 2);
-    store.set_document_state(id, None, Some(false)).unwrap();
-    store.subscribe("one", true).unwrap();
-
-    // A new revision replaces the dates instead of adding to them.
-    store
-        .upsert_article(
-            "one",
-            &article(
-                "1",
-                "장학금 안내",
-                "신청 마감은 11월 27일입니다.",
-                "2026-11-02",
-            ),
-            false,
-        )
-        .unwrap();
-    assert_eq!(
-        store
-            .notice_dates(id)
-            .unwrap()
-            .iter()
-            .map(|d| d.day.as_str())
-            .collect::<Vec<_>>(),
-        ["2026-11-27"]
-    );
-
-    store.trash_documents(&[id]).unwrap();
-    assert!(dated(&store, "2026-11-01", "2026-12-31").is_empty());
-    assert!(store.notice_dates(id).unwrap().is_empty());
-    assert!(store
-        .calendar_notice_dates("2026-11-01", "2027-02-01")
-        .is_err());
-    assert!(store
-        .calendar_notice_dates("2026-11-02", "2026-11-01")
-        .is_err());
-}
-
-#[test]
-fn multi_day_notice_dates_overlap_the_range() {
-    let (_directory, store) = database();
-    let (id, _) = store
-        .upsert_article(
-            "one",
-            &article(
-                "1",
-                "학술대회 안내",
-                "행사 일시: 11/15(일)~11/16(월)\n참가 신청: 11/1~11/10",
-                "2026-10-20",
-            ),
-            false,
-        )
-        .unwrap();
-    store.set_document_state(id, None, Some(true)).unwrap();
-    let spans = |from: &str, to: &str| -> Vec<(String, Option<String>, String)> {
-        store
-            .calendar_notice_dates(from, to)
-            .unwrap()
-            .dates
-            .into_iter()
-            .map(|d| (d.day, d.end_day, d.kind))
-            .collect()
-    };
-    let event = (
-        "2026-11-15".to_string(),
-        Some("2026-11-16".to_string()),
-        "date".to_string(),
-    );
-    // An event range is one row; an application range stays start + deadline.
-    assert_eq!(
-        spans("2026-11-01", "2026-11-30"),
-        [
-            ("2026-11-01".into(), None, "start".into()),
-            ("2026-11-10".into(), None, "deadline".into()),
-            event.clone(),
-        ]
-    );
-    // A range starting before the requested days still shows on them.
-    assert_eq!(spans("2026-11-16", "2026-11-20"), [event]);
-    assert!(spans("2026-11-17", "2026-11-20").is_empty());
-}
-
-#[test]
-fn filled_pdf_body_gets_its_dates() {
-    let (_directory, store) = database();
-    store
-        .catalog(&[definition("sogang-academic", true)])
-        .unwrap();
-    let mut empty = article("1", "PDF 공지", "", "2026-11-02");
-    empty.body_html.clear();
-    empty.unsupported_body = true;
-    let (id, _) = store
-        .upsert_article("sogang-academic", &empty, false)
-        .unwrap();
-    assert!(store.notice_dates(id).unwrap().is_empty());
-    let filled = article(
-        "1",
-        "PDF 공지",
-        "제출 마감: 2026. 11. 20.(금)",
-        "2026-11-02",
-    );
-    assert!(store.fill_body(id, &filled).unwrap());
-    assert_eq!(
-        store
-            .notice_dates(id)
-            .unwrap()
-            .iter()
-            .map(|d| (d.day.as_str(), d.kind.as_str()))
-            .collect::<Vec<_>>(),
-        [("2026-11-20", "deadline")]
-    );
-}
-
-#[test]
-fn notice_dates_backfill_stale_rows_and_the_toggle_survive_reopen() {
-    let (directory, store) = database();
-    // Every-notice deadlines come only from subscribed sources.
-    store.subscribe("one", true).unwrap();
-    for index in 0..3 {
-        store
-            .upsert_article(
-                "one",
-                &article(
-                    &index.to_string(),
-                    "모집",
-                    "접수 마감 11월 20일",
-                    "2026-11-02",
-                ),
-                false,
-            )
-            .unwrap();
-    }
-    // Rows from an older extractor version, and one notice without any row.
-    store
-        .connection
-        .execute_batch(
-            "UPDATE notice_date_extractions SET version=0;
-             DELETE FROM notice_date_extractions WHERE document_id=(SELECT MIN(id) FROM documents);",
-        )
-        .unwrap();
-    assert_eq!(row_count(&store, "notice_dates"), 2);
-    assert_eq!(store.refresh_notice_dates(2).unwrap(), 2);
-    assert_eq!(store.refresh_notice_dates(2).unwrap(), 1);
-    assert_eq!(store.refresh_notice_dates(2).unwrap(), 0);
-    assert_eq!(row_count(&store, "notice_dates"), 3);
-    store.set_calendar_all_deadlines(true).unwrap();
-    drop(store);
-
-    let reopened = Store::open(&directory.path().join("db")).unwrap();
-    assert!(reopened.calendar_all_deadlines().unwrap());
-    assert_eq!(reopened.refresh_notice_dates(200).unwrap(), 0);
-    assert_eq!(dated(&reopened, "2026-11-20", "2026-11-20").len(), 3);
-}
-
-#[test]
-fn schema_thirty_one_upgrade_backfills_dates_and_rolls_back_on_failure() {
-    let (directory, store) = database();
-    let path = directory.path().join("db");
-    let (id, _) = store
-        .upsert_article(
-            "one",
-            &article("1", "모집", "접수 마감 11월 20일", "2026-11-02"),
-            false,
-        )
-        .unwrap();
-    store.set_document_state(id, None, Some(true)).unwrap();
-    let rollback = &format!(
-        "{UNDO_LEGACY_INTERESTS}{UNDO_LOGIN_GUARD}{UNDO_MEALS}{UNDO_CALENDAR_EVENTS}{UNDO_KNOWN_BOARDS}{UNDO_PREVIOUS_MANIFEST}{UNDO_BODY_HASH}{UNDO_FEED_SYNC}{UNDO_FEED}{UNDO_REMINDERS}{UNDO_DATES}
-                    PRAGMA user_version=31;"
-    );
-    store.connection.execute_batch(rollback).unwrap();
-    drop(store);
-
-    let upgraded = Store::open(&path).unwrap();
-    assert_eq!(upgraded.info().unwrap().schema_version, SCHEMA_VERSION);
-    assert!(!upgraded.calendar_all_deadlines().unwrap());
-    // Released notices get their dates from the launch backfill, not the migration.
-    assert!(dated(&upgraded, "2026-11-20", "2026-11-20").is_empty());
-    assert_eq!(upgraded.refresh_notice_dates(200).unwrap(), 1);
-    assert_eq!(dated(&upgraded, "2026-11-20", "2026-11-20").len(), 1);
-
-    // A collision late in migration 32 leaves schema 31 untouched.
-    upgraded.connection.execute_batch(rollback).unwrap();
-    upgraded
-        .connection
-        .execute_batch("CREATE TABLE notice_dates(sentinel TEXT);")
-        .unwrap();
-    drop(upgraded);
-    assert!(Store::open(&path).is_err());
-    let connection = Connection::open(&path).unwrap();
-    assert_eq!(
-        connection
-            .query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
-            .unwrap(),
-        31
-    );
-    assert_eq!(
-        connection
-            .query_row(
-                "SELECT COUNT(*) FROM sqlite_master WHERE name='notice_date_extractions'",
-                [],
-                |r| r.get::<_, i64>(0)
-            )
-            .unwrap(),
-        0
-    );
-    assert!(connection
-        .query_row("SELECT calendar_all_deadlines FROM settings", [], |r| r
-            .get::<_, i64>(0))
-        .is_err());
-}
-
-#[test]
 fn schema_40_clears_public_board_crawl_state_and_keeps_cybercampus() {
     use crate::storage::proactive::ProactiveTaskInput;
     let directory = tempfile::tempdir().unwrap();
@@ -3278,7 +2483,7 @@ fn sync_modes_and_source_statuses_keep_their_names() {
 
 #[test]
 fn image_placeholders_are_whole_alt_leftovers_only() {
-    use super::archive::without_image_placeholders as clean;
+    use super::archive::excerpt::without_image_placeholders as clean;
     assert_eq!(
         clean("external_image ● 공모 주제: 환경"),
         "● 공모 주제: 환경"
@@ -3355,4 +2560,59 @@ fn shown_excerpts_leave_out_image_placeholders_but_stored_text_keeps_them() {
         detail.body_text, leading,
         "an archived body is not a summary"
     );
+}
+
+#[test]
+fn filling_an_empty_body_drops_only_that_revisions_title_only_vectors() {
+    let (_directory, store) = database();
+    store
+        .catalog(&[definition("sogang-academic", true)])
+        .unwrap();
+    let mut empty = article("1", "PDF 공지", "", "2026-11-02");
+    empty.body_html.clear();
+    empty.unsupported_body = true;
+    let (id, _) = store
+        .upsert_article("sogang-academic", &empty, false)
+        .unwrap();
+    let (other, _) = store
+        .upsert_article(
+            "sogang-academic",
+            &article("2", "다른 공지", "본문", "2026-11-02"),
+            false,
+        )
+        .unwrap();
+    let count = |table: &str, document: i64| -> i64 {
+        store
+            .connection
+            .query_row(
+                &format!("SELECT COUNT(*) FROM {table} WHERE document_id=?1"),
+                [document],
+                |r| r.get(0),
+            )
+            .unwrap()
+    };
+    for document in [id, other] {
+        store
+            .connection
+            .execute_batch(&format!(
+                "INSERT INTO notice_embeddings(document_id,revision_id,model_sha256,dim,vector)
+                   SELECT {document},MAX(id),'{model}',1,x'0000803f' FROM document_revisions WHERE document_id={document};
+                 INSERT INTO notice_classifications(document_id,revision_id,model_sha256,config_hash,category,score,margin,low_confidence)
+                   SELECT {document},MAX(id),'{model}','{config}','장학',0.9,0.2,0 FROM document_revisions WHERE document_id={document};",
+                model = "b".repeat(64),
+                config = "c".repeat(64),
+            ))
+            .unwrap();
+    }
+
+    let filled = article("1", "PDF 공지", "첨부에서 읽은 본문", "2026-11-02");
+    assert!(store.fill_body(id, &filled).unwrap());
+    for table in ["notice_embeddings", "notice_classifications"] {
+        assert_eq!(count(table, id), 0, "{table}: recomputed from the body");
+        assert_eq!(
+            count(table, other),
+            1,
+            "{table}: another notice keeps its own"
+        );
+    }
 }

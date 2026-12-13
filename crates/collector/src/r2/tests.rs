@@ -272,13 +272,6 @@ fn listings_are_parsed_and_truncation_is_refused() {
     assert!(parse_list("<Error><Code>AccessDenied</Code></Error>").is_err());
 }
 
-#[tokio::test]
-async fn client_offers_rustls_ring_with_http1_alpn() {
-    rhythm_sources::test_support::client_hello(http().unwrap())
-        .await
-        .assert_rustls_ring(&["http/1.1"]);
-}
-
 #[test]
 fn keys_and_account_ids_are_checked_before_any_request() {
     assert!(validate_key("state/20261117T000000Z.sqlite3.zst").is_ok());

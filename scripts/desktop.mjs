@@ -3,12 +3,12 @@ import { cpSync, rmSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { bundleLinux, RUNPATH } from './bundle-linux.mjs';
-import { bundleMacos, llamaResources } from './bundle-macos.mjs';
+import { bundleMacos } from './bundle-macos.mjs';
 import {
-  checkBinaryIdentity, describeIdentity, hasUpdaterKeys, identityKind, packageIdentity, requireTargetDir,
-  withoutUpdaterSecrets,
+  cargoIdentity, checkBinaryIdentity, commandRunner, describeIdentity, desktopArgs, hasUpdaterKeys, identityKind,
+  llamaResources, refuseNativeCpu, withoutUpdaterSecrets,
 } from './desktop-package.mjs';
-import { addRustFlags, remapFlags } from './release-common.mjs';
+import { addRustFlags, builderRemaps } from './release-common.mjs';
 
 if (process.platform === 'win32') {
   const { desktop } = await import('./desktop-windows.mjs');
@@ -27,29 +27,8 @@ if (!host) {
 }
 
 const childEnv = withoutUpdaterSecrets(process.env);
-function run(command, args, { env = childEnv, envOverrides, capture = false } = {}) {
-  const result = spawnSync(command, args, {
-    stdio: capture ? 'pipe' : 'inherit', encoding: 'utf8', env: { ...env, ...envOverrides },
-  });
-  if (result.error) throw result.error;
-  if (result.status !== 0) {
-    const error = capture ? result.stderr.trim() : '';
-    const status = result.signal ?? result.status;
-    throw new Error(`${command} ${args.join(' ')} failed (${status}).${error ? '\n' + error : ''}`);
-  }
-  return result;
-}
-
-const mode = process.argv[2] ?? 'dev';
-const args = process.argv.slice(3);
-if (mode !== 'dev' && mode !== 'build') throw new Error(`Unknown ${host.name} desktop mode: ` + mode);
-if (mode === 'build') {
-  const unknown = args.find((arg) => arg !== '--debug' && arg !== '--no-bundle');
-  if (unknown !== undefined) throw new Error(`Unknown ${host.name} build flag: ` + unknown);
-}
-
-const release = mode === 'build' && !args.includes('--debug');
-const bundle = mode === 'build' && !args.includes('--no-bundle');
+const run = commandRunner({ env: childEnv });
+const { mode, rest: args, release, bundle } = desktopArgs(process.argv.slice(2), host.name);
 const expectedTargetDir = resolve('target');
 // Invalidate the previous result even if preflight or staging fails.
 const distribution = release && bundle ? join(expectedTargetDir, 'release', 'distribution') : undefined;
@@ -57,6 +36,7 @@ if (distribution) rmSync(distribution, { recursive: true, force: true });
 const updaterEnv = distribution && hasUpdaterKeys(process.env) ? process.env : undefined;
 // Cargo reads the same switch from this environment (build.rs).
 const kind = identityKind(release, process.env);
+if (release) refuseNativeCpu(process.env, host.triple, host.name);
 
 const rust = spawnSync('rustc', ['-vV'], { encoding: 'utf8', env: childEnv });
 if (rust.status !== 0) {
@@ -66,10 +46,7 @@ if (rust.stdout.match(/^host: (.+)$/m)?.[1].trim() !== host.triple) {
   throw new Error(host.wrongHost);
 }
 
-const metadata = run('cargo', ['metadata', '--no-deps', '--format-version', '1', '--locked'], { capture: true });
-const { target_directory: targetDir, packages } = JSON.parse(metadata.stdout);
-requireTargetDir(targetDir, expectedTargetDir, host.name);
-const identity = packageIdentity(packages, kind);
+const { targetDir, identity } = cargoIdentity(run, expectedTargetDir, host.name, kind);
 console.log(describeIdentity(identity));
 run(process.execPath, [join('scripts', 'stage-llama.mjs')]);
 const linuxBundle = bundle && process.platform === 'linux';
@@ -80,15 +57,9 @@ if (mode === 'dev') {
   cpSync(llamaResources, llama, { recursive: true, verbatimSymlinks: true });
   run('cargo', ['run', '--locked', '-p', 'rhythm', '--', ...args]);
 } else {
-  // The most specific remaps come last, since the last matching remap wins.
-  const home = homedir();
   // The AppImage's app finds its bundled libraries in usr/lib.
   const buildEnv = linuxBundle ? addRustFlags(childEnv, ['-C', `link-arg=-Wl,-rpath,${RUNPATH}`]) : childEnv;
-  const env = release ? remapFlags(buildEnv, [
-    [home, '/home'],
-    [childEnv.CARGO_HOME ?? join(home, '.cargo'), '/cargo'],
-    [resolve('.'), '/rhythm'],
-  ]) : buildEnv;
+  const env = release ? builderRemaps(buildEnv, { home: homedir(), checkout: resolve('.'), root: '/' }) : buildEnv;
   run('cargo', ['build', '--locked', ...(release ? ['--release'] : []), '-p', 'rhythm'], { env });
   const profileDir = join(targetDir, release ? 'release' : 'debug');
   checkBinaryIdentity(join(profileDir, 'rhythm'), identity);

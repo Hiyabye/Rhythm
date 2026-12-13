@@ -5,6 +5,7 @@ import { createHash } from 'node:crypto';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { commandRunner } from '../scripts/desktop-package.mjs';
 import { verifyArtifact } from '../scripts/verify-update.mjs';
 import { signingEnv } from './fixtures/updater-signing/fixture.mjs';
 
@@ -191,6 +192,33 @@ test('rejects unsupported hosts before staging or Cargo', options, (t) => {
   assert.notEqual(intel.status, 0);
   assert.match(intel.stderr, /require Apple Silicon/);
   assert.deepEqual(intel.commands, ['rustc']);
+});
+
+test('release builds refuse target-cpu=native before any command, on macOS and Linux', options, (t) => {
+  for (const [platform, rustHost, name, triple] of [
+    ['darwin', 'aarch64-apple-darwin', 'macOS', 'AARCH64_APPLE_DARWIN'],
+    ['linux', 'x86_64-unknown-linux-gnu', 'Linux', 'X86_64_UNKNOWN_LINUX_GNU'],
+  ]) {
+    const sources = [['RUSTFLAGS', '-C target-cpu=native'], ['CARGO_ENCODED_RUSTFLAGS', '-C\x1ftarget-cpu=native'],
+      ['CARGO_BUILD_RUSTFLAGS', '-Ctarget-cpu = native'], [`CARGO_TARGET_${triple}_RUSTFLAGS`, '-C target-cpu=native']];
+    for (const [key, value] of sources) {
+      for (const args of [['build'], ['build', '--no-bundle']]) {
+        const result = build(t, { platform, rustHost, args, env: { [key]: value } });
+        assert.notEqual(result.status, 0, key);
+        assert.match(result.stderr, new RegExp(`Portable ${name} releases cannot use target-cpu=native`), key);
+        assert.deepEqual(result.commands, [], key);
+      }
+    }
+    // Debug and dev builds stay on this machine, so they may tune for it.
+    for (const args of [['dev'], ['build', '--debug', '--no-bundle']]) {
+      const local = build(t, { platform, rustHost, args, env: { RUSTFLAGS: '-C target-cpu=native' } });
+      assert.equal(local.status, 0, local.stderr);
+    }
+    // Another target's flags are not this build's.
+    const other = build(t, { platform, rustHost, args: ['build', '--no-bundle'],
+      env: { CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: '-C target-cpu=native' } });
+    assert.equal(other.status, 0, other.stderr);
+  }
 });
 
 test('reads Cargo metadata, then stages llama.cpp before compiling', options, (t) => {
@@ -635,4 +663,24 @@ test('Linux no-bundle and dev compile without the AppImage tools or run path', o
   // The staged build (the stub stages a macOS layout) sits where a Cargo-output
   // executable finds its resources.
   assert.ok(existsSync(join(dev.root, 'target', 'debug', 'llama', 'metal', 'llama-server')));
+});
+
+test('the shared command runner fails on any nonzero exit and names the command', () => {
+  const seen = [];
+  const replies = { ok: { status: 0 }, one: { status: 1, stderr: ' broken \n' }, missing: { error: new Error('spawn missing ENOENT') } };
+  const run = commandRunner({
+    cwd: '/checkout',
+    env: { A: '1' },
+    spawn(command, args, options) {
+      seen.push(options);
+      return replies[command];
+    },
+  });
+  run('ok', [], { envOverrides: { B: '2' } });
+  assert.deepEqual(seen[0].env, { A: '1', B: '2' });
+  assert.equal(seen[0].cwd, '/checkout');
+  // Exit status 1 is the usual failure; only captured output is shown.
+  assert.throws(() => run('one', ['build', '--release']), { message: 'one build --release failed (1).' });
+  assert.throws(() => run('one', ['build'], { capture: true }), { message: 'one build failed (1).\nbroken' });
+  assert.throws(() => run('missing', []), { message: 'spawn missing ENOENT' });
 });

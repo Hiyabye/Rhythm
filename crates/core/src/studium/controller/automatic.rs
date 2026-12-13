@@ -151,7 +151,7 @@ impl Controller {
         if let Some(initial) = initial {
             tokio::select! {
                 _ = CompletionHandle(vec![initial.clone()]).wait() => {},
-                _ = cancelled(&run.cancel) => return Ok(()),
+                _ = crate::job::cancelled(&run.cancel, CANCEL_POLL) => return Ok(()),
             }
             if let Some(error) = initial.automatic_stop_error() {
                 return Err(error);
@@ -163,7 +163,7 @@ impl Controller {
             changed.as_mut().enable();
             let lease = gate.shared().await?;
             let (running, deadline, wall_deadline, observed_completion) = {
-                let saved = store.lock().map_err(|_| "설정에 접근하지 못했습니다.")?;
+                let saved = crate::storage::lock_store(store)?;
                 gate.ensure_open()?;
                 if shutdown.load(Ordering::Acquire) || !saved.enabled(crate::extensions::STUDIUM)? {
                     return Ok(());
@@ -221,7 +221,7 @@ impl Controller {
             if let Some(job) = running {
                 tokio::select! {
                     _ = CompletionHandle(vec![job.clone()]).wait() => {},
-                    _ = cancelled(&run.cancel) => return Ok(()),
+                    _ = crate::job::cancelled(&run.cancel, CANCEL_POLL) => return Ok(()),
                 }
                 if let Some(error) = job.automatic_stop_error() {
                     return Err(error);
@@ -232,13 +232,13 @@ impl Controller {
             tokio::select! {
                 _ = due(deadline, wall_deadline) => {},
                 _ = &mut changed => continue,
-                _ = cancelled(&run.cancel) => return Ok(()),
+                _ = crate::job::cancelled(&run.cancel, CANCEL_POLL) => return Ok(()),
             }
             // Recheck the session, gate, extension and shutdown while holding
             // Store, then atomically register through the existing controller.
             let lease = gate.shared().await?;
             let cycle = {
-                let saved = store.lock().map_err(|_| "설정에 접근하지 못했습니다.")?;
+                let saved = crate::storage::lock_store(store)?;
                 gate.ensure_open()?;
                 if shutdown.load(Ordering::Acquire) || !saved.enabled(crate::extensions::STUDIUM)? {
                     return Ok(());
@@ -290,7 +290,7 @@ impl Controller {
             immediate = false;
             tokio::select! {
                 _ = CompletionHandle(vec![cycle.clone()]).wait() => {},
-                _ = cancelled(&run.cancel) => {
+                _ = crate::job::cancelled(&run.cancel, CANCEL_POLL) => {
                     cycle.cancel.store(true, Ordering::Release);
                     CompletionHandle(vec![cycle.clone()]).wait().await;
                     return Ok(());

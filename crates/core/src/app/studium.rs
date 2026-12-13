@@ -5,7 +5,7 @@
 
 use super::{App, Snapshot as AppSnapshot};
 use crate::{
-    storage::Store,
+    storage::{with_store, Store},
     studium::{
         jobs::{automatic_start_with_transport, snapshot_with_store, start_with_transport},
         model::{AlertRuleInput, Snapshot},
@@ -19,7 +19,7 @@ impl Studium<'_> {
     /// check.
     pub async fn snapshot(&self) -> Result<Snapshot, String> {
         let _lease = self.0.operation_gate.shared().await?;
-        self.locked(|store| {
+        with_store(&self.0.store, |store| {
             store.studium_on()?;
             self.read(store)
         })
@@ -34,7 +34,7 @@ impl Studium<'_> {
         view_room: &str,
     ) -> Result<Snapshot, String> {
         let _lease = self.0.operation_gate.shared().await?;
-        self.locked(|store| {
+        with_store(&self.0.store, |store| {
             self.0.studium.ensure_idle()?;
             store.studium_save_preferences(room_ids, view_room)?;
             self.0.refresh_views();
@@ -44,7 +44,7 @@ impl Studium<'_> {
 
     pub async fn set_view_room(&self, room_id: &str) -> Result<Snapshot, String> {
         let _lease = self.0.operation_gate.shared().await?;
-        self.locked(|store| {
+        with_store(&self.0.store, |store| {
             store.studium_set_view_room(room_id)?;
             self.0.refresh_views();
             self.read(store)
@@ -68,7 +68,7 @@ impl Studium<'_> {
     /// extension being off.
     pub async fn cancel(&self, job_id: u64) -> Result<Snapshot, String> {
         let _lease = self.0.operation_gate.shared().await?;
-        self.locked(|store| {
+        with_store(&self.0.store, |store| {
             self.0.studium.cancel_job(job_id)?;
             self.0.refresh_views();
             self.read(store)
@@ -77,7 +77,7 @@ impl Studium<'_> {
 
     pub async fn save_interval(&self, interval_minutes: u32) -> Result<Snapshot, String> {
         let _lease = self.0.operation_gate.shared().await?;
-        self.locked(|store| {
+        with_store(&self.0.store, |store| {
             store.studium_save_auto_interval(interval_minutes)?;
             // Saving changes the next cycle's interval, never wakes the current timer.
             self.0.refresh_views();
@@ -105,12 +105,12 @@ impl Studium<'_> {
     /// keeps running. Like [`Studium::cancel`], never refused.
     pub async fn automatic_pause(&self) -> Result<Snapshot, String> {
         let _lease = self.0.operation_gate.shared().await?;
-        let completion = self.locked(|_| Ok(self.0.studium.pause_automatic()))?;
+        let completion = with_store(&self.0.store, |_| Ok(self.0.studium.pause_automatic()))?;
         if let Some(completion) = completion {
             completion.wait().await;
         }
         self.0.refresh_views();
-        self.locked(|store| self.read(store))
+        with_store(&self.0.store, |store| self.read(store))
     }
 
     pub async fn save_favorites(
@@ -119,7 +119,7 @@ impl Studium<'_> {
         seat_numbers: &[u32],
     ) -> Result<Snapshot, String> {
         let _lease = self.0.operation_gate.shared().await?;
-        self.locked(|store| {
+        with_store(&self.0.store, |store| {
             store.studium_save_favorites(room_id, seat_numbers)?;
             self.0.refresh_views();
             self.read(store)
@@ -132,7 +132,7 @@ impl Studium<'_> {
         rule: &AlertRuleInput,
     ) -> Result<Snapshot, String> {
         let _lease = self.0.operation_gate.shared().await?;
-        self.locked(|store| {
+        with_store(&self.0.store, |store| {
             store.studium_save_alert_rule(room_id, rule)?;
             // Rule editing invalidates old candidates but never observes old results.
             self.0.refresh_views();
@@ -150,15 +150,6 @@ impl Studium<'_> {
 
     fn read(&self, store: &Store) -> Result<Snapshot, String> {
         snapshot_with_store(&self.0.studium, store)
-    }
-
-    fn locked<T>(&self, operation: impl FnOnce(&Store) -> Result<T, String>) -> Result<T, String> {
-        let store = self
-            .0
-            .store
-            .lock()
-            .map_err(|_| "설정에 접근하지 못했습니다.")?;
-        operation(&store)
     }
 }
 

@@ -23,7 +23,7 @@ use gpui::{
 const FOCUS_LINE_OPACITY: f32 = 0.6;
 
 /// Rhythm (rhythm#570): how long the hover colors take to ease in and out,
-/// matching `HOVER_IN` and `HOVER_OUT` in Rhythm's `motion.rs`.
+/// matching `HOVER_IN` and `HOVER_OUT` in Rhythm's `motion/mod.rs`.
 const RHYTHM_HOVER_IN_MS: u64 = 80;
 const RHYTHM_HOVER_OUT_MS: u64 = 180;
 

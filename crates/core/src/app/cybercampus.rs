@@ -5,15 +5,13 @@
 use super::App;
 use crate::{
     archive::cybercampus::{client, credentials, Status},
-    extensions::CYBERCAMPUS,
+    extensions::{require, CYBERCAMPUS},
     storage::{
         cybercampus::{CybercampusCourse, CybercampusTask},
         with_store, Store,
     },
 };
 use std::sync::atomic::AtomicBool;
-
-const OFF: &str = "사이버캠퍼스 확장 기능이 꺼져 있습니다.";
 
 pub struct Cybercampus<'a>(pub(super) &'a App);
 
@@ -63,35 +61,22 @@ impl Cybercampus<'_> {
     /// The synced term's courses with their unread counts, for the sidebar.
     /// Unlike [`Self::status`] it does not read the credential store.
     pub async fn courses(&self) -> Result<Vec<CybercampusCourse>, String> {
-        self.with_on(Store::cybercampus_courses).await
+        self.0
+            .with_extension(CYBERCAMPUS, Store::cybercampus_courses)
+            .await
     }
 
     pub async fn tasks(&self) -> Result<Vec<CybercampusTask>, String> {
-        self.with_on(Store::cybercampus_tasks).await
+        self.0
+            .with_extension(CYBERCAMPUS, Store::cybercampus_tasks)
+            .await
     }
 
     fn on(&self) -> Result<(), String> {
-        if with_store(&self.0.store, |s| s.enabled(CYBERCAMPUS))? {
-            Ok(())
-        } else {
-            Err(OFF.into())
-        }
+        with_store(&self.0.store, |s| require(s, CYBERCAMPUS))
     }
 
     fn read_status(&self) -> Result<Status, String> {
         Status::read(&self.0.archive.cybercampus, &self.0.store)
-    }
-
-    async fn with_on<T>(
-        &self,
-        read: impl FnOnce(&Store) -> Result<T, String>,
-    ) -> Result<T, String> {
-        let _lease = self.0.operation_gate.shared().await?;
-        with_store(&self.0.store, |s| {
-            if !s.enabled(CYBERCAMPUS)? {
-                return Err(OFF.into());
-            }
-            read(s)
-        })
     }
 }

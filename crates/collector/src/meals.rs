@@ -448,7 +448,6 @@ fn clock(text: &str) -> bool {
             .all(|(i, b)| i == 2 || b.is_ascii_digit())
 }
 
-/// Whether `text` occurs in `haystack` without digits right around it.
 /// Whether the banner writes the week's first day with its year and its last
 /// day, as the OCR step requires: `2026.11.23 ~ 11.29`. Month and day may
 /// each be zero-padded or not (`2026.3.02`).
@@ -472,6 +471,7 @@ fn banner_names_week(banner: &str, start: Date) -> bool {
     named(&format!("{year}."), month, day) && named("", end_month, end_day)
 }
 
+/// Whether `text` occurs in `haystack` without digits right around it.
 fn contains_number_text(haystack: &str, text: &str) -> bool {
     haystack.match_indices(text).any(|(at, _)| {
         let before = haystack[..at].chars().next_back();

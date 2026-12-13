@@ -8,6 +8,5 @@ pub mod notification;
 pub mod parser;
 pub mod rooms;
 
-pub async fn cancelled(cancel: &std::sync::atomic::AtomicBool) {
-    crate::job::cancelled(cancel, std::time::Duration::from_millis(25)).await;
-}
+/// How often a waiting seat check, timer or alert looks at its cancel flag.
+const CANCEL_POLL: std::time::Duration = std::time::Duration::from_millis(25);

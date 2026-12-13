@@ -5,7 +5,7 @@
 
 use super::{storage_error, App};
 use crate::{
-    extensions::AI,
+    extensions::{off_message, AI},
     intelligence::{classification, model_storage, models},
     storage::{
         intelligence::{AiClassification, AiModel, AiPreferences, SimilarNotice},
@@ -15,7 +15,6 @@ use crate::{
 use serde::Serialize;
 use std::{path::PathBuf, sync::atomic::Ordering};
 
-const OFF: &str = "AI 분류 확장 기능이 꺼져 있습니다.";
 /// The most notices one list page asks about.
 const PAGE: usize = 200;
 
@@ -285,7 +284,7 @@ impl Ai<'_> {
         if self.with_store(|store| store.enabled(AI))? {
             Ok(())
         } else {
-            Err(OFF.into())
+            Err(off_message(AI))
         }
     }
 
@@ -314,12 +313,9 @@ impl Ai<'_> {
         self.with_store(|store| store.ai_embedding_model_sha())
     }
 
+    /// A store read or write whose own error is logged and shown as
+    /// [`storage_error`]'s message.
     fn with_store<T>(&self, f: impl FnOnce(&Store) -> Result<T, String>) -> Result<T, String> {
-        let store = self
-            .0
-            .store
-            .lock()
-            .map_err(|_| "저장소에 접근할 수 없습니다.")?;
-        f(&store).map_err(storage_error)
+        crate::storage::with_store(&self.0.store, |store| f(store).map_err(storage_error))
     }
 }

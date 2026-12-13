@@ -103,7 +103,7 @@ jobs:
           components: rustfmt
       - run: cargo fmt --all -- --check
 
-  # The desktop/windows job IDs and Cargo env must stay in step with
+  # The desktop/windows/linux job IDs and Cargo env must stay in step with
   # release.yml, which restores the rust-cache these jobs save on main.
   # A packaging-only change also runs clippy and tests; it is rare and main-only.
   desktop:
@@ -139,6 +139,10 @@ jobs:
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - name: Run workspace tests (no model weights)
         run: cargo test --locked --workspace
+        # eClass deadlines are Korean wall times; the view tests read "today"
+        # in the local zone, so they run in Korea's like the app's users.
+        env:
+          TZ: Asia/Seoul
       # This macOS-only dependency is excluded from workspace membership.
       # These tests exercise Rust oneshots/registry cleanup, not OS alerts.
       - name: Test notification response cancellation (no OS alerts)
@@ -186,7 +190,12 @@ jobs:
       - name: Stage the pinned llama.cpp CPU build
         run: node scripts/stage-llama.mjs
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings
-      - run: cargo test --locked --workspace
+      - name: Run workspace tests (no model weights)
+        run: cargo test --locked --workspace
+        # eClass deadlines are Korean wall times; the view tests read "today"
+        # in the local zone, so they run in Korea's like the app's users.
+        env:
+          TZ: Asia/Seoul
       # A validation build, like the macOS one; the install check expects it.
       - name: Build unsigned NSIS installer (no publish)
         if: needs.changes.outputs.packaging == 'true'
@@ -236,6 +245,10 @@ jobs:
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - name: Run workspace tests (no model weights)
         run: cargo test --locked --workspace
+        # eClass deadlines are Korean wall times; the view tests read "today"
+        # in the local zone, so they run in Korea's like the app's users.
+        env:
+          TZ: Asia/Seoul
       # Like the macOS and Windows builds: on main when packaging inputs
       # changed and on manual runs, a validation build.
       - name: Build validation AppImage (no publish)

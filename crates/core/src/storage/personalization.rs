@@ -8,7 +8,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 mod ranking;
 mod topics;
 use ranking::*;
-pub use topics::*;
+pub(super) use topics::*;
 
 const EXPLICIT_INTEREST_LIMIT: i64 = 50;
 const MAX_ALIASES: usize = 12;
@@ -149,7 +149,7 @@ fn current_activity_sequence(tx: &Transaction<'_>) -> Result<i64, String> {
     .map_err(|e| e.to_string())
 }
 
-pub fn next_activity_sequence(tx: &Transaction<'_>) -> Result<i64, String> {
+pub(super) fn next_activity_sequence(tx: &Transaction<'_>) -> Result<i64, String> {
     tx.execute(
         "UPDATE personalization_activity SET sequence=sequence+1 WHERE id=1",
         [],
@@ -158,7 +158,7 @@ pub fn next_activity_sequence(tx: &Transaction<'_>) -> Result<i64, String> {
     current_activity_sequence(tx)
 }
 
-pub fn insert_evidence(
+pub(super) fn insert_evidence(
     tx: &Transaction<'_>,
     document_id: i64,
     kind: &str,
@@ -601,20 +601,34 @@ impl Store {
         self.personalization_feedback(id)
     }
 
+    /// Recomputes learned topics when new activity arrived or the last run
+    /// is a day old.
     pub fn recompute_learned(&self) -> Result<(), String> {
+        self.learn(false)
+    }
+
+    /// Recomputes learned topics now. 휴지통, a restore, a purge and a feed
+    /// removal change which documents' evidence counts without new activity,
+    /// so they cannot wait for `recompute_learned` to find a run due.
+    pub(super) fn refresh_learned(&self) -> Result<(), String> {
+        self.learn(true)
+    }
+
+    fn learn(&self, force: bool) -> Result<(), String> {
         let tx = self
             .connection
             .unchecked_transaction()
             .map_err(|e| e.to_string())?;
-        let recompute_due: bool = tx
-            .query_row(
-                "SELECT sequence<>recomputed_sequence OR last_recomputed_at IS NULL
+        let recompute_due: bool = force
+            || tx
+                .query_row(
+                    "SELECT sequence<>recomputed_sequence OR last_recomputed_at IS NULL
                     OR last_recomputed_at<strftime('%Y-%m-%dT%H:%M:%fZ','now','-1 day')
                  FROM personalization_activity WHERE id=1",
-                [],
-                |row| row.get(0),
-            )
-            .map_err(|e| e.to_string())?;
+                    [],
+                    |row| row.get(0),
+                )
+                .map_err(|e| e.to_string())?;
         if !recompute_due {
             tx.commit().map_err(|e| e.to_string())?;
             return Ok(());

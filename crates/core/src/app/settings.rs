@@ -48,11 +48,7 @@ impl Settings<'_> {
     pub async fn save(&self, settings: storage::Settings) -> Result<Snapshot, String> {
         let _lease = self.0.operation_gate.shared().await?;
         {
-            let store = self
-                .0
-                .store
-                .lock()
-                .map_err(|_| "저장소에 접근할 수 없습니다.")?;
+            let store = crate::storage::lock_store(&self.0.store)?;
             store
                 .save(&settings)
                 .and_then(|()| store.auto_trash_old())
@@ -72,10 +68,7 @@ impl Settings<'_> {
         #[cfg(any(test, feature = "test-support"))]
         self.0.test_call(super::TestCall::CompleteOnboarding)?;
         let _lease = self.0.operation_gate.shared().await?;
-        self.0
-            .store
-            .lock()
-            .map_err(|_| "저장소에 접근할 수 없습니다.")?
+        crate::storage::lock_store(&self.0.store)?
             .complete_onboarding()
             .map_err(storage_error)?;
         self.read_snapshot()
@@ -109,11 +102,7 @@ impl Settings<'_> {
     /// both off). Read on demand, so a save from another call is seen at once;
     /// an unreadable store falls back to the default behavior.
     pub fn lifecycle(&self) -> Lifecycle {
-        match self
-            .0
-            .store
-            .lock()
-            .map_err(|_| "저장소에 접근할 수 없습니다.".to_string())
+        match crate::storage::lock_store(&self.0.store)
             .and_then(|store| store.proactive_effective_settings().map_err(storage_error))
         {
             Ok(settings) => Lifecycle {
@@ -130,19 +119,11 @@ impl Settings<'_> {
     /// Whether the automatic update check is on. Core runs the check
     /// (`app/updater.rs`).
     pub fn update_check(&self) -> Result<bool, String> {
-        self.0
-            .store
-            .lock()
-            .map_err(|_| "설정 저장소를 사용할 수 없습니다.".to_string())?
-            .update_check_enabled()
+        crate::storage::lock_store(&self.0.store)?.update_check_enabled()
     }
 
     pub fn set_update_check(&self, enabled: bool) -> Result<bool, String> {
-        let store = self
-            .0
-            .store
-            .lock()
-            .map_err(|_| "설정 저장소를 사용할 수 없습니다.".to_string())?;
+        let store = crate::storage::lock_store(&self.0.store)?;
         store.set_update_check(enabled)?;
         store.update_check_enabled()
     }
@@ -213,11 +194,7 @@ impl Settings<'_> {
     }
 
     fn read_snapshot(&self) -> Result<Snapshot, String> {
-        let store = self
-            .0
-            .store
-            .lock()
-            .map_err(|_| "데이터 저장소에 접근할 수 없습니다.")?;
+        let store = crate::storage::lock_store(&self.0.store)?;
         Ok(Snapshot {
             settings: store.settings().map_err(storage_error)?,
             extensions: self.0.registry.list(&store).map_err(storage_error)?,
@@ -228,20 +205,13 @@ impl Settings<'_> {
     }
 
     fn read_proactive(&self) -> Result<ProactiveSettings, String> {
-        self.0
-            .store
-            .lock()
-            .map_err(|_| "저장소에 접근할 수 없습니다.".to_string())?
+        crate::storage::lock_store(&self.0.store)?
             .proactive_settings()
             .map_err(storage_error)
     }
 
     fn update_proactive(&self, update: impl FnOnce(&mut ProactiveSettings)) -> Result<(), String> {
-        let store = self
-            .0
-            .store
-            .lock()
-            .map_err(|_| "저장소에 접근할 수 없습니다.".to_string())?;
+        let store = crate::storage::lock_store(&self.0.store)?;
         let mut settings = store.proactive_settings().map_err(storage_error)?;
         update(&mut settings);
         store

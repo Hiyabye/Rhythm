@@ -1,8 +1,7 @@
 use super::{
-    cancelled,
     model::{Preferences, RoomState, RoomStatus, SeatData, Snapshot},
     network::Session,
-    parser, rooms,
+    parser, rooms, CANCEL_POLL,
 };
 use crate::{
     archive::{network::FetchError, sync::Transport},
@@ -268,7 +267,7 @@ impl Controller {
             let outcome = tokio::select! {
                 value = tokio::time::timeout(Duration::from_secs(240), owner.execute(&preferences, &transport, &store, &job)) =>
                     value.unwrap_or_else(|_| Err("좌석 확인 전체 제한 시간을 넘었습니다.".into())),
-                _ = cancelled(&job.cancel) => Err("좌석 확인을 취소했습니다.".into()),
+                _ = crate::job::cancelled(&job.cancel, CANCEL_POLL) => Err("좌석 확인을 취소했습니다.".into()),
             };
             if let Err(error) = outcome {
                 job.note_access_error(&error);
@@ -350,7 +349,7 @@ impl Controller {
         store: &Arc<Mutex<Store>>,
         value: RoomState,
     ) -> Result<(), String> {
-        let saved = store.lock().map_err(|_| "설정에 접근하지 못했습니다.")?;
+        let saved = crate::storage::lock_store(store)?;
         if !saved.enabled(crate::extensions::STUDIUM)? || job.cancel.load(Ordering::Acquire) {
             return Err("좌석 확인을 취소했습니다.".into());
         }

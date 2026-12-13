@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { checkEmbeddedKey, verifyArtifact, verifyManifest } from '../scripts/verify-update.mjs';
+import { checkEmbeddedKey, parseCommand, verifyArtifact, verifyManifest } from '../scripts/verify-update.mjs';
 import { buildManifest, parseArguments } from '../scripts/update-manifest.mjs';
 import { minisignSecretChecksum, writeDisposableUpdaterKey } from '../scripts/disposable-updater-key.mjs';
 import { scryptOptions, signUpdateFile } from '../scripts/sign-update.mjs';
@@ -276,4 +276,38 @@ test('manifest generator names every missing or malformed option', () => {
   assert.throws(() => parseArguments(['assets', 'a']), /Usage: update-manifest/);
   const all = ['--assets', 'a', '--version', '1.0.0', '--repo', 'o/n', '--tag', 'v1.0.0', '--output', 'f'];
   assert.equal(parseArguments(all).tag, 'v1.0.0');
+});
+
+test('the verifier names every missing, unknown, repeated or empty option of its command', () => {
+  assert.throws(() => parseCommand(['artifact', '--artifact', 'a.exe']), /^Error: artifact needs --version\.\nUsage: verify-update/);
+  assert.throws(() => parseCommand(['manifest', '--manifest', 'latest.json', '--version', '1.0.0']),
+    /manifest needs --assets, --repo, --tag\./);
+  assert.throws(() => parseCommand(['bundle', '--version', '1.0.0']), /bundle needs --archive\./);
+  assert.throws(() => parseCommand(['binary']), /binary needs --file\./);
+  assert.throws(() => parseCommand([]), /Unknown command ""/);
+  assert.throws(() => parseCommand(['verify', '--file', 'x']), /Unknown command "verify"/);
+  assert.throws(() => parseCommand(['binary', '--file', 'x', '--version', '1.0.0']), /binary does not take --version/);
+  assert.throws(() => parseCommand(['artifact', 'a.exe', '--version', '1.0.0']), /artifact does not take a\.exe/);
+  assert.throws(() => parseCommand(['binary', '--file', 'x', '--file', 'y']), /binary got --file twice/);
+  // An unset shell variable must not pass as a value or swallow the next flag.
+  assert.throws(() => parseCommand(['artifact', '--artifact', 'a.exe', '--version', '']), /artifact needs a value after --version/);
+  assert.throws(() => parseCommand(['artifact', '--version', '--artifact', 'a.exe']), /artifact needs a value after --version/);
+  assert.throws(() => parseCommand(['artifact', '--artifact', 'a.exe', '--version']), /artifact needs a value after --version/);
+  assert.deepEqual(parseCommand(['bundle', '--archive', 'R.tar.gz', '--version', '1.0.0', '--app-name', 'V.app']),
+    { command: 'bundle', options: { archive: 'R.tar.gz', version: '1.0.0', 'app-name': 'V.app' } });
+});
+
+test('every verifier call in the release workflow names its required options', () => {
+  const workflow = readFileSync(new URL('../.github/workflows/release.yml', import.meta.url), 'utf8');
+  const calls = [...workflow.matchAll(/node scripts\/verify-update\.mjs (.+)$/gm)]
+    .map(([, line]) => line.match(/"[^"]*"|\S+/g).map((word) => word.replace(/^"|"$/g, '')));
+  assert.equal(calls.length, 7);
+  for (const call of calls) assert.doesNotThrow(() => parseCommand(call), call.join(' '));
+});
+
+test('the verifier CLI refuses a missing option before reading any file', () => {
+  const result = spawnSync(process.execPath, [fileURLToPath(new URL('../scripts/verify-update.mjs', import.meta.url)),
+    'artifact', '--artifact', 'missing-package.exe'], { encoding: 'utf8', env: { ...process.env, RHYTHM_UPDATER_PUBKEY: '' } });
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /^Update verification failed: artifact needs --version\./);
 });

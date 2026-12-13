@@ -6,7 +6,7 @@
 use crate::job::{Busy, Slot};
 use crate::operation_gate::AdmissionGate;
 use crate::storage::{
-    feed::{FeedResult, FeedStatus, Unmirrored},
+    feed::{Applied, FeedResult, FeedStatus, Unmirrored},
     with_store, SharedStore, Store,
 };
 use rhythm_feed::{record, FileRef, Manifest};
@@ -103,6 +103,15 @@ pub(crate) struct Summary {
     pub files: usize,
     pub revised: usize,
     pub removed: usize,
+}
+
+impl Summary {
+    /// Counts one applied file.
+    fn add(&mut self, applied: &Applied) {
+        self.files += 1;
+        self.revised += applied.revised;
+        self.removed += applied.removed;
+    }
 }
 
 /// One file to apply after the manifest is accepted.
@@ -263,9 +272,7 @@ async fn backfill(
             s.feed_backfill(boards, kinds, after, &entries, &vectors)
         })?;
         crate::archive::remove_orphans(data_root, &applied.orphaned).await;
-        summary.files += 1;
-        summary.revised += applied.revised;
-        summary.removed += applied.removed;
+        summary.add(&applied);
     }
     Ok(summary)
 }
@@ -343,9 +350,7 @@ pub(crate) async fn sync(
             }
         };
         crate::archive::remove_orphans(data_root, &applied.orphaned).await;
-        summary.files += 1;
-        summary.revised += applied.revised;
-        summary.removed += applied.removed;
+        summary.add(&applied);
     }
     // Only now: a sync that stopped early backfills the same boards (and the
     // events) again.
@@ -427,9 +432,9 @@ impl Controller {
         // Turning the extension off cancels under the Store lock, and only a
         // sync that has already begun: a check made before `begin` could let
         // one start after the switch.
-        if !with_store(store, |s| s.enabled(crate::extensions::NOTICES))? {
-            return Err("서강대학교 공지 기능이 꺼져 있습니다.".into());
-        }
+        with_store(store, |s| {
+            crate::extensions::require(s, crate::extensions::NOTICES)
+        })?;
         let cancel = running.token();
         let outcome = sync(store, data_root, transport, trusted, cancel.flag()).await;
         let wait = match &outcome {

@@ -724,7 +724,7 @@ fn extract_verified_cancellable(
         require_restore_space(available, expanded)?;
         verify_zip(&mut zip, &manifest, Some(staging), Some(cancellation))?;
         check_cancellation(Some(cancellation))?;
-        sync_tree(staging, staging)?;
+        sync_tree(staging)?;
         if let Some(parent) = staging.parent() {
             sync_directory(parent)?;
         }
@@ -771,9 +771,7 @@ impl Operation {
         ));
         let cleanup = RemoveOnDrop(snapshot.clone());
         let (schema, documents) = {
-            let store = store
-                .lock()
-                .map_err(|_| "로컬 저장소에 접근할 수 없습니다.")?;
+            let store = crate::storage::lock_store(store)?;
             let (schema, documents) = store.backup_summary()?;
             store.backup_to(&snapshot)?;
             check_cancellation(Some(&self.cancellation))?;
@@ -819,6 +817,8 @@ impl Operation {
     }
 }
 
+mod models;
 mod restore;
+use models::reconcile_model_inventory;
 use restore::*;
 pub use restore::{recover_pending_restore, remove_stale_backup_snapshots, RestoreOutcome};

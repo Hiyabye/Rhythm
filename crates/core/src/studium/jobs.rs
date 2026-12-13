@@ -28,16 +28,12 @@ pub async fn automatic_start_with_transport<T: Transport + Clone + 'static>(
     transport: T,
 ) -> Result<Snapshot, String> {
     let _lease = gate.shared().await?;
-    let store = shared_store
-        .lock()
-        .map_err(|_| "설정에 접근하지 못했습니다.")?;
+    let store = crate::storage::lock_store(shared_store)?;
     gate.ensure_open()?;
     if shutdown.load(std::sync::atomic::Ordering::Acquire) {
         return Err("Rhythm을 종료하고 있습니다.".into());
     }
-    if !store.enabled(crate::extensions::STUDIUM)? {
-        return Err("열람실 확장 기능이 꺼져 있습니다.".into());
-    }
+    crate::extensions::require(&store, crate::extensions::STUDIUM)?;
     store.studium_auto_interval()?;
     controller.start_automatic(
         shared_store.clone(),
@@ -70,18 +66,14 @@ pub fn register<T: Transport + 'static>(
     transport: T,
     lease: AdmissionLease,
 ) -> Result<Snapshot, String> {
-    let store = shared_store
-        .lock()
-        .map_err(|_| "설정에 접근하지 못했습니다.")?;
+    let store = crate::storage::lock_store(shared_store)?;
     // Registration and cancellation share Store's boundary. A lease admitted
     // just before maintenance/exit must not register after their cancel pass.
     gate.ensure_open()?;
     if shutdown.load(std::sync::atomic::Ordering::Acquire) {
         return Err("Rhythm을 종료하고 있습니다.".into());
     }
-    if !store.enabled(crate::extensions::STUDIUM)? {
-        return Err("열람실 확장 기능이 꺼져 있습니다.".into());
-    }
+    crate::extensions::require(&store, crate::extensions::STUDIUM)?;
     controller.start(
         store.studium_preferences()?,
         transport,
@@ -97,7 +89,7 @@ pub fn cancel_at_boundary(
     store: &SharedStore,
     controller: &Controller,
 ) -> Result<Option<CompletionHandle>, String> {
-    let _store = store.lock().map_err(|_| "설정에 접근하지 못했습니다.")?;
+    let _store = crate::storage::lock_store(store)?;
     controller.cancel();
     Ok(controller.completion())
 }
@@ -110,7 +102,7 @@ pub fn reserve_maintenance(
     controller: &Controller,
 ) -> Result<(MaintenanceReservation, Option<CompletionHandle>), String> {
     let reservation = gate.close()?;
-    let _store = store.lock().map_err(|_| "설정에 접근하지 못했습니다.")?;
+    let _store = crate::storage::lock_store(store)?;
     controller.cancel_for_maintenance();
     Ok((reservation, controller.completion()))
 }
@@ -125,9 +117,7 @@ pub async fn finish_disable(
     if let Some(completion) = completion {
         completion.wait().await;
     }
-    let store = shared_store
-        .lock()
-        .map_err(|_| "저장소에 접근할 수 없습니다.")?;
+    let store = crate::storage::lock_store(shared_store)?;
     // A later enable may have won while disable awaited. Never clear a newly
     // admitted generation's results in that case.
     if !store.enabled(crate::extensions::STUDIUM)? {

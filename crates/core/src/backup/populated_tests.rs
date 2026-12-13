@@ -1,4 +1,5 @@
 //! Populated real-schema backup/restore, interruption recovery and hostile archives.
+use super::models::restored_custom_model_path;
 use super::*;
 use crate::archive::model::{ArticleInput, ResourceInput};
 use crate::storage::{

@@ -1006,6 +1006,62 @@ async fn unavailable_inventory_cannot_be_saved_before_unlink_preserves_weights()
         "installed"
     );
 }
+/// Removing the model but keeping its file deselects it; installing it again
+/// adopts the kept file, and that install is the opt-in again.
+#[tokio::test]
+async fn reinstalling_over_a_kept_file_selects_the_embedding_model_again() {
+    let (dir, store, entry, bytes) = fixture();
+    let selected = || {
+        store
+            .lock()
+            .unwrap()
+            .ai_preferences()
+            .unwrap()
+            .embedding_model_id
+    };
+    let mut model = inventory(&entry);
+    install(
+        &store,
+        dir.path(),
+        &entry,
+        &mut model,
+        &CancelToken::new(),
+        &Fake::new(bytes.clone()),
+    )
+    .await
+    .unwrap();
+    assert_eq!(selected(), Some(model.id.clone()));
+    remove_and_deselect(
+        store.clone(),
+        dir.path().into(),
+        model.id.clone(),
+        true,
+        true,
+    )
+    .await
+    .unwrap();
+    assert_eq!(selected(), None);
+
+    let mut again = inventory(&entry);
+    let transport = Fake::new(bytes);
+    install(
+        &store,
+        dir.path(),
+        &entry,
+        &mut again,
+        &CancelToken::new(),
+        &transport,
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        transport.requests.load(Ordering::SeqCst),
+        0,
+        "the kept file is adopted"
+    );
+    assert_eq!(again.status, "installed");
+    assert_eq!(selected(), Some(again.id));
+}
 #[tokio::test]
 async fn a_failed_removal_keeps_the_installed_model_selected() {
     let (dir, store, entry, bytes) = fixture();

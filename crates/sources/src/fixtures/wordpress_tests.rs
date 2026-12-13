@@ -201,6 +201,25 @@ fn upload_images_are_kept_and_embedded_video_is_dropped() {
 }
 
 #[test]
+fn a_post_with_more_than_200_files_is_refused() {
+    // Every parser family shares the cap of 200 resources a notice.
+    let source = source();
+    let with_images = |count: usize| {
+        let mut post: serde_json::Value = serde_json::from_str(TEXT_POST).unwrap();
+        let images: String = (0..count)
+            .map(|index| {
+                format!(r#"<img src="https://creative.sogang.ac.kr/wp-content/uploads/2026/11/{index}.jpg">"#)
+            })
+            .collect();
+        post["content"]["rendered"] = format!("<p>본문</p>{images}").into();
+        post.to_string()
+    };
+    let at_cap = article(&source, &entry("47154"), &with_images(200)).unwrap();
+    assert_eq!(at_cap.resources.len(), 200);
+    assert!(article(&source, &entry("47154"), &with_images(201)).is_err());
+}
+
+#[test]
 fn a_post_outside_the_board_is_not_its_notice() {
     let source = source();
     for body in [

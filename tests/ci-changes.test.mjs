@@ -74,6 +74,21 @@ test('Node test fixtures read by Rust tests also run the Rust jobs', () => {
   }
 });
 
+test('every module of the llama.cpp staging that Rust CI runs also runs the Rust jobs', () => {
+  const modules = new Set();
+  const pending = ['stage-llama.mjs'];
+  while (pending.length) {
+    const name = pending.pop();
+    if (modules.has(name)) continue;
+    modules.add(name);
+    const source = readFileSync(new URL('../scripts/' + name, import.meta.url), 'utf8');
+    // Static imports, re-exports and dynamic import() of a sibling module.
+    for (const [, , local] of source.matchAll(/(?:\bfrom|\bimport\s*\()\s*(['"])\.\/([\w.-]+\.mjs)\1/g)) pending.push(local);
+  }
+  assert.ok(modules.size > 1);
+  for (const name of modules) assert.equal(classify(['scripts/' + name]).rust, true, name);
+});
+
 test('Windows executable resources and installer inputs run packaging', () => {
   for (const file of ['apps/desktop/build.rs', 'apps/desktop/src/identity.rs', 'apps/desktop/windows.rc',
     'assets/icons/32x32.png', 'assets/icons/tray-template.png']) {

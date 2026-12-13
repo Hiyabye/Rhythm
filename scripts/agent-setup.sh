@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # Prepares a Linux cloud agent checkout (Claude Code on the web through the
 # SessionStart hook in .claude/settings.json, the Copilot coding agent through
-# .github/workflows/copilot-setup-steps.yml). Linux is not a product platform:
-# the desktop app needs macOS/Windows staging. Agents here check the Node
-# scripts and four Rust crates; CI covers the app on both product platforms.
+# .github/workflows/copilot-setup-steps.yml). The desktop app needs GPUI's
+# system development packages, which a cloud image may lack, so agents here
+# check the Node scripts and four Rust crates; CI covers the app on every
+# product platform.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 

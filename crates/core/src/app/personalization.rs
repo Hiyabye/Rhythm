@@ -5,7 +5,7 @@
 
 use super::App;
 use crate::{
-    extensions::RECOMMENDATIONS,
+    extensions::{require, RECOMMENDATIONS},
     storage::{
         personalization::{
             PersonalInterestInput, PersonalizationProfile, PersonalizationRecommendations,
@@ -14,8 +14,6 @@ use crate::{
         with_store, Store,
     },
 };
-
-const OFF: &str = "나를 위한 소식 확장 기능이 꺼져 있습니다.";
 
 pub struct Personalization<'a>(pub(super) &'a App);
 
@@ -93,9 +91,7 @@ impl Personalization<'_> {
         operation: impl FnOnce(&Store) -> Result<T, String> + Send + 'static,
     ) -> Result<T, String> {
         self.call(move |s| {
-            if !s.enabled(RECOMMENDATIONS)? {
-                return Err(OFF.into());
-            }
+            require(s, RECOMMENDATIONS)?;
             operation(s)
         })
         .await

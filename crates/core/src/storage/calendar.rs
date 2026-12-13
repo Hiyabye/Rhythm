@@ -3,6 +3,7 @@
 //! link to it (`document_id`), shown only while the notice is outside 휴지통.
 //! An optional reminder (#189) is sent through the native notification path
 //! while Rhythm is open; see [`Store::calendar_due_reminders`].
+use super::{is_sha256_hex, token_digest};
 use super::{proactive, Store};
 use crate::time;
 use jiff::{
@@ -12,7 +13,6 @@ use jiff::{
 };
 use rusqlite::{params, OptionalExtension, Row};
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 
 const MAX_TITLE: usize = 200;
 const MAX_MEMO: usize = 2000;
@@ -88,7 +88,8 @@ pub(super) fn day_number(value: &str) -> Option<i64> {
     let days = i64::from((date - Date::constant(1970, 1, 1)).get_days());
     (days >= 0).then_some(days)
 }
-fn valid_time(value: &str) -> bool {
+/// `HH:MM` on a 24-hour clock.
+pub(super) fn valid_time(value: &str) -> bool {
     let bytes = value.as_bytes();
     bytes.len() == 5
         && bytes[2] == b':'
@@ -174,12 +175,6 @@ fn due_reminder(row: &Row, now: DateTime) -> rusqlite::Result<Option<DueReminder
 }
 const REMINDER_COLUMNS: &str = "id,title,day,time,reminder_minutes FROM calendar_todos
     WHERE NOT done AND reminder_minutes IS NOT NULL AND NOT reminder_sent";
-fn valid_token(token: &str) -> bool {
-    token.len() == 64
-        && token
-            .bytes()
-            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-}
 /// The end of a todo's local day, as a stored UTC timestamp: when its
 /// reminder's click token stops opening the day. `None` for a day that is not
 /// a date or whose midnight does not exist locally even an hour later.
@@ -200,9 +195,6 @@ fn day_end_utc_in(day: &str, zone: &TimeZone) -> Option<String> {
         time::earliest(zone, later)
     })?;
     Some(end.strftime("%Y-%m-%dT%H:%M:%S%.3fZ").to_string())
-}
-fn digest(token: &str) -> String {
-    crate::sha256_hex(Sha256::digest(token.as_bytes()))
 }
 fn todo(row: &Row) -> rusqlite::Result<CalendarTodo> {
     Ok(CalendarTodo {
@@ -407,7 +399,7 @@ impl Store {
         token: &str,
         now: DateTime,
     ) -> Result<Option<DueReminder>, String> {
-        if !valid_token(token) {
+        if !is_sha256_hex(token) {
             return Err("알림 활성화 정보가 올바르지 않습니다.".into());
         }
         if !self.reminders_allowed()?
@@ -467,7 +459,7 @@ impl Store {
                 "INSERT INTO calendar_reminder_tokens(token_hash,todo_id,expires_at,created_at)
                  VALUES(?1,?2,MAX(strftime('%Y-%m-%dT%H:%M:%fZ',?3,?4),COALESCE(?5,'')),?3)",
                 params![
-                    digest(token),
+                    token_digest(token),
                     todo_id,
                     watermark,
                     format!("+{MIN_REMINDER_TOKEN_SECONDS} seconds"),
@@ -494,7 +486,7 @@ impl Store {
     /// when the token is unknown, expired or used, or the calendar or
     /// notifications were turned off since.
     pub fn calendar_reminder_consume(&self, token: &str) -> Result<Option<String>, String> {
-        if !valid_token(token) {
+        if !is_sha256_hex(token) {
             return Ok(None);
         }
         let transaction = self
@@ -512,7 +504,7 @@ impl Store {
             .query_row(
                 "SELECT t.day FROM calendar_reminder_tokens r JOIN calendar_todos t ON t.id=r.todo_id
                  WHERE r.token_hash=?1",
-                [digest(token)],
+                [token_digest(token)],
                 |row| row.get(0),
             )
             .optional()
@@ -520,7 +512,7 @@ impl Store {
         transaction
             .execute(
                 "DELETE FROM calendar_reminder_tokens WHERE token_hash=?1",
-                [digest(token)],
+                [token_digest(token)],
             )
             .map_err(|e| e.to_string())?;
         let allowed = self.reminders_allowed()?;

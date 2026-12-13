@@ -193,7 +193,8 @@ fn without_asp(body: &str) -> Result<String, String> {
     Ok(rules)
 }
 // Iterative glob matching with a single remembered wildcard; no recursion or
-// regex backtracking. Unanchored robots rules match any suffix of the URL path.
+// regex backtracking. An unanchored rule matches every path that begins with
+// it (RFC 9309); a `$` rule must match the whole path.
 fn wildcard_prefix(pattern: &[u8], text: &[u8], anchored: bool) -> bool {
     let (mut p, mut t) = (0, 0);
     let (mut star, mut retry) = (None, 0);

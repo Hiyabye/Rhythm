@@ -220,10 +220,7 @@ pub(crate) fn check_enabled(cx: &App) -> impl std::future::Future<Output = Resul
         let views = views.ok_or("미니 창 상태에 접근하지 못했습니다.")?;
         let parts = views.parts();
         let _lease = parts.gate.shared().await?;
-        let store = parts
-            .store
-            .lock()
-            .map_err(|_| "설정에 접근하지 못했습니다.")?;
+        let store = rhythm_core::storage::lock_store(&parts.store)?;
         parts.gate.ensure_open()?;
         if !store.enabled(STUDIUM)? {
             return Err("열람실 확장 기능이 꺼져 있습니다.".into());
@@ -243,10 +240,7 @@ pub(crate) fn open(cx: &mut App) -> Task<Result<(), String>> {
         let _lease = parts.gate.shared().await?;
         // Under the Store lock, so that the reservation is ordered against
         // Studium turning off, which captures its close ticket under it.
-        let store = parts
-            .store
-            .lock()
-            .map_err(|_| "설정에 접근하지 못했습니다.")?;
+        let store = rhythm_core::storage::lock_store(&parts.store)?;
         parts.gate.ensure_open()?;
         if !store.enabled(STUDIUM)? {
             return Err("열람실 확장 기능이 꺼져 있습니다.".into());

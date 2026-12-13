@@ -1,14 +1,9 @@
-use super::{ListingEntry, ListingPage, SourceDefinition, Url};
+use super::{ListingEntry, ListingPage, Url};
 // The public dispatch, as the collector and the app call it.
 use crate::parser::{article, detail_url, list_url, listing, missing};
+use crate::tests::source;
 use crate::{catalog, policy::validate_url};
 
-fn source(id: &str) -> SourceDefinition {
-    catalog::definitions()
-        .into_iter()
-        .find(|source| source.id == id)
-        .unwrap()
-}
 fn scec_entry(id: &str) -> ListingEntry {
     ListingEntry {
         external_id: id.into(),
