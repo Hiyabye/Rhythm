@@ -1,7 +1,6 @@
 //! Seat observations/candidates stay in memory. Durable state is limited to
 //! rules, rearm latches, hashed activation capabilities and delivery accounting.
-use super::{is_sha256_hex, token_digest};
-use super::{proactive, Store};
+use super::{is_sha256_hex, proactive, token_digest, Store};
 use crate::{
     extensions,
     studium::{
@@ -115,9 +114,7 @@ impl Store {
         room_id: &str,
         input: &AlertRuleInput,
     ) -> Result<BTreeMap<String, AlertRule>, String> {
-        if !self.enabled(extensions::STUDIUM)? {
-            return Err("열람실 확장 기능이 꺼져 있습니다.".into());
-        }
+        self.studium_on()?;
         validate_input(room_id, input)?;
         if input.enabled
             && input.kind == "preferred"
