@@ -48,7 +48,7 @@ test('each area selects only its own jobs', () => {
   assert.deepEqual(classify(['Cargo.toml']), { ...none, rust: true, packaging: true });
   assert.deepEqual(classify(['scripts/desktop.mjs']), { ...none, node: true, packaging: true });
   assert.deepEqual(classify(['LICENSE']), { ...none, node: true, packaging: true });
-  assert.deepEqual(classify(['assets/licenses/chrono-LICENSE.txt']), { ...none, node: true, packaging: true });
+  assert.deepEqual(classify(['assets/licenses/jiff-MIT.txt']), { ...none, node: true, packaging: true });
   assert.deepEqual(classify(['assets/licenses/Lucide-ISC.txt']), { ...none, node: true, packaging: true });
   assert.equal(classify(['rust-toolchain.toml']).rust, true);
   for (const file of ['worker/src/index.ts', 'worker/test/index.test.mjs', 'worker/package-lock.json', 'worker/wrangler.toml']) {

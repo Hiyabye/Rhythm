@@ -3,7 +3,7 @@ export const macosLicenses = new Map([
   ...[
     'Interlude-OFL.txt',
     'eclass-cli-MIT.txt',
-    'chrono-LICENSE.txt',
+    'jiff-MIT.txt',
     'encoding_rs-NOTICE.txt',
     'native-tls-MIT.txt',
     'hyper-tls-MIT.txt',
