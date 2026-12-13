@@ -724,7 +724,7 @@ fn extract_verified_cancellable(
         require_restore_space(available, expanded)?;
         verify_zip(&mut zip, &manifest, Some(staging), Some(cancellation))?;
         check_cancellation(Some(cancellation))?;
-        sync_tree(staging, staging)?;
+        sync_tree(staging)?;
         if let Some(parent) = staging.parent() {
             sync_directory(parent)?;
         }

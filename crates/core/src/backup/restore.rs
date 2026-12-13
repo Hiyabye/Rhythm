@@ -192,6 +192,8 @@ pub(super) struct RestoreJournal {
 }
 pub(super) const STAGING: &str = ".rhythm-restore-staging";
 pub(super) const JOURNAL: &str = ".rhythm-restore-journal.json";
+/// The journal while it is written, before the rename that commits it.
+const JOURNAL_TEMP: &str = ".rhythm-restore-journal.tmp";
 pub(super) const PREVIOUS_PREFIX: &str = ".rhythm-restore-previous-";
 #[cfg(windows)]
 pub(super) const COMPLETE_MARKER: &str = ".rhythm-restore-complete";
@@ -231,7 +233,7 @@ pub(super) fn check_unjournaled_restore(root: &Path) -> Result<(), String> {
     // Every earlier restore finished, so a staging folder without a journal
     // was never installed: the journal is written last and recovery reads
     // staging only through it. Kept, it would refuse every later launch.
-    let _ = fs::remove_file(root.join(".rhythm-restore-journal.tmp"));
+    let _ = fs::remove_file(root.join(JOURNAL_TEMP));
     let _ = fs::remove_dir_all(root.join(STAGING));
     Ok(())
 }
@@ -280,7 +282,7 @@ pub(super) fn write_journal_with_sync(
     preview: &BackupPreview,
     sync: impl Fn(&Path) -> Result<(), String>,
 ) -> Result<(), String> {
-    let temp = root.join(".rhythm-restore-journal.tmp");
+    let temp = root.join(JOURNAL_TEMP);
     let _cleanup = RemoveOnDrop(temp.clone());
     let stage_db = root.join(STAGING).join("rhythm.sqlite3");
     let database_sha256 = if stage_db.is_file() {
@@ -367,7 +369,7 @@ pub(super) fn sync_directory(path: &Path) -> Result<(), String> {
 pub(super) fn sync_directory(_path: &Path) -> Result<(), String> {
     Ok(())
 }
-pub(super) fn sync_tree(_root: &Path, directory: &Path) -> Result<(), String> {
+pub(super) fn sync_tree(directory: &Path) -> Result<(), String> {
     for item in fs::read_dir(directory).map_err(|_| "복원 폴더를 저장하지 못했습니다.")?
     {
         let item = item.map_err(|_| "복원 폴더를 저장하지 못했습니다.")?;
@@ -377,7 +379,7 @@ pub(super) fn sync_tree(_root: &Path, directory: &Path) -> Result<(), String> {
             return Err("복원 폴더에 안전하지 않은 링크가 있습니다.".into());
         }
         if metadata.is_dir() {
-            sync_tree(_root, &item.path())?;
+            sync_tree(&item.path())?;
         }
     }
     sync_directory(directory)
@@ -524,7 +526,7 @@ pub fn recover_pending_restore(root: &Path) -> Result<Option<RestoreOutcome>, St
         }
         #[cfg(not(windows))]
         {
-            let _ = fs::remove_file(root.join(".rhythm-restore-journal.tmp"));
+            let _ = fs::remove_file(root.join(JOURNAL_TEMP));
             let _ = fs::remove_dir_all(root.join(STAGING));
             return Ok(None);
         }
