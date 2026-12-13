@@ -5,7 +5,7 @@
 //! window. [`crate::app::Cli`] builds the replies; `docs/ARCHITECTURE.md`
 //! "Agent CLI" describes the schema.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 /// The schema of every request and reply. A change that a schema-1 caller
@@ -166,7 +166,7 @@ pub(crate) fn day(text: &str) -> chrono::NaiveDate {
 }
 
 /// Why a request got no data.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ErrorCode {
     /// The request is malformed or out of range.
@@ -233,6 +233,36 @@ impl Reply {
             json: json!({ "schema": SCHEMA, "error": error }).to_string(),
             error: Some(error.code),
         }
+    }
+
+    /// A reply that the running app sent `rhythm cli` over its endpoint. It
+    /// must be a schema-1 reply; it is passed on as one line of JSON, and an
+    /// error code this build does not know ends the command with status 1.
+    pub fn received(reply: &[u8]) -> Result<Self, Error> {
+        let unreadable = || Error::unavailable("실행 중인 Rhythm의 답을 읽을 수 없습니다.");
+        if reply.len() > MAX_REPLY {
+            return Err(unreadable());
+        }
+        let Ok(Value::Object(reply)) = serde_json::from_slice::<Value>(reply) else {
+            return Err(unreadable());
+        };
+        if reply.get("schema").and_then(Value::as_u64) != Some(SCHEMA.into()) {
+            return Err(unreadable());
+        }
+        let error = match (reply.get("data"), reply.get("error")) {
+            (Some(_), None) => None,
+            (None, Some(error)) => Some(
+                error
+                    .get("code")
+                    .and_then(|code| ErrorCode::deserialize(code).ok())
+                    .unwrap_or(ErrorCode::Unavailable),
+            ),
+            _ => return Err(unreadable()),
+        };
+        Ok(Self {
+            json: Value::Object(reply).to_string(),
+            error,
+        })
     }
 
     /// The reply as one line of JSON.
@@ -367,5 +397,41 @@ mod tests {
         );
         let huge = Reply::data("t", json!({}), json!("x".repeat(MAX_REPLY)));
         assert_eq!(huge.exit_code(), 1);
+    }
+
+    #[test]
+    fn a_received_reply_keeps_its_content_and_exit_status() {
+        let sent = Reply::data("2026-12-13T09:00:00+09:00", json!({}), json!({"x": 1}));
+        assert_eq!(Reply::received(sent.json().as_bytes()).unwrap(), sent);
+        let invalid = Reply::error(Error::invalid("알 수 없는 명령입니다."));
+        assert_eq!(Reply::received(invalid.json().as_bytes()).unwrap(), invalid);
+        // A newer app's code: an error all the same, passed on unchanged.
+        let newer = json!({"schema": 1, "error": {"code": "busy", "message": "…"}});
+        let received = Reply::received(newer.to_string().as_bytes()).unwrap();
+        assert_eq!(received.exit_code(), 1);
+        assert_eq!(
+            serde_json::from_str::<Value>(received.json()).unwrap(),
+            newer
+        );
+        // Pretty-printed by someone else: passed on as one line.
+        let pretty = serde_json::to_string_pretty(&json!({"schema": 1, "data": {}})).unwrap();
+        assert!(!Reply::received(pretty.as_bytes())
+            .unwrap()
+            .json()
+            .contains('\n'));
+        for refused in [
+            &b"not json"[..],
+            br#"{"schema": 2, "data": {}}"#,
+            br#"{"schema": 1}"#,
+            br#"{"schema": 1, "data": {}, "error": {"code": "invalid"}}"#,
+            br#"[]"#,
+        ] {
+            assert_eq!(
+                Reply::received(refused).unwrap_err().code,
+                ErrorCode::Unavailable
+            );
+        }
+        let huge = format!(r#"{{"schema":1,"data":"{}"}}"#, "x".repeat(MAX_REPLY));
+        assert!(Reply::received(huge.as_bytes()).is_err());
     }
 }
