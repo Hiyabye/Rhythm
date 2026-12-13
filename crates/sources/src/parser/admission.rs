@@ -283,7 +283,10 @@ pub(super) fn article(entry: &ListingEntry, body: &str) -> Result<ArticleInput, 
     let content = one(view, "div.borderCont")?.inner_html();
     let (body_html, body_text, inline) = sanitize(&content, &entry.url)?;
     merge_inline_resources(&mut resources, inline);
-    if title.is_empty() || resources.len() > 200 || (body_text.is_empty() && resources.is_empty()) {
+    if title.is_empty()
+        || resources.len() > MAX_RESOURCES
+        || (body_text.is_empty() && resources.is_empty())
+    {
         return invalid();
     }
     Ok(ArticleInput {
@@ -305,5 +308,5 @@ pub(super) fn article(entry: &ListingEntry, body: &str) -> Result<ArticleInput, 
 }
 
 #[cfg(test)]
-#[path = "fixtures/admission_tests.rs"]
+#[path = "../fixtures/admission_tests.rs"]
 mod tests;

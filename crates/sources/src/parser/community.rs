@@ -632,7 +632,7 @@ pub(super) fn article(
         }
     }
     merge_inline_resources(&mut resources, inline);
-    if resources.len() > 200 || (body_text.is_empty() && resources.is_empty()) {
+    if resources.len() > MAX_RESOURCES || (body_text.is_empty() && resources.is_empty()) {
         return invalid();
     }
     Ok(ArticleInput {
@@ -654,5 +654,5 @@ pub(super) fn article(
 }
 
 #[cfg(test)]
-#[path = "fixtures/community_tests.rs"]
+#[path = "../fixtures/community_tests.rs"]
 mod tests;

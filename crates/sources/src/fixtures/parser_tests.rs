@@ -1,3 +1,4 @@
+use super::computing::{nuxt_data, scalar};
 use super::*;
 use crate::catalog;
 

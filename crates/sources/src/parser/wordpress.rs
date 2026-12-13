@@ -171,7 +171,7 @@ pub(super) fn article(
     }
     let content = value["content"]["rendered"].as_str().ok_or(PARSER_ERROR)?;
     let (body_html, body_text, resources) = sanitize(content, &entry.url)?;
-    if resources.len() > 200 || (body_text.is_empty() && resources.is_empty()) {
+    if resources.len() > MAX_RESOURCES || (body_text.is_empty() && resources.is_empty()) {
         return invalid();
     }
     Ok(ArticleInput {
@@ -194,5 +194,5 @@ pub(super) fn article(
 }
 
 #[cfg(test)]
-#[path = "fixtures/wordpress_tests.rs"]
+#[path = "../fixtures/wordpress_tests.rs"]
 mod tests;

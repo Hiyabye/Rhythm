@@ -38,7 +38,6 @@ pub struct K2webBoard {
     pub skin: Skin,
 }
 
-#[path = "k2web/boards.rs"]
 mod boards;
 pub use boards::K2WEB_BOARDS;
 
@@ -732,7 +731,8 @@ pub(super) fn article(
     if unsupported_body {
         body_html.clear();
     }
-    if resources.len() > 200 || (body_text.is_empty() && resources.is_empty() && !unsupported_body)
+    if resources.len() > MAX_RESOURCES
+        || (body_text.is_empty() && resources.is_empty() && !unsupported_body)
     {
         return invalid();
     }
@@ -755,5 +755,5 @@ pub(super) fn article(
 }
 
 #[cfg(test)]
-#[path = "fixtures/k2web_tests.rs"]
+#[path = "../fixtures/k2web_tests.rs"]
 mod tests;

@@ -304,7 +304,7 @@ pub(super) fn article(
     }
     let (body_html, body_text, inline) = sanitize(&content, &entry.url)?;
     merge_inline_resources(&mut resources, inline);
-    if resources.len() > 200 || (body_text.is_empty() && resources.is_empty()) {
+    if resources.len() > MAX_RESOURCES || (body_text.is_empty() && resources.is_empty()) {
         return invalid();
     }
     Ok(ArticleInput {
@@ -328,5 +328,5 @@ pub(super) fn article(
 }
 
 #[cfg(test)]
-#[path = "fixtures/mechanical_tests.rs"]
+#[path = "../fixtures/mechanical_tests.rs"]
 mod tests;
