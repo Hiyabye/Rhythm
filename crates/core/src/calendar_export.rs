@@ -5,8 +5,11 @@
 use crate::storage::{
     calendar::CalendarTodo, cybercampus::CybercampusTask, with_store as locked, SharedStore,
 };
-use crate::time::{self, KST};
-use jiff::{civil::Date, Timestamp};
+use crate::time::KST;
+use jiff::{
+    civil::{Date, DateTime, Time},
+    Timestamp,
+};
 use serde::Serialize;
 use std::{fmt::Write as _, path::Path};
 
@@ -77,9 +80,9 @@ enum Due {
 }
 fn due(value: &str) -> Option<Due> {
     if value.len() == 10 {
-        return time::parse_date(value).map(Due::Day);
+        return value.parse().ok().map(Due::Day);
     }
-    let local = time::parse_date_time(value)?;
+    let local: DateTime = value.parse().ok()?;
     Some(Due::At(KST.to_timestamp(local).ok()?))
 }
 /// The last moment a deadline still counts: a dated-only deadline lasts the day.
@@ -132,20 +135,16 @@ fn line(out: &mut String, content: &str) {
 fn all_day(out: &mut String, day: Date) {
     line(
         out,
-        &format!("DTSTART;VALUE=DATE:{}", time::compact_date(day)),
+        &format!("DTSTART;VALUE=DATE:{}", day.strftime("%Y%m%d")),
     );
-    // 9999-12-31 has no next day in jiff; this end keeps the file as before (#690).
-    let end = day
-        .tomorrow()
-        .map_or_else(|_| "+100000101".into(), time::compact_date);
-    line(out, &format!("DTEND;VALUE=DATE:{end}"));
+    // Without DTEND a dated event lasts its day (RFC 5545 3.6.1); only
+    // 9999-12-31 has no next day to end on.
+    if let Ok(end) = day.tomorrow() {
+        line(out, &format!("DTEND;VALUE=DATE:{}", end.strftime("%Y%m%d")));
+    }
 }
-/// `%Y%m%dT%H%M%SZ` in UTC.
 fn utc_stamp(at: Timestamp) -> String {
-    format!(
-        "{}Z",
-        time::compact_date_time(jiff::tz::Offset::UTC.to_datetime(at))
-    )
+    at.strftime("%Y%m%dT%H%M%SZ").to_string()
 }
 
 /// The `PRODID` line for the app's `Rhythm/<version>` user agent. Core's own
@@ -187,13 +186,13 @@ fn ics(
     };
     for todo in todos.iter().filter(|todo| !todo.done) {
         // Stored values are validated on write; anything else is skipped rather than guessed.
-        let Some(day) = time::parse_date(&todo.day) else {
+        let Ok(day) = todo.day.parse::<Date>() else {
             continue;
         };
         let at = match &todo.time {
-            Some(at) => match time::parse_time(at) {
-                Some(at) => Some(at),
-                None => continue,
+            Some(at) => match at.parse::<Time>() {
+                Ok(at) => Some(at),
+                Err(_) => continue,
             },
             None => None,
         };
@@ -205,7 +204,7 @@ fn ics(
             // the importing calendar shows it at the same clock time.
             Some(at) => line(
                 &mut out,
-                &format!("DTSTART:{}", time::compact_date_time(day.to_datetime(at))),
+                &format!("DTSTART:{}", day.to_datetime(at).strftime("%Y%m%dT%H%M%S")),
             ),
             None => all_day(&mut out, day),
         }
@@ -313,7 +312,7 @@ mod tests {
         }
     }
     fn now() -> Timestamp {
-        time::parse_rfc3339("2026-11-16T03:04:05Z").unwrap()
+        "2026-11-16T03:04:05Z".parse().unwrap()
     }
     /// Unfolded content lines, as a reader sees them.
     fn lines(text: &str) -> Vec<String> {
@@ -421,29 +420,31 @@ mod tests {
         ] {
             assert!(lines.iter().any(|l| l == expected), "{expected}");
         }
-        let end_of_day = time::parse_rfc3339("2026-11-16T15:00:00Z").unwrap();
+        let end_of_day = "2026-11-16T15:00:00Z".parse().unwrap();
         assert!(!open(&task("6", Some("2026-11-16")), end_of_day));
     }
 
     #[test]
-    fn days_and_deadlines_write_as_before_even_on_the_last_day() {
+    fn days_and_deadlines_write_as_before() {
         let day = |y, m, d| Date::new(y, m, d).unwrap();
         let mut out = String::new();
         all_day(&mut out, day(2026, 12, 31));
+        all_day(&mut out, day(999, 1, 2));
+        // The last day jiff holds has no next day: the event has no DTEND.
         all_day(&mut out, day(9999, 12, 31));
         assert_eq!(
             out,
             "DTSTART;VALUE=DATE:20261231\r\nDTEND;VALUE=DATE:20270101\r\n\
-             DTSTART;VALUE=DATE:99991231\r\nDTEND;VALUE=DATE:+100000101\r\n"
+             DTSTART;VALUE=DATE:09990102\r\nDTEND;VALUE=DATE:09990103\r\n\
+             DTSTART;VALUE=DATE:99991231\r\n"
         );
-        // Lenient eClass shapes read as before (#690); the KST time becomes UTC.
+        // eClass writes `YYYY-MM-DD` or `YYYY-MM-DDTHH:MM`, Korean time.
         for (value, expected) in [
             ("2026-11-20T09:30", Some("20261120T003000Z")),
-            ("2026-11-20T9:3", Some("20261120T000300Z")),
             ("2026-11-20T08:59", Some("20261119T235900Z")),
             ("0001-01-01T08:00", Some("00001231T230000Z")),
             ("2026-11-20", None),
-            ("2026-11-20 09:30", None),
+            ("2026-11-20T9:3", None),
         ] {
             let at = match due(value) {
                 Some(Due::At(at)) => Some(utc_stamp(at)),
@@ -451,17 +452,14 @@ mod tests {
             };
             assert_eq!(at.as_deref(), expected, "{value}");
         }
-        assert!(due("2026-1-5").is_none());
-        assert!(matches!(due("+999-01-01"), Some(Due::Day(d)) if d == day(999, 1, 1)));
-        assert!(matches!(due(" 2026-1-05"), Some(Due::Day(d)) if d == day(2026, 1, 5)));
+        assert!(matches!(due("2026-11-20"), Some(Due::Day(d)) if d == day(2026, 11, 20)));
+        // One-digit fields and signs are no longer read (#690).
+        for odd in ["2026-1-5", " 2026-1-05", "+999-01-01"] {
+            assert!(due(odd).is_none(), "{odd}");
+        }
         assert_eq!(
-            last_moment("2026-11-16").map(|at| time::rfc3339(
-                at,
-                jiff::tz::Offset::UTC,
-                time::Seconds::Auto,
-                false
-            )),
-            Some("2026-11-16T14:59:59+00:00".into())
+            last_moment("2026-11-16").map(|at| at.to_string()),
+            Some("2026-11-16T14:59:59Z".into())
         );
     }
 

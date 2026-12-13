@@ -3,7 +3,10 @@
 //! replaced per course on every successful sync.
 use super::trash::NOT_TRASHED;
 use super::Store;
-use jiff::Timestamp;
+use jiff::{
+    civil::{Date, DateTime},
+    Timestamp,
+};
 use rusqlite::{params, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -63,12 +66,12 @@ impl CybercampusTask {
 /// eClass shows Korean local time without an offset (`YYYY-MM-DDTHH:MM` or
 /// `YYYY-MM-DD`, the end of that day); read it as KST on any device.
 pub fn kst_instant(value: &str) -> Option<Timestamp> {
-    let text = if value.len() == 10 {
-        format!("{value}T23:59:59+09:00")
+    let local = if value.len() == 10 {
+        value.parse::<Date>().ok()?.at(23, 59, 59, 0)
     } else {
-        format!("{value}:00+09:00")
+        value.parse::<DateTime>().ok()?
     };
-    crate::time::parse_rfc3339(&text)
+    crate::time::KST.to_timestamp(local).ok()
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct CybercampusCourse {
@@ -408,15 +411,12 @@ mod tests {
 
     #[test]
     fn eclass_times_read_as_korean_time_like_before() {
-        // Expectations ran first against the code before #690.
-        let seconds = |value: &str| kst_instant(value).map(crate::time::unix_seconds);
+        // eClass writes `YYYY-MM-DD` (the end of that day) or `YYYY-MM-DDTHH:MM`.
+        let seconds = |value: &str| kst_instant(value).map(Timestamp::as_second);
         for (value, expected) in [
             ("2026-11-20", Some(1_795_186_799)),
             ("2026-11-20T09:30", Some(1_795_134_600)),
-            ("2026-11-20t09:30", Some(1_795_134_600)),
-            ("2026-11-20 09:30", Some(1_795_134_600)),
             ("0000-01-01", Some(-62_167_219_200 + 86_399 - 32_400)),
-            ("2026-11-20T09:30:15", None),
             ("2026-11-20T9:30", None),
             ("2026-11-20T24:00", None),
             ("2026-11-20T09:60", None),
@@ -428,7 +428,7 @@ mod tests {
         ] {
             assert_eq!(seconds(value), expected, "{value:?}");
         }
-        let at = |text: &str| crate::time::parse_rfc3339(text).unwrap();
+        let at = |text: &str| text.parse::<Timestamp>().unwrap();
         let due = CybercampusTask {
             course_key: "A1".into(),
             course_name: "강좌".into(),

@@ -1,8 +1,8 @@
 //! Parses the library's bounded legacy HTML into seat data for the UI.
 //! Tests use synthetic pages.
 use super::{model::SeatData, rooms};
-use crate::time::{self, KST};
-use jiff::{civil::DateTime, tz::Offset, Timestamp};
+use crate::time::KST;
+use jiff::{civil::DateTime, Timestamp};
 use scraper::{ElementRef, Html, Selector};
 use std::{collections::BTreeMap, sync::LazyLock};
 use url::Url;
@@ -145,9 +145,10 @@ fn parse_time(text: &str, now: i64) -> Result<String, String> {
 }
 
 pub fn timestamp_seconds(value: &str) -> Result<i64, String> {
-    time::parse_rfc3339(value)
-        .map(time::unix_seconds)
-        .ok_or_else(|| "페이지 기준 시각을 해석할 수 없습니다.".into())
+    value
+        .parse::<Timestamp>()
+        .map(Timestamp::as_second)
+        .map_err(|_| "페이지 기준 시각을 해석할 수 없습니다.".into())
 }
 
 pub fn now_timestamp() -> String {
@@ -156,7 +157,7 @@ pub fn now_timestamp() -> String {
 
 /// `YYYY-MM-DDTHH:MM:SSZ`, the fraction dropped.
 fn utc_seconds(at: Timestamp) -> String {
-    time::rfc3339(at, Offset::UTC, time::Seconds::Whole, true)
+    at.strftime("%Y-%m-%dT%H:%M:%SZ").to_string()
 }
 
 fn document(html: &str) -> Result<Html, String> {

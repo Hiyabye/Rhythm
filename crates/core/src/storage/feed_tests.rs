@@ -967,7 +967,7 @@ fn the_status_reports_feed_age_and_subscribed_failing_boards() {
         .unwrap();
     store.subscribe("one", true).unwrap();
     store.subscribe("two", true).unwrap();
-    let at = |text: &str| crate::time::parse_rfc3339(text).unwrap();
+    let at = |text: &str| text.parse::<jiff::Timestamp>().unwrap();
     let empty = store.feed_status(at("2026-11-18T12:00:00Z")).unwrap();
     assert_eq!(
         (empty.generated_at, empty.result, empty.stale),

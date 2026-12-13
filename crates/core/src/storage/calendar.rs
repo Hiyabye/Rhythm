@@ -136,10 +136,10 @@ fn validated(input: &TodoInput) -> Result<(String, Option<&str>, String), String
 /// untimed todo's day. A reminder missed while Rhythm was closed is still sent
 /// late within that window, never after it.
 fn reminder_window(day: &str, time: Option<&str>, minutes: i64) -> Option<(DateTime, DateTime)> {
-    let day = time::parse_date(day)?;
+    let day: Date = day.parse().ok()?;
     let (anchor, until) = match time {
         Some(at) => {
-            let at = day.to_datetime(time::parse_time(at)?);
+            let at = day.to_datetime(at.parse::<Time>().ok()?);
             // An on-time reminder would otherwise have an empty window.
             let grace = if minutes == 0 {
                 ON_TIME_GRACE_MINUTES
@@ -187,7 +187,9 @@ fn day_end_utc(day: &str) -> Option<String> {
     day_end_utc_in(day, &TimeZone::system())
 }
 fn day_end_utc_in(day: &str, zone: &TimeZone) -> Option<String> {
-    let midnight = time::parse_date(day)?
+    let midnight = day
+        .parse::<Date>()
+        .ok()?
         .tomorrow()
         .ok()?
         .to_datetime(Time::midnight());
@@ -197,7 +199,7 @@ fn day_end_utc_in(day: &str, zone: &TimeZone) -> Option<String> {
         let later = midnight.checked_add(SignedDuration::from_hours(1)).ok()?;
         time::earliest(zone, later)
     })?;
-    Some(time::utc_millis(end))
+    Some(end.strftime("%Y-%m-%dT%H:%M:%S%.3fZ").to_string())
 }
 fn digest(token: &str) -> String {
     crate::sha256_hex(Sha256::digest(token.as_bytes()))
@@ -379,10 +381,7 @@ impl Store {
             .map_err(|e| e.to_string())?;
         let rows = statement
             .query_map(
-                [
-                    time::iso_date(today - 1.day()),
-                    time::iso_date(today + 1.day()),
-                ],
+                [(today - 1.day()).to_string(), (today + 1.day()).to_string()],
                 |row| due_reminder(row, now),
             )
             .map_err(|e| e.to_string())?

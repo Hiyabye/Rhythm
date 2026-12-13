@@ -157,12 +157,19 @@ fn missing(name: &str) -> Error {
 }
 
 fn valid_day(text: &str) -> bool {
-    text.len() == 10 && crate::time::parse_date(text).is_some()
+    canonical_day(text).is_some()
+}
+
+/// A `YYYY-MM-DD` day. jiff also reads other ISO 8601 forms, which the
+/// contract does not allow.
+fn canonical_day(text: &str) -> Option<jiff::civil::Date> {
+    let day: jiff::civil::Date = text.parse().ok()?;
+    (day.to_string() == text).then_some(day)
 }
 
 /// A day that [`valid_day`] accepted.
 pub(crate) fn day(text: &str) -> jiff::civil::Date {
-    crate::time::parse_date(text).expect("checked by valid_day")
+    canonical_day(text).expect("checked by valid_day")
 }
 
 /// Why a request got no data.
@@ -352,6 +359,14 @@ mod tests {
             json!({"schema": 1, "command": "notices", "args": {"limit": "5"}}),
             json!({"schema": 1, "command": "notices", "args": {"since": "2026-12-1"}}),
             json!({"schema": 1, "command": "notices", "args": {"since": "2026-02-30"}}),
+            // Only `YYYY-MM-DD`: other forms that parsers have read are refused (#690).
+            json!({"schema": 1, "command": "notices", "args": {"since": " 2026-1-05"}}),
+            json!({"schema": 1, "command": "notices", "args": {"since": "+202-01-05"}}),
+            json!({"schema": 1, "command": "notices", "args": {"since": "2026-1-5"}}),
+            json!({"schema": 1, "command": "notices", "args": {"since": "20261205"}}),
+            json!({"schema": 1, "command": "notices", "args": {"since": "+002026-12-05"}}),
+            json!({"schema": 1, "command": "notices", "args": {"since": "2026-12-05T00:00"}}),
+            json!({"schema": 1, "command": "notices", "args": {"since": "2026-12-05[UTC]"}}),
             json!({"schema": 1, "command": "notice", "args": {"id": 0}}),
             json!({"schema": 1, "command": "notice", "args": {"id": "7"}}),
             json!({"schema": 1, "command": "notice"}),

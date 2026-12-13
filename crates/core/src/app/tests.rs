@@ -555,7 +555,7 @@ async fn the_menu_opens_only_while_its_extension_is_on() {
     let meals = app.meals().weeks().await.unwrap();
     // No feed has synced, so there is no week; today is a calendar day.
     assert!(meals.weeks.is_empty());
-    assert!(crate::time::parse_date(&meals.today).is_some());
+    assert!(meals.today.parse::<jiff::civil::Date>().is_ok());
 
     app.settings().set_extension(MEALS, false).await.unwrap();
     assert!(app.meals().weeks().await.is_err());

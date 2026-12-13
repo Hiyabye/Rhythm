@@ -104,13 +104,36 @@ impl Manifest {
 }
 
 fn validate_pub_date(text: &str) -> Result<(), Error> {
-    if !matches!(text.as_bytes().get(10), Some(b'T' | b't')) {
+    let date: jiff::Timestamp = text.parse().map_err(|_| Error::InvalidManifest)?;
+    // jiff also reads ISO 8601 and RFC 9557 forms that RFC 3339 does not
+    // allow. jiff has checked the digits; these checks keep the RFC 3339
+    // shape: `YYYY-MM-DDTHH:MM:SS`, an optional `.` fraction, then `Z` or
+    // `±HH:MM` below 24 hours, with no annotation.
+    let bytes = text.as_bytes();
+    let len = bytes.len();
+    if !text.is_ascii() || len < 20 {
         return Err(Error::InvalidManifest);
     }
-    let (date, leap) = crate::time::parse_rfc3339_leap(text).ok_or(Error::InvalidManifest)?;
-    if leap {
-        // A leap second reads as the end of :59. As in Tauri's RFC 3339
-        // parser, permit it only at the last second of a UTC month.
+    let offset = match bytes.last() {
+        Some(b'Z' | b'z') => true,
+        _ => {
+            matches!(bytes[len - 6], b'+' | b'-')
+                && bytes[len - 3] == b':'
+                && &text[len - 5..len - 3] < "24"
+        }
+    };
+    if !([(4, b'-'), (7, b'-'), (13, b':'), (16, b':')]
+        .iter()
+        .all(|&(index, byte)| bytes[index] == byte)
+        && matches!(bytes[10], b'T' | b't')
+        && !text.contains(['[', ','])
+        && offset)
+    {
+        return Err(Error::InvalidManifest);
+    }
+    if &text[17..19] == "60" {
+        // jiff reads a leap second as :59. As in Tauri's RFC 3339 parser,
+        // permit it only at the last second of a UTC month.
         let utc = jiff::tz::Offset::UTC.to_datetime(date);
         if (utc.hour(), utc.minute(), utc.second()) != (23, 59, 59)
             || utc.day() != utc.date().days_in_month()
@@ -134,13 +157,16 @@ mod tests {
     use super::validate_pub_date;
 
     #[test]
-    fn pub_dates_are_accepted_and_rejected_as_before() {
+    fn pub_dates_accept_rfc3339_only() {
+        // Nothing here is accepted that the parser before #690 rejected.
         for (text, accepted) in [
+            // `scripts/update-manifest.mjs` writes `toISOString()`.
             ("2026-12-03T12:00:00.000Z", true),
+            ("2026-12-03T12:00:00Z", true),
             ("2026-12-03t12:00:00z", true),
             ("2026-12-03T12:00:00-00:00", true),
-            ("2026-12-03T12:00:00.1234567891Z", true),
-            ("2026-12-03T12:00:00\u{2212}05:00", true),
+            ("2026-12-03T12:00:00.5+09:00", true),
+            ("2026-12-03T12:00:00+23:59", true),
             ("2026-12-31T23:59:60Z", true),
             ("2026-12-31T23:59:60.5Z", true),
             ("2026-06-30T23:59:60Z", true),
@@ -153,18 +179,28 @@ mod tests {
             ("2027-01-01T08:59:60+08:00", false),
             ("2026-12-03 12:00:00Z", false),
             ("2026-12-03T12:00:00", false),
-            ("2026-12-03T12:00Z", false),
             ("2026-12-03T12:00:00.Z", false),
+            ("2026-12-03T12:00:61Z", false),
             ("2026-12-03T12:00:00+24:00", false),
-            ("2026-12-03T12:00:00+0900", false),
             ("2026-12-03T12:00:00Z ", false),
             (" 2026-12-03T12:00:00Z", false),
+            ("", false),
+            // ISO 8601 and RFC 9557 forms jiff reads but RFC 3339 forbids.
             ("2026-12-03T12:00:00Z[UTC]", false),
             ("2026-12-03T12:00:00+09:00[Asia/Seoul]", false),
+            ("2026-12-03T12:00:00+09:00[!Asia/Seoul]", false),
+            ("2026-12-03T12:00Z", false),
+            ("2026-12-03T12Z", false),
+            ("2026-12-03T12:00:00+09", false),
+            ("2026-12-03T12:00:00+0900", false),
+            ("2026-12-03T12:00:00+09:00:00", false),
+            ("2026-12-03T12:00:00,5Z", false),
+            ("2026-12-03T120000Z", false),
             ("20261203T120000Z", false),
-            ("2026-12-03T12:00:61Z", false),
             ("+002026-12-03T12:00:00Z", false),
-            ("", false),
+            // Forms the old parser read that are no longer accepted (#690).
+            ("2026-12-03T12:00:00.1234567891Z", false),
+            ("2026-12-03T12:00:00\u{2212}05:00", false),
         ] {
             assert_eq!(validate_pub_date(text).is_ok(), accepted, "{text}");
         }

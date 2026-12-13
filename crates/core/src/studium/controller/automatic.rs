@@ -206,12 +206,7 @@ impl Controller {
                     current.next_check_at = if running.is_some() {
                         None
                     } else {
-                        Some(crate::time::rfc3339(
-                            wall_deadline,
-                            jiff::tz::Offset::UTC,
-                            crate::time::Seconds::Auto,
-                            false,
-                        ))
+                        Some(rfc3339(wall_deadline))
                     };
                 }
                 (
@@ -308,6 +303,24 @@ impl Controller {
     }
 }
 
+/// `next_check_at` as it has always been written: RFC 3339 at `+00:00`,
+/// with no fraction or 3, 6 or 9 digits as needed. jiff's `%.f` would trim
+/// the digits.
+fn rfc3339(at: jiff::Timestamp) -> String {
+    let nanos = at.subsec_nanosecond();
+    let fraction = if nanos == 0 {
+        ""
+    } else if nanos % 1_000_000 == 0 {
+        "%.3f"
+    } else if nanos % 1_000 == 0 {
+        "%.6f"
+    } else {
+        "%.9f"
+    };
+    at.strftime(&format!("%Y-%m-%dT%H:%M:%S{fraction}+00:00"))
+        .to_string()
+}
+
 /// Waits for whichever deadline comes first. Tokio's monotonic clock stops
 /// while macOS sleeps, so after wake the shown wall-clock time also counts; a
 /// clock moved backward still ends at the monotonic deadline.
@@ -350,5 +363,26 @@ impl Drop for Finish {
         self.job.done.notify_waiters();
         self.owner.changed.notify_waiters();
         self.owner.refresh_views();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn next_check_times_write_as_before() {
+        // The same strings the code before #690 wrote.
+        let at = |nanos: i64| {
+            jiff::Timestamp::from_second(1_797_120_000).unwrap()
+                + jiff::SignedDuration::from_nanos(nanos)
+        };
+        for (nanos, expected) in [
+            (0, "2026-12-13T00:00:00+00:00"),
+            (500_000_000, "2026-12-13T00:00:00.500+00:00"),
+            (123_456_000, "2026-12-13T00:00:00.123456+00:00"),
+            (123_456_789, "2026-12-13T00:00:00.123456789+00:00"),
+            (1_000, "2026-12-13T00:00:00.000001+00:00"),
+        ] {
+            assert_eq!(super::rfc3339(at(nanos)), expected);
+        }
     }
 }

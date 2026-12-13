@@ -66,7 +66,7 @@ pub struct FeedStatus {
 }
 
 fn parse_time(text: &str) -> Option<Timestamp> {
-    crate::time::parse_rfc3339(text)
+    text.parse().ok()
 }
 
 impl Store {

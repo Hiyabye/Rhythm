@@ -628,5 +628,5 @@ fn a_minimum_beyond_a_reduced_capacity_reads_as_off_without_breaking_rules() {
 }
 
 fn utc_text(at: jiff::Timestamp) -> String {
-    crate::time::rfc3339(at, jiff::tz::Offset::UTC, crate::time::Seconds::Auto, false)
+    at.to_string()
 }

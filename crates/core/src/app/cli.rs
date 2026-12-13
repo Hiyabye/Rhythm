@@ -5,7 +5,7 @@
 //! [`crate::cli`].
 
 use super::App;
-use crate::time::{self, KST};
+use crate::time::KST;
 use crate::{
     archive::model::{ArchiveQuery, DocumentItem},
     cli::{self, Command, Error, ErrorCode, Reply},
@@ -42,7 +42,7 @@ impl Cli<'_> {
     async fn respond_at(&self, request: &[u8], now: ZonedDateTime) -> Reply {
         match self.answer(request, &now).await {
             Ok((freshness, data)) => Reply::data(
-                &time::rfc3339(now.timestamp(), now.offset(), time::Seconds::Whole, false),
+                &now.strftime("%Y-%m-%dT%H:%M:%S%:z").to_string(),
                 freshness,
                 data,
             ),
@@ -140,8 +140,8 @@ impl Cli<'_> {
 
     async fn today(&self, on: &impl Fn(&str) -> bool, now: &ZonedDateTime) -> Result<Value, Error> {
         let today = now.date();
-        let last = time::iso_date(today + TODAY_DAYS.days());
-        let from = time::iso_date(today);
+        let last = (today + TODAY_DAYS.days()).to_string();
+        let from = today.to_string();
         let recommendations = if on(RECOMMENDATIONS) {
             let picks = self
                 .0
@@ -374,7 +374,7 @@ fn disabled(id: &str) -> Value {
 
 /// Today in Korea, which menu weeks are dated by.
 fn korean_day(now: &ZonedDateTime) -> String {
-    time::iso_date(KST.to_datetime(now.timestamp()).date())
+    KST.to_datetime(now.timestamp()).date().to_string()
 }
 
 fn due_day(task: &CybercampusTask) -> Option<&str> {

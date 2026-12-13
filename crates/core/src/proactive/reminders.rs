@@ -156,9 +156,10 @@ pub fn token_from_uri(uri: &str) -> Option<&str> {
 
 /// Title and body in the user's 12/24-hour format, like the calendar shows them.
 fn text(reminder: &DueReminder, clock: &str) -> (String, String) {
-    let day = crate::time::parse_date(&reminder.day)
-        .map(|day| format!("{}월 {}일", day.month(), day.day()))
-        .unwrap_or_else(|| reminder.day.clone());
+    let day = match reminder.day.parse::<jiff::civil::Date>() {
+        Ok(day) => format!("{}월 {}일", day.month(), day.day()),
+        Err(_) => reminder.day.clone(),
+    };
     let when = match &reminder.time {
         Some(time) => format!("{day} {}", wall_time(time, clock)),
         None => day,

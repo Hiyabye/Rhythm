@@ -29,7 +29,7 @@ fn todo(store: &Store, title: &str, day: &str, time: Option<&str>, minutes: Opti
         .id
 }
 fn at(value: &str) -> DateTime {
-    time::parse_date_time(&value.replacen(' ', "T", 1)).unwrap()
+    value.parse().unwrap()
 }
 fn due(store: &Store, now: &str) -> Vec<String> {
     store
@@ -347,8 +347,8 @@ fn a_click_token_lasts_until_the_end_of_the_todo_day() {
     let (_directory, store) = fixture();
     // Days relative to the real clock, which the token expiry follows.
     let today = jiff::ZonedDateTime::now().date();
-    let ahead = time::iso_date(today + 2.days());
-    let reminded = at(&format!("{} 09:05", time::iso_date(today + 1.day())));
+    let ahead = (today + 2.days()).to_string();
+    let reminded = at(&format!("{} 09:05", today + 1.day()));
     let first = todo(&store, "첫째", &ahead, Some("09:00"), Some(1440));
     let second = todo(&store, "둘째", &ahead, Some("09:00"), Some(1440));
     for (id, seed) in [(first, 1), (second, 2)] {
@@ -359,8 +359,10 @@ fn a_click_token_lasts_until_the_end_of_the_todo_day() {
     }
     let end = day_end_utc(&ahead).unwrap();
     assert_eq!(expiry(&store, 1), end);
-    let instant = time::parse_rfc3339(&end).unwrap();
-    let before = time::utc_millis(instant - SignedDuration::from_millis(1));
+    let instant: jiff::Timestamp = end.parse().unwrap();
+    let before = (instant - SignedDuration::from_millis(1))
+        .strftime("%Y-%m-%dT%H:%M:%S%.3fZ")
+        .to_string();
     advance_clock(&store, &before);
     assert_eq!(
         store
