@@ -14,6 +14,7 @@ mod autostart;
 mod backend;
 mod backup;
 mod calendar;
+mod cli;
 mod clock;
 mod decorations;
 mod dialog;
@@ -88,6 +89,18 @@ fn init_gpui_kit(cx: &mut App) {
 }
 
 fn main() {
+    let args: Vec<String> = std::env::args_os()
+        .skip(1)
+        .map(|argument| argument.to_string_lossy().into_owned())
+        .collect();
+    // The agent CLI (#585) answers and exits before any part of the app
+    // starts: no window, launch handoff, notification identity or launcher.
+    if args.first().map(String::as_str) == Some(cli::SUBCOMMAND) {
+        // Core falls back to the production identity without it.
+        #[cfg(windows)]
+        rhythm_core::windows_identity::init(IDENTIFIER, Some(PRODUCT_NAME));
+        std::process::exit(cli::main(&args[1..]));
+    }
     // Read and remove before the runtime starts any threads or children.
     let relaunch = instance::take_update_relaunch();
     #[cfg(windows)]
@@ -99,10 +112,6 @@ fn main() {
         }
         dialog::start_in_documents();
     }
-    let args: Vec<String> = std::env::args_os()
-        .skip(1)
-        .map(|argument| argument.to_string_lossy().into_owned())
-        .collect();
     let runtime = match tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .thread_name("rhythm-core")
@@ -203,6 +212,7 @@ fn main() {
         })
         .detach();
         instance::listen(app.data_root(), &runtime, cx);
+        instance::serve_cli(app.clone(), &runtime);
         lifecycle::start(&app, cx);
         activation::dispatch(&args, cx);
         #[cfg(unix)]

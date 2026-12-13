@@ -3,11 +3,16 @@
 //! local socket and exits. The first then shows its window, or on Windows
 //! hands a notification click to core. macOS and Linux use a Unix socket in
 //! the private `run/` folder; Windows a named pipe for this identifier and
-//! session.
+//! session. The agent CLI (#585) has an endpoint of its own beside it, so a
+//! CLI request never reaches the launch handoff (which shows the window).
 
 use gpui_kit::App;
-use rhythm_core::{app::OpenError, lifecycle::LaunchMode};
-use std::{path::Path, time::Duration};
+use rhythm_core::{
+    app::{App as Rhythm, OpenError},
+    cli::{self, Reply},
+    lifecycle::LaunchMode,
+};
+use std::{path::Path, sync::Arc, time::Duration};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 /// Far above any real argument list; a longer message is dropped.
@@ -19,6 +24,25 @@ const CONNECT_FOR: Duration = Duration::from_secs(3);
 const EXCHANGE_FOR: Duration = Duration::from_secs(2);
 /// The first launch's answer once it has the arguments.
 const ACK: u8 = 1;
+/// How long `rhythm cli` waits for the running app's whole answer.
+const CLI_EXCHANGE_FOR: Duration = Duration::from_secs(10);
+
+/// What a local endpoint carries: later launches, or agent CLI requests.
+#[derive(Clone, Copy)]
+enum Channel {
+    Launch,
+    Cli,
+}
+
+impl Channel {
+    /// Names the socket file (`run/<name>.sock`) or the Windows pipe.
+    fn name(self) -> &'static str {
+        match self {
+            Self::Launch => "instance",
+            Self::Cli => "cli",
+        }
+    }
+}
 pub(crate) const UPDATE_RELAUNCH: &str = "RHYTHM_UPDATE_RELAUNCH";
 /// The last argument of a forwarded launch that came with a Wayland
 /// activation token (#647), which the first launch needs to come forward:
@@ -214,7 +238,7 @@ pub(crate) async fn forward(
     if message.len() > MAX_MESSAGE as usize {
         return Err("요청이 너무 깁니다.".into());
     }
-    let mut stream = tokio::time::timeout(CONNECT_FOR, endpoint::connect(data_root))
+    let mut stream = tokio::time::timeout(CONNECT_FOR, connect(data_root))
         .await
         .map_err(|_| "실행 중인 Rhythm에 연결하지 못했습니다.".to_string())??;
     tokio::time::timeout(EXCHANGE_FOR, async {
@@ -235,7 +259,7 @@ pub(crate) async fn forward(
 /// thread. Without a listener the app still runs; a later launch then shows
 /// the lock message.
 pub(crate) fn listen(data_root: &Path, runtime: &tokio::runtime::Runtime, cx: &mut App) {
-    let listener = match runtime.block_on(endpoint::Listener::bind(data_root)) {
+    let listener = match runtime.block_on(endpoint::Listener::bind(data_root, Channel::Launch)) {
         Ok(listener) => listener,
         Err(error) => {
             eprintln!("Lifecycle: 두 번째 실행을 받을 수 없습니다: {error}");
@@ -274,6 +298,129 @@ pub(crate) fn listen(data_root: &Path, runtime: &tokio::runtime::Runtime, cx: &m
         }
     })
     .detach();
+}
+
+/// Retries until the first launch listens; the caller bounds the time.
+async fn connect(data_root: &Path) -> Result<endpoint::Stream, String> {
+    loop {
+        match endpoint::connect(data_root, Channel::Launch).await {
+            Ok(stream) => return Ok(stream),
+            Err(error) if endpoint::absent(&error) => {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+            Err(error) => return Err(error.to_string()),
+        }
+    }
+}
+
+/// Sends one agent CLI request to the running app and returns its reply.
+/// `Ok(None)`: no app listens for the CLI now, because none runs, one is
+/// still starting, or it predates the CLI endpoint. One attempt: the caller
+/// decides whether to open the profile itself or try again.
+pub(crate) async fn ask(data_root: &Path, request: &[u8]) -> Result<Option<Reply>, String> {
+    let mut stream = match endpoint::connect(data_root, Channel::Cli).await {
+        Ok(stream) => stream,
+        Err(error) if endpoint::absent(&error) => return Ok(None),
+        Err(error) => return Err(error.to_string()),
+    };
+    exchange(&mut stream, request).await.map(Some)
+}
+
+/// The CLI side of one request: a length-prefixed request out, a
+/// length-prefixed reply back.
+async fn exchange<S>(stream: &mut S, request: &[u8]) -> Result<Reply, String>
+where
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
+{
+    if request.len() > cli::MAX_REQUEST {
+        return Err("요청이 너무 깁니다.".into());
+    }
+    let reply = tokio::time::timeout(CLI_EXCHANGE_FOR, async {
+        stream.write_u32_le(request.len() as u32).await?;
+        stream.write_all(request).await?;
+        let length = stream.read_u32_le().await?;
+        if length as usize > cli::MAX_REPLY {
+            return Err(std::io::Error::other("답이 너무 깁니다."));
+        }
+        let mut reply = vec![0; length as usize];
+        stream.read_exact(&mut reply).await?;
+        Ok(reply)
+    })
+    .await
+    .map_err(|_| "실행 중인 Rhythm이 제때 답하지 않았습니다.".to_string())?
+    .map_err(|error| format!("실행 중인 Rhythm의 답을 받지 못했습니다: {error}"))?;
+    Reply::received(&reply).map_err(|error| error.message)
+}
+
+/// Answers agent CLI requests on the runtime, never on the UI thread: core
+/// reads the profile and nothing here touches a window. Without a listener
+/// the app still runs, and `rhythm cli` reports that it does not answer.
+pub(crate) fn serve_cli(app: Arc<Rhythm>, runtime: &tokio::runtime::Runtime) {
+    let bound = runtime.block_on(endpoint::Listener::bind(app.data_root(), Channel::Cli));
+    let mut listener = match bound {
+        Ok(listener) => listener,
+        Err(error) => {
+            eprintln!("Lifecycle: AI 에이전트 요청을 받을 수 없습니다: {error}");
+            return;
+        }
+    };
+    runtime.spawn(async move {
+        loop {
+            let mut stream = match listener.accept().await {
+                Ok(stream) => stream,
+                Err(error) => {
+                    eprintln!("Lifecycle: AI 에이전트 연결을 받지 못했습니다: {error}");
+                    // A persistent failure must not spin.
+                    tokio::time::sleep(Duration::from_secs(1)).await;
+                    continue;
+                }
+            };
+            let app = app.clone();
+            tokio::spawn(async move {
+                let respond = |request: Vec<u8>| async move { app.cli().respond(&request).await };
+                if let Err(error) = answer(&mut stream, respond).await {
+                    eprintln!("Lifecycle: AI 에이전트 요청에 답하지 못했습니다: {error}");
+                }
+            });
+        }
+    });
+}
+
+/// The app side of one CLI request. A request that is too long or does not
+/// arrive in time gets no answer, like a launch message.
+async fn answer<S, F, R>(stream: &mut S, respond: F) -> Result<(), String>
+where
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
+    F: FnOnce(Vec<u8>) -> R,
+    R: std::future::Future<Output = Reply>,
+{
+    let request = tokio::time::timeout(EXCHANGE_FOR, async {
+        let length = stream
+            .read_u32_le()
+            .await
+            .map_err(|error| error.to_string())?;
+        if length as usize > cli::MAX_REQUEST {
+            return Err("요청이 너무 깁니다.".to_string());
+        }
+        let mut request = vec![0; length as usize];
+        stream
+            .read_exact(&mut request)
+            .await
+            .map_err(|error| error.to_string())?;
+        Ok(request)
+    })
+    .await
+    .map_err(|_| "요청이 제때 오지 않았습니다.".to_string())??;
+    let reply = respond(request).await;
+    let reply = reply.json().as_bytes();
+    tokio::time::timeout(CLI_EXCHANGE_FOR, async {
+        stream.write_u32_le(reply.len() as u32).await?;
+        stream.write_all(reply).await?;
+        stream.flush().await
+    })
+    .await
+    .map_err(|_| "답을 제때 보내지 못했습니다.".to_string())?
+    .map_err(|error| error.to_string())
 }
 
 /// Reads one length-prefixed request and acknowledges it. A Windows pipe
@@ -339,20 +486,26 @@ mod endpoint {
     use std::{io, path::Path, path::PathBuf};
     use tokio::net::{UnixListener, UnixStream};
 
-    fn socket(data_root: &Path) -> PathBuf {
-        data_root.join("run").join("instance.sock")
+    use super::Channel;
+
+    pub(super) type Stream = UnixStream;
+
+    fn socket(data_root: &Path, channel: Channel) -> PathBuf {
+        data_root
+            .join("run")
+            .join(format!("{}.sock", channel.name()))
     }
 
     pub(super) struct Listener(UnixListener);
 
     impl Listener {
         /// Only this user can enter `run/`, so only this user can connect.
-        pub(super) async fn bind(data_root: &Path) -> io::Result<Self> {
+        pub(super) async fn bind(data_root: &Path, channel: Channel) -> io::Result<Self> {
             use std::os::unix::fs::PermissionsExt;
             let run = data_root.join("run");
             std::fs::create_dir_all(&run)?;
             std::fs::set_permissions(&run, std::fs::Permissions::from_mode(0o700))?;
-            let path = socket(data_root);
+            let path = socket(data_root, channel);
             // A socket left by a crash. This launch holds the data lock, so no
             // other running Rhythm can own it.
             match std::fs::remove_file(&path) {
@@ -367,28 +520,22 @@ mod endpoint {
         }
     }
 
-    /// Retries until the first launch listens; the caller bounds the time.
-    pub(super) async fn connect(data_root: &Path) -> Result<UnixStream, String> {
-        let path = socket(data_root);
-        loop {
-            match UnixStream::connect(&path).await {
-                Ok(stream) => return Ok(stream),
-                Err(error)
-                    if matches!(
-                        error.kind(),
-                        io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused
-                    ) =>
-                {
-                    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-                }
-                Err(error) => return Err(error.to_string()),
-            }
-        }
+    pub(super) async fn connect(data_root: &Path, channel: Channel) -> io::Result<UnixStream> {
+        UnixStream::connect(socket(data_root, channel)).await
+    }
+
+    /// No one listens: no socket, or one that a crashed app left behind.
+    pub(super) fn absent(error: &io::Error) -> bool {
+        matches!(
+            error.kind(),
+            io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused
+        )
     }
 }
 
 #[cfg(windows)]
 mod endpoint {
+    use super::Channel;
     use std::{io, os::windows::io::AsRawHandle, path::Path};
     use tokio::net::windows::named_pipe::{
         ClientOptions, NamedPipeClient, NamedPipeServer, ServerOptions,
@@ -401,6 +548,8 @@ mod endpoint {
         },
     };
 
+    pub(super) type Stream = NamedPipeClient;
+
     fn session_of(process: u32) -> io::Result<u32> {
         let mut session = 0;
         unsafe { ProcessIdToSessionId(process, &mut session) }?;
@@ -409,10 +558,11 @@ mod endpoint {
 
     /// Pipe names are machine-wide, so the name carries the session: each
     /// signed-in user's Rhythm has its own.
-    fn name(_data_root: &Path) -> io::Result<String> {
+    fn name(_data_root: &Path, channel: Channel) -> io::Result<String> {
         let name = format!(
-            r"\\.\pipe\{}.instance.{}",
+            r"\\.\pipe\{}.{}.{}",
             crate::IDENTIFIER,
+            channel.name(),
             session_of(unsafe { GetCurrentProcessId() })?
         );
         // Give each test fixture a pipe of its own, separate from the app.
@@ -432,8 +582,8 @@ mod endpoint {
     impl Listener {
         /// `first_pipe_instance` fails if another process already made the
         /// pipe, so nothing else can sit in front of this one.
-        pub(super) async fn bind(data_root: &Path) -> io::Result<Self> {
-            let name = name(data_root)?;
+        pub(super) async fn bind(data_root: &Path, channel: Channel) -> io::Result<Self> {
+            let name = name(data_root, channel)?;
             let next = ServerOptions::new()
                 .first_pipe_instance(true)
                 .reject_remote_clients(true)
@@ -451,31 +601,25 @@ mod endpoint {
         }
     }
 
-    /// Retries until the first launch listens; the caller bounds the time.
-    /// The pipe's server must run in this session, or the arguments (which
-    /// may hold a one-use notification token) are not sent.
-    pub(super) async fn connect(data_root: &Path) -> Result<NamedPipeClient, String> {
-        let name = name(data_root).map_err(|error| error.to_string())?;
-        let client = loop {
-            match ClientOptions::new().open(&name) {
-                Ok(client) => break client,
-                Err(error)
-                    if error.kind() == io::ErrorKind::NotFound
-                        || error.raw_os_error() == Some(ERROR_PIPE_BUSY.0 as i32) =>
-                {
-                    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-                }
-                Err(error) => return Err(error.to_string()),
-            }
-        };
+    /// The pipe's server must run in this session, or nothing is sent: the
+    /// arguments may hold a one-use notification token, and a CLI request
+    /// would read another user's profile.
+    pub(super) async fn connect(data_root: &Path, channel: Channel) -> io::Result<NamedPipeClient> {
+        let client = ClientOptions::new().open(name(data_root, channel)?)?;
         let mut server = 0;
-        unsafe { GetNamedPipeServerProcessId(HANDLE(client.as_raw_handle()), &mut server) }
-            .map_err(|error| error.to_string())?;
-        let ours = session_of(unsafe { GetCurrentProcessId() }).map_err(|e| e.to_string())?;
-        if session_of(server).map_err(|e| e.to_string())? != ours {
-            return Err("다른 세션의 Rhythm에는 실행 요청을 보내지 않습니다.".into());
+        unsafe { GetNamedPipeServerProcessId(HANDLE(client.as_raw_handle()), &mut server) }?;
+        if session_of(server)? != session_of(unsafe { GetCurrentProcessId() })? {
+            return Err(io::Error::other(
+                "다른 세션의 Rhythm에는 요청을 보내지 않습니다.",
+            ));
         }
         Ok(client)
+    }
+
+    /// No one listens yet, or every pipe instance is taken for a moment.
+    pub(super) fn absent(error: &io::Error) -> bool {
+        error.kind() == io::ErrorKind::NotFound
+            || error.raw_os_error() == Some(ERROR_PIPE_BUSY.0 as i32)
     }
 }
 
@@ -559,7 +703,9 @@ mod tests {
             std::fs::create_dir_all(root.join("run")).unwrap();
             std::fs::write(root.join("run/instance.sock"), b"stale").unwrap();
         }
-        let mut listener = endpoint::Listener::bind(&root).await.unwrap();
+        let mut listener = endpoint::Listener::bind(&root, Channel::Launch)
+            .await
+            .unwrap();
         let first = tokio::spawn(async move {
             let mut stream = listener.accept().await.unwrap();
             receive(&mut stream).await
@@ -580,6 +726,110 @@ mod tests {
             assert_eq!(mode & 0o777, 0o700);
             std::fs::remove_dir_all(root).unwrap();
         }
+    }
+
+    fn reply(text: &str) -> Reply {
+        Reply::received(format!(r#"{{"schema":1,"data":"{text}"}}"#).as_bytes()).unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_cli_request_split_across_writes_gets_its_reply() {
+        let (mut app, mut cli) = tokio::io::duplex(1);
+        let request = br#"{"schema":1,"command":"today"}"#;
+        let answered = answer(&mut app, |received| async move {
+            assert_eq!(received, request);
+            reply("한글")
+        });
+        let (answered, received) = tokio::join!(answered, exchange(&mut cli, request));
+        answered.unwrap();
+        assert_eq!(received.unwrap(), reply("한글"));
+    }
+
+    #[tokio::test]
+    async fn an_oversized_cli_request_is_refused_on_both_sides() {
+        let too_long = vec![b' '; cli::MAX_REQUEST + 1];
+        let (_app, mut cli) = tokio::io::duplex(1024);
+        assert_eq!(
+            exchange(&mut cli, &too_long).await,
+            Err("요청이 너무 깁니다.".into())
+        );
+        let (mut app, mut cli) = tokio::io::duplex(1024);
+        cli.write_u32_le(cli::MAX_REQUEST as u32 + 1).await.unwrap();
+        let answered = answer(&mut app, |_| async { panic!("answered a long request") });
+        assert_eq!(answered.await, Err("요청이 너무 깁니다.".into()));
+        drop(app);
+        assert!(cli.read_u32_le().await.is_err());
+    }
+
+    #[tokio::test]
+    async fn a_truncated_cli_request_gets_no_answer() {
+        let (mut app, mut cli) = tokio::io::duplex(1024);
+        cli.write_u32_le(4).await.unwrap();
+        cli.write_all(b"abc").await.unwrap();
+        cli.shutdown().await.unwrap();
+        assert!(
+            answer(&mut app, |_| async { panic!("answered half a request") })
+                .await
+                .is_err()
+        );
+    }
+
+    #[tokio::test]
+    async fn an_oversized_or_unreadable_cli_reply_is_refused() {
+        let (mut app, mut cli) = tokio::io::duplex(1024);
+        let app_side = async {
+            app.read_u32_le().await.unwrap();
+            app.read_exact(&mut [0; 2]).await.unwrap();
+            app.write_u32_le(cli::MAX_REPLY as u32 + 1).await.unwrap();
+        };
+        let (_, received) = tokio::join!(app_side, exchange(&mut cli, b"{}"));
+        assert!(received.unwrap_err().contains("답이 너무 깁니다."));
+
+        let (mut app, mut cli) = tokio::io::duplex(1024);
+        let app_side = async {
+            app.read_u32_le().await.unwrap();
+            app.read_exact(&mut [0; 2]).await.unwrap();
+            app.write_u32_le(3).await.unwrap();
+            app.write_all(b"abc").await.unwrap();
+        };
+        let (_, received) = tokio::join!(app_side, exchange(&mut cli, b"{}"));
+        assert_eq!(
+            received,
+            Err("실행 중인 Rhythm의 답을 읽을 수 없습니다.".into())
+        );
+    }
+
+    /// The CLI endpoint is its own: a launch still reaches the launch
+    /// listener, and a CLI request only the CLI one.
+    #[cfg(any(unix, windows))]
+    #[tokio::test]
+    async fn launches_and_cli_requests_reach_their_own_listeners() {
+        let root = std::env::temp_dir().join(format!("rhythm-instance-cli-{}", std::process::id()));
+        assert_eq!(ask(&root, b"{}").await, Ok(None), "nothing listens yet");
+        let mut launches = endpoint::Listener::bind(&root, Channel::Launch)
+            .await
+            .unwrap();
+        assert_eq!(ask(&root, b"{}").await, Ok(None), "only launches are heard");
+        let mut requests = endpoint::Listener::bind(&root, Channel::Cli).await.unwrap();
+        let launch = tokio::spawn(async move {
+            let mut stream = launches.accept().await.unwrap();
+            receive(&mut stream).await
+        });
+        let request = tokio::spawn(async move {
+            let mut stream = requests.accept().await.unwrap();
+            answer(&mut stream, |request| async move {
+                assert_eq!(request, b"{}");
+                reply("cli")
+            })
+            .await
+        });
+        assert_eq!(ask(&root, b"{}").await, Ok(Some(reply("cli"))));
+        request.await.unwrap().unwrap();
+        let args = vec!["--autostart".to_string()];
+        forward(&root, &args, None).await.unwrap();
+        assert_eq!(launch.await.unwrap(), Ok(args));
+        #[cfg(unix)]
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[tokio::test]
