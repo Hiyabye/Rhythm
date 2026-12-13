@@ -62,7 +62,21 @@ pub(super) fn excerpt(text: &str, terms: &[&str], cut: bool) -> String {
         .filter_map(|term| folded.find(&term.to_lowercase()))
         .min()
         .unwrap_or(0);
-    let index = folded[..at].chars().count().saturating_sub(48);
+    // The match is a position in the lowercased text, where a character can
+    // become several (`İ` turns into `i` and a combining dot); count back in
+    // the text's own characters. `str::to_lowercase` maps each character to
+    // as many characters as `char::to_lowercase`, final sigma included.
+    let mut folded_chars = folded[..at].chars().count();
+    let original = text
+        .chars()
+        .take_while(|c| {
+            let length = c.to_lowercase().count();
+            let before = folded_chars >= length;
+            folded_chars = folded_chars.saturating_sub(length);
+            before
+        })
+        .count();
+    let index = original.saturating_sub(48);
     let mut result: String = text.chars().skip(index).take(240).collect();
     if index > 0 {
         result.insert(0, '…');
@@ -71,4 +85,19 @@ pub(super) fn excerpt(text: &str, terms: &[&str], cut: bool) -> String {
         result.push('…');
     }
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::excerpt;
+
+    #[test]
+    fn an_excerpt_finds_the_term_after_letters_whose_lowercase_is_longer() {
+        // `İ` lowercases to two characters, `i` and a combining dot.
+        let text = format!("{} 장학금 안내", "İ".repeat(100));
+        let shown = excerpt(&text, &["장학금"], false);
+        assert!(shown.contains("장학금"), "{shown}");
+        // 48 original characters lead the term.
+        assert_eq!(shown, format!("…{} 장학금 안내", "İ".repeat(47)));
+    }
 }
