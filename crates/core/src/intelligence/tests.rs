@@ -334,9 +334,7 @@ async fn loopback_requires_the_per_launch_key_and_removes_it_after_start() {
 #[tokio::test]
 async fn real_server_lifecycle_without_model_weights() {
     let Some(llama) = staged_llama() else {
-        eprintln!(
-            "SKIPPED real llama-server lifecycle: run `node scripts/stage-llama.mjs` first"
-        );
+        eprintln!("SKIPPED real llama-server lifecycle: run `node scripts/stage-llama.mjs` first");
         return;
     };
     let directory = tempfile::tempdir().unwrap();
