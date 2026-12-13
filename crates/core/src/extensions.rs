@@ -240,13 +240,13 @@ pub fn list(store: &Store) -> Result<Vec<ExtensionInfo>, String> {
 }
 
 /// What a call refused while extension `id` is off says.
-pub fn off_message(id: &str) -> String {
+pub(crate) fn off_message(id: &str) -> String {
     let name = declaration(id).map_or(id, |extension| extension.display_name);
     format!("{name} 확장 기능이 꺼져 있습니다.")
 }
 
 /// Refuses with [`off_message`] unless extension `id` is on.
-pub fn require(store: &Store, id: &str) -> Result<(), String> {
+pub(crate) fn require(store: &Store, id: &str) -> Result<(), String> {
     if store.enabled(id)? {
         Ok(())
     } else {
