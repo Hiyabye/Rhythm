@@ -3,7 +3,7 @@
 //! listing and search in `search`, excerpts in `excerpt`.
 use super::{trash::NOT_TRASHED, Store, NOW};
 use crate::archive::model::*;
-use rusqlite::{params, OptionalExtension, Row};
+use rusqlite::{params, Connection, OptionalExtension, Row};
 use sha2::{Digest, Sha256};
 
 pub(super) mod excerpt;
@@ -111,15 +111,63 @@ pub(super) fn check_article(source_id: &str, article: &ArticleInput) -> Result<(
     {
         return Err("공지의 식별자, 본문 또는 크기를 확인해 주세요.".into());
     }
-    for resource in &article.resources {
-        // Retaining a safe reference is not permission to fetch it. The
-        // transport separately enforces HTTPS and exact approved hosts.
-        if !web_url(&resource.url, true)
-            || resource.filename.len() > 4096
-            || !["image", "attachment"].contains(&resource.kind.as_str())
-        {
-            return Err("첨부 자료의 주소나 종류를 확인해 주세요.".into());
-        }
+    article.resources.iter().try_for_each(check_resource)
+}
+/// A resource reference fit to store. Retaining a safe reference is not
+/// permission to fetch it: the transport separately enforces HTTPS and exact
+/// approved hosts.
+pub(super) fn valid_reference(url: &str, filename: &str) -> bool {
+    web_url(url, true) && filename.len() <= 4096
+}
+fn check_resource(resource: &ResourceInput) -> Result<(), String> {
+    if valid_reference(&resource.url, &resource.filename)
+        && ["image", "attachment"].contains(&resource.kind.as_str())
+    {
+        Ok(())
+    } else {
+        Err("첨부 자료의 주소나 종류를 확인해 주세요.".into())
+    }
+}
+/// Adds a reference to a revision. Bytes already downloaded for the same URL
+/// and role are reused; image and attachment access have different validation
+/// limits. This avoids a download, not a remote-byte recheck: local access
+/// still verifies integrity.
+pub(super) fn insert_resource(
+    connection: &Connection,
+    document_id: i64,
+    revision_id: i64,
+    url: &str,
+    filename: &str,
+    kind: &str,
+) -> Result<(), String> {
+    connection
+        .execute(
+            "INSERT OR IGNORE INTO resources(document_id,revision_id,url,filename,kind) VALUES(?1,?2,?3,?4,?5)",
+            params![document_id, revision_id, url, filename, kind],
+        )
+        .map_err(|e| e.to_string())?;
+    connection
+        .execute(
+            "UPDATE resources SET (status,mime,bytes,local_path,sha256,error)=(SELECT status,mime,bytes,local_path,sha256,NULL FROM resources prior WHERE prior.document_id=?1 AND prior.url=?3 AND prior.kind=?4 AND prior.status='downloaded' AND prior.revision_id<>?2 ORDER BY prior.id DESC LIMIT 1) WHERE document_id=?1 AND revision_id=?2 AND url=?3 AND status<>'downloaded' AND EXISTS(SELECT 1 FROM resources prior WHERE prior.document_id=?1 AND prior.url=?3 AND prior.kind=?4 AND prior.status='downloaded' AND prior.revision_id<>?2)",
+            params![document_id, revision_id, url, kind],
+        )
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+/// Drops the local model's vectors and classifications of a revision whose
+/// body was filled in place, so classification recomputes them from the body.
+pub(super) fn drop_local_vectors(
+    connection: &Connection,
+    document_id: i64,
+    revision_id: i64,
+) -> Result<(), String> {
+    for table in ["notice_classifications", "notice_embeddings"] {
+        connection
+            .execute(
+                &format!("DELETE FROM {table} WHERE document_id=?1 AND revision_id=?2"),
+                params![document_id, revision_id],
+            )
+            .map_err(|e| e.to_string())?;
     }
     Ok(())
 }
@@ -202,12 +250,7 @@ impl Store {
         resources: &[ResourceInput],
     ) -> Result<(), String> {
         for resource in resources {
-            if !web_url(&resource.url, true)
-                || resource.filename.len() > 4096
-                || !["image", "attachment"].contains(&resource.kind.as_str())
-            {
-                return Err("첨부 자료의 주소나 종류를 확인해 주세요.".into());
-            }
+            check_resource(resource)?;
             self.connection
                 .execute(
                     "INSERT OR IGNORE INTO resources(document_id,revision_id,url,filename,kind)
@@ -282,14 +325,7 @@ impl Store {
                 )
                 .map_err(|e| e.to_string())?,
         )?;
-        for table in ["notice_classifications", "notice_embeddings"] {
-            transaction
-                .execute(
-                    &format!("DELETE FROM {table} WHERE document_id=?1 AND revision_id=?2"),
-                    params![document_id, revision],
-                )
-                .map_err(|e| e.to_string())?;
-        }
+        drop_local_vectors(&transaction, document_id, revision)?;
         super::notice_dates::extract(&transaction, document_id)?;
         transaction.commit().map_err(|e| e.to_string())?;
         Ok(true)
@@ -403,11 +439,14 @@ impl Store {
             )
             .map_err(|e| e.to_string())?;
         for resource in &article.resources {
-            transaction.execute("INSERT OR IGNORE INTO resources(document_id,revision_id,url,filename,kind) VALUES(?1,?2,?3,?4,?5)",params![id,revision_id,resource.url,resource.filename,resource.kind]).map_err(|e|e.to_string())?;
-            // Reuse bytes only for the same URL and role; image and attachment
-            // access have different validation limits. This avoids a download,
-            // not a remote-byte recheck; local access still verifies integrity.
-            transaction.execute("UPDATE resources SET (status,mime,bytes,local_path,sha256,error)=(SELECT status,mime,bytes,local_path,sha256,NULL FROM resources prior WHERE prior.document_id=?1 AND prior.url=?3 AND prior.kind=?4 AND prior.status='downloaded' AND prior.revision_id<>?2 ORDER BY prior.id DESC LIMIT 1) WHERE document_id=?1 AND revision_id=?2 AND url=?3 AND EXISTS(SELECT 1 FROM resources prior WHERE prior.document_id=?1 AND prior.url=?3 AND prior.kind=?4 AND prior.status='downloaded' AND prior.revision_id<>?2)",params![id,revision_id,resource.url,resource.kind]).map_err(|e|e.to_string())?;
+            insert_resource(
+                &transaction,
+                id,
+                revision_id,
+                &resource.url,
+                &resource.filename,
+                &resource.kind,
+            )?;
         }
         super::notice_dates::extract(&transaction, id)?;
         transaction.commit().map_err(|e| e.to_string())?;

@@ -10,7 +10,10 @@
 //! so a bad record is a publisher bug, and refusing the file would stall the
 //! mirror for good.
 use super::{
-    archive::{check_article, meaningful_hash, public_url, valid_id, web_url},
+    archive::{
+        check_article, drop_local_vectors, insert_resource, meaningful_hash, public_url, valid_id,
+        valid_reference, web_url,
+    },
     notice_dates, proactive, Store,
 };
 use crate::archive::model::{ArticleInput, ListingEntry, ResourceRecord};
@@ -439,7 +442,7 @@ fn valid_notice(notice: &Notice) -> bool {
         && notice
             .resources
             .iter()
-            .all(|r| web_url(&r.url, true) && r.filename.len() <= 4096)
+            .all(|r| valid_reference(&r.url, &r.filename))
         && notice.dates.len() <= MAX_DATES
 }
 
@@ -667,32 +670,6 @@ fn upsert(
     )?;
     applied.revised += 1;
     Ok(true)
-}
-
-/// Adds a reference to a revision. As `upsert_article`: bytes already
-/// downloaded for the same URL and role are reused; local access still
-/// verifies their integrity.
-fn insert_resource(
-    connection: &Connection,
-    document_id: i64,
-    revision_id: i64,
-    url: &str,
-    filename: &str,
-    kind: &str,
-) -> Result<(), String> {
-    connection
-        .execute(
-            "INSERT OR IGNORE INTO resources(document_id,revision_id,url,filename,kind) VALUES(?1,?2,?3,?4,?5)",
-            params![document_id, revision_id, url, filename, kind],
-        )
-        .map_err(|e| e.to_string())?;
-    connection
-        .execute(
-            "UPDATE resources SET (status,mime,bytes,local_path,sha256,error)=(SELECT status,mime,bytes,local_path,sha256,NULL FROM resources prior WHERE prior.document_id=?1 AND prior.url=?3 AND prior.kind=?4 AND prior.status='downloaded' AND prior.revision_id<>?2 ORDER BY prior.id DESC LIMIT 1) WHERE document_id=?1 AND revision_id=?2 AND url=?3 AND status<>'downloaded' AND EXISTS(SELECT 1 FROM resources prior WHERE prior.document_id=?1 AND prior.url=?3 AND prior.kind=?4 AND prior.status='downloaded' AND prior.revision_id<>?2)",
-            params![document_id, revision_id, url, kind],
-        )
-        .map_err(|e| e.to_string())?;
-    Ok(())
 }
 
 /// The given resource files that no remaining row uses. Files are
@@ -935,14 +912,7 @@ impl Store {
         }
         // Local vectors of the excerpt are recomputed from the body. The
         // feed's vector stays until the feed describes a newer revision.
-        for table in ["notice_classifications", "notice_embeddings"] {
-            transaction
-                .execute(
-                    &format!("DELETE FROM {table} WHERE document_id=?1 AND revision_id=?2"),
-                    params![document_id, revision],
-                )
-                .map_err(|e| e.to_string())?;
-        }
+        drop_local_vectors(&transaction, document_id, revision)?;
         notice_dates::extract(&transaction, document_id)?;
         filled.orphaned = unused(&transaction, std::mem::take(&mut filled.orphaned))?;
         transaction.commit().map_err(|e| e.to_string())?;
