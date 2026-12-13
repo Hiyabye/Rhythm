@@ -452,7 +452,7 @@ impl Render for TasksPage {
                     .text_size(px(12.5))
                     .line_height(relative(1.7))
                     .text_color(palette.secondary),
-                "마감 전인 할 일이 없습니다.",
+                "해야 할 일이 없습니다.",
             )
             .into_any_element()
         } else {
