@@ -124,13 +124,38 @@ export function inspectBundle({ archive, version, publicKey, appName = 'Rhythm.a
   }
 }
 
-function main(argv) {
-  const [command, ...rest] = argv;
+// Each command's required and optional options. The bundle overrides exist
+// only for isolated validation builds; releases use the defaults.
+const COMMANDS = {
+  artifact: { required: ['artifact', 'version'], optional: [] },
+  manifest: { required: ['manifest', 'assets', 'version', 'repo', 'tag'], optional: [] },
+  bundle: { required: ['archive', 'version'], optional: ['app-name', 'identifier'] },
+  binary: { required: ['file'], optional: [] },
+};
+const USAGE = 'Usage: verify-update.mjs bundle --archive <file> --version <v> | binary --file <exe> | artifact --artifact <file> --version <v> | manifest --manifest <file> --assets <dir> --version <v> --repo <owner/name> --tag <tag>';
+
+/** Parses `<command> --name value ...`, naming every unknown, repeated or missing option. */
+export function parseCommand([command, ...rest]) {
+  const spec = Object.hasOwn(COMMANDS, command ?? '') ? COMMANDS[command] : undefined;
+  if (!spec) throw new Error(`Unknown command ${JSON.stringify(command ?? '')}.\n${USAGE}`);
   const options = {};
   for (let i = 0; i < rest.length; i += 2) {
-    if (!rest[i]?.startsWith('--') || rest[i + 1] === undefined) throw new Error(`Invalid argument: ${rest[i]}`);
-    options[rest[i].slice(2)] = rest[i + 1];
+    const [flag, value] = [rest[i], rest[i + 1]];
+    const name = flag.startsWith('--') ? flag.slice(2) : undefined;
+    if (!name || (!spec.required.includes(name) && !spec.optional.includes(name))) {
+      throw new Error(`${command} does not take ${flag}.\n${USAGE}`);
+    }
+    if (Object.hasOwn(options, name)) throw new Error(`${command} got ${flag} twice.`);
+    if (value === undefined || value === '' || value.startsWith('--')) throw new Error(`${command} needs a value after ${flag}.`);
+    options[name] = value;
   }
+  const missing = spec.required.filter((name) => !Object.hasOwn(options, name));
+  if (missing.length) throw new Error(`${command} needs ${missing.map((name) => `--${name}`).join(', ')}.\n${USAGE}`);
+  return { command, options };
+}
+
+function main(argv) {
+  const { command, options } = parseCommand(argv);
   // Keys come from the environment so they never appear in process listings or logs.
   const publicKey = process.env.RHYTHM_UPDATER_PUBKEY;
   if (!publicKey?.trim()) throw new Error('RHYTHM_UPDATER_PUBKEY is not set.');
@@ -143,15 +168,12 @@ function main(argv) {
     verifyManifest({ manifest, assetsDir: options.assets, publicKey, version: options.version, repo: options.repo, tag: options.tag });
     console.log(`Verified ${options.manifest} for ${options.tag}`);
   } else if (command === 'bundle') {
-    // Overrides exist only for isolated validation builds; releases use the defaults.
     inspectBundle({ archive: options.archive, version: options.version, publicKey, appName: options['app-name'], identifier: options.identifier });
     console.log(`Inspected ${basename(options.archive)} for ${options.version}`);
-  } else if (command === 'binary') {
+  } else {
     // Windows and Linux: the installer or image is compressed, so check the app binary it was built from.
     checkEmbeddedKey(options.file, publicKey);
     console.log(`${basename(options.file)} embeds the updater public key`);
-  } else {
-    throw new Error('Usage: verify-update.mjs bundle --archive <file> --version <v> | binary --file <exe> | artifact --artifact <file> --version <v> | manifest --manifest <file> --assets <dir> --version <v> --repo <owner/name> --tag <tag>');
   }
 }
 
