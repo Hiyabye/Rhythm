@@ -101,6 +101,11 @@ fn main() {
         rhythm_core::windows_identity::init(IDENTIFIER, Some(PRODUCT_NAME));
         std::process::exit(cli::main(&args[1..]));
     }
+    // The uninstaller's last call before it deletes the app (not for an update).
+    #[cfg(windows)]
+    if args.first().map(String::as_str) == Some(cli::REMOVE_COMMAND) {
+        std::process::exit(cli::path_command::uninstall());
+    }
     // Read and remove before the runtime starts any threads or children.
     let relaunch = instance::take_update_relaunch();
     #[cfg(windows)]
@@ -166,13 +171,24 @@ fn main() {
     if opened.is_ok() {
         runtime.spawn_blocking(launcher::install);
     }
-    // Read before the first window, so a saved light or dark theme never
-    // flashes the other one.
-    let saved_theme = opened
+    let snapshot = opened
         .as_ref()
         .ok()
-        .and_then(|app| runtime.block_on(app.settings().snapshot()).ok())
-        .map(|snapshot| snapshot.settings.theme);
+        .and_then(|app| runtime.block_on(app.settings().snapshot()).ok());
+    // Read before the first window, so a saved light or dark theme never
+    // flashes the other one.
+    let saved_theme = snapshot
+        .as_ref()
+        .map(|snapshot| snapshot.settings.theme.clone());
+    // At every launch, even one that opens no window: a moved app or
+    // AppImage needs a fresh launcher, a switched-off one none.
+    if let Some(snapshot) = &snapshot {
+        let cli = snapshot
+            .extensions
+            .iter()
+            .any(|extension| extension.id == rhythm_core::extensions::CLI && extension.enabled);
+        runtime.spawn_blocking(move || cli::path_command::sync(cli));
+    }
 
     // gpui-component's own icons (check marks, select carets), which its
     // controls load by asset path.
@@ -294,6 +310,17 @@ mod packaging_tests {
                 .collect::<Vec<_>>()
                 .join(", ")
         );
+    }
+
+    /// The uninstaller runs the app with the flag it handles (#585).
+    #[test]
+    fn the_uninstaller_removes_the_cli_command_with_the_apps_flag() {
+        let script = include_str!("../../../scripts/installer-template.nsi");
+        let call = format!(
+            "ExecWait '\"$INSTDIR\\${{MAINBINARYNAME}}.exe\" {}'",
+            super::cli::REMOVE_COMMAND
+        );
+        assert_eq!(script.matches(&call).count(), 1, "{call}");
     }
 
     #[test]

@@ -23,7 +23,7 @@ const rules = {
     // Rust CI stages the pinned llama.cpp build; the real-server test runs it.
     /^scripts\/(stage-llama\.mjs|llama-cpp\.json)$/,
     // Rust tests read these through include_str!.
-    /^\.impeccable\/design\.json$/,
+    /^\.impeccable\/design\.json$/, /^scripts\/installer-template\.nsi$/,
     /^tests\/fixtures\/updater-signing\//,
     // The Windows resource script embeds the app icon, and Rust embeds the tray icons.
     /^assets\/icons\/(icon\.ico|32x32\.png|tray-template\.png)$/],

@@ -471,6 +471,19 @@ test('installer messages come from both language files, and the shown publisher 
   }
 });
 
+test('the uninstaller has the app remove its agent CLI command, except for an update', () => {
+  const script = readFileSync(new URL('../scripts/installer-template.nsi', import.meta.url), 'utf8')
+    .replace(/^\s*;.*$/gm, '');
+  const section = script.match(/^Section Uninstall\n([\s\S]+?)^SectionEnd/m)[1];
+  const call = section.match(/\$\{If\} \$UpdateMode <> 1\s+ExecWait '"\$INSTDIR\\\$\{MAINBINARYNAME\}\.exe" (--[\w-]+)'\s+\$\{EndIf\}/);
+  assert.ok(call, 'the uninstaller runs the app with its removal flag outside update mode');
+  // Before the files go. A Rust test checks that the app handles the flag.
+  assert.ok(section.indexOf(call[0]) < section.indexOf('!insertmacro RhythmUninstallFiles'));
+  // Only the empty folder; another file of the launcher's name stays.
+  assert.match(section, /^\s*RMDir "\$INSTDIR\\bin"$/m);
+  assert.doesNotMatch(section, /RMDir \/r "\$INSTDIR\\bin"/);
+});
+
 test('the uninstaller never asks for a language', () => {
   const script = readFileSync(new URL('../scripts/installer-template.nsi', import.meta.url), 'utf8')
     .replace(/^\s*;.*$/gm, '');

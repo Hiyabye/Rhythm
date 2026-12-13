@@ -5,6 +5,7 @@
 //! 사이버캠퍼스 in `feed.rs` (공지 피드) and `boards.rs` (the board manager),
 //! the shared rows and controls in `widgets.rs`.
 
+pub(crate) mod agent;
 pub(crate) mod ai;
 pub(crate) mod boards;
 mod cybercampus;
@@ -158,6 +159,7 @@ fn pane_icon(pane: Pane) -> Name {
         Pane::Personalization => Name::Person,
         Pane::Ai => Name::Cpu,
         Pane::Notifications => Name::Bell,
+        Pane::Agent => Name::Terminal,
         Pane::Data => Name::Database,
     }
 }
@@ -243,6 +245,7 @@ impl MainWindow {
             Pane::Extensions => self.extensions(false, cx).into_any_element(),
             Pane::General => self.general(true, compact, None, cx).into_any_element(),
             Pane::Notifications => self.notifications().into_any_element(),
+            Pane::Agent => self.agent(cx).into_any_element(),
             Pane::Personalization => div()
                 .children(self.personalization_pane().cloned())
                 .into_any_element(),

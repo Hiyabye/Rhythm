@@ -382,3 +382,49 @@ async fn the_board_filter_narrows_chips_by_name(cx: &mut TestAppContext) {
         .await;
     harness.finish(cx).await;
 }
+
+/// AI 에이전트 연결 (#585): the PATH command's state, then the full command,
+/// which the copy button puts on the clipboard. The launcher goes to the
+/// tests' own folder (`cli::path_command`), never `~/.local/bin`.
+#[gpui_kit::test]
+async fn the_agent_pane_shows_and_copies_the_full_command(cx: &mut TestAppContext) {
+    let harness = settings(cx, Pane::Agent, &[extensions::CLI]).await;
+    let copy = "전체 명령 복사";
+    harness.until(cx, |window, _| enabled(window, copy)).await;
+    harness.read(cx, |window, cx| {
+        assert_eq!(window.find_by_label(copy).role(), Some(Role::Button));
+        let mut group = window.within("group-agent-command");
+        let labels: Vec<_> = [0_usize, 1]
+            .map(|index| {
+                group
+                    .within(("row", index))
+                    .find("row-label")
+                    .value()
+                    .map(str::to_owned)
+            })
+            .into_iter()
+            .collect();
+        assert_eq!(
+            labels,
+            [
+                Some("rhythm-validation 명령".to_string()),
+                Some("전체 명령".to_string())
+            ]
+        );
+        click_in(window, "page", copy, cx);
+    });
+    harness
+        .until(cx, |window, _| {
+            shown(window, crate::settings::agent::COPIED)
+        })
+        .await;
+    let copied = cx
+        .read_from_clipboard()
+        .and_then(|item| item.text())
+        .expect("the full command was copied");
+    assert!(
+        copied.ends_with(" cli") && copied.contains("rhythm"),
+        "{copied}"
+    );
+    harness.finish(cx).await;
+}

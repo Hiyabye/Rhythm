@@ -590,6 +590,10 @@ pub(crate) struct MainWindow {
     pub(crate) auto_trash: Option<TrashSelect>,
     pub(crate) update_steps_open: bool,
     pub(crate) update_pane_open: bool,
+    /// The `cli` state the PATH command was last synced for, and the result
+    /// once that sync is done (`cli::path_command`).
+    cli_command_for: Option<bool>,
+    pub(crate) cli_command: Option<crate::cli::path_command::Status>,
     /// Clicks that arrived before the snapshot, routed once it loads, and
     /// those kept while the setup flow shows, routed when it ends.
     pending: Deferred,
@@ -733,6 +737,8 @@ impl MainWindow {
             auto_trash: None,
             update_steps_open: false,
             update_pane_open: false,
+            cli_command_for: None,
+            cli_command: None,
             pending: {
                 let mut pending = Deferred::default();
                 if cx.has_global::<PendingRoute>() {
@@ -1611,6 +1617,37 @@ impl MainWindow {
         .detach();
     }
 
+    /// Shows `notice` as the page's save notice, animating it again.
+    pub(crate) fn announce(&mut self, notice: &'static str, cx: &mut Context<Self>) {
+        self.notice = Some(notice.into());
+        self.notice_key += 1;
+        cx.notify();
+    }
+
+    /// Writes or removes the PATH command when the `cli` switch differs from
+    /// the last sync, off the UI thread. A result for a state the switch has
+    /// since left is dropped; the next launch syncs again anyway.
+    fn sync_cli_command(&mut self, cx: &mut Context<Self>) {
+        let on = self.enabled().contains(&rhythm_core::extensions::CLI);
+        if self.cli_command_for == Some(on) {
+            return;
+        }
+        self.cli_command_for = Some(on);
+        self.cli_command = None;
+        cx.spawn(async move |this, cx| {
+            let status = cx
+                .background_spawn(async move { crate::cli::path_command::sync(on) })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                if this.cli_command_for == Some(on) {
+                    this.cli_command = Some(status);
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
     pub(crate) fn enabled(&self) -> Vec<&'static str> {
         self.snapshot.as_ref().map_or_else(Vec::new, |snapshot| {
             snapshot
@@ -1676,6 +1713,7 @@ impl MainWindow {
                         this.sync_reader(cx);
                         // The extensions decide the sidebar's sections.
                         this.refresh_context(cx);
+                        this.sync_cli_command(cx);
                         for route in this.pending.take() {
                             this.follow(route, cx);
                         }
