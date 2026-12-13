@@ -871,7 +871,9 @@ mod tests {
         set("+2 hours");
         assert!(db.update_check_due().unwrap());
     }
-    #[cfg(unix)]
+    // APFS and HFS+ refuse names that are not UTF-8, so only Linux can
+    // make such a folder.
+    #[cfg(target_os = "linux")]
     #[test]
     fn storage_size_counts_the_wal_of_a_folder_named_in_non_utf8_bytes() {
         use std::os::unix::ffi::OsStrExt;
