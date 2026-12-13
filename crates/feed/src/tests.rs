@@ -591,3 +591,8 @@ fn body_hash_is_the_sha256_of_the_body_text() {
         "101421e941d699012a0b4f42eb5747e6d59b214c3b3bb6a92c832188631e289c"
     );
 }
+
+#[test]
+fn the_written_format_is_the_major_and_minor_version() {
+    assert_eq!(FORMAT, format!("{FORMAT_MAJOR}.{FORMAT_MINOR}"));
+}
