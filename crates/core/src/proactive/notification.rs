@@ -2,12 +2,12 @@
 //! claiming, the final policy check and attempt reservation, the digest
 //! handoff to the native sender and the click that comes back.
 
-use super::lock_store;
 use crate::{
     archive::sync,
     notification::permission::Authorization,
     shell::Ui,
     storage::{
+        lock_store,
         proactive::{
             NotificationSensitivity, ProactiveClaim, ProactiveEvent, ProactiveEventKey,
             ProactiveEventKind, ProactiveSettings, QUIET_HOURS_REASON,

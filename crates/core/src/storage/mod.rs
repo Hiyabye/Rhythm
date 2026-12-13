@@ -286,10 +286,15 @@ pub fn with_store<T>(
     store: &SharedStore,
     operation: impl FnOnce(&Store) -> Result<T, String>,
 ) -> Result<T, String> {
-    let guard = store
-        .lock()
-        .map_err(|_| "로컬 저장소에 접근할 수 없습니다.")?;
+    let guard = lock_store(store)?;
     operation(&guard)
+}
+/// The store guard, for a caller that keeps the lock across several steps
+/// or other locks. Never hold it across an await.
+pub fn lock_store(store: &SharedStore) -> Result<std::sync::MutexGuard<'_, Store>, String> {
+    store
+        .lock()
+        .map_err(|_| "저장소에 접근할 수 없습니다.".to_string())
 }
 impl Store {
     pub fn open(path: &Path) -> Result<Self, String> {

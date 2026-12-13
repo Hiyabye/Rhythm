@@ -3,8 +3,9 @@
 //! back by quiet hours, the shared rate limit or a full response queue is simply
 //! tried again on a later pass while its todo is still ahead. A reserved
 //! reminder whose handoff fails is never sent again.
-use super::{lock_store, notification::NotificationState};
+use super::notification::NotificationState;
 use crate::shell::{Event, Ui};
+use crate::storage::lock_store;
 use crate::{archive::sync::SharedStore, storage::calendar::DueReminder};
 use std::sync::Mutex;
 use tokio::sync::watch;

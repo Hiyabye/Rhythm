@@ -321,9 +321,7 @@ impl Registry {
         enabled: bool,
         capture: impl FnOnce() -> Option<T>,
     ) -> Result<Changed<T>, String> {
-        let store = shared_store
-            .lock()
-            .map_err(|_| "저장소에 접근할 수 없습니다.")?;
+        let store = crate::storage::lock_store(shared_store)?;
         self.set(&store, id, enabled)?;
         // `set` accepted `id`, so it has a declaration.
         let extension = declaration(id).ok_or("등록되지 않은 확장 기능입니다.")?;

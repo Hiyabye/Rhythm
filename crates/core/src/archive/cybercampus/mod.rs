@@ -232,7 +232,7 @@ pub async fn sync<H: Http>(
     let mut failures = Vec::new();
     let mut tasks: HashMap<String, Vec<TaskInput>> = HashMap::new();
     for (index, (year, _, course)) in courses.iter().enumerate() {
-        sync::active(cancel)?;
+        sync::ensure_active(cancel)?;
         (progress.report)(&format!(
             "{} 강좌를 확인하고 있습니다. ({}/{})",
             course.name,
@@ -286,7 +286,7 @@ pub async fn sync<H: Http>(
             failures.push(format!("{}: {error}", course.name));
         }
     }
-    sync::active(cancel)?;
+    sync::ensure_active(cancel)?;
     // The TODO list covers every course in one request and adds the other
     // deadline kinds (quizzes, lectures) that are not assignments.
     let keys = courses
@@ -405,7 +405,7 @@ async fn notices<H: Http>(
     }
     let mut failure = None;
     for row in rows {
-        sync::active(cancel)?;
+        sync::ensure_active(cancel)?;
         let external_id = format!("{}-{}", course.key, row.seq);
         let marker = fingerprint(&row);
         let existing = with_store(store, |s| s.document_id(SOURCE_ID, &external_id))?;
@@ -638,7 +638,7 @@ async fn assignments<H: Http>(
     let stored = with_store(store, |s| s.cybercampus_stored_tasks(&course.key))?;
     let mut result = Vec::new();
     for row in rows {
-        sync::active(cancel)?;
+        sync::ensure_active(cancel)?;
         let known = stored.get(&("report".to_owned(), row.seq.clone()));
         // Only the detail page sets `status` or `opens_at`; a TODO-list stub sets
         // neither, so a closed assignment read from its page is not read again,
@@ -725,7 +725,7 @@ pub async fn download<H: Http>(
     resource: &ResourceRecord,
     total: &AtomicU64,
 ) -> Result<DownloadOutcome, String> {
-    sync::active(cancel)?;
+    sync::ensure_active(cancel)?;
     let mut budget_bound = false;
     let outcome = async {
         let url = Url::parse(&resource.url).map_err(|_| "첨부 자료 주소를 해석하지 못했습니다.")?;
@@ -787,7 +787,7 @@ pub async fn download_missing<H: Http>(
     total: &AtomicU64,
 ) -> Result<(), String> {
     for id in with_store(store, |s| s.documents_missing_resources(SOURCE_ID))? {
-        sync::active(cancel)?;
+        sync::ensure_active(cancel)?;
         pending(connector, http, store, root, cancel, id, total).await?;
     }
     Ok(())
