@@ -521,6 +521,16 @@ async fn the_reader_board_link_previews_its_board(cx: &mut TestAppContext) {
         label.ends_with(&format!(" · {} · {} · {}", listed(0), listed(1), listed(2))),
         "the latest three, newest first: {label}"
     );
+    harness.read(cx, |window, _| {
+        for index in 0..3_usize {
+            let title = window.find(("preview-entry-title", index)).bounds();
+            let when = window.find(("preview-entry-when", index)).bounds();
+            assert!(
+                when.left() >= title.right() && when.top() < title.bottom(),
+                "notice {index}'s date stays beside its title"
+            );
+        }
+    });
 
     // Escape closes the card, not the reader.
     harness.press(cx, "escape");
@@ -717,6 +727,21 @@ async fn a_task_s_course_link_previews_its_unread_notices_and_open_tasks(cx: &mu
         "the open tasks, soonest first, the late one by its late deadline; the submitted one is left out"
     );
     assert_eq!(card.description(), None);
+    harness.read(cx, |window, _| {
+        for index in 0..3_usize {
+            let row = window.find(("preview-entry", index)).bounds();
+            let title = window.find(("preview-entry-title", index)).bounds();
+            let when = window.find(("preview-entry-when", index)).bounds();
+            assert_eq!(
+                title.size.width, row.size.width,
+                "task {index}'s title takes the card's full width"
+            );
+            assert!(
+                when.top() >= title.bottom(),
+                "task {index}'s deadline sits under its title"
+            );
+        }
+    });
     harness.press(cx, "escape");
     harness.settle_motion(cx);
     assert!(no_preview(&harness, cx), "Escape closes the card");
