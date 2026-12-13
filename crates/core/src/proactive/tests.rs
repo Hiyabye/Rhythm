@@ -95,10 +95,10 @@ fn energy_profiles_set_the_declared_scheduler_defaults_and_keep_rate_limits_boun
         assert_eq!(scheduler::resolved_interval(60, profile), 60);
     }
     assert_eq!(scheduler::resolved_interval(45, "eco"), 45);
-    assert_eq!(scheduler::available_notification_slots(0), 3);
-    assert_eq!(scheduler::available_notification_slots(2), 1);
-    assert_eq!(scheduler::available_notification_slots(3), 0);
-    assert_eq!(scheduler::available_notification_slots(u32::MAX), 0);
+    assert_eq!(notification::available_notification_slots(0), 3);
+    assert_eq!(notification::available_notification_slots(2), 1);
+    assert_eq!(notification::available_notification_slots(3), 0);
+    assert_eq!(notification::available_notification_slots(u32::MAX), 0);
 }
 
 #[test]
@@ -240,14 +240,17 @@ fn quiet_events_are_deferred_until_local_window_end() {
         end: "07:00".into(),
     };
     assert_eq!(
-        scheduler::quiet_end_delay_minutes(&overnight, 22 * 60),
+        notification::quiet_end_delay_minutes(&overnight, 22 * 60),
         Some(9 * 60)
     );
     assert_eq!(
-        scheduler::quiet_end_delay_minutes(&overnight, 6 * 60 + 30),
+        notification::quiet_end_delay_minutes(&overnight, 6 * 60 + 30),
         Some(30)
     );
-    assert_eq!(scheduler::quiet_end_delay_minutes(&overnight, 7 * 60), None);
+    assert_eq!(
+        notification::quiet_end_delay_minutes(&overnight, 7 * 60),
+        None
+    );
 
     let daytime = QuietHours {
         enabled: true,
@@ -255,10 +258,13 @@ fn quiet_events_are_deferred_until_local_window_end() {
         end: "17:00".into(),
     };
     assert_eq!(
-        scheduler::quiet_end_delay_minutes(&daytime, 12 * 60 + 15),
+        notification::quiet_end_delay_minutes(&daytime, 12 * 60 + 15),
         Some(4 * 60 + 45)
     );
-    assert_eq!(scheduler::quiet_end_delay_minutes(&daytime, 17 * 60), None);
+    assert_eq!(
+        notification::quiet_end_delay_minutes(&daytime, 17 * 60),
+        None
+    );
 }
 
 #[test]
@@ -268,7 +274,7 @@ fn notifications_are_discovered_without_scheduler_enablement() {
         scheduler_enabled: false,
         ..ProactiveSettings::default()
     };
-    assert!(scheduler::should_discover_notifications(&prefs));
+    assert!(notification::should_discover_notifications(&prefs));
     assert!(!scheduler::can_admit_task(
         &tokio::sync::watch::channel(false).1,
         &prefs,
@@ -282,24 +288,30 @@ fn authorization_policy_matches_each_platform_sender() {
     use crate::notification::permission::Authorization::*;
     if cfg!(windows) {
         for status in [Unavailable, Denied, NotDetermined, Unknown] {
-            assert!(!scheduler::notification_authorization_permits(
+            assert!(!notification::notification_authorization_permits(
                 status, false
             ));
-            assert!(!scheduler::notification_authorization_permits(status, true));
+            assert!(!notification::notification_authorization_permits(
+                status, true
+            ));
         }
-        assert!(scheduler::notification_authorization_permits(
+        assert!(notification::notification_authorization_permits(
             Authorized, false
         ));
     } else {
         for status in [Denied, NotDetermined] {
-            assert!(!scheduler::notification_authorization_permits(
+            assert!(!notification::notification_authorization_permits(
                 status, false
             ));
             // Quiet hours still claim and defer so the events are not lost.
-            assert!(scheduler::notification_authorization_permits(status, true));
+            assert!(notification::notification_authorization_permits(
+                status, true
+            ));
         }
         for status in [Authorized, Provisional, Ephemeral, Unavailable] {
-            assert!(scheduler::notification_authorization_permits(status, false));
+            assert!(notification::notification_authorization_permits(
+                status, false
+            ));
         }
     }
 }
@@ -475,7 +487,7 @@ async fn pending_notification_responses_are_bounded_nonblocking_and_cancelled_on
     };
     use tokio::sync::{oneshot, watch};
 
-    let mut response_tasks = scheduler::ResponseTasks::default();
+    let mut response_tasks = notification::ResponseTasks::default();
     let (shutdown_sender, stop) = watch::channel(false);
     let accepting_callbacks = Arc::new(AtomicBool::new(true));
     let callback_gate = Arc::new(Mutex::new(()));
@@ -582,7 +594,7 @@ fn final_notification_gate_defers_when_notifications_were_disabled_after_claim()
         settings.notifications_enabled = false;
         store.proactive_save_settings(&settings).unwrap();
     }
-    scheduler::handoff_validated(
+    notification::handoff_validated(
         &shared,
         vec![item],
         &"aa".repeat(32),
@@ -618,7 +630,7 @@ fn reserved_macos_batch_defers_disabled_notifications_and_reserves_enabled_ones(
     };
     set_enabled(false);
     assert!(
-        scheduler::reserve_delivery_batch(&shared, vec![item.clone()])
+        notification::reserve_delivery_batch(&shared, vec![item.clone()])
             .unwrap()
             .is_empty()
     );
@@ -634,7 +646,7 @@ fn reserved_macos_batch_defers_disabled_notifications_and_reserves_enabled_ones(
     );
 
     let (_directory, shared, item) = claimed_delivery_fixture();
-    let reserved = scheduler::reserve_delivery_batch(&shared, vec![item]).unwrap();
+    let reserved = notification::reserve_delivery_batch(&shared, vec![item]).unwrap();
     assert_eq!(reserved.len(), 1);
     assert_eq!(
         shared
@@ -657,7 +669,7 @@ fn settings_change_waits_until_validated_handoff_finishes() {
     // the change cannot land in between. `try_lock` checks that directly
     // instead of hoping the worker reaches its `lock` before the assertion.
     let held = || matches!(shared.try_lock(), Err(std::sync::TryLockError::WouldBlock));
-    scheduler::handoff_validated(
+    notification::handoff_validated(
         &shared,
         vec![item],
         &"bb".repeat(32),
@@ -702,7 +714,7 @@ fn unavailable_before_show_defers_without_consuming_an_attempt() {
     use crate::storage::proactive::ProactiveEventState;
     let (_directory, shared, item) = claimed_delivery_fixture();
     let event_id = item.event_id;
-    let result = scheduler::handoff_validated(
+    let result = notification::handoff_validated(
         &shared,
         vec![item],
         &"cc".repeat(32),
@@ -725,7 +737,7 @@ fn unavailable_before_show_defers_without_consuming_an_attempt() {
 fn failed_show_is_counted_as_an_attempt() {
     let (_directory, shared, item) = claimed_delivery_fixture();
     let event_id = item.event_id;
-    let result = scheduler::handoff_validated(
+    let result = notification::handoff_validated(
         &shared,
         vec![item],
         &"dd".repeat(32),
@@ -970,7 +982,7 @@ fn claimed_events_are_released_without_a_spent_attempt_when_a_later_step_fails()
         .unwrap();
     let shared = Arc::new(Mutex::new(store));
 
-    assert!(scheduler::claim_delivery_items(&shared, &settings, 3, None).is_err());
+    assert!(notification::claim_delivery_items(&shared, &settings, 3, None).is_err());
 
     let event = shared.lock().unwrap().proactive_event(event_id).unwrap();
     assert_eq!(event.state, ProactiveEventState::Deferred);
@@ -990,7 +1002,7 @@ fn an_error_after_the_claim_hands_the_event_back_without_a_spent_attempt() {
             .execute_batch("ALTER TABLE documents RENAME TO documents_gone")
             .unwrap();
         let failed = if windows_path {
-            scheduler::handoff_validated(
+            notification::handoff_validated(
                 &shared,
                 vec![item],
                 &"ee".repeat(32),
@@ -1001,7 +1013,7 @@ fn an_error_after_the_claim_hands_the_event_back_without_a_spent_attempt() {
             )
             .is_err()
         } else {
-            scheduler::reserve_delivery_batch(&shared, vec![item]).is_err()
+            notification::reserve_delivery_batch(&shared, vec![item]).is_err()
         };
         assert!(failed, "windows path: {windows_path}");
         let event = shared.lock().unwrap().proactive_event(event_id).unwrap();
@@ -1013,7 +1025,7 @@ fn an_error_after_the_claim_hands_the_event_back_without_a_spent_attempt() {
 #[test]
 fn recording_a_sent_notification_is_retried_once() {
     let mut calls = 0;
-    assert!(scheduler::retry_once(|| {
+    assert!(notification::retry_once(|| {
         calls += 1;
         if calls == 1 {
             Err("database is busy".into())
@@ -1024,7 +1036,7 @@ fn recording_a_sent_notification_is_retried_once() {
     .is_ok());
     assert_eq!(calls, 2);
     let mut calls = 0;
-    assert!(scheduler::retry_once(|| {
+    assert!(notification::retry_once(|| {
         calls += 1;
         Err("still failing".into())
     })
