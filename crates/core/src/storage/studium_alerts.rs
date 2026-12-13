@@ -1,6 +1,6 @@
 //! Seat observations/candidates stay in memory. Durable state is limited to
 //! rules, rearm latches, hashed activation capabilities and delivery accounting.
-use super::{proactive, Store};
+use super::{is_sha256_hex, proactive, token_digest, Store};
 use crate::{
     extensions,
     studium::{
@@ -9,21 +9,9 @@ use crate::{
     },
 };
 use rusqlite::{params, Connection, OptionalExtension};
-use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashSet};
 
 const MAX_TOKENS: i64 = 64;
-
-fn valid_token(token: &str) -> bool {
-    token.len() == 64
-        && token
-            .bytes()
-            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-}
-
-fn digest(token: &str) -> String {
-    crate::sha256_hex(Sha256::digest(token.as_bytes()))
-}
 
 fn validate_input(room_id: &str, input: &AlertRuleInput) -> Result<(), String> {
     let room = rooms::get(room_id)?;
@@ -126,9 +114,7 @@ impl Store {
         room_id: &str,
         input: &AlertRuleInput,
     ) -> Result<BTreeMap<String, AlertRule>, String> {
-        if !self.enabled(extensions::STUDIUM)? {
-            return Err("열람실 확장 기능이 꺼져 있습니다.".into());
-        }
+        self.studium_on()?;
         validate_input(room_id, input)?;
         if input.enabled
             && input.kind == "preferred"
@@ -244,7 +230,7 @@ impl Store {
         candidate: &AlertCandidate,
         token: &str,
     ) -> Result<bool, String> {
-        if !valid_token(token) {
+        if !is_sha256_hex(token) {
             return Err("알림 활성화 정보가 올바르지 않습니다.".into());
         }
         if candidate.job_id == 0
@@ -296,7 +282,7 @@ impl Store {
             transaction.commit().map_err(|e| e.to_string())?;
             return Ok(false);
         }
-        transaction.execute("INSERT INTO studium_alert_tokens(token_hash,room_id,rule_version,expires_at,created_at) VALUES(?1,?2,?3,strftime('%Y-%m-%dT%H:%M:%fZ',?4,'+1800 seconds'),?4)", params![digest(token), candidate.room_id, candidate.version, watermark]).map_err(|e| e.to_string())?;
+        transaction.execute("INSERT INTO studium_alert_tokens(token_hash,room_id,rule_version,expires_at,created_at) VALUES(?1,?2,?3,strftime('%Y-%m-%dT%H:%M:%fZ',?4,'+1800 seconds'),?4)", params![token_digest(token), candidate.room_id, candidate.version, watermark]).map_err(|e| e.to_string())?;
         transaction
             .execute(
                 "INSERT INTO studium_alert_attempts(attempted_at) VALUES(?1)",
@@ -323,7 +309,7 @@ impl Store {
     /// One-use capabilities never expand the selected lookup targets or fetch.
     /// Invalidated rules, disabled extensions and old/unknown tokens fail closed.
     pub fn studium_alert_consume(&self, token: &str) -> Result<Option<String>, String> {
-        if !valid_token(token) {
+        if !is_sha256_hex(token) {
             return Ok(None);
         }
         let transaction = self
@@ -340,7 +326,7 @@ impl Store {
         let target: Option<(String, i64)> = transaction
             .query_row(
                 "SELECT room_id,rule_version FROM studium_alert_tokens WHERE token_hash=?1",
-                [digest(token)],
+                [token_digest(token)],
                 |row| Ok((row.get(0)?, row.get(1)?)),
             )
             .optional()
@@ -348,7 +334,7 @@ impl Store {
         transaction
             .execute(
                 "DELETE FROM studium_alert_tokens WHERE token_hash=?1",
-                [digest(token)],
+                [token_digest(token)],
             )
             .map_err(|e| e.to_string())?;
         let valid = if let Some((room_id, version)) = target {

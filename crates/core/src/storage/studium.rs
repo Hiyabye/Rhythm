@@ -5,8 +5,9 @@ use crate::studium::{model::Preferences, rooms};
 use rusqlite::OptionalExtension;
 use std::collections::{BTreeMap, HashSet};
 
-/// Position uses physical screen coordinates; window size uses logical pixels.
-/// Open/always-on-top state and seat data are deliberately absent.
+/// Position and size in logical pixels since GPUI (releases before v3
+/// saved the position in physical pixels, migration 030). Open/always-on-top
+/// state and seat data are deliberately absent.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MiniGeometry {
     pub x: i32,

@@ -1,5 +1,6 @@
 use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
+use sha2::Digest;
 use std::{
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
@@ -47,13 +48,29 @@ macro_rules! sql_text_enum {
 }
 pub(crate) use sql_text_enum;
 
+/// 64 lowercase hex digits: a SHA-256 as Rhythm writes it, or a click token.
+pub(crate) fn is_sha256_hex(value: &str) -> bool {
+    value.len() == 64
+        && value
+            .bytes()
+            .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+/// The stored form of a one-use click token: only its SHA-256 is kept.
+fn token_digest(token: &str) -> String {
+    crate::sha256_hex(sha2::Sha256::digest(token.as_bytes()))
+}
+
+/// The current UTC time as every stored timestamp writes it.
+const NOW: &str = "strftime('%Y-%m-%dT%H:%M:%fZ','now')";
+
 mod archive;
 pub mod calendar;
 pub mod cybercampus;
 pub mod feed;
 #[cfg(test)]
 mod feed_tests;
-pub use archive::search_terms;
+pub use archive::search::search_terms;
 pub(crate) use archive::NOTICE_MISSING;
 #[cfg(test)]
 mod archive_tests;
@@ -62,6 +79,8 @@ pub mod intelligence;
 mod intelligence_tests;
 pub mod meals;
 pub mod notice_dates;
+#[cfg(test)]
+mod notice_dates_tests;
 #[cfg(any(windows, test, feature = "test-support"))]
 pub mod notification_activation;
 pub mod personalization;
@@ -73,6 +92,8 @@ mod proactive_tests;
 pub mod studium;
 pub mod studium_alerts;
 pub mod trash;
+#[cfg(test)]
+mod trash_tests;
 /// A fresh store in a temporary directory that lives as long as the guard.
 #[cfg(any(test, feature = "test-support"))]
 pub fn temp_store() -> (tempfile::TempDir, Store) {
@@ -83,11 +104,6 @@ pub fn temp_store() -> (tempfile::TempDir, Store) {
 
 pub const SCHEMA_VERSION: i64 = 46;
 
-// Statements that roll a test profile back below the migration that added each
-// object, newest first; a rollback test joins the ones that migration needs
-// and keeps its own `PRAGMA user_version`. 036 needs none: it rebuilds
-// `notice_classifications` and can run again; nor does 040, which only clears
-// data. 037 and later add their fragment here.
 /// Whether `settings` has `column`; migration 046 dropped `interests` (#631).
 #[cfg(test)]
 pub(crate) fn settings_has_column(store: &Store, column: &str) -> bool {
@@ -101,6 +117,12 @@ pub(crate) fn settings_has_column(store: &Store, column: &str) -> bool {
         .unwrap()
         == 1
 }
+
+// Statements that roll a test profile back below the migration that added each
+// object, newest first; a rollback test joins the ones that migration needs
+// and keeps its own `PRAGMA user_version`. 036 needs none: it rebuilds
+// `notice_classifications` and can run again; nor does 040, which only clears
+// data. 037 and later add their fragment here.
 #[cfg(any(test, feature = "test-support"))]
 pub const UNDO_LEGACY_INTERESTS: &str =
     "ALTER TABLE settings ADD COLUMN interests TEXT NOT NULL DEFAULT ''; ";
@@ -205,7 +227,7 @@ fn migrate(connection: &mut Connection, version: i64) -> Result<(), String> {
         let transaction = connection.transaction().map_err(|e| e.to_string())?;
         // 033 drops the remote engine's origin, the only pointer to its API key.
         if index == 32 {
-            intelligence::clear_retired_remote_key(&transaction);
+            intelligence::retired_key::clear_retired_remote_key(&transaction);
         }
         transaction
             .execute_batch(migration)
@@ -428,12 +450,14 @@ impl Store {
         transaction.commit().map_err(|e| e.to_string())
     }
     pub fn info(&self) -> Result<StorageInfo, String> {
+        // Appended to the OS string: `display()` is lossy, and a folder name
+        // that is not UTF-8 would miss the WAL file.
+        let mut wal = self.path.clone().into_os_string();
+        wal.push("-wal");
         let bytes = std::fs::metadata(&self.path)
             .map_err(|e| e.to_string())?
             .len()
-            + std::fs::metadata(format!("{}-wal", self.path.display()))
-                .map(|m| m.len())
-                .unwrap_or(0);
+            + std::fs::metadata(wal).map(|m| m.len()).unwrap_or(0);
         Ok(StorageInfo {
             path: self.path.display().to_string(),
             bytes,
@@ -850,6 +874,26 @@ mod tests {
         assert!(db.update_check_due().unwrap());
         set("+2 hours");
         assert!(db.update_check_due().unwrap());
+    }
+    // APFS and HFS+ refuse names that are not UTF-8, so only Linux can
+    // make such a folder.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn storage_size_counts_the_wal_of_a_folder_named_in_non_utf8_bytes() {
+        use std::os::unix::ffi::OsStrExt;
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join(std::ffi::OsStr::from_bytes(b"data-\xff"));
+        let path = folder.join("rhythm.sqlite3");
+        let db = Store::open(&path).unwrap();
+        db.set_update_check(false).unwrap();
+        let mut wal = path.clone().into_os_string();
+        wal.push("-wal");
+        let wal = std::fs::metadata(&wal).unwrap().len();
+        assert!(wal > 0);
+        assert_eq!(
+            db.info().unwrap().bytes,
+            std::fs::metadata(&path).unwrap().len() + wal
+        );
     }
     #[test]
     fn future_schema_is_rejected() {

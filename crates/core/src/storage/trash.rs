@@ -46,7 +46,7 @@ impl Store {
         unique.sort_unstable();
         unique.dedup();
         if found != unique.len() as i64 {
-            return Err("보관된 공지를 찾을 수 없습니다.".into());
+            return Err(super::NOTICE_MISSING.into());
         }
         tx.execute(
             &format!(
@@ -58,7 +58,7 @@ impl Store {
         .map_err(|e| e.to_string())?;
         tx.commit().map_err(|e| e.to_string())?;
         // Saved or interested notices in 휴지통 no longer teach topics.
-        self.recompute_learned()
+        self.refresh_learned()
     }
     pub fn restore_documents(&self, ids: &[i64]) -> Result<(), String> {
         selection(ids)?;
@@ -71,7 +71,7 @@ impl Store {
                 params_from_iter(ids),
             )
             .map_err(|e| e.to_string())?;
-        self.recompute_learned()
+        self.refresh_learned()
     }
     /// Permanently deletes the given trashed notices, or all of 휴지통 when
     /// `ids` is `None`. Returns the downloaded files no remaining resource
@@ -164,24 +164,11 @@ impl Store {
             )
             .map_err(|e| e.to_string())?;
         }
-        // Files are content-addressed, so another notice may share one.
-        let mut orphaned = Vec::new();
-        for path in paths {
-            let used: bool = tx
-                .query_row(
-                    "SELECT EXISTS(SELECT 1 FROM resources WHERE local_path=?1)",
-                    [&path],
-                    |row| row.get(0),
-                )
-                .map_err(|e| e.to_string())?;
-            if !used {
-                orphaned.push(path);
-            }
-        }
+        let orphaned = super::archive::unused_files(&tx, paths)?;
         tx.commit().map_err(|e| e.to_string())?;
         // The deletion is committed: a failed recompute must not turn it into
         // an error that drops the orphan list. The next recompute catches up.
-        if let Err(error) = self.recompute_learned() {
+        if let Err(error) = self.refresh_learned() {
             eprintln!("Archive: 개인화 학습 결과를 다시 계산하지 못했습니다: {error}");
         }
         Ok(orphaned)
@@ -207,7 +194,7 @@ impl Store {
             )
             .map_err(|e| e.to_string())?;
         if moved > 0 {
-            self.recompute_learned()?;
+            self.refresh_learned()?;
         }
         Ok(moved)
     }
