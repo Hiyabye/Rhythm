@@ -1,0 +1,496 @@
+//! The main window: a sidebar built from the extension registry and one page
+//! at a time. 설정's panes live in `settings/`; the first-run setup flow
+//! (`setup.rs`) replaces the whole window while it shows. A clicked notice
+//! opens the reader in place of its page, which keeps its filters and scroll
+//! position.
+//!
+//! [`MainWindow`] holds the window's state; its parts are split by concern:
+//! `open` (opening, focusing and closing the window), `events` (core events
+//! and notification clicks), `context` (the shared archive reads and the
+//! status poll), `pages` (each page's view, the reader, navigation and
+//! focus), `panes` (the settings panes it owns), `banners`, `sidebar_view`
+//! and `render`.
+
+use crate::{
+    a11y,
+    archive::ArchiveList,
+    backend::Backend,
+    backup::BackupPane,
+    calendar::{Calendar, CalendarEvent},
+    clock::ClockFormat,
+    meals::MealsPage,
+    motion::{self, Enter},
+    nav::{Deferred, Page, Route},
+    reader::{self, NoticeReader},
+    settings::{self, ai::AiPane, personalization::PersonalizationPane, TrashSelect},
+    setup::{self, Setup},
+    studium::StudiumPage,
+    tasks::TasksPage,
+    theme,
+    today::Today,
+};
+use gpui_kit::*;
+use rhythm_core::{
+    app::Snapshot,
+    archive::model::{ArchiveSummary, SourceGroup, SourceInfo, SyncStatus},
+    storage::{
+        cybercampus::{CybercampusCourse, CybercampusTask},
+        feed::FeedStatus,
+        Settings,
+    },
+};
+use std::sync::Arc;
+
+mod banners;
+mod context;
+mod events;
+mod open;
+mod pages;
+mod panes;
+mod render;
+mod sidebar_view;
+
+#[cfg(test)]
+pub(crate) use banners::TestUpdateAnnouncementRead;
+#[cfg(test)]
+pub(crate) use context::TestArchiveContextRead;
+#[cfg(all(test, target_os = "macos"))]
+pub(crate) use open::open_for_screenshot;
+#[cfg(test)]
+pub(crate) use open::{main_window, open_on};
+pub(crate) use {
+    banners::set_update_announcement,
+    events::{apply_event, refresh_studium, studium_updates_closed},
+    open::{activate, close, reveal_main, show_main, show_main_activated},
+    panes::{BoardPanes, ProactivePanes},
+};
+use {
+    banners::{
+        read_update_announcement, updater_configured, RestoreAnnouncement, UpdateAnnouncement,
+    },
+    events::{ActivationsRead, PendingRoute},
+};
+
+pub(crate) struct MainWindow {
+    pub(crate) page: Page,
+    pub(crate) snapshot: Option<Snapshot>,
+    /// The archive counts: the sidebar's, and 휴지통's, which keeps its page
+    /// reachable.
+    summary: Option<ArchiveSummary>,
+    /// The sources and groups the sidebar lists, Cybercampus's courses and
+    /// tasks (its entries and 과제·마감 count), reread after writes, syncs
+    /// and page changes.
+    sources: Arc<[SourceInfo]>,
+    groups: Vec<SourceGroup>,
+    courses: Vec<CybercampusCourse>,
+    tasks: Arc<[CybercampusTask]>,
+    /// The last poll of the Cybercampus job and the notice feed.
+    sync: Option<SyncStatus>,
+    feed: Option<FeedStatus>,
+    /// What 받은 소식 is scoped to: "", a board or a `group:` scope, and a
+    /// category (a Cybercampus course), set by a sidebar entry or the list.
+    scope: String,
+    scope_category: String,
+    /// Drops reads that a newer context refresh replaced.
+    context_generation: u64,
+    context_refreshing: bool,
+    context_error: Option<SharedString>,
+    /// A successful status read clears this without losing an error from
+    /// the other archive reads.
+    status_error: Option<SharedString>,
+    pub(crate) error: Option<SharedString>,
+    /// The save notice of the last settings change, and a key that changes
+    /// with each notice so it animates again.
+    pub(crate) notice: Option<SharedString>,
+    notice_key: u64,
+    /// 알림·백그라운드's two parts while the pane is open; each opening
+    /// reads them again.
+    proactive: Option<ProactivePanes>,
+    /// A digest click opened the pane: 알림 기록 comes into view once both
+    /// parts have loaded.
+    reveal_history: bool,
+    /// 개인화 while its pane is open, read again at each opening.
+    personalization: Option<(Entity<PersonalizationPane>, Subscription)>,
+    /// AI while its pane is open; dropping it ends its snapshot poll.
+    ai: Option<(Entity<AiPane>, Subscription)>,
+    /// 게시판 or 사이버캠퍼스 while its pane is open; dropping them ends
+    /// their polls.
+    boards: Option<BoardPanes>,
+    /// A settings change is running.
+    pub(crate) busy: bool,
+    /// 데이터 및 정보's 오래된 공지 정리 select, made when the pane first
+    /// renders, and whether its 설치 방법 steps are open.
+    pub(crate) auto_trash: Option<TrashSelect>,
+    pub(crate) update_steps_open: bool,
+    pub(crate) update_pane_open: bool,
+    /// The `cli` state the PATH command was last synced for, and the result
+    /// once that sync is done (`cli::path_command`).
+    cli_command_for: Option<bool>,
+    pub(crate) cli_command: Option<crate::cli::path_command::Status>,
+    /// Clicks that arrived before the snapshot, routed once it loads, and
+    /// those kept while the setup flow shows, routed when it ends.
+    pending: Deferred,
+    /// The first-run setup flow, shown in place of the shell while set.
+    pub(crate) setup: Option<Setup>,
+    /// The notice, day or room of the click that opened this page, for the
+    /// page to open (#346–#349); cleared when the user changes page.
+    route: Option<Route>,
+    pub(crate) backup: Entity<BackupPane>,
+    calendar: Entity<Calendar>,
+    _calendar_subscription: Subscription,
+    /// The open notice, shown in place of its page until it is closed or
+    /// the page changes.
+    reader: Option<(Entity<NoticeReader>, Subscription)>,
+    /// The list page under the reader, made when a list page first renders.
+    list: Option<(Entity<ArchiveList>, Subscription)>,
+    /// 오늘, kept under the reader as long as it is the current page.
+    today: Option<(Entity<Today>, [Subscription; 2])>,
+    /// 과제·마감 reads its stored rows on entry and ticks only while shown.
+    tasks_page: Option<(Entity<TasksPage>, Subscription)>,
+    /// 열람실 keeps its own drafts and observation timers only while shown.
+    studium: Option<(Entity<StudiumPage>, Subscription)>,
+    /// 식단 reads the stored menu weeks on entry, only while shown.
+    meals: Option<(Entity<MealsPage>, Subscription)>,
+    /// Where the page was scrolled when a row opened the reader.
+    page_offset: Option<Point<Pixels>>,
+    scroll: ScrollHandle,
+    /// The sidebar's entry list, scrolled to the entry keyboard focus reaches.
+    sidebar_scroll: ScrollHandle,
+    /// The sidebar entries' tab stops, by entry id.
+    sidebar_focus: a11y::Handles<ElementId>,
+    /// The skip link's tab stop, the window's first.
+    skip_focus: FocusHandle,
+    /// The page column: focusable, never a tab
+    /// stop; the skip link and every page change move keyboard focus here.
+    main_focus: FocusHandle,
+    /// The open settings pane's title (focusable,
+    /// never a tab stop), where opening a pane from elsewhere moves focus.
+    pub(crate) pane_title_focus: FocusHandle,
+    /// The destination of 업데이트 보기 in 데이터 및 정보.
+    pub(crate) about_focus: FocusHandle,
+    /// Where focus goes on the next render, once the page it lands on has
+    /// been made.
+    focus_to: Option<PageFocus>,
+    /// The element that opened the reader and the notice it shows: focus
+    /// returns there when the reader closes.
+    reader_return: Option<(a11y::Opener, i64)>,
+    /// The body last drawn (its entrance key and the page under it) and
+    /// how it entered, so the next swap knows which way it goes.
+    body: (String, Page, Enter),
+    _appearance: Subscription,
+    _activation: Subscription,
+    /// Moves focus to the page column when the focused element stops
+    /// rendering (`a11y::keep_focus_drawn`).
+    _focus_lost: Subscription,
+    _update_announcement: Option<Subscription>,
+    _poll: Task<()>,
+}
+
+impl MainWindow {
+    #[cfg(test)]
+    pub(crate) fn page_scroll_offset(&self) -> Point<Pixels> {
+        self.scroll.offset()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn reader_for_test(&self) -> Option<Entity<NoticeReader>> {
+        self.reader.as_ref().map(|(reader, _)| reader.clone())
+    }
+
+    /// The open list page, for view tests that hand it a page.
+    #[cfg(test)]
+    pub(crate) fn archive_list(&self) -> Option<&Entity<ArchiveList>> {
+        self.list.as_ref().map(|(list, _)| list)
+    }
+
+    #[cfg(all(test, target_os = "macos"))]
+    pub(crate) fn notifications_pane_for_test(
+        &self,
+    ) -> Option<Entity<crate::settings::proactive::ProactivePane>> {
+        self.proactive
+            .as_ref()
+            .map(|panes| panes.notifications.clone())
+    }
+
+    pub(super) fn new(page: Page, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        // Neither follows the OS on its own.
+        let appearance = cx.observe_window_appearance(window, |_, _, cx| theme::refresh(cx));
+        let activation = cx.observe_window_activation(window, |this, window, cx| {
+            if window.is_window_active() {
+                motion::follow_os(cx);
+                if let Some((page, _)) = &this.tasks_page {
+                    page.update(cx, |page, cx| page.tick(cx));
+                }
+                if let Some((page, _)) = &this.studium {
+                    page.update(cx, |page, cx| page.tick(cx));
+                }
+                // The open notifications part rereads the OS permission,
+                // which may have been answered outside the window.
+                let setup = this.setup.as_ref().and_then(Setup::notifications_pane);
+                for pane in this
+                    .proactive
+                    .as_ref()
+                    .map(|panes| &panes.notifications)
+                    .into_iter()
+                    .chain(setup)
+                {
+                    pane.update(cx, |pane, cx| pane.window_activated(cx));
+                }
+            }
+        });
+        let scroll = ScrollHandle::new();
+        let calendar = cx.new(|cx| Calendar::new(scroll.clone(), cx));
+        let calendar_subscription = cx.subscribe_in(
+            &calendar,
+            window,
+            |this, _, event, window, cx| match event {
+                CalendarEvent::Open(id) => this.open_row(*id, a11y::Opener::record(window, cx), cx),
+                CalendarEvent::Tasks => {
+                    this.navigate(Page::Tasks, String::new(), String::new(), cx)
+                }
+            },
+        );
+        let mut this = Self {
+            page,
+            snapshot: None,
+            summary: None,
+            sources: Arc::default(),
+            groups: Vec::new(),
+            courses: Vec::new(),
+            tasks: Arc::default(),
+            sync: None,
+            feed: None,
+            scope: String::new(),
+            scope_category: String::new(),
+            context_generation: 0,
+            context_refreshing: false,
+            context_error: None,
+            status_error: None,
+            error: None,
+            notice: None,
+            notice_key: 0,
+            proactive: None,
+            reveal_history: false,
+            personalization: None,
+            ai: None,
+            boards: None,
+            busy: false,
+            auto_trash: None,
+            update_steps_open: false,
+            update_pane_open: false,
+            cli_command_for: None,
+            cli_command: None,
+            pending: {
+                let mut pending = Deferred::default();
+                if cx.has_global::<PendingRoute>() {
+                    pending.keep(cx.remove_global::<PendingRoute>().0);
+                }
+                pending
+            },
+            setup: None,
+            route: None,
+            backup: cx.new(BackupPane::new),
+            calendar,
+            _calendar_subscription: calendar_subscription,
+            reader: None,
+            list: None,
+            today: None,
+            tasks_page: None,
+            studium: None,
+            meals: None,
+            page_offset: None,
+            scroll,
+            sidebar_scroll: ScrollHandle::new(),
+            sidebar_focus: a11y::Handles::default(),
+            // Its negative index sorts it before every other tab stop (GPUI
+            // orders tab stops by index, then by paint order).
+            skip_focus: cx.focus_handle().tab_index(-1).tab_stop(true),
+            main_focus: cx.focus_handle(),
+            pane_title_focus: cx.focus_handle(),
+            about_focus: cx.focus_handle(),
+            focus_to: None,
+            reader_return: None,
+            body: (String::new(), Page::Today, Enter::fade(motion::ENTRY_FADE)),
+            _appearance: appearance,
+            _activation: activation,
+            _focus_lost: a11y::keep_focus_drawn(window, cx, |this: &Self, cx| {
+                this.fallback_focus(cx)
+            }),
+            _update_announcement: updater_configured(cx).then(|| {
+                read_update_announcement(cx);
+                cx.observe_global::<UpdateAnnouncement>(|_, cx| cx.notify())
+            }),
+            _poll: cx.spawn(async move |this, cx| Self::poll(this, cx).await),
+        };
+        this.load(None, cx);
+        if !cx.has_global::<ActivationsRead>() {
+            cx.set_global(ActivationsRead);
+            this.read_activations(cx);
+        }
+        this
+    }
+}
+
+impl MainWindow {
+    pub(crate) fn clock(&self) -> ClockFormat {
+        self.snapshot
+            .as_ref()
+            .map_or(ClockFormat::Twelve, |snapshot| {
+                ClockFormat::from_setting(&snapshot.settings.clock_format)
+            })
+    }
+
+    /// Hands the reader the extension switches and clock setting.
+    pub(crate) fn sync_reader(&mut self, cx: &mut Context<Self>) {
+        let enabled = self.enabled();
+        let clock = self.clock();
+        if let Some((reader, _)) = &self.reader {
+            let enabled = enabled.clone();
+            reader.update(cx, |reader, cx| reader.update_settings(enabled, clock, cx));
+        }
+        if let Some((list, _)) = &self.list {
+            list.update(cx, |list, cx| list.update_settings(enabled, clock, cx));
+        }
+    }
+
+    /// Shows `notice` as the page's save notice, animating it again.
+    pub(crate) fn announce(&mut self, notice: &'static str, cx: &mut Context<Self>) {
+        self.set_notice(Some(notice.into()));
+        cx.notify();
+    }
+
+    /// Sets the save notice; a new one animates again, even with the same
+    /// text.
+    fn set_notice(&mut self, notice: Option<SharedString>) {
+        if notice.is_some() {
+            self.notice_key += 1;
+        }
+        self.notice = notice;
+    }
+
+    /// Writes or removes the PATH command when the `cli` switch differs from
+    /// the last sync, off the UI thread. A result for a state the switch has
+    /// since left is dropped; the next launch syncs again anyway.
+    fn sync_cli_command(&mut self, cx: &mut Context<Self>) {
+        let on = self.enabled().contains(&rhythm_core::extensions::CLI);
+        if self.cli_command_for == Some(on) {
+            return;
+        }
+        self.cli_command_for = Some(on);
+        self.cli_command = None;
+        cx.spawn(async move |this, cx| {
+            let status = cx
+                .background_spawn(async move { crate::cli::path_command::sync(on) })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                if this.cli_command_for == Some(on) {
+                    this.cli_command = Some(status);
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    pub(crate) fn enabled(&self) -> Vec<&'static str> {
+        self.snapshot.as_ref().map_or_else(Vec::new, |snapshot| {
+            snapshot
+                .extensions
+                .iter()
+                .filter(|extension| extension.enabled)
+                .map(|extension| extension.id)
+                .collect()
+        })
+    }
+
+    /// Reads the settings snapshot after making
+    /// `change`; a saved setting or extension switch
+    /// shows the save notice.
+    pub(crate) fn load(&mut self, change: Option<Change>, cx: &mut Context<Self>) {
+        self.busy = change.is_some();
+        let notice = match &change {
+            Some(Change::Save(_)) => Some(settings::SAVED),
+            Some(Change::Extension(..)) => Some(settings::EXTENSIONS_SAVED),
+            _ => None,
+        };
+        if change.is_some() {
+            self.notice = None;
+            self.error = None;
+        }
+        let task = cx.global::<Backend>().run(move |app| async move {
+            let snapshot = match change {
+                Some(Change::Save(settings)) => app.settings().save(settings).await?,
+                Some(Change::Extension(id, enabled)) => {
+                    // If the login item cannot be removed, the extension stays on.
+                    if settings::clears_login_item(id, enabled) {
+                        crate::autostart::change(&app, false).await?;
+                    }
+                    app.settings().set_extension(id, enabled).await?
+                }
+                None => app.settings().snapshot().await?,
+            };
+            Ok((snapshot, app.backup().restore_outcome()))
+        });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            let _ = this.update(cx, |this, cx| {
+                this.busy = false;
+                match result {
+                    Ok((snapshot, restore_outcome)) => {
+                        if !cx.has_global::<RestoreAnnouncement>() {
+                            cx.set_global(RestoreAnnouncement(restore_outcome));
+                        }
+                        if let Some(notice) = notice {
+                            this.set_notice(Some(notice.into()));
+                        }
+                        if setup::opens(snapshot.onboarding_completed, this.snapshot.is_none()) {
+                            this.setup = Some(Setup::new(cx));
+                        }
+                        this.snapshot = Some(snapshot);
+                        this.error = None;
+                        // On first load, the archive counts decide whether a
+                        // nonempty Trash page can stay open.
+                        if this.page != Page::Trash || this.summary.is_some() {
+                            this.leave_unreachable();
+                        }
+                        this.sync_reader(cx);
+                        // The extensions decide the sidebar's sections.
+                        this.refresh_context(cx);
+                        this.sync_cli_command(cx);
+                        for route in this.pending.take() {
+                            this.follow(route, cx);
+                        }
+                    }
+                    Err(error) => this.error = Some(reader::archive_error(&error).into()),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Whether whole-settings saves wait: one is running.
+    pub(crate) fn settings_locked(&self) -> bool {
+        self.busy
+    }
+}
+
+/// Where [`MainWindow::apply_focus`] moves focus.
+enum PageFocus {
+    /// The page column, after a page change.
+    Main,
+    /// The open settings pane's title.
+    PaneTitle,
+    /// The 정보 heading, after 업데이트 보기 opens 데이터 및 정보.
+    About,
+    /// After the reader closed: the element that opened it, else notice
+    /// `notice`'s row, else the page's heading.
+    Return { opener: a11y::Opener, notice: i64 },
+}
+
+/// A settings change [`MainWindow::load`] makes before reading again.
+pub(crate) enum Change {
+    /// The general settings, saved whole.
+    Save(Settings),
+    Extension(&'static str, bool),
+}
