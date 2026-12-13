@@ -8,7 +8,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 mod ranking;
 mod topics;
 use ranking::*;
-pub use topics::*;
+pub(super) use topics::*;
 
 const EXPLICIT_INTEREST_LIMIT: i64 = 50;
 const MAX_ALIASES: usize = 12;
@@ -149,7 +149,7 @@ fn current_activity_sequence(tx: &Transaction<'_>) -> Result<i64, String> {
     .map_err(|e| e.to_string())
 }
 
-pub fn next_activity_sequence(tx: &Transaction<'_>) -> Result<i64, String> {
+pub(super) fn next_activity_sequence(tx: &Transaction<'_>) -> Result<i64, String> {
     tx.execute(
         "UPDATE personalization_activity SET sequence=sequence+1 WHERE id=1",
         [],
@@ -158,7 +158,7 @@ pub fn next_activity_sequence(tx: &Transaction<'_>) -> Result<i64, String> {
     current_activity_sequence(tx)
 }
 
-pub fn insert_evidence(
+pub(super) fn insert_evidence(
     tx: &Transaction<'_>,
     document_id: i64,
     kind: &str,
