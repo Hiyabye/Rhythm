@@ -210,3 +210,54 @@ fn a_utc_time_at_seoul_midnight_starts_that_day() {
     assert_eq!(span("zero"), ("2026-03-02", "2026-03-02"));
     assert_eq!(span("start"), ("2026-03-02", "2026-03-02"));
 }
+
+#[test]
+fn days_stay_within_1900_to_2200_and_spans_under_a_year() {
+    let date = |value: &str| day("DTSTART;VALUE=DATE", value).map(|(d, _)| d.to_string());
+    assert_eq!(date("19000101").as_deref(), Some("1900-01-01"));
+    assert_eq!(date("22001231").as_deref(), Some("2200-12-31"));
+    assert_eq!(date("20240229").as_deref(), Some("2024-02-29"));
+    for value in [
+        "18991231", "22010101", "21000229", "20261301", "20260001", "20260100",
+    ] {
+        assert_eq!(date(value), None, "{value}");
+    }
+    // A UTC time after 15:00 moves to the next Seoul day, which must be in range too.
+    let timed = |value: &str| day("DTSTART", value).map(|(d, m)| (d.to_string(), m));
+    assert_eq!(
+        timed("20241231T150000Z"),
+        Some(("2025-01-01".to_owned(), true))
+    );
+    assert_eq!(
+        timed("20240228T160000Z"),
+        Some(("2024-02-29".to_owned(), false))
+    );
+    assert_eq!(timed("22001231T150000Z"), None);
+    assert_eq!(
+        timed("22001231T145959Z"),
+        Some(("2200-12-31".to_owned(), false))
+    );
+    let before = |value: &str| {
+        let (date, _) = day("DTSTART;VALUE=DATE", value).unwrap();
+        previous_day(date).map(|d| d.to_string())
+    };
+    assert_eq!(before("19000101"), None);
+    assert_eq!(before("20240301").as_deref(), Some("2024-02-29"));
+
+    // 365 days after the start is the longest span; 366 is refused.
+    let parsed = parse(&with_filler(&[
+        "UID:longest\nSUMMARY:최장\nDTSTART;VALUE=DATE:20240101\nDTEND;VALUE=DATE:20250101",
+        "UID:over\nSUMMARY:초과\nDTSTART;VALUE=DATE:20240101\nDTEND;VALUE=DATE:20250102",
+        "UID:edge\nSUMMARY:경계\nDTSTART;VALUE=DATE:19000101\nDTEND;VALUE=DATE:19000101",
+    ]))
+    .unwrap();
+    let longest = parsed.events.iter().find(|e| e.uid == "longest").unwrap();
+    assert_eq!(
+        (longest.start_day.as_str(), longest.end_day.as_str()),
+        ("2024-01-01", "2024-12-31")
+    );
+    assert!(parsed.events.iter().all(|e| e.uid != "over"));
+    // DTEND 1900-01-01 is exclusive, so its last day (1899-12-31) is out of range.
+    assert!(parsed.events.iter().all(|e| e.uid != "edge"));
+    assert_eq!(parsed.skipped, 2);
+}

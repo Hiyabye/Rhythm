@@ -143,6 +143,40 @@ fn titles_name_a_monday_to_sunday_week_near_publication() {
 }
 
 #[test]
+fn day_edges_parse_format_and_window_as_before() {
+    let text = |value: &str| parse_day(value).map(format_day);
+    assert_eq!(text("0000-01-01").as_deref(), Some("0000-01-01"));
+    assert_eq!(text("+202-01-01").as_deref(), Some("0202-01-01"));
+    assert_eq!(text("2026-+1-05").as_deref(), Some("2026-01-05"));
+    assert_eq!(text("-202-01-01").as_deref(), Some("-0202-01-01"));
+    for value in [
+        "2026-11-23 ",
+        "2026/11/23",
+        "2026-13-01",
+        "2026-11-31",
+        "26-11-23",
+    ] {
+        assert_eq!(text(value), None, "{value}");
+    }
+    assert_eq!(
+        korean_day("2024-02-28T15:00:00.000Z").as_deref(),
+        Some("2024-02-29")
+    );
+    assert_eq!(
+        korean_day("2026-02-28T15:00:00.000Z").as_deref(),
+        Some("2026-03-01")
+    );
+    // The week may start at most 45 days from publication.
+    let week = |published: &str| {
+        title_week("11월 23일 ~ 11월 29일 식단", parse_day(published).unwrap()).map(format_day)
+    };
+    assert_eq!(week("2026-10-09").as_deref(), Some("2026-11-23"));
+    assert_eq!(week("2026-10-08"), None);
+    assert_eq!(week("2027-01-07").as_deref(), Some("2026-11-23"));
+    assert_eq!(week("2027-01-08"), None);
+}
+
+#[test]
 fn dates_round_trip_and_korea_is_nine_hours_ahead() {
     for text in [
         "1970-01-01",

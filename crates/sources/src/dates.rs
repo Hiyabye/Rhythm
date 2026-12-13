@@ -6,7 +6,7 @@
 //! Classification is lexical: it decides deadline vs. other date from nearby
 //! Korean keywords, not from meaning. A range that ends in a deadline is a start
 //! and a deadline; any other range is one multi-day date.
-use chrono::{Datelike, NaiveDate};
+use jiff::civil::Date;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
@@ -312,7 +312,7 @@ fn without_eligibility(text: &str) -> String {
 
 /// 0 = 일 … 6 = 토, of a date `valid` accepted.
 fn weekday_of(date: (u32, u32, u32)) -> u32 {
-    civil(date).map_or(0, |date| date.weekday().num_days_from_sunday())
+    civil(date).map_or(0, |date| date.weekday().to_sunday_zero_offset() as u32)
 }
 
 #[derive(PartialEq)]
@@ -949,8 +949,13 @@ fn resolve(
     Some(date)
 }
 
-fn civil((year, month, day): (u32, u32, u32)) -> Option<NaiveDate> {
-    NaiveDate::from_ymd_opt(year.try_into().ok()?, month, day)
+fn civil((year, month, day): (u32, u32, u32)) -> Option<Date> {
+    Date::new(
+        year.try_into().ok()?,
+        month.try_into().ok()?,
+        day.try_into().ok()?,
+    )
+    .ok()
 }
 
 fn valid(date: (u32, u32, u32)) -> bool {
@@ -971,8 +976,7 @@ fn month_days(year: u32, month: u32) -> u32 {
 /// Days since 1970-01-01 of a date `valid` accepted.
 fn day_number(date: (u32, u32, u32)) -> i64 {
     civil(date).map_or(0, |date| {
-        // `NaiveDate::default()` is 1970-01-01.
-        date.signed_duration_since(NaiveDate::default()).num_days()
+        i64::from((date - Date::constant(1970, 1, 1)).get_days())
     })
 }
 
