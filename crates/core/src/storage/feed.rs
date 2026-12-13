@@ -11,8 +11,8 @@
 //! mirror for good.
 use super::{
     archive::{
-        check_article, drop_local_vectors, insert_resource, meaningful_hash, public_url, valid_id,
-        valid_reference, web_url,
+        check_article, drop_local_vectors, insert_resource, meaningful_hash, public_url,
+        unused_files, valid_id, valid_reference, web_url,
     },
     notice_dates, proactive, Store, NOTICE_MISSING,
 };
@@ -318,7 +318,7 @@ impl Store {
                 )
                 .map_err(|e| e.to_string())?;
         }
-        applied.orphaned = unused(&transaction, std::mem::take(&mut applied.orphaned))?;
+        applied.orphaned = unused_files(&transaction, std::mem::take(&mut applied.orphaned))?;
         // Weeks that ended more than 7 days ago in Korea (FEED.md, `meal.week`).
         transaction
             .execute(
@@ -665,25 +665,6 @@ fn upsert(
     Ok(true)
 }
 
-/// The given resource files that no remaining row uses. Files are
-/// content-addressed, so another notice may still use one.
-fn unused(connection: &Connection, paths: Vec<String>) -> Result<Vec<String>, String> {
-    let mut orphaned = Vec::new();
-    for path in paths {
-        let used: bool = connection
-            .query_row(
-                "SELECT EXISTS(SELECT 1 FROM resources WHERE local_path=?1)",
-                [&path],
-                |row| row.get(0),
-            )
-            .map_err(|e| e.to_string())?;
-        if !used && !orphaned.contains(&path) {
-            orphaned.push(path);
-        }
-    }
-    Ok(orphaned)
-}
-
 /// The feed's `revision_hash` of a fetched article, as the collector computes it.
 pub fn article_revision_hash(article: &ArticleInput) -> String {
     let resources: Vec<(&str, &str, &str)> = article
@@ -907,7 +888,7 @@ impl Store {
         // feed's vector stays until the feed describes a newer revision.
         drop_local_vectors(&transaction, document_id, revision)?;
         notice_dates::extract(&transaction, document_id)?;
-        filled.orphaned = unused(&transaction, std::mem::take(&mut filled.orphaned))?;
+        filled.orphaned = unused_files(&transaction, std::mem::take(&mut filled.orphaned))?;
         transaction.commit().map_err(|e| e.to_string())?;
         Ok(filled)
     }

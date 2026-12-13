@@ -164,20 +164,7 @@ impl Store {
             )
             .map_err(|e| e.to_string())?;
         }
-        // Files are content-addressed, so another notice may share one.
-        let mut orphaned = Vec::new();
-        for path in paths {
-            let used: bool = tx
-                .query_row(
-                    "SELECT EXISTS(SELECT 1 FROM resources WHERE local_path=?1)",
-                    [&path],
-                    |row| row.get(0),
-                )
-                .map_err(|e| e.to_string())?;
-            if !used {
-                orphaned.push(path);
-            }
-        }
+        let orphaned = super::archive::unused_files(&tx, paths)?;
         tx.commit().map_err(|e| e.to_string())?;
         // The deletion is committed: a failed recompute must not turn it into
         // an error that drops the orphan list. The next recompute catches up.

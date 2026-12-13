@@ -154,6 +154,28 @@ pub(super) fn insert_resource(
         .map_err(|e| e.to_string())?;
     Ok(())
 }
+/// The given resource files that no remaining row uses. Files are
+/// content-addressed, so another notice may still use one.
+pub(super) fn unused_files(
+    connection: &Connection,
+    paths: Vec<String>,
+) -> Result<Vec<String>, String> {
+    let mut orphaned = Vec::new();
+    for path in paths {
+        let used: bool = connection
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM resources WHERE local_path=?1)",
+                [&path],
+                |row| row.get(0),
+            )
+            .map_err(|e| e.to_string())?;
+        if !used && !orphaned.contains(&path) {
+            orphaned.push(path);
+        }
+    }
+    Ok(orphaned)
+}
+
 /// Drops the local model's vectors and classifications of a revision whose
 /// body was filled in place, so classification recomputes them from the body.
 pub(super) fn drop_local_vectors(
