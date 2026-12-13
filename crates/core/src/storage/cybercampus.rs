@@ -360,8 +360,9 @@ impl Store {
             .map(|_| ())
             .map_err(|e| e.to_string())
     }
-    /// Every stored item, those with a deadline first (soonest first), then
-    /// the rest; the caller picks the open ones (`CybercampusTask::open`).
+    /// Every stored item, those with a deadline first (soonest first, a
+    /// day-only deadline at the end of its day as `kst_instant` reads it),
+    /// then the rest; the caller picks the open ones (`CybercampusTask::open`).
     pub fn cybercampus_tasks(&self) -> Result<Vec<CybercampusTask>, String> {
         let mut statement = self
             .connection
@@ -369,7 +370,9 @@ impl Store {
                 "SELECT t.course_key,c.name,t.category,t.item_id,t.label,t.title,t.week,t.opens_at,
                    t.due_at,t.late_due_at,t.status,t.submitted_at,t.pending,t.updated_at
                  FROM cybercampus_tasks t JOIN cybercampus_courses c ON c.course_key=t.course_key
-                 ORDER BY t.due_at IS NULL, t.due_at, c.name, t.title, t.course_key, t.category, t.item_id
+                 ORDER BY t.due_at IS NULL,
+                   CASE WHEN length(t.due_at)=10 THEN t.due_at||'T23:59:59' ELSE t.due_at||':00' END,
+                   c.name, t.title, t.course_key, t.category, t.item_id
                  LIMIT 1000",
             )
             .map_err(|e| e.to_string())?;
@@ -571,6 +574,33 @@ mod tests {
             .map(|t| t.item_id)
             .collect::<Vec<_>>();
         assert_eq!(ids, ["a", "b"]);
+    }
+
+    #[test]
+    fn a_day_only_deadline_sorts_at_the_end_of_its_day() {
+        let (_directory, store) = crate::storage::temp_store();
+        store
+            .cybercampus_set_courses(&[course("K1", "운영체제")])
+            .unwrap();
+        store
+            .cybercampus_replace_tasks(
+                "K1",
+                &[
+                    task("day", Some("2026-12-01")),
+                    task("evening", Some("2026-12-01T18:00")),
+                    task("next", Some("2026-12-02T09:00")),
+                    task("none", None),
+                ],
+            )
+            .unwrap();
+        let ids = store
+            .cybercampus_tasks()
+            .unwrap()
+            .into_iter()
+            .map(|t| t.item_id)
+            .collect::<Vec<_>>();
+        // `2026-12-01` means 23:59:59 that day, after 18:00.
+        assert_eq!(ids, ["evening", "day", "next", "none"]);
     }
 
     #[test]
