@@ -1,4 +1,4 @@
-use super::{trash::NOT_TRASHED, Store};
+use super::{trash::NOT_TRASHED, Store, NOW};
 use rusqlite::{params, Connection, OptionalExtension, Row};
 use serde::{Deserialize, Serialize};
 
@@ -15,7 +15,6 @@ pub(crate) const QUIET_HOURS_REASON: &str = "조용한 시간에는 알림을 �
 // no notifications. Notice content is never copied; events reference
 // documents/document_revisions and every method releases its transaction
 // before returning.
-const NOW: &str = "strftime('%Y-%m-%dT%H:%M:%fZ','now')";
 const MIN_SCHEDULER_INTERVAL: u32 = 15;
 const MAX_SCHEDULER_INTERVAL: u32 = 720;
 const MIN_SCHEDULER_RETRY: u32 = 5;

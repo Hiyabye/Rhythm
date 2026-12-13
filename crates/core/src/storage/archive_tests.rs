@@ -3278,7 +3278,7 @@ fn sync_modes_and_source_statuses_keep_their_names() {
 
 #[test]
 fn image_placeholders_are_whole_alt_leftovers_only() {
-    use super::archive::without_image_placeholders as clean;
+    use super::archive::excerpt::without_image_placeholders as clean;
     assert_eq!(
         clean("external_image ● 공모 주제: 환경"),
         "● 공모 주제: 환경"

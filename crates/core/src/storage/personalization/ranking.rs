@@ -1,6 +1,6 @@
 //! Deterministic candidate retrieval, scoring and recommendation reasons.
 use super::*;
-use crate::storage::archive::without_image_placeholders;
+use crate::storage::archive::excerpt::without_image_placeholders;
 use crate::storage::intelligence::{
     cosine, decode_vector, vector_join, FEED_MODEL, HAS_VECTOR, LATEST_REVISION, VECTOR_COLUMNS,
 };

@@ -47,13 +47,16 @@ macro_rules! sql_text_enum {
 }
 pub(crate) use sql_text_enum;
 
+/// The current UTC time as every stored timestamp writes it.
+const NOW: &str = "strftime('%Y-%m-%dT%H:%M:%fZ','now')";
+
 mod archive;
 pub mod calendar;
 pub mod cybercampus;
 pub mod feed;
 #[cfg(test)]
 mod feed_tests;
-pub use archive::search_terms;
+pub use archive::search::search_terms;
 pub(crate) use archive::NOTICE_MISSING;
 #[cfg(test)]
 mod archive_tests;
