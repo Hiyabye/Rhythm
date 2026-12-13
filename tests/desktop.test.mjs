@@ -445,7 +445,7 @@ test('app contains the executable, plist, icon, llama.cpp and all notices', opti
   assert.equal(readlinkSync(join(llama, 'libllama.dylib')), 'libllama.1.dylib');
 
   const expected = new Map([['Rhythm-GPL-3.0.txt', 'LICENSE']]);
-  for (const name of ['Interlude-OFL.txt', 'eclass-cli-MIT.txt', 'chrono-LICENSE.txt',
+  for (const name of ['Interlude-OFL.txt', 'eclass-cli-MIT.txt', 'jiff-MIT.txt',
     'encoding_rs-NOTICE.txt', 'native-tls-MIT.txt', 'hyper-tls-MIT.txt', 'tokio-native-tls-MIT.txt',
     'mac-usernotifications-MIT.txt', 'mac-usernotifications-Apache-2.0.txt',
     'tray-icon-MIT.txt', 'tray-icon-Apache-2.0.txt', 'llama.cpp-MIT.txt',

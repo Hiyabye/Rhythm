@@ -20,7 +20,6 @@ use crate::{
         widgets::Choice,
     },
 };
-use chrono::{DateTime, Utc};
 use gpui_kit::{
     component::{
         input::{InputEvent, InputState},
@@ -28,6 +27,7 @@ use gpui_kit::{
     },
     *,
 };
+use jiff::Timestamp;
 use model::*;
 use rhythm_core::{
     app::App as Rhythm,
@@ -223,7 +223,7 @@ pub(crate) struct StudiumPage {
     mini_error: Option<String>,
     notification: NotificationContext,
     clock: ClockFormat,
-    now: DateTime<Utc>,
+    now: Timestamp,
     inputs: [Entity<InputState>; 4],
     /// Last committed or programmatically assigned values. The live buffers
     /// can contain IME marked text that has yet to emit a Change.
@@ -328,7 +328,7 @@ impl StudiumPage {
             mini_error: None,
             notification: NotificationContext::default(),
             clock,
-            now: Utc::now(),
+            now: Timestamp::now(),
             inputs,
             input_values: Default::default(),
             enter: Default::default(),
@@ -353,7 +353,7 @@ impl StudiumPage {
     }
 
     pub(crate) fn tick(&mut self, cx: &mut Context<Self>) {
-        self.now = Utc::now();
+        self.now = Timestamp::now();
         cx.notify();
     }
 

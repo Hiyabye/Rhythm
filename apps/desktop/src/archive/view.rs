@@ -17,7 +17,6 @@ use crate::{
     sidebar,
     theme::{self, radius, text, Palette},
 };
-use chrono::{Days, NaiveDate};
 use gpui_kit::{
     base::Disableable as _,
     component::{
@@ -30,6 +29,7 @@ use gpui_kit::{
     prelude::FluentBuilder as _,
     *,
 };
+use jiff::{civil::Date, ToSpan as _};
 use rhythm_core::{
     archive::model::{DocumentItem, SourceInfo},
     extensions,
@@ -560,7 +560,7 @@ impl ArchiveList {
             .collect();
         // Read when the list renders, so a page left open past midnight
         // relabels on its next refresh.
-        let today = crate::clock::local_now().date_naive();
+        let today = crate::clock::local_now().date();
         fold_rows(&ids, &duplicates, &self.expanded)
             .into_iter()
             .filter_map(|row| {
@@ -590,7 +590,7 @@ impl ArchiveList {
         item: &DocumentItem,
         folded: &[&DocumentItem],
         member: bool,
-        today: NaiveDate,
+        today: Date,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
@@ -683,7 +683,7 @@ impl ArchiveList {
         item: &DocumentItem,
         hidden_unread: usize,
         member: bool,
-        today: NaiveDate,
+        today: Date,
         cx: &mut Context<Self>,
     ) -> a11y::Node {
         let palette = theme::palette(cx);
@@ -703,8 +703,8 @@ impl ArchiveList {
             .iter()
             .find(|deadline| deadline.document_id == id);
         let soon = today
-            .checked_add_days(Days::new(3))
-            .map(|day| day.format("%Y-%m-%d").to_string())
+            .checked_add(3.days())
+            .map(|day| day.to_string())
             .unwrap_or_default();
         let left = match (self.selecting, member) {
             (true, _) => px(12.),

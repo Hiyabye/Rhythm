@@ -2,21 +2,21 @@
 //! Days are Korean dates as plain `YYYY-MM-DD`.
 
 use crate::clock::{wall_time, ClockFormat};
-use chrono::{Datelike as _, NaiveDate, TimeDelta};
+use jiff::{civil::Date, ToSpan as _};
 use rhythm_core::storage::meals::{Meal, MealCell, MealDay, MealWeek, Meals};
 
 pub(super) const WEEKDAYS: [&str; 7] = ["월", "화", "수", "목", "금", "토", "일"];
 
-pub(super) fn shift(day: NaiveDate, days: i64) -> NaiveDate {
-    day + TimeDelta::days(days)
+pub(super) fn shift(day: Date, days: i64) -> Date {
+    day + days.days()
 }
 
 /// Monday is 0, Sunday 6.
-pub(super) fn weekday(day: NaiveDate) -> usize {
-    day.weekday().num_days_from_monday() as usize
+pub(super) fn weekday(day: Date) -> usize {
+    day.weekday().to_monday_zero_offset() as usize
 }
 
-pub(super) fn monday(day: NaiveDate) -> NaiveDate {
+pub(super) fn monday(day: Date) -> Date {
     shift(day, -(weekday(day) as i64))
 }
 
@@ -33,7 +33,7 @@ pub(super) fn short(day: &str) -> String {
 }
 
 /// The toolbar heading: the week from `start` to its Sunday.
-pub(super) fn range(start: NaiveDate) -> String {
+pub(super) fn range(start: Date) -> String {
     format!(
         "{} – {}",
         short(&start.to_string()),
@@ -43,9 +43,9 @@ pub(super) fn range(start: NaiveDate) -> String {
 
 /// Today's week and only the week right after it; no other week stands in
 /// for a missing one.
-pub(super) fn weeks(meals: &Meals, today: NaiveDate) -> (Option<&MealWeek>, Option<&MealWeek>) {
+pub(super) fn weeks(meals: &Meals, today: Date) -> (Option<&MealWeek>, Option<&MealWeek>) {
     let monday = monday(today);
-    let find = |day: NaiveDate| {
+    let find = |day: Date| {
         let day = day.to_string();
         meals.weeks.iter().find(|week| week.week == day)
     };
@@ -54,7 +54,7 @@ pub(super) fn weeks(meals: &Meals, today: NaiveDate) -> (Option<&MealWeek>, Opti
 
 /// The day a week switch selects: next week's Monday, or today back in this
 /// week.
-pub(super) fn switched_day(next: bool, today: NaiveDate) -> usize {
+pub(super) fn switched_day(next: bool, today: Date) -> usize {
     if next {
         0
     } else {
@@ -166,7 +166,7 @@ mod tests {
     use crate::clock::ClockFormat::{Twelve, TwentyFour};
     use rhythm_core::storage::meals::MealStatus;
 
-    fn date(value: &str) -> NaiveDate {
+    fn date(value: &str) -> Date {
         value.parse().unwrap()
     }
 

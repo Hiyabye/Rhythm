@@ -13,7 +13,6 @@ use crate::{
     settings::widgets::{error_line, group_title, Group, Hint, Row},
     theme,
 };
-use chrono::{DateTime, Datelike as _, Local, TimeZone};
 use gpui_kit::{
     base::Disableable as _,
     component::{
@@ -24,6 +23,7 @@ use gpui_kit::{
     prelude::FluentBuilder as _,
     *,
 };
+use jiff::{tz::TimeZone, Timestamp};
 use rhythm_core::backup::BackupPreview;
 use std::{
     path::PathBuf,
@@ -40,15 +40,15 @@ const PREVIEW_NOTE: &str =
 /// When a backup was made: its Unix seconds as the Korean
 /// numeric date with the time and seconds in the clock format; anything else
 /// as it is.
-fn created_at<Z: TimeZone>(value: &str, format: ClockFormat, zone: &Z) -> String {
+fn created_at(value: &str, format: ClockFormat, zone: &TimeZone) -> String {
     let Some(at) = value
         .parse::<i64>()
         .ok()
-        .and_then(|seconds| DateTime::from_timestamp(seconds, 0))
+        .and_then(|seconds| Timestamp::from_second(seconds).ok())
     else {
         return value.to_owned();
     };
-    let local = at.with_timezone(zone).naive_local();
+    let local = zone.to_datetime(at);
     format!(
         "{}. {}. {}. {}",
         local.year(),
@@ -59,7 +59,7 @@ fn created_at<Z: TimeZone>(value: &str, format: ClockFormat, zone: &Z) -> String
 }
 
 /// The 복원할 백업 확인 line: what the backup holds and when it was made.
-fn preview_line<Z: TimeZone>(preview: &BackupPreview, format: ClockFormat, zone: &Z) -> String {
+fn preview_line(preview: &BackupPreview, format: ClockFormat, zone: &TimeZone) -> String {
     format!(
         "공지 {}건 · 첨부 자료 {}개 ({}) · {}",
         count(preview.documents),
@@ -394,7 +394,7 @@ impl Render for BackupPane {
         });
         let preview_row = self.selected.as_ref().map(|(_, preview)| {
             Row::new("복원할 백업 확인")
-                .detail(preview_line(preview, self.clock, &Local))
+                .detail(preview_line(preview, self.clock, &TimeZone::system()))
                 .detail(PREVIEW_NOTE)
                 .stacked()
                 .control(
@@ -476,7 +476,7 @@ impl Render for BackupPane {
 #[cfg(test)]
 mod tests {
     use super::{created_at, preview_line, BackupPreview, ClockFormat};
-    use chrono::FixedOffset;
+    use jiff::tz::{Offset, TimeZone};
 
     fn preview(created_at: &str) -> BackupPreview {
         BackupPreview {
@@ -492,7 +492,7 @@ mod tests {
 
     #[test]
     fn the_preview_line_counts_the_backup_and_dates_it_in_the_clock_format() {
-        let seoul = FixedOffset::east_opt(9 * 3600).unwrap();
+        let seoul = TimeZone::fixed(Offset::constant(9));
         // 2025-11-29 07:10:05 UTC, 16:10:05 in Seoul.
         let backup = preview("1764400205");
         assert_eq!(
@@ -507,7 +507,7 @@ mod tests {
 
     #[test]
     fn a_creation_time_that_is_not_seconds_is_shown_as_it_is() {
-        let utc = FixedOffset::east_opt(0).unwrap();
+        let utc = TimeZone::UTC;
         assert_eq!(created_at("test", ClockFormat::Twelve, &utc), "test");
         assert_eq!(
             created_at("0", ClockFormat::Twelve, &utc),

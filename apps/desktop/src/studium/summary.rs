@@ -1,7 +1,7 @@
 //! The tray's 열람실 현황 rows and tooltip.
 
-use crate::clock::ClockFormat;
-use chrono::{DateTime, FixedOffset, Timelike as _};
+use crate::clock::{self, ClockFormat, KST};
+use jiff::Timestamp;
 use rhythm_core::studium::model::{RoomStatus, Snapshot};
 
 /// What the tray shows: one row per selected room and the tooltip. Empty
@@ -46,9 +46,9 @@ pub(crate) fn summary_rows(snapshot: &Snapshot, now: i64, format: ClockFormat) -
                 {
                     match &value.result {
                         Some(data) => {
-                            let source = DateTime::parse_from_rfc3339(&data.source_time).ok();
+                            let source = data.source_time.parse::<Timestamp>().ok();
                             let stale = source.as_ref().is_none_or(|time| {
-                                !(-60..=300).contains(&now.saturating_sub(time.timestamp()))
+                                !(-60..=300).contains(&now.saturating_sub(time.as_second()))
                             });
                             let time = source.map_or_else(
                                 || "기준 시각 미확인".into(),
@@ -78,19 +78,16 @@ pub(crate) fn summary_rows(snapshot: &Snapshot, now: i64, format: ClockFormat) -
 }
 
 /// `11/10 00:00` or `11/10 오전 12:00` in Korean time.
-fn seoul_minute(time: DateTime<FixedOffset>, format: ClockFormat) -> String {
-    let local = time.with_timezone(&FixedOffset::east_opt(9 * 3600).unwrap());
+fn seoul_minute(time: Timestamp, format: ClockFormat) -> String {
+    let local = KST.to_datetime(time);
     match format {
-        ClockFormat::TwentyFour => local.format("%m/%d %H:%M").to_string(),
-        ClockFormat::Twelve => {
-            let (afternoon, hour) = local.hour12();
-            format!(
-                "{} {} {hour:02}:{:02}",
-                local.format("%m/%d"),
-                if afternoon { "오후" } else { "오전" },
-                local.minute()
-            )
-        }
+        ClockFormat::TwentyFour => local.strftime("%m/%d %H:%M").to_string(),
+        ClockFormat::Twelve => format!(
+            "{} {} {}",
+            local.strftime("%m/%d"),
+            clock::half(local.time()),
+            local.strftime("%I:%M")
+        ),
     }
 }
 
@@ -272,6 +269,28 @@ mod tests {
         assert_eq!(
             summary_rows(&snapshot, noon, ClockFormat::TwentyFour)[0],
             "로욜라 인벤툼 I · 빈 0석 · 11/09 12:00"
+        );
+    }
+
+    #[test]
+    fn source_times_keep_a_padded_twelve_hour_hour() {
+        let mut snapshot = fixture();
+        snapshot.results[0].result.as_mut().unwrap().source_time = "2026-12-31T15:05:59.9Z".into();
+        let now = at("2026-12-31T15:06:00Z");
+        assert_eq!(
+            summary_rows(&snapshot, now, ClockFormat::Twelve)[0],
+            "로욜라 인벤툼 I · 빈 0석 · 01/01 오전 12:05"
+        );
+        snapshot.results[0].result.as_mut().unwrap().source_time =
+            "2026-12-31T00:05:00+00:00".into();
+        let now = at("2026-12-31T00:06:00Z");
+        assert_eq!(
+            summary_rows(&snapshot, now, ClockFormat::Twelve)[0],
+            "로욜라 인벤툼 I · 빈 0석 · 12/31 오전 09:05"
+        );
+        assert_eq!(
+            summary_rows(&snapshot, now, ClockFormat::TwentyFour)[0],
+            "로욜라 인벤툼 I · 빈 0석 · 12/31 09:05"
         );
     }
 

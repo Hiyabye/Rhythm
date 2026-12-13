@@ -4,7 +4,7 @@
 mod tests;
 
 use crate::clock::{self, ClockFormat};
-use chrono::{DateTime, FixedOffset, Utc};
+use jiff::Timestamp;
 use rhythm_core::{
     notification::permission::Authorization,
     studium::model::{AlertRule, AlertRuleInput, Room, RoomState, RoomStatus, SeatData, Snapshot},
@@ -273,20 +273,20 @@ pub(super) fn join_numbers(numbers: &[u32]) -> String {
     numbers.join(", ")
 }
 
-pub(super) fn stale(source: &str, now: DateTime<Utc>) -> bool {
-    DateTime::parse_from_rfc3339(source).map_or(true, |source| {
-        !(-60_000..=300_000).contains(&(now.timestamp_millis() - source.timestamp_millis()))
+pub(super) fn stale(source: &str, now: Timestamp) -> bool {
+    source.parse::<Timestamp>().map_or(true, |source| {
+        !(-60_000..=300_000).contains(&(now.as_millisecond() - source.as_millisecond()))
     })
 }
 
 pub(super) fn seoul_time(value: Option<&str>, format: ClockFormat) -> String {
-    let Some(at) = value.and_then(|at| DateTime::parse_from_rfc3339(at).ok()) else {
+    let Some(at) = value.and_then(|at| at.parse::<Timestamp>().ok()) else {
         return "확인 불가".into();
     };
-    let seoul = at.with_timezone(&FixedOffset::east_opt(9 * 3600).unwrap());
+    let seoul = clock::KST.to_datetime(at);
     format!(
         "{} {}",
-        seoul.format("%Y/%-m/%-d"),
+        seoul.strftime("%Y/%-m/%-d"),
         clock::time(seoul.time(), true, format)
     )
 }
@@ -398,7 +398,7 @@ pub(super) fn notification_policy_status(
 pub(super) fn favorite_availability(
     favorites: &[u32],
     result: Option<&SeatData>,
-    now: DateTime<Utc>,
+    now: Timestamp,
 ) -> String {
     if favorites.is_empty() {
         return "선호 좌석을 저장하면 확인된 빈 번호를 ★로 강조합니다.".into();

@@ -418,7 +418,7 @@ fn arrow_keys_pan_the_viewport_and_repeat_reset_keeps_keyboard_focus(
                     result: Some(&result),
                     favorites: &[],
                     search: None,
-                    now: chrono::Utc::now(),
+                    now: jiff::Timestamp::now(),
                     clock: ClockFormat::Twelve,
                 },
                 window,

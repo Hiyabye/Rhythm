@@ -20,7 +20,6 @@ use crate::{
     settings::widgets::{error_line, segmented, Segment},
     theme::{self, radius, Palette},
 };
-use chrono::NaiveDate;
 use format::{
     footnote, key_target, monday, range, row_label, rows, shift, short, status, switched_day,
     tab_label, unreadable, weekday, weeks, Row, WEEKDAYS,
@@ -33,6 +32,7 @@ use gpui_kit::{
     prelude::FluentBuilder as _,
     *,
 };
+use jiff::civil::Date;
 use rhythm_core::storage::meals::{MealStatus, MealWeek, Meals};
 
 const LOADING: &str = "식단을 불러오는 중입니다…";
@@ -62,7 +62,7 @@ impl EventEmitter<MealsEvent> for MealsPage {}
 
 struct Loaded {
     meals: Meals,
-    today: NaiveDate,
+    today: Date,
 }
 
 pub(crate) struct MealsPage {
@@ -93,10 +93,8 @@ impl MealsPage {
         let load = cx.spawn(async move |this, cx| {
             let result = read.await.map_err(|error| archive_error(&error));
             let result = result.and_then(|meals| {
-                let today = meals
-                    .today
-                    .parse()
-                    .map_err(|_| "날짜 형식이 올바르지 않습니다.".to_owned())?;
+                let today = crate::clock::day(&meals.today)
+                    .ok_or_else(|| "날짜 형식이 올바르지 않습니다.".to_owned())?;
                 Ok(Loaded { meals, today })
             });
             let _ = this.update(cx, |this, cx| {

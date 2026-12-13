@@ -493,8 +493,8 @@ async fn prepare(app: &Rhythm, start: &Start<'_>, onboarded: bool) -> Result<(),
 /// A complete notice, published `index` days before 2026-11-20.
 fn notice(index: usize, title: &str) -> ArticleInput {
     let external_id = format!("ui-test-{index}");
-    let published = chrono::NaiveDate::from_ymd_opt(2026, 11, 20)
-        .and_then(|day| day.checked_sub_days(chrono::Days::new(index as u64)))
+    let published = jiff::civil::date(2026, 11, 20)
+        .checked_sub(jiff::Span::new().days(index as i64))
         .expect("a publication day");
     ArticleInput {
         canonical_url: format!("https://www.sogang.ac.kr/ko/detail/{external_id}"),
@@ -502,7 +502,7 @@ fn notice(index: usize, title: &str) -> ArticleInput {
         title: title.into(),
         author: Some("학사지원팀".into()),
         category: Some("학사".into()),
-        published_at: published.format("%Y-%m-%d").to_string(),
+        published_at: published.to_string(),
         modified_at: None,
         original: "{\"body\":\"본문\"}".into(),
         unsupported_body: false,

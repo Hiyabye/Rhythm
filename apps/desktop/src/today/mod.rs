@@ -13,9 +13,9 @@ use crate::{
     reader::archive_error,
     tasks::TaskKey,
 };
-use chrono::{Days, NaiveDate};
 use format::{WeekData, WeekLoad};
 use gpui_kit::*;
+use jiff::{civil::Date, ToSpan as _};
 use rhythm_core::{
     archive::model::{ArchiveQuery, SourceInfo},
     extensions,
@@ -43,7 +43,7 @@ pub(crate) struct Today {
     enabled: Vec<&'static str>,
     clock: Option<ClockFormat>,
     tasks: Option<Arc<[CybercampusTask]>>,
-    week_day: Option<NaiveDate>,
+    week_day: Option<Date>,
     week_generation: u64,
     week_load: Option<WeekLoad>,
     week_all_deadlines: bool,
@@ -206,7 +206,7 @@ impl Today {
             return;
         }
         let now = crate::clock::local_now();
-        let day_changed = self.week_day != Some(now.date_naive());
+        let day_changed = self.week_day != Some(now.date());
         if day_changed {
             self.load_week(cx);
         }
@@ -218,7 +218,7 @@ impl Today {
     }
 
     fn load_week(&mut self, cx: &mut Context<Self>) {
-        let today = crate::clock::local_now().date_naive();
+        let today = crate::clock::local_now().date();
         self.week_day = Some(today);
         self.week_generation += 1;
         let generation = self.week_generation;
@@ -226,7 +226,7 @@ impl Today {
         let task = cx.global::<Backend>().run(move |app| async move {
             let from = today.to_string();
             let last = format::week_days(today)[6].to_string();
-            let later = (today + Days::new(62)).to_string();
+            let later = (today + 62.days()).to_string();
             let calendar = app.calendar();
             let query = ArchiveQuery {
                 subscribed_only: true,
@@ -260,7 +260,7 @@ impl Today {
                 if generation != this.week_generation {
                     return;
                 }
-                let Some(data) = load.for_day(crate::clock::local_now().date_naive()) else {
+                let Some(data) = load.for_day(crate::clock::local_now().date()) else {
                     return;
                 };
                 this.week_all_deadlines = data.all_deadlines(this.week_all_deadlines);

@@ -1,47 +1,44 @@
 use crate::{
     clock::{self, ClockFormat},
     reader::{notice_date_kind, notice_date_span},
-    sidebar::kst_instant,
 };
-use chrono::{DateTime, Datelike as _, Days, Months, NaiveDate, Utc};
+use jiff::{civil::Date, Timestamp, ToSpan as _};
 use rhythm_core::storage::{
     calendar::{CalendarTodo, TodoInput},
-    cybercampus::CybercampusTask,
+    cybercampus::{kst_instant, CybercampusTask},
     notice_dates::{CalendarEvent, NoticeDate},
 };
 use std::{collections::HashMap, fmt::Write as _};
 
 pub(crate) const WEEKDAYS: [&str; 7] = ["일", "월", "화", "수", "목", "금", "토"];
 
-pub(super) fn month_weeks(day: NaiveDate) -> Vec<[NaiveDate; 7]> {
-    let first = day.with_day(1).unwrap();
-    let start = first - Days::new(first.weekday().num_days_from_sunday().into());
+pub(super) fn month_weeks(day: Date) -> Vec<[Date; 7]> {
+    let first = day.first_of_month();
+    let start = first - i64::from(first.weekday().to_sunday_zero_offset()).days();
     let mut weeks = Vec::new();
     let mut sunday = start;
     loop {
-        let week = std::array::from_fn(|i| sunday + Days::new(i as u64));
+        let week = std::array::from_fn(|i| sunday + (i as i64).days());
         weeks.push(week);
-        sunday = sunday + Days::new(7);
+        sunday += 7.days();
         if sunday.month() != first.month() {
             return weeks;
         }
     }
 }
 
-pub(super) fn shift_month(day: NaiveDate, forward: bool) -> NaiveDate {
-    if forward {
-        day + Months::new(1)
-    } else {
-        day - Months::new(1)
-    }
+/// Keeps the day of the month, or the month's last day when it is shorter.
+pub(super) fn shift_month(day: Date, forward: bool) -> Date {
+    let months: i64 = if forward { 1 } else { -1 };
+    day + months.months()
 }
 
-pub(super) fn day_label(day: NaiveDate) -> String {
+pub(super) fn day_label(day: Date) -> String {
     format!(
         "{}월 {}일 {}요일",
         day.month(),
         day.day(),
-        WEEKDAYS[day.weekday().num_days_from_sunday() as usize],
+        WEEKDAYS[day.weekday().to_sunday_zero_offset() as usize],
     )
 }
 
@@ -58,7 +55,7 @@ impl DayItems<'_> {
         self.tasks.len() + self.todos.len() + self.events.len() + self.dates.len()
     }
 
-    pub(super) fn cell_label(&self, day: NaiveDate, today: NaiveDate) -> String {
+    pub(super) fn cell_label(&self, day: Date, today: Date) -> String {
         let mut parts = vec![day_label(day)];
         if day == today {
             parts.push("오늘".into());
@@ -135,8 +132,8 @@ pub(crate) fn notice_date_meta(date: &NoticeDate, clock: ClockFormat) -> String 
 }
 
 pub(crate) fn calendar_event_meta(event: &CalendarEvent) -> String {
-    let parse = |day| NaiveDate::parse_from_str(day, "%Y-%m-%d").ok();
-    let (Some(start), Some(end)) = (parse(&event.start_day), parse(&event.end_day)) else {
+    let (Some(start), Some(end)) = (clock::day(&event.start_day), clock::day(&event.end_day))
+    else {
         return "학교 학사 일정".into();
     };
     if start != end {
@@ -247,7 +244,7 @@ pub(crate) enum DeadlineState {
     Late,
 }
 
-pub(crate) fn deadline_state(task: &CybercampusTask, now: DateTime<Utc>) -> Option<DeadlineState> {
+pub(crate) fn deadline_state(task: &CybercampusTask, now: Timestamp) -> Option<DeadlineState> {
     if task.submitted_at.is_some() {
         return None;
     }
@@ -261,7 +258,7 @@ pub(crate) fn deadline_state(task: &CybercampusTask, now: DateTime<Utc>) -> Opti
     })
 }
 
-pub(super) fn open_deadline(task: &CybercampusTask, now: DateTime<Utc>) -> bool {
+pub(super) fn open_deadline(task: &CybercampusTask, now: Timestamp) -> bool {
     deadline_state(task, now).is_some()
 }
 
@@ -303,7 +300,7 @@ mod tests {
     use super::*;
     use ClockFormat::{Twelve, TwentyFour};
 
-    fn day(value: &str) -> NaiveDate {
+    fn day(value: &str) -> Date {
         value.parse().unwrap()
     }
 
@@ -545,12 +542,12 @@ mod tests {
 
     #[test]
     fn open_deadlines_use_the_late_window_and_end_of_day_kst() {
-        let now = "2026-11-28T14:59:59Z".parse::<DateTime<Utc>>().unwrap();
+        let now = "2026-11-28T14:59:59Z".parse::<Timestamp>().unwrap();
         let mut assignment = task("2026-11-28");
         assert!(open_deadline(&assignment, now));
         assert!(!open_deadline(
             &assignment,
-            now + chrono::TimeDelta::seconds(1)
+            now + jiff::SignedDuration::from_secs(1)
         ));
         assignment.due_at = Some("2026-11-28T19:00".into());
         assert!(!open_deadline(&assignment, now));
@@ -592,7 +589,7 @@ mod tests {
             "11월 28일 토요일, 오늘, 할 일 1개, 마감 1개, 학사 일정 1개, 공지 날짜 1개"
         );
         assert_eq!(
-            DayItems::default().cell_label(day, day.succ_opt().unwrap()),
+            DayItems::default().cell_label(day, day.tomorrow().unwrap()),
             "11월 28일 토요일"
         );
     }
@@ -610,5 +607,50 @@ mod tests {
         assert_eq!(saved_feedback(7, 7, true), Some("할 일을 고쳤습니다."));
         assert_eq!(saved_feedback(7, 8, false), None);
         assert_eq!(saved_feedback(7, 8, true), None);
+    }
+
+    #[test]
+    fn month_navigation_clamps_to_the_last_day_across_years() {
+        for (from, forward, expected) in [
+            ("2026-01-31", false, "2025-12-31"),
+            ("2026-12-31", true, "2027-01-31"),
+            ("2026-05-31", true, "2026-06-30"),
+            ("2024-03-31", false, "2024-02-29"),
+            ("2026-03-30", false, "2026-02-28"),
+            ("2026-02-28", true, "2026-03-28"),
+        ] {
+            assert_eq!(shift_month(day(from), forward), day(expected), "{from}");
+        }
+    }
+
+    #[test]
+    fn month_grid_around_the_new_year() {
+        for (selected, first, last, count) in [
+            ("2026-12-31", "2026-11-29", "2027-01-02", 5),
+            ("2027-01-01", "2026-12-27", "2027-02-06", 6),
+        ] {
+            let weeks = month_weeks(day(selected));
+            assert_eq!(weeks[0][0], day(first));
+            assert_eq!(weeks.last().unwrap()[6], day(last));
+            assert_eq!(weeks.len(), count);
+            assert_eq!(weeks[1][0], day(first) + 7.days());
+        }
+        assert_eq!(day_label(day("2026-12-27")), "12월 27일 일요일");
+        assert_eq!(day_label(day("2027-01-01")), "1월 1일 금요일");
+    }
+
+    #[test]
+    fn a_deadline_is_late_between_its_due_and_late_cutoff() {
+        let at = |value: &str| value.parse::<Timestamp>().unwrap();
+        let mut assignment = task("2026-11-28T19:00");
+        assignment.late_due_at = Some("2026-11-29T01:00".into());
+        for (now, state) in [
+            ("2026-11-28T10:00:00Z", Some(DeadlineState::OnTime)),
+            ("2026-11-28T10:00:01Z", Some(DeadlineState::Late)),
+            ("2026-11-28T16:00:00Z", Some(DeadlineState::Late)),
+            ("2026-11-28T16:00:01Z", None),
+        ] {
+            assert_eq!(deadline_state(&assignment, at(now)), state, "{now}");
+        }
     }
 }

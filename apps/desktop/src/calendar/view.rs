@@ -18,7 +18,6 @@ use crate::{
     reader::notice_date_mark,
     theme::{self, radius, Palette},
 };
-use chrono::{Datelike as _, Days, Local, NaiveDate};
 use gpui_kit::{
     base::Disableable as _,
     component::{
@@ -32,6 +31,7 @@ use gpui_kit::{
     prelude::FluentBuilder as _,
     *,
 };
+use jiff::{civil::Date, ToSpan as _, ZonedDateTime};
 use rhythm_core::storage::calendar::CalendarTodo;
 
 const CELL_LIMIT: usize = 3;
@@ -39,7 +39,7 @@ const CELL_LIMIT: usize = 3;
 /// The selection indicator gliding between the days of a month; each month
 /// has its own, so a new month slides in with the selection already on its
 /// day.
-fn day_glide(day: NaiveDate) -> SharedString {
+fn day_glide(day: Date) -> SharedString {
     format!("calendar-day-glide-{}-{}", day.year(), day.month()).into()
 }
 
@@ -74,7 +74,7 @@ impl Calendar {
                             .label("오늘")
                             .accessibility_label("오늘로 이동")
                             .on_click(cx.listener(|this, _, window, cx| {
-                                this.select(Local::now().date_naive(), cx);
+                                this.select(ZonedDateTime::now().date(), cx);
                                 this.grid_focus.focus(window, cx);
                             })),
                     )
@@ -226,7 +226,7 @@ impl Calendar {
 
     fn cell(
         &self,
-        day: NaiveDate,
+        day: Date,
         border: bool,
         narrow: bool,
         palette: &Palette,
@@ -268,14 +268,14 @@ impl Calendar {
                     .focus_visible(|style| style.border_1().border_color(palette.accent))
                     .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                         let day = this.selected;
-                        let weekday = day.weekday().num_days_from_sunday();
+                        let weekday = i64::from(day.weekday().to_sunday_zero_offset());
                         let next = match event.keystroke.key.as_str() {
-                            "left" => day - Days::new(1),
-                            "right" => day + Days::new(1),
-                            "up" => day - Days::new(7),
-                            "down" => day + Days::new(7),
-                            "home" => day - Days::new(weekday.into()),
-                            "end" => day + Days::new((6 - weekday).into()),
+                            "left" => day - 1.day(),
+                            "right" => day + 1.day(),
+                            "up" => day - 7.days(),
+                            "down" => day + 7.days(),
+                            "home" => day - weekday.days(),
+                            "end" => day + (6 - weekday).days(),
                             "pageup" => shift_month(day, false),
                             "pagedown" => shift_month(day, true),
                             _ => return,

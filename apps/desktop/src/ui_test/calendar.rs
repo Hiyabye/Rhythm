@@ -1,7 +1,7 @@
 //! Calendar keyboard navigation and the todo form, backed by the real store.
 
 use super::*;
-use chrono::{Datelike as _, Local, NaiveDate};
+use jiff::{civil::Date, ToSpan as _, ZonedDateTime};
 use rhythm_core::storage::calendar::TodoInput;
 
 const TODO: &str = "실험실 예약";
@@ -21,8 +21,8 @@ async fn calendar(cx: &mut TestAppContext, seed: Option<Seed<'_>>) -> Harness {
     .await
 }
 
-fn today() -> NaiveDate {
-    Local::now().date_naive()
+fn today() -> Date {
+    ZonedDateTime::now().date()
 }
 
 fn seed_todo(store: &Store, _: &str) -> Result<(), String> {
@@ -61,7 +61,9 @@ async fn a_todo_is_added_on_the_selected_day_with_its_time(cx: &mut TestAppConte
     let harness = calendar(cx, None).await;
     let now = today();
     let day = now
-        .with_day(if now.day() == 1 { 2 } else { 1 })
+        .with()
+        .day(if now.day() == 1 { 2 } else { 1 })
+        .build()
         .unwrap()
         .to_string();
     harness.read(cx, |window, cx| window.click(day.clone(), cx));
@@ -180,11 +182,11 @@ async fn deleting_a_todo_requires_confirmation(cx: &mut TestAppContext) {
 async fn arrow_and_page_keys_cross_months_and_keep_grid_focus(cx: &mut TestAppContext) {
     let now = today();
     let harness = calendar(cx, None).await;
-    let first = now.with_day(1).unwrap();
+    let first = now.first_of_month();
     harness.read(cx, |window, cx| window.click(first.to_string(), cx));
-    let previous = first.pred_opt().unwrap();
-    let earlier = previous.checked_sub_months(chrono::Months::new(1)).unwrap();
-    fn selected(window: &Window, day: NaiveDate) {
+    let previous = first.yesterday().ok().unwrap();
+    let earlier = previous.checked_sub(1.month()).ok().unwrap();
+    fn selected(window: &Window, day: Date) {
         let grid = window.find("calendar-grid");
         assert_eq!(grid.role(), Some(Role::Grid));
         assert_eq!(
@@ -203,13 +205,13 @@ async fn arrow_and_page_keys_cross_months_and_keep_grid_focus(cx: &mut TestAppCo
             Some(Role::Heading)
         );
     });
-    let later = earlier.checked_add_months(chrono::Months::new(1)).unwrap();
+    let later = earlier.checked_add(1.month()).ok().unwrap();
     for (key, day) in [
         ("left", previous),
         ("pageup", earlier),
         ("pagedown", later),
         // A week down from the previous month's last week crosses back.
-        ("down", later + chrono::Days::new(7)),
+        ("down", later + 7.days()),
         ("up", later),
     ] {
         harness.press(cx, key);
@@ -230,8 +232,8 @@ async fn a_later_month_enters_from_the_right_and_an_earlier_one_from_the_left(
     cx: &mut TestAppContext,
 ) {
     let harness = calendar(cx, None).await;
-    let now = today().with_day(15).unwrap();
-    let next = now.checked_add_months(chrono::Months::new(1)).unwrap();
+    let now = today().with().day(15).build().unwrap();
+    let next = now.checked_add(1.month()).ok().unwrap();
     for (button, day, later) in [("다음 달", next, true), ("이전 달", now, false)] {
         harness.settle_motion(cx);
         harness.read(cx, |window, cx| click_in(window, "page", button, cx));
@@ -490,9 +492,9 @@ async fn week_overflow_opens_inbox_only_when_the_unfiltered_page_is_shown(cx: &m
 #[gpui_kit::test]
 async fn week_days_open_the_named_calendar_day_by_keyboard_and_mouse(cx: &mut TestAppContext) {
     let first = today();
-    let second = first.succ_opt().unwrap();
+    let second = first.tomorrow().ok().unwrap();
     let weekday = ["일", "월", "화", "수", "목", "금", "토"]
-        [second.weekday().num_days_from_sunday() as usize];
+        [second.weekday().to_sunday_zero_offset() as usize];
     let first_label = format!("오늘 {}", first.day());
     let second_label = format!("{weekday} {}", second.day());
     let harness = Harness::open(
@@ -575,7 +577,7 @@ async fn week_days_open_the_named_calendar_day_by_keyboard_and_mouse(cx: &mut Te
     harness.finish(cx).await;
 }
 
-fn week_task(day: NaiveDate) -> rhythm_core::storage::cybercampus::TaskInput {
+fn week_task(day: Date) -> rhythm_core::storage::cybercampus::TaskInput {
     rhythm_core::storage::cybercampus::TaskInput {
         category: "report".into(),
         item_id: "target".into(),
@@ -587,14 +589,14 @@ fn week_task(day: NaiveDate) -> rhythm_core::storage::cybercampus::TaskInput {
     }
 }
 
-fn seed_week_task(store: &Store, day: NaiveDate) -> Result<(), String> {
+fn seed_week_task(store: &Store, day: Date) -> Result<(), String> {
     use rhythm_core::storage::cybercampus::CourseInput;
 
     store.subscribe("cybercampus", true)?;
     store.cybercampus_set_courses(&[CourseInput {
         key: "course".into(),
         name: COURSE.into(),
-        year: day.year(),
+        year: day.year().into(),
         term: "2".into(),
     }])?;
     store.cybercampus_replace_tasks("course", &[week_task(day)])
@@ -602,7 +604,7 @@ fn seed_week_task(store: &Store, day: NaiveDate) -> Result<(), String> {
 
 #[gpui_kit::test]
 async fn task_course_links_to_the_course_while_its_board_is_subscribed(cx: &mut TestAppContext) {
-    let day = today().succ_opt().unwrap();
+    let day = today().tomorrow().ok().unwrap();
     let seed = |store: &Store, _: &str| seed_week_task(store, day);
     let harness = Harness::open(
         cx,
@@ -653,9 +655,7 @@ async fn task_course_links_to_the_course_while_its_board_is_subscribed(cx: &mut 
 
 #[gpui_kit::test]
 async fn week_task_opens_its_history_row_with_focus_and_scroll(cx: &mut TestAppContext) {
-    use chrono::Days;
-
-    let day = today() + Days::new(2);
+    let day = today() + 2.days();
     let seed = |store: &Store, _: &str| seed_week_task(store, day);
     let harness = Harness::open(
         cx,
@@ -676,7 +676,7 @@ async fn week_task_opens_its_history_row_with_focus_and_scroll(cx: &mut TestAppC
         with_store(app.store_for_test(), |store| {
             let mut tasks: Vec<_> = (0..24)
                 .map(|index| {
-                    let mut task = week_task(day + Days::new(1));
+                    let mut task = week_task(day + 1.days());
                     task.category = "quiz".into();
                     task.pending = false;
                     task.submitted_at = Some(format!("{day}T11:00"));

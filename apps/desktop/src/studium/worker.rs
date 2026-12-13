@@ -194,7 +194,7 @@ impl Views {
         // Neither send waits on the GPUI thread, which can be joining us at exit.
         self.summary.send_replace(Summary::of(
             snapshot.as_ref(),
-            chrono::Utc::now().timestamp(),
+            jiff::Timestamp::now().as_second(),
             ClockFormat::from_setting(&format),
         ));
         if enabled {

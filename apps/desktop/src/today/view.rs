@@ -24,7 +24,6 @@ use crate::{
     sidebar::link_target,
     theme::{self, radius, spacing, text, Palette},
 };
-use chrono::{DateTime, Datelike as _, Local, NaiveDate};
 use gpui_kit::{
     base::Disableable as _,
     component::{
@@ -34,6 +33,7 @@ use gpui_kit::{
     prelude::FluentBuilder as _,
     *,
 };
+use jiff::{civil::Date, ZonedDateTime};
 use rhythm_core::storage::{
     notice_dates::NoticeDate,
     personalization::{PersonalizationRecommendations, PersonalizedRecommendation},
@@ -269,7 +269,7 @@ impl Today {
     fn row(
         &self,
         pick: &PersonalizedRecommendation,
-        now: &DateTime<Local>,
+        now: &ZonedDateTime,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
@@ -491,7 +491,7 @@ impl Today {
     fn week_pane(&self, cx: &mut Context<Self>) -> Div {
         let palette = theme::palette(cx);
         let now = crate::clock::local_now();
-        let today = now.date_naive();
+        let today = now.date();
         let days = format::week_days(today);
         let last = days[6];
         let empty = format::WeekData::default();
@@ -606,7 +606,7 @@ impl Today {
                         .min_w_0()
                         .gap(px(2.))
                         .children(keyed_notice_dates(later_dates).map(|(date, key)| {
-                            let prefix = date.day.parse().ok().map(format::short_day);
+                            let prefix = crate::clock::day(&date.day).map(format::short_day);
                             week_notice_date(self, date, format!("week-later-{key}"), prefix.as_deref(), clock, cx)
                         })),
                 )
@@ -617,7 +617,7 @@ impl Today {
     fn week_entry(
         &self,
         entry: DayEntry<'_>,
-        day: NaiveDate,
+        day: Date,
         clock: ClockFormat,
         cx: &mut Context<Self>,
     ) -> a11y::Reveal {
@@ -762,8 +762,8 @@ fn week_notice_date(
 
 impl Today {
     fn day_label(
-        day: NaiveDate,
-        today: NaiveDate,
+        day: Date,
+        today: Date,
         empty: bool,
         link: Option<Link>,
         palette: &Palette,

@@ -12,8 +12,8 @@ use crate::{
     fonts,
     theme::{self, radius},
 };
-use chrono::{DateTime, FixedOffset, Utc};
 use gpui_kit::{base::Disableable as _, component::StyledExt as _, prelude::FluentBuilder as _, *};
+use jiff::Timestamp;
 use rhythm_core::studium::model::{RoomState, SeatData, SeatLayout, SeatPoint};
 use std::{cell::Cell, collections::HashSet, rc::Rc};
 
@@ -200,13 +200,13 @@ fn legend(search: bool) -> &'static [&'static str] {
 }
 
 fn source_clock(value: &str, format: ClockFormat) -> String {
-    let Ok(at) = DateTime::parse_from_rfc3339(value) else {
+    let Ok(at) = value.parse::<Timestamp>() else {
         return "확인 불가".into();
     };
-    let seoul = at.with_timezone(&FixedOffset::east_opt(9 * 3600).unwrap());
+    let seoul = clock::KST.to_datetime(at);
     format!(
         "{} {}",
-        seoul.format("%-m. %-d."),
+        seoul.strftime("%-m. %-d."),
         clock::time(seoul.time(), true, format)
     )
 }
@@ -282,7 +282,7 @@ pub(super) struct MapInput<'a> {
     pub result: Option<&'a RoomState>,
     pub favorites: &'a [u32],
     pub search: Option<u32>,
-    pub now: DateTime<Utc>,
+    pub now: Timestamp,
     pub clock: ClockFormat,
 }
 

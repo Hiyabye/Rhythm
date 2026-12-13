@@ -2,8 +2,8 @@
 
 use super::*;
 use crate::studium::{mini, worker::Views, MiniReadPause, MiniView};
-use chrono::Utc;
 use gpui_kit::{px, size, Bounds, Entity, WindowBounds, WindowOptions};
+use jiff::{SignedDuration, Timestamp};
 use rhythm_core::{
     app::StudiumViews,
     archive::network::{Access, Fetch, FetchError},
@@ -92,14 +92,14 @@ fn body(html: &str, mime: &str) -> Fetch {
 }
 
 fn source_clock() -> String {
-    source_clock_before(chrono::Duration::zero())
+    source_clock_before(SignedDuration::ZERO)
 }
 
 /// The seat server's time line for `age` before now, in whole seconds.
-fn source_clock_before(age: chrono::Duration) -> String {
-    (Utc::now() - age)
-        .with_timezone(&chrono::FixedOffset::east_opt(9 * 3600).unwrap())
-        .format("%Y-%m-%d %p %-I:%M:%S 현재")
+fn source_clock_before(age: SignedDuration) -> String {
+    crate::clock::KST
+        .to_datetime(Timestamp::now() - age)
+        .strftime("%Y-%m-%d %p %-I:%M:%S 현재")
         .to_string()
         .replace("AM", "오전")
         .replace("PM", "오후")
@@ -912,14 +912,18 @@ async fn mini_keeps_a_clock_event_that_arrives_during_its_first_read(cx: &mut Te
     })
     .await;
     let stored = harness.core(async |app| app.studium().snapshot().await);
-    let observed = chrono::DateTime::parse_from_rfc3339(
-        &stored.results[0].result.as_ref().unwrap().source_time,
-    )
-    .unwrap()
-    .with_timezone(&chrono::FixedOffset::east_opt(9 * 3600).unwrap());
+    let observed = crate::clock::KST.to_datetime(
+        stored.results[0]
+            .result
+            .as_ref()
+            .unwrap()
+            .source_time
+            .parse::<Timestamp>()
+            .unwrap(),
+    );
     let label = format!(
         "로욜라 인벤툼 II · 빈 좌석 1석 · 기준 {} · 한국시간",
-        observed.format("%-m. %-d. %H:%M:%S")
+        observed.strftime("%-m. %-d. %H:%M:%S")
     );
     let (mini, _) = open_mini_view_with(cx, |view, cx| {
         // The first read has started but cannot reach the UI during this turn.
@@ -1135,7 +1139,7 @@ async fn source_time_turns_stale_on_the_page_clock_without_a_lookup(cx: &mut Tes
     // The cutoff is five minutes. 296 seconds keeps the first result fresh
     // for a few seconds of real time; only the page's own clock can then
     // make it stale, since nothing reads or fetches again.
-    let time = source_clock_before(chrono::Duration::seconds(296));
+    let time = source_clock_before(SignedDuration::from_secs(296));
     let (network, requests) = script([
         (COMMON, Ok(common(&time)), None),
         (LOYOLA, Ok(detail("5", &[84], &time)), None),

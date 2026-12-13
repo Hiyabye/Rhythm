@@ -186,7 +186,7 @@ fn seed_learned(store: &Store, board: &str) -> Result<(), String> {
         .enumerate()
     {
         let mut article = notice(index, title);
-        article.published_at = chrono::Local::now().date_naive().to_string();
+        article.published_at = jiff::ZonedDateTime::now().date().to_string();
         store.upsert_article(board, &article, false)?;
         let id = store
             .document_id(board, &article.external_id)?

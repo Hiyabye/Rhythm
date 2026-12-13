@@ -258,7 +258,7 @@ async fn today_pick_feedback_can_be_reversed_without_opening_the_reader(cx: &mut
             extensions: &[extensions::NOTICES, extensions::RECOMMENDATIONS],
             seed: Some(&|store, board| {
                 let mut item = notice(0, NOTICE);
-                item.published_at = chrono::Local::now().date_naive().to_string();
+                item.published_at = jiff::ZonedDateTime::now().date().to_string();
                 store.upsert_article(board, &item, false).map(drop)
             }),
             ..Start::default()

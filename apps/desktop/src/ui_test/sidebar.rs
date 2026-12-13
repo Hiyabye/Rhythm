@@ -316,7 +316,7 @@ async fn the_today_subtitle_is_only_the_date(cx: &mut TestAppContext) {
         })
         .await;
     harness.read(cx, |window, _| {
-        let date = crate::sidebar::header_date(crate::clock::local_now().naive_local());
+        let date = crate::sidebar::header_date(crate::clock::local_now().date());
         assert_eq!(window.find("page-subtitle").value(), Some(date.as_str()));
     });
     harness.finish(cx).await;
