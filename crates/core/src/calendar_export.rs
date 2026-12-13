@@ -3,11 +3,13 @@
 //! shows. Notice dates are left out; they are found by heuristics and can be
 //! wrong. The file goes where the user chose and leaves Rhythm's control.
 use crate::storage::{
-    calendar::CalendarTodo, cybercampus::CybercampusTask, with_store as locked, SharedStore,
+    calendar::CalendarTodo,
+    cybercampus::{eclass_time, CybercampusTask, EclassTime},
+    with_store as locked, SharedStore,
 };
 use crate::time::KST;
 use jiff::{
-    civil::{Date, DateTime, Time},
+    civil::{Date, Time},
     Timestamp,
 };
 use serde::Serialize;
@@ -79,11 +81,10 @@ enum Due {
     At(Timestamp),
 }
 fn due(value: &str) -> Option<Due> {
-    if value.len() == 10 {
-        return value.parse().ok().map(Due::Day);
-    }
-    let local: DateTime = value.parse().ok()?;
-    Some(Due::At(KST.to_timestamp(local).ok()?))
+    Some(match eclass_time(value)? {
+        EclassTime::Day(day) => Due::Day(day),
+        EclassTime::At(at) => Due::At(KST.to_timestamp(at).ok()?),
+    })
 }
 /// The last moment a deadline still counts: a dated-only deadline lasts the day.
 fn last_moment(value: &str) -> Option<Timestamp> {
@@ -453,8 +454,21 @@ mod tests {
             assert_eq!(at.as_deref(), expected, "{value}");
         }
         assert!(matches!(due("2026-11-20"), Some(Due::Day(d)) if d == day(2026, 11, 20)));
-        // One-digit fields and signs are no longer read (#690).
-        for odd in ["2026-1-5", " 2026-1-05", "+999-01-01"] {
+        // Only the two forms eClass writes are read (#690).
+        for odd in [
+            "2026-1-5",
+            " 2026-1-05",
+            "+999-01-01",
+            "20261120",
+            "+002026-11-20",
+            "2026-11-20T09:30-05:00",
+            "2026-11-20T09:30Z",
+            "2026-11-20T09:30[Asia/Seoul]",
+            "2026-11-20T09:30:15",
+            "2026-11-20t09:30",
+            "2026-11-20 09:30",
+            "20261120T0930",
+        ] {
             assert!(due(odd).is_none(), "{odd}");
         }
         assert_eq!(

@@ -66,12 +66,28 @@ impl CybercampusTask {
 /// eClass shows Korean local time without an offset (`YYYY-MM-DDTHH:MM` or
 /// `YYYY-MM-DD`, the end of that day); read it as KST on any device.
 pub fn kst_instant(value: &str) -> Option<Timestamp> {
-    let local = if value.len() == 10 {
-        value.parse::<Date>().ok()?.at(23, 59, 59, 0)
-    } else {
-        value.parse::<DateTime>().ok()?
+    let local = match eclass_time(value)? {
+        EclassTime::Day(day) => day.at(23, 59, 59, 0),
+        EclassTime::At(at) => at,
     };
     crate::time::KST.to_timestamp(local).ok()
+}
+/// An eClass wall time in Korea, as the connector writes it.
+pub(crate) enum EclassTime {
+    Day(Date),
+    At(DateTime),
+}
+/// Reads only `YYYY-MM-DD` and `YYYY-MM-DDTHH:MM`. jiff's parsers also read
+/// other ISO 8601 forms, some as midnight or without their offset, so a value
+/// counts only if it writes back unchanged.
+pub(crate) fn eclass_time(value: &str) -> Option<EclassTime> {
+    if value.len() == 10 {
+        let day: Date = value.parse().ok()?;
+        (day.to_string() == value).then_some(EclassTime::Day(day))
+    } else {
+        let at: DateTime = value.parse().ok()?;
+        (at.strftime("%Y-%m-%dT%H:%M").to_string() == value).then_some(EclassTime::At(at))
+    }
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct CybercampusCourse {
@@ -424,6 +440,21 @@ mod tests {
             ("2026-02-30", None),
             ("+2026-11-20", None),
             ("2026-11-20 ", None),
+            // Other ISO 8601 forms jiff reads, some as midnight or without
+            // their offset, are refused (#690).
+            ("20261120", None),
+            ("+002026-11-20", None),
+            ("2026-11-20[Asia/Seoul]", None),
+            ("2026-11-20T09:30-05:00", None),
+            ("2026-11-20T09:30+00:00", None),
+            ("2026-11-20T09:30Z", None),
+            ("2026-11-20T09:30[Asia/Seoul]", None),
+            ("2026-11-20T09:30:15", None),
+            ("2026-11-20T09:30:00", None),
+            ("2026-11-20t09:30", None),
+            ("2026-11-20 09:30", None),
+            ("20261120T0930", None),
+            ("2026-11-20T09", None),
             ("", None),
         ] {
             assert_eq!(seconds(value), expected, "{value:?}");
