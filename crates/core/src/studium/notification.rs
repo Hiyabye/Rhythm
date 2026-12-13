@@ -407,7 +407,7 @@ impl Notifications {
             let mut sending = Box::pin(
                 crate::notification::native::sender()
                     .await?
-                    .send(title, body),
+                    .send(title, body, None),
             );
             let first = {
                 let store = self

@@ -28,6 +28,25 @@ pub(crate) fn is_activation(
         )
 }
 
+/// Installs the macOS notification delegate now and hands the request id of
+/// every click no response task waits for to `on_click` (#625): an alert from
+/// an earlier Rhythm process, or one whose task stopped waiting. The shell
+/// calls it while the app finishes launching, because macOS hands the click
+/// that launched the app only to a delegate set by then, and passes each id
+/// to [`App::reminder_click`](crate::app::App::reminder_click). Does nothing in a
+/// process without a bundle identifier (UserNotifications would crash).
+#[cfg(target_os = "macos")]
+pub fn listen_for_unclaimed_clicks(on_click: impl Fn(String) + Send + Sync + 'static) {
+    let installed = mac_usernotifications::on_unclaimed_response(move |response| {
+        if is_activation(&response) {
+            on_click(response.notification_id);
+        }
+    });
+    if let Err(error) = installed {
+        eprintln!("알림 클릭 수신을 준비하지 못했습니다: {error}");
+    }
+}
+
 /// How long an OS handoff (a macOS or Linux `send`) may take before its
 /// outcome is treated as unknown.
 #[cfg(any(target_os = "macos", target_os = "linux", test))]

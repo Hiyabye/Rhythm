@@ -332,6 +332,25 @@ impl Scheduler {
         let Some(token) = super::reminders::token_from_uri(uri) else {
             return Ok(false);
         };
+        self.handle_reminder_click(token).await
+    }
+
+    /// A clicked macOS alert that no response task of this process waits
+    /// for, by its request id (#625): a reminder sent before Rhythm last
+    /// quit, or one whose response task stopped waiting. Any other alert
+    /// (a notice digest or seat alert) is not a reminder and does nothing.
+    #[cfg(target_os = "macos")]
+    pub async fn handle_macos_reminder(&self, request_id: &str) -> Result<bool, String> {
+        let Some(token) = super::reminders::token_from_request_id(request_id) else {
+            return Ok(false);
+        };
+        self.handle_reminder_click(token).await
+    }
+
+    /// Consumes a reminder token under the same gates as a response task: the
+    /// operation gate, the callback gate and `accepting_callbacks`.
+    #[cfg(any(windows, target_os = "macos"))]
+    async fn handle_reminder_click(&self, token: &str) -> Result<bool, String> {
         let _lease = self.operation_gate.shared().await?;
         let _callback_guard = self
             .callback_gate

@@ -195,6 +195,10 @@ fn main() {
     let application = gpui_kit::application().with_assets(gpui_kit::assets::Assets);
     application.on_reopen(window::show_main);
     application.run(move |cx: &mut App| {
+        // Before anything else: macOS hands the alert click that launched
+        // the app only to a delegate set while launching finishes (#625).
+        #[cfg(target_os = "macos")]
+        let unclaimed_clicks = activation::listen_for_unclaimed_clicks();
         init_gpui_kit(cx);
         dialog::init(cx);
         a11y::init(cx);
@@ -231,6 +235,8 @@ fn main() {
         instance::serve_cli(app.clone(), &runtime);
         lifecycle::start(&app, cx);
         activation::dispatch(&args, cx);
+        #[cfg(target_os = "macos")]
+        activation::serve_unclaimed_clicks(unclaimed_clicks, app.clone(), &runtime);
         #[cfg(unix)]
         lifecycle::quit_on_signal(&runtime, cx);
         app.start(Some(studium::worker::Views::new(

@@ -233,6 +233,24 @@ pub(crate) fn main_run_loop_is_running() -> bool {
     objc2_core_foundation::CFRunLoop::main().is_some_and(|rl| rl.is_waiting())
 }
 
+/// Rhythm patch (#625): installs the notification delegate now and sends every
+/// response that no [`NotificationHandle::response`] waits for to `handler`:
+/// a click on an alert sent by an earlier process of this app, or on one
+/// whose response future was dropped. Call it before the app finishes
+/// launching, because macOS hands the click that launched the app only to a
+/// delegate set by then. The first handler stays.
+///
+/// Fails without touching `UNUserNotificationCenter` when the process has no
+/// bundle identifier (see [`check_bundle`]).
+pub fn on_unclaimed_response(
+    handler: impl Fn(NotificationResponse) + Send + Sync + 'static,
+) -> Result<(), Error> {
+    check_bundle()?;
+    delegate::set_unclaimed_handler(Box::new(handler));
+    delegate::install();
+    Ok(())
+}
+
 /// Verify the process has a bundle identifier.
 ///
 /// [`UNUserNotificationCenter`](https://developer.apple.com/documentation/usernotifications/unusernotificationcenter) requires this and crashes without it.

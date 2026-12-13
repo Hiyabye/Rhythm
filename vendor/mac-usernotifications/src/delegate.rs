@@ -60,6 +60,35 @@ pub(crate) fn deregister_response_sender(request_id: &str) {
     }
 }
 
+/// Rhythm patch: where responses with no pending sender go (#625).
+type Unclaimed = Box<dyn Fn(NotificationResponse) + Send + Sync>;
+static UNCLAIMED: OnceLock<Unclaimed> = OnceLock::new();
+
+/// Sets the handler for unclaimed responses; the first one stays.
+pub(crate) fn set_unclaimed_handler(handler: Unclaimed) -> bool {
+    UNCLAIMED.set(handler).is_ok()
+}
+
+/// Hands a response to its pending sender, or to the unclaimed handler when
+/// nothing waits for it: an alert sent by an earlier process of this app, or
+/// one whose response future was dropped.
+fn deliver(response: NotificationResponse) {
+    let request_id = response.notification_id.clone();
+    let tx = pending()
+        .lock()
+        .expect("pending map poisoned")
+        .remove(&request_id);
+    if let Some(tx) = tx {
+        if tx.send(response).is_err() {
+            log::warn!("receiver for request {request_id:?} was already dropped");
+        }
+    } else if let Some(handler) = UNCLAIMED.get() {
+        handler(response);
+    } else {
+        log::debug!("no pending sender for request {request_id:?} (fire-and-forget notification)");
+    }
+}
+
 #[cfg(test)]
 /// Inspect the synthetic registration without installing a native delegate.
 pub(crate) fn has_response_sender(request_id: &str) -> bool {
@@ -121,25 +150,11 @@ define_class!(
                 log::debug!("reply text = {text:?}");
             }
 
-            if let Some(tx) = pending()
-                .lock()
-                .expect("pending map poisoned")
-                .remove(&request_id)
-            {
-                let resp =
-                    NotificationResponse::from_objc(request_id.clone(), action_id, reply_text);
-                if tx.send(resp).is_err() {
-                    log::warn!(
-                        "receiver for request {request_id:?} \
-                         was already dropped"
-                    );
-                }
-            } else {
-                log::debug!(
-                    "no pending sender for request {request_id:?} \
-                     (fire-and-forget notification)"
-                );
-            }
+            deliver(NotificationResponse::from_objc(
+                request_id,
+                action_id,
+                reply_text,
+            ));
 
             completion_handler.call(());
         }
@@ -162,4 +177,39 @@ pub(crate) fn install() {
         center.setDelegate(Some(objc2::runtime::ProtocolObject::from_ref(&*delegate)));
         delegate
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    static UNCLAIMED_SEEN: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+    fn response(id: &str) -> NotificationResponse {
+        NotificationResponse {
+            notification_id: id.into(),
+            action_identifier: "synthetic".into(),
+            reply_text: None,
+            close_reason: None,
+        }
+    }
+
+    /// Rhythm patch (#625): only a response nothing waits for reaches the
+    /// unclaimed handler. Synthetic: no native delegate, alert or OS callback.
+    #[test]
+    fn only_responses_without_a_pending_sender_reach_the_unclaimed_handler() {
+        assert!(set_unclaimed_handler(Box::new(|response| {
+            UNCLAIMED_SEEN
+                .lock()
+                .unwrap()
+                .push(response.notification_id)
+        })));
+        let (sender, mut receiver) = oneshot::channel();
+        register_response_sender("rhythm-synthetic-claimed".into(), sender);
+        deliver(response("rhythm-synthetic-claimed"));
+        deliver(response("rhythm-synthetic-unclaimed"));
+        let claimed = receiver.try_recv().unwrap().unwrap();
+        assert_eq!(claimed.notification_id, "rhythm-synthetic-claimed");
+        assert_eq!(*UNCLAIMED_SEEN.lock().unwrap(), ["rhythm-synthetic-unclaimed"]);
+    }
 }

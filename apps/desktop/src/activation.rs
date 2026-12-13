@@ -1,7 +1,9 @@
 //! Windows notification clicks that arrive as launch arguments (#344): the
 //! toast's `rhythm-win:` URI starts Rhythm, or a later launch forwards it to
 //! the running one. Core checks the one-use token, shows the main window and
-//! emits the click, which `window::apply_event` routes (#345).
+//! emits the click, which `window::apply_event` routes (#345). On macOS a
+//! reminder clicked after the process that sent it quit arrives through the
+//! notification delegate instead, by its request id (#625).
 
 use gpui_kit::App;
 
@@ -46,4 +48,35 @@ pub(crate) fn dispatch(args: &[String], cx: &mut App) -> bool {
 #[cfg(not(windows))]
 pub(crate) fn dispatch(_: &[String], _: &mut App) -> bool {
     false
+}
+
+/// Clicks on macOS alerts that no response task of this process waits for
+/// (#625): a todo reminder sent before Rhythm last quit, which launched it or
+/// reached it later. Called first thing while the app finishes launching, so
+/// the click that launched the app is not lost; the ids wait here until
+/// [`serve_unclaimed_clicks`] runs.
+#[cfg(target_os = "macos")]
+pub(crate) fn listen_for_unclaimed_clicks() -> tokio::sync::mpsc::UnboundedReceiver<String> {
+    let (sender, receiver) = tokio::sync::mpsc::unbounded_channel();
+    rhythm_core::notification::listen_for_unclaimed_clicks(move |id| {
+        let _ = sender.send(id);
+    });
+    receiver
+}
+
+/// Hands each click [`listen_for_unclaimed_clicks`] received to core, which
+/// opens the calendar on a reminder's day and ignores any other alert.
+#[cfg(target_os = "macos")]
+pub(crate) fn serve_unclaimed_clicks(
+    mut clicks: tokio::sync::mpsc::UnboundedReceiver<String>,
+    app: std::sync::Arc<rhythm_core::app::App>,
+    runtime: &tokio::runtime::Runtime,
+) {
+    runtime.spawn(async move {
+        while let Some(id) = clicks.recv().await {
+            if let Err(error) = app.reminder_click(&id).await {
+                eprintln!("알림을 열지 못했습니다: {error}");
+            }
+        }
+    });
 }

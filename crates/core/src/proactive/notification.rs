@@ -183,7 +183,7 @@ pub(super) async fn show_digest(
     };
     crate::notification::native::sender()
         .await?
-        .send(title, body)
+        .send(title, body, None)
         .await
         .map(Some)
 }

@@ -505,6 +505,17 @@ impl App {
         }
     }
 
+    /// A macOS alert clicked with no response task waiting for it, by its
+    /// request id (from [`notification::listen_for_unclaimed_clicks`]): only
+    /// a todo reminder's id carries a token, which opens the calendar on its
+    /// day like a Windows reminder toast (#625). Any other id does nothing.
+    ///
+    /// [`notification::listen_for_unclaimed_clicks`]: crate::notification::listen_for_unclaimed_clicks
+    #[cfg(target_os = "macos")]
+    pub async fn reminder_click(&self, request_id: &str) -> Result<bool, String> {
+        self.proactive.handle_macos_reminder(request_id).await
+    }
+
     /// Starts or stops each extension-owned loop to match the stored choices
     /// and returns the loops it stopped, for the caller to join. The choices
     /// are read under the loop slot's lock, so whichever call runs last
