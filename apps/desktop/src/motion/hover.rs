@@ -1,0 +1,292 @@
+//! Hover highlights and reveals: [`hover_layer`], [`hover_outline`] and
+//! [`HoverOpacityExt::hover_opacity`], each fading in fast and out softly.
+
+use super::Highlight;
+use gpui_kit::{
+    px, quad, transparent_black, AnyElement, App, BorderStyle, Bounds, Corners, DispatchPhase,
+    Element, ElementId, Global, GlobalElementId, Hitbox, HitboxBehavior, Hsla, InspectorElementId,
+    IntoElement, LayoutId, MouseMoveEvent, Pixels, Refineable as _, SharedString, Style,
+    StyleRefinement, Styled, Window,
+};
+use std::collections::HashMap;
+
+/// A hover highlight that eases in and out under its parent's content, in
+/// place of an instant `.hover(|s| s.bg(..))`. Add it as the parent's first
+/// child (so the rest paints over it) on a `relative()` parent with the
+/// same `radius`. It covers the parent, tracks the pointer through its own
+/// hitbox, which never blocks the parent's, and needs no view state. Its
+/// fade is a color change, so reduced motion keeps it.
+pub(crate) fn hover_layer(
+    id: impl Into<ElementId>,
+    color: impl Into<Hsla>,
+    radius: Pixels,
+) -> HoverLayer {
+    HoverLayer {
+        id: id.into(),
+        group: None,
+        fill: Some(color.into()),
+        border: None,
+        radius,
+        style: StyleRefinement::default(),
+    }
+    .absolute()
+    .top_0()
+    .left_0()
+    .bottom_0()
+    .right_0()
+}
+
+/// A hover border easing over the parent's 1 px border, in place of an
+/// instant `.hover(|s| s.border_color(..))`; placed as [`hover_layer`] is.
+/// A radius above half the height draws a full pill (`rounded_full`).
+pub(crate) fn hover_outline(
+    id: impl Into<ElementId>,
+    color: impl Into<Hsla>,
+    radius: Pixels,
+) -> HoverLayer {
+    HoverLayer {
+        fill: None,
+        ..hover_layer(id, transparent_black(), radius)
+    }
+    .border(color)
+}
+
+pub(crate) struct HoverLayer {
+    id: ElementId,
+    group: Option<SharedString>,
+    fill: Option<Hsla>,
+    border: Option<Hsla>,
+    radius: Pixels,
+    style: StyleRefinement,
+}
+
+impl HoverLayer {
+    /// Shares the highlight with [`HoverOpacityExt::hover_opacity`] children
+    /// under `group`, as `.group()` does for `.group_hover()`.
+    pub(crate) fn group(mut self, group: impl Into<SharedString>) -> Self {
+        self.group = Some(group.into());
+        self
+    }
+
+    /// Also eases the parent's 1 px border to `color`: the layer then
+    /// reaches over that border.
+    pub(crate) fn border(mut self, color: impl Into<Hsla>) -> Self {
+        self.border = Some(color.into());
+        self.top(px(-1.))
+            .left(px(-1.))
+            .bottom(px(-1.))
+            .right(px(-1.))
+    }
+}
+
+impl Styled for HoverLayer {
+    fn style(&mut self) -> &mut StyleRefinement {
+        &mut self.style
+    }
+}
+
+impl Element for HoverLayer {
+    type RequestLayoutState = ();
+    type PrepaintState = Hitbox;
+
+    fn id(&self) -> Option<ElementId> {
+        Some(self.id.clone())
+    }
+
+    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, Self::RequestLayoutState) {
+        let mut style = Style::default();
+        style.refine(&self.style);
+        (window.request_layout(style, [], cx), ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        _: &mut Self::RequestLayoutState,
+        window: &mut Window,
+        _: &mut App,
+    ) -> Hitbox {
+        window.insert_hitbox(bounds, HitboxBehavior::Normal)
+    }
+
+    fn paint(
+        &mut self,
+        id: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        _: &mut Self::RequestLayoutState,
+        hitbox: &mut Hitbox,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let now = cx.background_executor().now();
+        let hovered = hitbox.is_hovered(window);
+        let target = if hovered { 1. } else { 0. };
+        let ((level, moving), highlight) = window.with_element_state(
+            id.expect("HoverLayer has an ID"),
+            |state: Option<Highlight>, _| {
+                // A row drawn under the pointer starts lit, not fading in.
+                let mut highlight = state.unwrap_or(Highlight::at_rest(target, now));
+                let elapsed = now.saturating_duration_since(highlight.started);
+                if highlight.target != target {
+                    let (current, _) = highlight.level(elapsed);
+                    highlight = Highlight {
+                        from: current,
+                        target,
+                        started: now,
+                    };
+                }
+                let sample = highlight.level(now.saturating_duration_since(highlight.started));
+                ((sample, highlight), highlight)
+            },
+        );
+        if moving {
+            window.request_animation_frame();
+        }
+        if let Some(group) = &self.group {
+            let groups = &mut cx.default_global::<HoverGroups>().0;
+            if moving || hovered {
+                groups.insert(group.clone(), highlight);
+            } else {
+                groups.remove(group);
+            }
+        }
+        if level > 0. {
+            let fade =
+                |color: Option<Hsla>| color.map_or(transparent_black(), |c| c.opacity(level));
+            window.paint_quad(quad(
+                bounds,
+                Corners::all(self.radius).clamp_radii_for_quad_size(bounds.size),
+                fade(self.fill),
+                px(if self.border.is_some() { 1. } else { 0. }),
+                fade(self.border),
+                BorderStyle::default(),
+            ));
+        }
+        // As a `.hover()` style does: draw again when the pointer crosses
+        // the edge.
+        let view = window.current_view();
+        let hitbox = hitbox.clone();
+        window.on_mouse_event(move |_: &MouseMoveEvent, phase, window, cx| {
+            if phase == DispatchPhase::Capture && hitbox.is_hovered(window) != hovered {
+                cx.notify(view);
+            }
+        });
+    }
+}
+
+/// The highlights of hover layers with a group, for the children that fade
+/// with them. A group leaves once its highlight is out and at rest.
+#[derive(Default)]
+struct HoverGroups(HashMap<SharedString, Highlight>);
+
+impl Global for HoverGroups {}
+
+/// Fades an element with its row's hover layer, in place of an instant
+/// `.group_hover(group, |s| s.opacity(..))`.
+pub(crate) trait HoverOpacityExt: Styled + IntoElement + Sized + 'static {
+    /// Opacity `rest` while the row is not hovered and `hover` while it is,
+    /// easing with the highlight of the [`HoverLayer`] in `group`.
+    fn hover_opacity(
+        self,
+        group: impl Into<SharedString>,
+        rest: f32,
+        hover: f32,
+    ) -> HoverOpacity<Self> {
+        HoverOpacity {
+            group: group.into(),
+            element: Some(self),
+            rest,
+            hover,
+        }
+    }
+}
+
+impl<E: Styled + IntoElement + 'static> HoverOpacityExt for E {}
+
+pub(crate) struct HoverOpacity<E> {
+    group: SharedString,
+    element: Option<E>,
+    rest: f32,
+    hover: f32,
+}
+
+impl<E: Styled + IntoElement + 'static> Element for HoverOpacity<E> {
+    type RequestLayoutState = AnyElement;
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, Self::RequestLayoutState) {
+        // The layer paints before this lays out again, so this reads the
+        // highlight it last painted, one frame behind at most.
+        let now = cx.background_executor().now();
+        let (level, moving) = cx
+            .default_global::<HoverGroups>()
+            .0
+            .get(&self.group)
+            .map_or((0., false), |highlight| {
+                highlight.level(now.saturating_duration_since(highlight.started))
+            });
+        if moving {
+            window.request_animation_frame();
+        }
+        let opacity = self.rest + (self.hover - self.rest) * level;
+        let mut element = self
+            .element
+            .take()
+            .expect("laid out once")
+            .opacity(opacity)
+            .into_any_element();
+        (element.request_layout(window, cx), element)
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        element: &mut Self::RequestLayoutState,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        element.prepaint(window, cx);
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        element: &mut Self::RequestLayoutState,
+        _: &mut Self::PrepaintState,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        element.paint(window, cx);
+    }
+}
