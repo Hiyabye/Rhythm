@@ -60,7 +60,7 @@ pub(crate) fn resource_status(status: &str) -> &'static str {
 
 /// A notice date's time; `24:00` is the end of the day, which `wall_time`
 /// would read as noon in 12-hour form.
-fn date_time(time: &str, format: ClockFormat) -> String {
+pub(crate) fn notice_date_time(time: &str, format: ClockFormat) -> String {
     if time == "24:00" && format == ClockFormat::Twelve {
         "밤 12:00".into()
     } else {
@@ -73,7 +73,9 @@ fn date_time(time: &str, format: ClockFormat) -> String {
 pub(crate) fn notice_date_mark(date: &NoticeDate, format: ClockFormat) -> String {
     let kind = notice_date_kind(date);
     match &date.time {
-        Some(time) if date.end_day.is_none() => format!("{kind} {}", date_time(time, format)),
+        Some(time) if date.end_day.is_none() => {
+            format!("{kind} {}", notice_date_time(time, format))
+        }
         _ => kind.into(),
     }
 }
@@ -103,7 +105,7 @@ pub(crate) fn notice_date_span(date: &NoticeDate, format: ClockFormat) -> String
     };
     let at = |time: &Option<String>| {
         time.as_deref()
-            .map(|time| format!(" {}", date_time(time, format)))
+            .map(|time| format!(" {}", notice_date_time(time, format)))
             .unwrap_or_default()
     };
     let end = if end_year != start_year {

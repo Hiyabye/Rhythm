@@ -22,6 +22,7 @@ use crate::{
     dialog,
     icon::{icon, Name},
     nav::Link,
+    preview::{Preview, Subject},
     sidebar,
     theme::{self, Palette},
     window::MainWindow,
@@ -29,7 +30,8 @@ use crate::{
 use body::Body;
 use format::resource_status;
 pub(crate) use format::{
-    archive_error, archive_size, notice_date_kind, notice_date_mark, notice_date_span, tenths,
+    archive_error, archive_size, notice_date_kind, notice_date_mark, notice_date_span,
+    notice_date_time, tenths,
 };
 use gpui_kit::{
     base::Disableable as _,
@@ -193,6 +195,8 @@ pub(crate) struct NoticeReader {
     classification: Option<AiClassification>,
     /// From the latest revision's stored vector, whichever version is open.
     similar: Vec<SimilarNotice>,
+    /// The similar notices' 읽기 buttons, which show a hover preview.
+    similar_focus: a11y::Handles<i64>,
     revision_select: Option<RevisionSelect>,
     /// Drops the answers of loads that a newer one replaced.
     generation: u64,
@@ -265,6 +269,7 @@ impl NoticeReader {
             dates: Vec::new(),
             classification: None,
             similar: Vec::new(),
+            similar_focus: a11y::Handles::default(),
             revision_select: None,
             generation: 0,
             requested: revision,
@@ -1560,17 +1565,25 @@ impl NoticeReader {
                                 .when(notice.duplicate, |this| this.child(" · 같은 공지")),
                         ),
                 )
-                .child(
-                    Button::new(("reader-similar", id as usize))
-                        .link()
-                        .role(Role::Button)
-                        .flex_shrink_0()
-                        .label("읽기")
-                        .accessibility_label(format!("{} 읽기", notice.title))
-                        .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
-                            cx.emit(ReaderEvent::Open(id))
-                        })),
-                )
+                .child({
+                    let focus = self.similar_focus.get(id, cx);
+                    Preview::new(
+                        ("reader-similar-preview", id as u64),
+                        Subject::Notice(id),
+                        self.clock,
+                        &focus,
+                        Button::new(("reader-similar", id as usize))
+                            .track_focus(&focus)
+                            .link()
+                            .role(Role::Button)
+                            .label("읽기")
+                            .accessibility_label(format!("{} 읽기", notice.title))
+                            .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
+                                cx.emit(ReaderEvent::Open(id))
+                            })),
+                    )
+                    .flex_shrink_0()
+                })
         });
         Self::section(
             palette,
@@ -2116,6 +2129,7 @@ impl Render for NoticeReader {
             }
         }
         self.sync_revision_select(window, cx);
+        self.similar_focus.prune(window);
         let palette = theme::palette(cx);
         let detail = self.detail.clone();
         let show_dates = self.latest() && !self.dates.is_empty();

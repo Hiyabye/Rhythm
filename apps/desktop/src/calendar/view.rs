@@ -15,6 +15,7 @@ use crate::{
     clock,
     icon::{icon, Name},
     motion::{self, Enter, EnterExt as _, GlideTargetExt as _},
+    preview::{Preview, Subject},
     reader::notice_date_mark,
     theme::{self, radius, Palette},
 };
@@ -487,6 +488,7 @@ impl Calendar {
                             unread: false,
                         },
                         open: Some(CalendarEvent::Tasks),
+                        preview: Some(Subject::task(task)),
                         prefill: task_todo(task),
                     },
                     disabled,
@@ -533,6 +535,7 @@ impl Calendar {
                             unread: false,
                         },
                         open: None,
+                        preview: None,
                         prefill: Some(calendar_event_todo(event)),
                     },
                     disabled,
@@ -555,6 +558,7 @@ impl Calendar {
                             unread: false,
                         },
                         open: Some(CalendarEvent::Open(notice.document_id)),
+                        preview: Some(Subject::Notice(notice.document_id)),
                         prefill: Some(notice_date_todo(notice)),
                     },
                     disabled,
@@ -624,12 +628,17 @@ impl Calendar {
             .flex_shrink_0()
             .gap(px(2.))
             .when_some(todo.document_id, |buttons, id| {
-                buttons.child(
+                let focus = self.control(format!("todo-{}:open", todo.id), cx);
+                buttons.child(Preview::new(
+                    "todo-open-preview",
+                    Subject::Notice(id),
+                    self.clock,
+                    &focus,
                     text_button("원문", format!("{} 원문 보기", todo.title))
-                        .track_focus(&self.control(format!("todo-{}:open", todo.id), cx))
+                        .track_focus(&focus)
                         .disabled(self.form.is_some())
                         .on_click(cx.listener(move |_, _, _, cx| cx.emit(CalendarEvent::Open(id)))),
-                )
+                ))
             })
             .child(
                 text_button("수정", format!("{} 수정", todo.title))
@@ -766,6 +775,9 @@ impl Render for Calendar {
 struct SourceRow<'a> {
     entry: EntryRow<'a>,
     open: Option<CalendarEvent>,
+    /// What the entry previews while hovered or focused; only for an entry
+    /// that opens something.
+    preview: Option<Subject>,
     prefill: Option<TodoPrefill>,
 }
 
@@ -783,21 +795,35 @@ fn source_row(
         .is_some()
         .then(|| calendar.control(format!("{id}:open"), cx));
     let todo_key = SharedString::from(format!("{id}:todo"));
+    let entry = row
+        .entry
+        .render("calendar-source", palette, open.as_ref())
+        .when_some(row.open, |button, event| {
+            button.on_press(cx.listener(move |_, _, _, cx| match event {
+                CalendarEvent::Open(id) => cx.emit(CalendarEvent::Open(id)),
+                CalendarEvent::Tasks => cx.emit(CalendarEvent::Tasks),
+            }))
+        });
+    let entry = match (row.preview, &open) {
+        (Some(subject), Some(focus)) => Preview::new(
+            "calendar-source-preview",
+            subject,
+            calendar.clock,
+            focus,
+            entry,
+        )
+        .flex()
+        .flex_1()
+        .min_w_0()
+        .into_any_element(),
+        _ => entry.into_any_element(),
+    };
     let element = div()
         .id(id.clone())
         .h_flex()
         .items_start()
         .gap_1()
-        .child(
-            row.entry
-                .render("calendar-source", palette, open.as_ref())
-                .when_some(row.open, |button, event| {
-                    button.on_press(cx.listener(move |_, _, _, cx| match event {
-                        CalendarEvent::Open(id) => cx.emit(CalendarEvent::Open(id)),
-                        CalendarEvent::Tasks => cx.emit(CalendarEvent::Tasks),
-                    }))
-                }),
-        )
+        .child(entry)
         .when_some(row.prefill, |source, prefill| {
             source.child(
                 text_button("할 일로 추가", format!("{title} 할 일로 추가"))

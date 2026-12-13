@@ -585,7 +585,7 @@ fn heading(label: &str, count: usize) -> String {
     format!("{label} {count}개")
 }
 
-fn when(value: &str, clock: ClockFormat) -> String {
+pub(crate) fn when(value: &str, clock: ClockFormat) -> String {
     let Some(date) = value.get(..10).and_then(clock::day) else {
         return value.to_owned();
     };
@@ -618,7 +618,7 @@ fn urgent(open: bool, left: Option<SignedDuration>) -> bool {
     open && left.is_some_and(|left| left < DAY)
 }
 
-fn progress(task: &CybercampusTask, clock: ClockFormat) -> String {
+pub(crate) fn progress(task: &CybercampusTask, clock: ClockFormat) -> String {
     if let Some(submitted) = &task.submitted_at {
         let status = task.status.as_deref().unwrap_or("제출");
         return format!("{status} · {}", when(submitted, clock));
