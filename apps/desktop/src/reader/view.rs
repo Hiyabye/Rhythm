@@ -349,12 +349,7 @@ impl NoticeReader {
 
     /// A section below the body (`.reader-resources`): its heading with a
     /// count, then a footnote.
-    fn section(
-        palette: &Palette,
-        title: &'static str,
-        count: usize,
-        note: &'static str,
-    ) -> Div {
+    fn section(palette: &Palette, title: &'static str, count: usize, note: &'static str) -> Div {
         div()
             .v_flex()
             .w_full()
@@ -633,12 +628,7 @@ impl NoticeReader {
     /// link inside it has focus, the arrow, page, Home, End and Space keys
     /// scroll the page, as a browser scrolls it from a focused link (Enter
     /// stays the link's).
-    fn body_key(
-        &mut self,
-        event: &KeyDownEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    fn body_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let on_region = self.body_focus.is_focused(window);
         if !on_region && !self.body_focus.contains_focused(window, cx) {
             return;
