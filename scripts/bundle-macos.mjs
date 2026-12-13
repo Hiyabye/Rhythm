@@ -1,10 +1,9 @@
 import { copyFileSync, cpSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { llamaResources } from './desktop-package.mjs';
 import { macosLicenses } from './licenses.mjs';
 import { publishDistribution } from './release-common.mjs';
 import { signUpdateFile } from './sign-update.mjs';
-
-export const llamaResources = join('apps', 'desktop', 'binaries', 'llama');
 
 function infoPlist({ identifier, productName, version }) {
   const fields = {
