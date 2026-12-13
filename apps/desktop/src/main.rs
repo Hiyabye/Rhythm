@@ -31,6 +31,7 @@ mod meals;
 mod menu;
 mod motion;
 mod nav;
+mod preview;
 mod progress;
 mod reader;
 mod settings;
@@ -204,6 +205,7 @@ fn main() {
         dialog::init(cx);
         a11y::init(cx);
         reader::init(cx);
+        preview::init(cx);
         fonts::register(cx);
         theme::set(saved_theme.unwrap_or_else(|| "system".into()), cx);
         // Closing the last window quits only when the app decides to

@@ -19,6 +19,7 @@ use crate::{
     clock::{self, ClockFormat},
     dialog,
     icon::{icon, Name},
+    preview::{Preview, Subject},
     reader::archive_error,
     theme,
 };
@@ -410,6 +411,8 @@ pub(crate) struct ProactivePane {
     /// 알림 기록's heading, which a digest click brings into view and
     /// focuses.
     history_focus: FocusHandle,
+    /// Each history row's 열기, which shows a hover preview of its notice.
+    open_focus: a11y::Handles<i64>,
     reveal: bool,
     /// The focus when 알림 기록 비우기 was pressed, once the history is
     /// cleared: the button goes with the rows, so focus moves to the
@@ -447,6 +450,7 @@ impl ProactivePane {
             sensitivity: None,
             quiet: None,
             history_focus: cx.focus_handle(),
+            open_focus: a11y::Handles::default(),
             reveal: false,
             cleared_from: None,
             scroll,
@@ -1254,6 +1258,7 @@ impl ProactivePane {
 
     /// 알림 기록 (`#notification-history-title` and its list).
     fn history(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        self.open_focus.prune(window);
         let palette = *theme::palette(cx);
         let mut title = group_heading(
             "알림 기록",
@@ -1293,8 +1298,14 @@ impl ProactivePane {
             if let Some(reason) = &item.event.reason {
                 row = row.detail(reason.clone());
             }
-            row.control(
+            let focus = self.open_focus.get(item.event.id, cx);
+            row.control(Preview::new(
+                ("history-open-preview", item.event.id as u64),
+                Subject::Notice(item.event.document_id),
+                self.clock,
+                &focus,
                 Button::new(("history-open", item.event.id as usize))
+                    .track_focus(&focus)
                     .link()
                     .role(Role::Button)
                     .label("열기")
@@ -1303,7 +1314,7 @@ impl ProactivePane {
                     .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
                         cx.emit(PaneEvent::Open(activation.clone()))
                     })),
-            )
+            ))
         });
         part = part.section(
             "history-list",

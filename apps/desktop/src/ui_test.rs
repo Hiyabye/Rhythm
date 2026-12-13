@@ -412,6 +412,7 @@ fn init_ui(backend: Backend, commands: shell::Commands, cx: &mut App) {
     dialog::init(cx);
     a11y::init(cx);
     reader::init(cx);
+    crate::preview::init(cx);
     fonts::register(cx);
     theme::set("light".into(), cx);
     shell::serve(commands, cx);
@@ -1805,6 +1806,7 @@ mod lists;
 mod notice_reader;
 mod pages;
 mod personalization;
+mod previews;
 mod settings;
 mod settings_failures;
 mod setup;

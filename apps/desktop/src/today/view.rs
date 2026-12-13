@@ -20,6 +20,7 @@ use crate::{
     icon::{icon, Name},
     motion::{self, Enter, EnterExt as _, FlipExt as _, HoverOpacityExt as _},
     nav::{self, Link, Page, Pane},
+    preview::{Preview, Subject},
     reader::notice_date_mark,
     sidebar::link_target,
     theme::{self, radius, spacing, text, Palette},
@@ -621,7 +622,7 @@ impl Today {
         clock: ClockFormat,
         cx: &mut Context<Self>,
     ) -> a11y::Reveal {
-        let (id, row, event) = match entry {
+        let (id, row, event, preview) = match entry {
             DayEntry::Task(task, state) => (
                 format!(
                     "week-task-{}-{}-{}",
@@ -635,6 +636,7 @@ impl Today {
                     unread: false,
                 },
                 TodayEvent::Tasks(task.into()),
+                Some(Subject::task(task)),
             ),
             DayEntry::Todo(todo) => (
                 format!("week-todo-{}", todo.id),
@@ -646,6 +648,7 @@ impl Today {
                     unread: false,
                 },
                 TodayEvent::CalendarDay(day.to_string()),
+                None,
             ),
             DayEntry::Academic(event) => (
                 // An event spanning several days shows on each of them.
@@ -658,6 +661,7 @@ impl Today {
                     unread: false,
                 },
                 TodayEvent::CalendarDay(day.to_string()),
+                None,
             ),
             DayEntry::Notice(item) => (
                 format!("week-{}", item.id),
@@ -671,6 +675,7 @@ impl Today {
                     unread: !item.is_read,
                 },
                 TodayEvent::Open(item.id),
+                Some(Subject::Notice(item.id)),
             ),
             DayEntry::More(count) => {
                 let palette = theme::palette(cx);
@@ -714,22 +719,40 @@ impl Today {
                 );
             }
         };
-        let element = entry_button(self, id.clone(), row, event, cx);
+        let element = entry_button(self, id.clone(), row, event, preview, clock, cx);
         a11y::reveal(id, element)
     }
 }
 
+/// An entry that opens `event`, with a hover preview of `preview` when it
+/// points to a notice or task.
 fn entry_button(
     today: &Today,
     id: String,
     row: EntryRow<'_>,
     event: TodayEvent,
+    preview: Option<Subject>,
+    clock: ClockFormat,
     cx: &mut Context<Today>,
-) -> a11y::Node {
+) -> AnyElement {
     let id = SharedString::from(id);
     let focus = today.entry_focus.get(id.clone(), cx);
-    row.render(id, theme::palette(cx), Some(&focus))
-        .on_press(cx.listener(move |_, _, _, cx| cx.emit(event.clone())))
+    let button = row
+        .render(id.clone(), theme::palette(cx), Some(&focus))
+        .on_press(cx.listener(move |_, _, _, cx| cx.emit(event.clone())));
+    match preview {
+        Some(subject) => Preview::new(
+            SharedString::from(format!("{id}-preview")),
+            subject,
+            clock,
+            &focus,
+            button,
+        )
+        .flex()
+        .min_w_0()
+        .into_any_element(),
+        None => button.into_any_element(),
+    }
 }
 
 fn week_notice_date(
@@ -739,7 +762,7 @@ fn week_notice_date(
     prefix: Option<&str>,
     clock: ClockFormat,
     cx: &mut Context<Today>,
-) -> a11y::Node {
+) -> AnyElement {
     let mark = notice_date_mark(date, clock);
     let mark = match prefix {
         Some(prefix) => format!("{prefix} · {mark}"),
@@ -756,6 +779,8 @@ fn week_notice_date(
             unread: false,
         },
         TodayEvent::Open(date.document_id),
+        Some(Subject::Notice(date.document_id)),
+        clock,
         cx,
     )
 }
