@@ -44,7 +44,16 @@ pub fn selector(value: &str) -> &'static scraper::Selector {
 #[cfg(test)]
 mod tests {
     use super::selector;
-    use crate::model::{ListingEntry, ListingPage};
+    use crate::catalog;
+    use crate::model::{ListingEntry, ListingPage, SourceDefinition};
+
+    /// The catalog entry with this ID, shared by the parser fixture tests.
+    pub(crate) fn source(id: &str) -> SourceDefinition {
+        catalog::definitions()
+            .into_iter()
+            .find(|source| source.id == id)
+            .unwrap()
+    }
 
     /// The listed entry with this external ID, shared by the parser fixture tests.
     pub(crate) fn entry_of(page: &ListingPage, external_id: &str) -> ListingEntry {

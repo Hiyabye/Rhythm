@@ -1,13 +1,7 @@
 use super::*;
-use crate::catalog;
 use crate::tests::entry_of;
+use crate::tests::source;
 
-fn source(id: &str) -> SourceDefinition {
-    catalog::definitions()
-        .into_iter()
-        .find(|source| source.id == id)
-        .unwrap()
-}
 fn xml(entries: &str) -> String {
     format!("<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">{entries}</urlset>")
 }
