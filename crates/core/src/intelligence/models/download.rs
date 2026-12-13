@@ -141,13 +141,7 @@ pub(super) async fn install(
         .map_err(|_| "모델 검증 작업이 중단되었습니다.")?;
         check_cancel(cancel.flag())?;
         match verified {
-            Ok(_) => {
-                model.status = "installed".into();
-                model.sha256 = Some(entry.sha256.clone());
-                model.bytes = entry.bytes;
-                model.downloaded_bytes = entry.bytes;
-                return with_store(store, |s| s.ai_upsert_model(model));
-            }
+            Ok(_) => return mark_installed(store, entry, model),
             // Only Rhythm writes the default `models/` folder, so a final file
             // there that fails verification is its own damaged download:
             // replace it. A chosen folder's file is never deleted.
@@ -203,6 +197,16 @@ pub(super) async fn finalize(
     tokio::fs::rename(part, full)
         .await
         .map_err(|_| "검증한 모델 설치를 마무리하지 못했습니다.")?;
+    mark_installed(store, entry, model)
+}
+/// Records verified weights at their final path as installed. An embedding
+/// install, a fresh download or a kept file adopted again, is the explicit
+/// opt-in that selects the model for classification.
+fn mark_installed(
+    store: &Arc<Mutex<Store>>,
+    entry: &CatalogEntry,
+    model: &mut AiModel,
+) -> Result<(), String> {
     model.status = "installed".into();
     model.sha256 = Some(entry.sha256.clone());
     model.bytes = entry.bytes;
@@ -210,8 +214,6 @@ pub(super) async fn finalize(
     model.error = None;
     with_store(store, |s| s.ai_upsert_model(model))?;
     if entry.kind == "embedding" {
-        // An explicit embedding install is the opt-in: select it for
-        // classification.
         if let Err(error) = with_store(store, |s| {
             let mut preferences = s.ai_preferences()?;
             preferences.embedding_model_id = Some(model.id.clone());
