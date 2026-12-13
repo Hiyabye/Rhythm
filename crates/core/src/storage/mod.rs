@@ -446,12 +446,14 @@ impl Store {
         transaction.commit().map_err(|e| e.to_string())
     }
     pub fn info(&self) -> Result<StorageInfo, String> {
+        // Appended to the OS string: `display()` is lossy, and a folder name
+        // that is not UTF-8 would miss the WAL file.
+        let mut wal = self.path.clone().into_os_string();
+        wal.push("-wal");
         let bytes = std::fs::metadata(&self.path)
             .map_err(|e| e.to_string())?
             .len()
-            + std::fs::metadata(format!("{}-wal", self.path.display()))
-                .map(|m| m.len())
-                .unwrap_or(0);
+            + std::fs::metadata(wal).map(|m| m.len()).unwrap_or(0);
         Ok(StorageInfo {
             path: self.path.display().to_string(),
             bytes,
@@ -868,6 +870,24 @@ mod tests {
         assert!(db.update_check_due().unwrap());
         set("+2 hours");
         assert!(db.update_check_due().unwrap());
+    }
+    #[cfg(unix)]
+    #[test]
+    fn storage_size_counts_the_wal_of_a_folder_named_in_non_utf8_bytes() {
+        use std::os::unix::ffi::OsStrExt;
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join(std::ffi::OsStr::from_bytes(b"data-\xff"));
+        let path = folder.join("rhythm.sqlite3");
+        let db = Store::open(&path).unwrap();
+        db.set_update_check(false).unwrap();
+        let mut wal = path.clone().into_os_string();
+        wal.push("-wal");
+        let wal = std::fs::metadata(&wal).unwrap().len();
+        assert!(wal > 0);
+        assert_eq!(
+            db.info().unwrap().bytes,
+            std::fs::metadata(&path).unwrap().len() + wal
+        );
     }
     #[test]
     fn future_schema_is_rejected() {
