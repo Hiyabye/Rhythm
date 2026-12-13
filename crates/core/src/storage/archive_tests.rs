@@ -3275,3 +3275,84 @@ fn sync_modes_and_source_statuses_keep_their_names() {
         serde_json::Value::Null
     );
 }
+
+#[test]
+fn image_placeholders_are_whole_alt_leftovers_only() {
+    use super::archive::without_image_placeholders as clean;
+    assert_eq!(
+        clean("external_image ● 공모 주제: 환경"),
+        "● 공모 주제: 환경"
+    );
+    assert_eq!(
+        clean("포스터 20261120171034423_KF60TXFT.png 안내"),
+        "포스터 안내"
+    );
+    assert_eq!(clean("안내 EXTERNAL_IMAGE 사진.JPEG"), "안내");
+    // The whitespace before a dropped run stays, so paragraphs stay apart.
+    assert_eq!(
+        clean("첫 줄\n\nexternal_image a.gif 둘째 줄"),
+        "첫 줄\n\n둘째 줄"
+    );
+    for kept in [
+        "사진 공모전 이미지 image img",
+        "https://example.com/a.png 와 .png 확장자",
+        "external_image_2 와 (포스터.png)",
+    ] {
+        assert!(
+            matches!(clean(kept), std::borrow::Cow::Borrowed(_)),
+            "{kept}"
+        );
+    }
+}
+
+#[test]
+fn shown_excerpts_leave_out_image_placeholders_but_stored_text_keeps_them() {
+    let (_directory, store) = database();
+    let leading = format!("external_image {}", "가".repeat(10));
+    let id = store
+        .upsert_article("one", &article("a", "앞", &leading, "2026-10-04"), true)
+        .unwrap()
+        .0;
+    // Placeholders between the window's start and the term.
+    let centred = format!("{} external_image a.png 장학금 신청 안내", "나".repeat(100));
+    store
+        .upsert_article("one", &article("b", "가운데", &centred, "2026-10-03"), true)
+        .unwrap();
+    // The prefix loaded for the list cannot hold 240 characters once the
+    // placeholders are out, yet the body goes on.
+    let long = format!("{}{}", "external_image ".repeat(20), "다".repeat(300));
+    store
+        .upsert_article("one", &article("c", "긴 글", &long, "2026-10-02"), true)
+        .unwrap();
+    let list = |query: &str| {
+        store
+            .archive_query(&ArchiveQuery {
+                query: query.into(),
+                ..Default::default()
+            })
+            .unwrap()
+            .items
+    };
+    let items = list("");
+    assert_eq!(items[0].snippet, "가".repeat(10));
+    assert_eq!(
+        items[1].snippet,
+        format!("{} 장학금 신청 안내", "나".repeat(100))
+    );
+    assert!(!items[2].snippet.contains("external_image"));
+    assert!(items[2].snippet.ends_with('…'), "{}", items[2].snippet);
+
+    let found = list("장학금");
+    assert_eq!(found.len(), 1);
+    assert_eq!(
+        found[0].snippet,
+        format!("…{} 장학금 신청 안내", "나".repeat(47))
+    );
+
+    let detail = store.document(id, None).unwrap();
+    assert_eq!(detail.item.snippet, "가".repeat(10));
+    assert_eq!(
+        detail.body_text, leading,
+        "an archived body is not a summary"
+    );
+}

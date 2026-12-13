@@ -2178,3 +2178,24 @@ fn a_schema_42_profile_shows_the_layer_and_backfills_events_once() {
             .get::<_, i64>(0))
         .is_err());
 }
+
+#[test]
+fn a_feed_summary_leaves_out_image_placeholders() {
+    let (_directory, store) = database();
+    let notice = feed_notice("1", "external_image 공모 주제: 환경 a.png");
+    store
+        .feed_apply_snapshot(1, &[upsert(1, &notice)], &[])
+        .unwrap();
+    let id = document(&store, "1");
+    let detail = store.document(id, None).unwrap();
+    assert!(detail.summary_only);
+    assert_eq!(detail.body_text, "공모 주제: 환경");
+    assert_eq!(detail.item.snippet, "공모 주제: 환경");
+    let stored: String = store
+        .connection
+        .query_row("SELECT body_text FROM documents WHERE id=?1", [id], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert_eq!(stored, notice.excerpt, "the mirror keeps the feed's text");
+}

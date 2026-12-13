@@ -1,9 +1,11 @@
 //! Deterministic candidate retrieval, scoring and recommendation reasons.
 use super::*;
+use crate::storage::archive::without_image_placeholders;
 use crate::storage::intelligence::{
     cosine, decode_vector, vector_join, FEED_MODEL, HAS_VECTOR, LATEST_REVISION, VECTOR_COLUMNS,
 };
 use crate::storage::trash::NOT_TRASHED;
+use std::borrow::Cow;
 
 pub(super) fn matches_term(document: &str, term: &str) -> bool {
     matches_folded(&folded(document), term)
@@ -853,10 +855,16 @@ impl Store {
         }
         let items = selected
             .into_iter()
-            .map(|(_, item, reasons, feedback)| PersonalizedRecommendation {
-                item,
-                reasons,
-                feedback,
+            .map(|(_, mut item, reasons, feedback)| {
+                // Scored on the stored text; only the shown snippet drops them.
+                if let Cow::Owned(snippet) = without_image_placeholders(&item.snippet) {
+                    item.snippet = snippet;
+                }
+                PersonalizedRecommendation {
+                    item,
+                    reasons,
+                    feedback,
+                }
             })
             .collect();
         Ok(PersonalizationRecommendations {
