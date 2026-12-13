@@ -153,7 +153,7 @@ impl Transport for HttpsTransport {
                     request = request.header(header::IF_RANGE, etag);
                 }
             }
-            let response = tokio::select! {r=request.send()=>r.map_err(|_|"모델 서버에 안전하게 연결하지 못했습니다.")?,_=cancelled(cancel)=>return check_cancel(cancel).and(Err("설치를 취소했습니다.".into()))};
+            let response = tokio::select! {r=request.send()=>r.map_err(|_|"모델 서버에 안전하게 연결하지 못했습니다.")?,_=crate::job::cancelled(cancel,CANCEL_POLL)=>return check_cancel(cancel).and(Err("설치를 취소했습니다.".into()))};
             if response.status().is_redirection() {
                 if hop == 5 {
                     return Err("모델 다운로드 이동 횟수가 너무 많습니다.".into());

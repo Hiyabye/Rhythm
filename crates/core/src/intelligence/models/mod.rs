@@ -48,9 +48,8 @@ fn check_cancel(cancel: &AtomicBool) -> Result<(), String> {
         Ok(())
     }
 }
-async fn cancelled(cancel: &AtomicBool) {
-    crate::job::cancelled(cancel, Duration::from_millis(50)).await;
-}
+/// How often a waiting download looks at its cancel flag.
+const CANCEL_POLL: Duration = Duration::from_millis(50);
 #[derive(Clone)]
 pub struct Controller {
     active: Slot,

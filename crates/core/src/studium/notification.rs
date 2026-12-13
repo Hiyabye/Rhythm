@@ -309,7 +309,7 @@ impl Notifications {
             if let Some(candidate) = candidate {
                 let result = tokio::select! {
                     biased;
-                    _ = super::cancelled(&run.cancel) => break,
+                    _ = crate::job::cancelled(&run.cancel, super::CANCEL_POLL) => break,
                     result = self.deliver(&run, candidate, &mut responses) => result,
                 };
                 match result {
@@ -326,7 +326,7 @@ impl Notifications {
             tokio::select! {
                 _ = &mut notified => {},
                 _ = responses.join_next(), if !responses.is_empty() => {},
-                _ = super::cancelled(&run.cancel) => break,
+                _ = crate::job::cancelled(&run.cancel, super::CANCEL_POLL) => break,
             }
         }
         responses.abort_all();
@@ -437,7 +437,7 @@ impl Notifications {
                 Poll::Ready(result) => Ok(result),
                 Poll::Pending => tokio::select! {
                     biased;
-                    _ = super::cancelled(&run.cancel) => return Ok(()),
+                    _ = crate::job::cancelled(&run.cancel, super::CANCEL_POLL) => return Ok(()),
                     result = tokio::time::timeout(crate::notification::HANDOFF_TIMEOUT, sending) => result,
                 },
             };
@@ -453,7 +453,7 @@ impl Notifications {
             responses.spawn(async move {
                 let response = tokio::select! {
                     biased;
-                    _ = super::cancelled(&run.cancel) => return,
+                    _ = crate::job::cancelled(&run.cancel, super::CANCEL_POLL) => return,
                     response = tokio::time::timeout(Duration::from_secs(1_805), handle.activated()) => response,
                 };
                 if let Ok(Ok(true)) = response {

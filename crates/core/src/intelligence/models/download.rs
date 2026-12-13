@@ -29,7 +29,7 @@ async fn download_part(
     record.downloaded_bytes = offset;
     record.error = None;
     with_store(store, |s| s.ai_upsert_model(record))?;
-    let mut response = tokio::select! {r=transport.response(url,total,offset,record.resume_etag.as_deref(),cancel.flag())=>r?,_=cancelled(cancel.flag())=>return check_cancel(cancel.flag())};
+    let mut response = tokio::select! {r=transport.response(url,total,offset,record.resume_etag.as_deref(),cancel.flag())=>r?,_=crate::job::cancelled(cancel.flag(),CANCEL_POLL)=>return check_cancel(cancel.flag())};
     let append = match validate_response(&response, offset, total, record.resume_etag.as_deref()) {
         Ok(append) => append,
         Err(error) => {
@@ -61,7 +61,7 @@ async fn download_part(
     loop {
         let next = tokio::select! {
             r = tokio::time::timeout(Duration::from_secs(45), response.body.chunk()) => r.unwrap_or_else(|_| Err("모델 다운로드 응답 시간이 초과되었습니다.".into())),
-            _ = cancelled(cancel.flag()) => Err("모델 설치를 취소했습니다. 다시 선택하면 이어받습니다.".into()),
+            _ = crate::job::cancelled(cancel.flag(), CANCEL_POLL) => Err("모델 설치를 취소했습니다. 다시 선택하면 이어받습니다.".into()),
         };
         let chunk = match next {
             Ok(chunk) if !cancel.is_cancelled() => chunk,

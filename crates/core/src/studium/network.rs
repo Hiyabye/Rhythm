@@ -1,4 +1,4 @@
-use super::{cancelled, parser, rooms};
+use super::{parser, rooms, CANCEL_POLL};
 use crate::archive::{
     network::{Access, Fetch, FetchError},
     sync::{robots::Robots, Transport},
@@ -40,7 +40,7 @@ impl<'a, T: Transport> Session<'a, T> {
         let delay = Duration::from_secs_f64(self.policy.delay).saturating_sub(self.last.elapsed());
         tokio::select! {
             _ = tokio::time::sleep(delay) => {},
-            _ = cancelled(cancel) => return Err("좌석 확인을 취소했습니다.".into()),
+            _ = crate::job::cancelled(cancel, CANCEL_POLL) => return Err("좌석 확인을 취소했습니다.".into()),
         }
         self.last = Instant::now();
         match self
