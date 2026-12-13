@@ -9,28 +9,31 @@
 //! are skipped and counted rather than failing the file: the file is signed,
 //! so a bad record is a publisher bug, and refusing the file would stall the
 //! mirror for good.
+//!
+//! Calendar events and menu weeks are stored by `schedules`; an opened
+//! notice's body is filled by `body`; the sync state is in `state`.
 use super::{
-    archive::{
-        check_article, drop_local_vectors, insert_resource, meaningful_hash, public_url,
-        unused_files, valid_id, valid_reference, web_url,
-    },
-    notice_dates, proactive, Store, NOTICE_MISSING,
+    archive::{insert_resource, public_url, unused_files, valid_id, valid_reference},
+    notice_dates, proactive, Store,
 };
-use crate::archive::model::{ArticleInput, ListingEntry, ResourceRecord};
 use rhythm_embed::CATEGORIES;
 use rhythm_feed::{
     record::{
-        BodyState, Classification, Embedding, Entry, Event, EventRemoval, Meal, MealCell, MealDay,
-        MealStatus, MealWeek, Notice, NoticeDate, Record, ResourceKind,
+        BodyState, Classification, Embedding, Entry, EventRemoval, Notice, NoticeDate, Record,
+        ResourceKind,
     },
     vector, Revision, VECTOR_BYTES,
 };
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
 use std::collections::HashSet;
 
+mod body;
+mod schedules;
 #[cfg(any(test, feature = "test-support"))]
 mod seed;
 pub mod state;
+pub use body::{article_revision_hash, Filled};
+use schedules::{remove_event, upsert_event, upsert_meal_week};
 pub use state::FeedResult;
 pub use state::FeedStatus;
 
@@ -665,235 +668,6 @@ fn upsert(
     Ok(true)
 }
 
-/// The feed's `revision_hash` of a fetched article, as the collector computes it.
-pub fn article_revision_hash(article: &ArticleInput) -> String {
-    let resources: Vec<(&str, &str, &str)> = article
-        .resources
-        .iter()
-        .map(|r| (r.url.as_str(), r.filename.as_str(), r.kind.as_str()))
-        .collect();
-    rhythm_feed::revision_hash(&Revision {
-        canonical_url: &article.canonical_url,
-        title: &article.title,
-        author: article.author.as_deref(),
-        category: article.category.as_deref(),
-        published_at: &article.published_at,
-        body_text: &article.body_text,
-        resources: &resources,
-    })
-}
-
-/// What filling an opened notice's body changed.
-#[derive(Debug, Default, PartialEq)]
-pub struct Filled {
-    /// The school's text is not the revision the feed described.
-    pub revised: bool,
-    /// Resource files no remaining notice uses, as in `Applied`.
-    pub orphaned: Vec<String>,
-}
-
-impl Store {
-    /// The source and listing identity of a notice whose body has not been
-    /// fetched yet, or `None` when there is nothing to fetch: the body is
-    /// here, or the source deleted the notice.
-    pub fn pending_body(&self, document_id: i64) -> Result<Option<(String, ListingEntry)>, String> {
-        let pending: Option<bool> = self
-            .connection
-            .query_row(
-                "SELECT body_pending=1 AND removed_at IS NULL FROM documents WHERE id=?1",
-                [document_id],
-                |r| r.get(0),
-            )
-            .optional()
-            .map_err(|e| e.to_string())?;
-        match pending {
-            None => Err(NOTICE_MISSING.into()),
-            Some(false) => Ok(None),
-            Some(true) => self.document_entry(document_id).map(Some),
-        }
-    }
-
-    /// The source, listing identity and not yet attempted (`pending`)
-    /// resources of an opened notice's latest revision, or `None` when there
-    /// is nothing to download: the body has not arrived (its fetch brings
-    /// the final references), the source deleted the notice, or every file
-    /// was tried. Failed files wait for an explicit retry.
-    pub fn pending_downloads(
-        &self,
-        document_id: i64,
-    ) -> Result<Option<(String, ListingEntry, Vec<ResourceRecord>)>, String> {
-        let ready: Option<bool> = self
-            .connection
-            .query_row(
-                "SELECT body_pending=0 AND removed_at IS NULL FROM documents WHERE id=?1",
-                [document_id],
-                |r| r.get(0),
-            )
-            .optional()
-            .map_err(|e| e.to_string())?;
-        match ready {
-            None => return Err(NOTICE_MISSING.into()),
-            Some(false) => return Ok(None),
-            Some(true) => {}
-        }
-        let pending: Vec<ResourceRecord> = self
-            .pending_resources(document_id)?
-            .into_iter()
-            .filter(|r| r.status == "pending")
-            .collect();
-        if pending.is_empty() {
-            return Ok(None);
-        }
-        let (source, entry) = self.document_entry(document_id)?;
-        Ok(Some((source, entry, pending)))
-    }
-
-    /// Fills the latest revision of an opened feed notice in place with the
-    /// article fetched from the school (#177). It stays the same revision,
-    /// so freshness and notifications are unchanged. With `compare` the
-    /// article's `revision_hash` decides whether the school's text is the
-    /// revision the feed described; without it (a PDF-viewer notice, whose
-    /// body is the PDF's text) the feed's `revision_hash` and `body_hash` are
-    /// kept, so its next revision compares with what the collector saw. A
-    /// revised text takes its own hashes, so the feed's later record of that
-    /// revision keeps this body. Nothing changes when the body arrived
-    /// meanwhile (another open) or the notice left the feed.
-    pub fn fill_feed_body(
-        &self,
-        document_id: i64,
-        article: &ArticleInput,
-        compare: bool,
-    ) -> Result<Filled, String> {
-        let (source_id, entry) = self.document_entry(document_id)?;
-        check_article(&source_id, article)?;
-        if article.external_id != entry.external_id {
-            return Err("공지의 식별자, 본문 또는 크기를 확인해 주세요.".into());
-        }
-        let transaction = self
-            .connection
-            .unchecked_transaction()
-            .map_err(|e| e.to_string())?;
-        let current: Option<String> = transaction
-            .query_row(
-                "SELECT revision_hash FROM documents WHERE id=?1 AND body_pending=1 AND removed_at IS NULL",
-                [document_id],
-                |r| r.get(0),
-            )
-            .optional()
-            .map_err(|e| e.to_string())?;
-        let Some(current) = current else {
-            return Ok(Filled::default());
-        };
-        let fetched = article_revision_hash(article);
-        let revised = compare && fetched != current;
-        let revision_hash = if revised { fetched } else { current };
-        let content_hash = meaningful_hash(article)?;
-        let revision: i64 = transaction
-            .query_row(
-                "SELECT MAX(id) FROM document_revisions WHERE document_id=?1",
-                [document_id],
-                |r| r.get(0),
-            )
-            .map_err(|e| e.to_string())?;
-        transaction
-            .execute(
-                "UPDATE document_revisions SET canonical_url=?2,title=?3,author=?4,category=?5,
-                   published_at=?6,modified_at=?7,original=?8,body_html=?9,body_text=?10,
-                   content_hash=?11,revision_hash=?12,body_hash=COALESCE(?13,body_hash)
-                 WHERE id=?1",
-                params![
-                    revision,
-                    article.canonical_url,
-                    article.title,
-                    article.author,
-                    article.category,
-                    article.published_at,
-                    article.modified_at,
-                    article.original,
-                    article.body_html,
-                    article.body_text,
-                    content_hash,
-                    revision_hash,
-                    compare.then(|| rhythm_feed::body_hash(&article.body_text))
-                ],
-            )
-            .map_err(|e| e.to_string())?;
-        transaction
-            .execute(
-                "UPDATE documents SET canonical_url=?2,title=?3,author=?4,category=?5,published_at=?6,
-                   modified_at=?7,body_html=?8,body_text=?9,content_hash=?10,revision_hash=?11,
-                   body_state=?12,body_pending=0,etag=?13,last_modified=?14,
-                   checked_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')
-                 WHERE id=?1",
-                params![
-                    document_id,
-                    article.canonical_url,
-                    article.title,
-                    article.author,
-                    article.category,
-                    article.published_at,
-                    article.modified_at,
-                    article.body_html,
-                    article.body_text,
-                    content_hash,
-                    revision_hash,
-                    if article.unsupported_body {
-                        "unsupported"
-                    } else {
-                        "normal"
-                    },
-                    article.etag,
-                    article.last_modified
-                ],
-            )
-            .map_err(|e| e.to_string())?;
-        // The revision's references become the fetched ones. Unchanged URLs
-        // keep their rows and download state.
-        let urls: HashSet<&str> = article.resources.iter().map(|r| r.url.as_str()).collect();
-        let stale: Vec<(i64, Option<String>)> = transaction
-            .prepare("SELECT id,url,local_path FROM resources WHERE revision_id=?1")
-            .and_then(|mut statement| {
-                statement
-                    .query_map([revision], |r| {
-                        Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get(2)?))
-                    })?
-                    .collect::<Result<Vec<_>, _>>()
-            })
-            .map_err(|e| e.to_string())?
-            .into_iter()
-            .filter(|(_, url, _)| !urls.contains(url.as_str()))
-            .map(|(id, _, path)| (id, path))
-            .collect();
-        let mut filled = Filled {
-            revised,
-            orphaned: Vec::new(),
-        };
-        for (id, path) in stale {
-            transaction
-                .execute("DELETE FROM resources WHERE id=?1", [id])
-                .map_err(|e| e.to_string())?;
-            filled.orphaned.extend(path);
-        }
-        for resource in &article.resources {
-            insert_resource(
-                &transaction,
-                document_id,
-                revision,
-                &resource.url,
-                &resource.filename,
-                &resource.kind,
-            )?;
-        }
-        // Local vectors of the excerpt are recomputed from the body. The
-        // feed's vector stays until the feed describes a newer revision.
-        drop_local_vectors(&transaction, document_id, revision)?;
-        notice_dates::extract(&transaction, document_id)?;
-        filled.orphaned = unused_files(&transaction, std::mem::take(&mut filled.orphaned))?;
-        transaction.commit().map_err(|e| e.to_string())?;
-        Ok(filled)
-    }
-}
-
 /// The feed's `revision_hash` of a notice's latest revision as the app
 /// archived it before the feed: its stored fields and resource references.
 fn archived_revision_hash(connection: &Connection, document_id: i64) -> Result<String, String> {
@@ -1064,139 +838,4 @@ fn remove(
     applied.orphaned.extend(paths);
     applied.removed += 1;
     Ok(())
-}
-
-/// Stores a calendar event (#319); a malformed one is skipped and counted.
-fn upsert_event(transaction: &Connection, event: &Event) -> Result<bool, String> {
-    let valid = short_text(&event.calendar_id)
-        && short_text(&event.uid)
-        && !event.title.trim().is_empty()
-        && event.title.len() <= MAX_TEXT
-        && super::calendar::day_number(&event.start_day).is_some()
-        && super::calendar::day_number(&event.end_day).is_some()
-        && event.end_day >= event.start_day;
-    if !valid {
-        return Ok(false);
-    }
-    transaction
-        .execute(
-            "INSERT INTO calendar_events(calendar_id,uid,title,start_day,end_day)
-             VALUES(?1,?2,?3,?4,?5)
-             ON CONFLICT(calendar_id,uid) DO UPDATE SET title=excluded.title,
-               start_day=excluded.start_day,end_day=excluded.end_day",
-            params![
-                event.calendar_id,
-                event.uid,
-                event.title,
-                event.start_day,
-                event.end_day
-            ],
-        )
-        .map_err(|e| e.to_string())?;
-    Ok(true)
-}
-
-fn remove_event(transaction: &Connection, calendar_id: &str, uid: &str) -> Result<(), String> {
-    transaction
-        .execute(
-            "DELETE FROM calendar_events WHERE calendar_id=?1 AND uid=?2",
-            params![calendar_id, uid],
-        )
-        .map(drop)
-        .map_err(|e| e.to_string())
-}
-
-/// Bounds a menu cell must stay within; a real week has a handful of items.
-const MAX_MEAL_ITEMS: usize = 24;
-const MAX_MEAL_ITEM: usize = 200;
-
-/// The days and week-shared rows of a readable week, stored as `menu`.
-#[derive(serde::Serialize)]
-struct StoredMenu<'a> {
-    days: &'a [MealDay],
-    breakfast_common: &'a Meal,
-    drinks: &'a Meal,
-}
-
-/// Stores a menu week (#318), replacing whatever the mirror held for that
-/// week; a malformed one is skipped and counted.
-fn upsert_meal_week(transaction: &Connection, week: &MealWeek) -> Result<bool, String> {
-    let Some(monday) = super::calendar::day_number(&week.week) else {
-        return Ok(false);
-    };
-    // 1970-01-01 was a Thursday, so day numbers of Mondays are 4 mod 7.
-    let valid = monday.rem_euclid(7) == 4
-        && short_text(&week.source_id)
-        && short_text(&week.external_id)
-        && web_url(&week.image_url, false);
-    if !valid {
-        return Ok(false);
-    }
-    let menu = match (week.status, &week.breakfast_common, &week.drinks) {
-        (MealStatus::Unreadable, None, None) if week.days.is_empty() && !week.low_resolution => {
-            None
-        }
-        (MealStatus::Ok, Some(breakfast_common), Some(drinks))
-            if week.days.len() == 7
-                && week.days.iter().zip(monday..).all(|(day, number)| {
-                    super::calendar::day_number(&day.day) == Some(number)
-                        && [
-                            &day.breakfast_korean,
-                            &day.breakfast_simple,
-                            &day.cup_rice,
-                            &day.dinner,
-                        ]
-                        .into_iter()
-                        .all(valid_meal)
-                })
-                && valid_meal(breakfast_common)
-                && valid_meal(drinks) =>
-        {
-            Some(
-                serde_json::to_string(&StoredMenu {
-                    days: &week.days,
-                    breakfast_common,
-                    drinks,
-                })
-                .map_err(|e| e.to_string())?,
-            )
-        }
-        _ => return Ok(false),
-    };
-    transaction
-        .execute(
-            "INSERT INTO meal_weeks(week,source_id,external_id,image_url,status,low_resolution,menu)
-             VALUES(?1,?2,?3,?4,?5,?6,?7)
-             ON CONFLICT(week) DO UPDATE SET source_id=excluded.source_id,
-               external_id=excluded.external_id,image_url=excluded.image_url,
-               status=excluded.status,low_resolution=excluded.low_resolution,menu=excluded.menu",
-            params![
-                week.week,
-                week.source_id,
-                week.external_id,
-                week.image_url,
-                if menu.is_some() { "ok" } else { "unreadable" },
-                week.low_resolution,
-                menu
-            ],
-        )
-        .map_err(|e| e.to_string())?;
-    Ok(true)
-}
-
-fn valid_meal(meal: &Meal) -> bool {
-    let items = match meal.status {
-        MealCell::Available => {
-            !meal.items.is_empty()
-                && meal.items.len() <= MAX_MEAL_ITEMS
-                && meal.items.iter().all(|item| {
-                    !item.trim().is_empty()
-                        && item.len() <= MAX_MEAL_ITEM
-                        && !item.contains(char::is_control)
-                })
-        }
-        MealCell::Closed | MealCell::Unknown => meal.items.is_empty(),
-    };
-    let time = meal.time.as_deref().is_none_or(super::calendar::valid_time);
-    items && time
 }
