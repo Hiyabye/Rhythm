@@ -20,6 +20,11 @@ fn written_day(day: jiff::civil::Date) -> String {
 
 /// An unread notice published today whose deadline is today at 18:00.
 fn seed_notice(store: &Store, board: &str) -> Result<(), String> {
+    store_notice(store, board).map(drop)
+}
+
+/// [`seed_notice`], returning the notice's ID.
+fn store_notice(store: &Store, board: &str) -> Result<i64, String> {
     let day = today();
     let body = format!("신청 마감: {} 18:00까지", written_day(day));
     let mut article = notice(1, NOTICE);
@@ -28,7 +33,8 @@ fn seed_notice(store: &Store, board: &str) -> Result<(), String> {
     article.body_html = format!("<p>{body}</p>");
     let (id, _) = store.upsert_article(board, &article, false)?;
     // Saved, so its date shows on the calendar.
-    store.set_document_state(id, Some(false), Some(true))
+    store.set_document_state(id, Some(false), Some(true))?;
+    Ok(id)
 }
 
 fn seed_task(store: &Store, _: &str) -> Result<(), String> {
@@ -63,17 +69,39 @@ fn preview(window: &mut Window) -> Option<ElementSnapshot> {
 /// (keyboard focus opens a preview only there, as the sidebar's focus
 /// tooltip).
 fn tab_to(harness: &Harness, cx: &mut TestAppContext, label: &str) {
+    tab_until(harness, cx, label, |window| {
+        window.try_find_by_label(label).is_some_and(focused)
+    });
+}
+
+/// [`tab_to`], with focus found by `reached`; `what` names the target.
+fn tab_until(
+    harness: &Harness,
+    cx: &mut TestAppContext,
+    what: &str,
+    mut reached: impl FnMut(&mut Window) -> bool,
+) {
     harness.read(cx, |window, _| window.activate_window());
     cx.run_until_parked();
-    for _ in 0..60 {
-        if harness.read(cx, |window, _| {
-            window.try_find_by_label(label).is_some_and(focused)
-        }) {
+    for _ in 0..150 {
+        if harness.read(cx, |window, _| reached(window)) {
             return;
         }
         harness.press(cx, "tab");
     }
-    panic!("Tab never reached {label}");
+    panic!("Tab never reached {what}");
+}
+
+/// The notice card's opening by keyboard: its label starts with the
+/// notice's title. Escape then closes it.
+async fn notice_card_by_keyboard(harness: &Harness, cx: &mut TestAppContext) {
+    let card = until_preview(harness, cx).await;
+    assert_eq!(card.role(), Some(Role::Tooltip));
+    let label = card.label().unwrap();
+    assert!(label.starts_with(&format!("{NOTICE}, ")), "{label}");
+    harness.press(cx, "escape");
+    harness.settle_motion(cx);
+    assert!(no_preview(harness, cx), "Escape closes the card");
 }
 
 /// Lets `ms` pass on the test clock without waiting for anything.
@@ -167,8 +195,8 @@ async fn keyboard_focus_previews_a_calendar_notice_without_opening_or_reading_it
     harness.finish(cx).await;
 }
 
-#[gpui_kit::test]
-async fn a_calendar_task_previews_its_course_deadline_and_state(cx: &mut TestAppContext) {
+/// The calendar on today with one task due tonight, and its entry's name.
+async fn calendar_task(cx: &mut TestAppContext) -> (Harness, String) {
     let harness = Harness::open(
         cx,
         Start {
@@ -182,6 +210,17 @@ async fn a_calendar_task_previews_its_course_deadline_and_state(cx: &mut TestApp
     let entry = format!("마감 오후 11:59 {TASK}");
     harness.until(cx, |window, _| shown(window, &entry)).await;
     harness.settle_motion(cx);
+    (harness, entry)
+}
+
+/// A point over no control, for moving the pointer away.
+fn away() -> gpui_kit::Point<gpui_kit::Pixels> {
+    point(px(1100.), px(780.))
+}
+
+#[gpui_kit::test]
+async fn a_calendar_task_previews_its_course_deadline_and_state(cx: &mut TestAppContext) {
+    let (harness, entry) = calendar_task(cx).await;
     let weekday = ["일", "월", "화", "수", "목", "금", "토"]
         [today().weekday().to_sunday_zero_offset() as usize];
     let due = format!(
@@ -206,9 +245,7 @@ async fn a_calendar_task_previews_its_course_deadline_and_state(cx: &mut TestApp
         harness.read(cx, |window, _| preview(window).is_some()),
         "the card stays open under the pointer"
     );
-    harness.read(cx, |window, cx| {
-        window.pointer_move(point(px(1100.), px(780.)), None, cx)
-    });
+    harness.read(cx, |window, cx| window.pointer_move(away(), None, cx));
     wait(&harness, cx, CLOSE_DELAY.as_millis() as u64 - 100);
     assert!(
         harness.read(cx, |window, _| preview(window).is_some()),
@@ -236,6 +273,139 @@ async fn a_calendar_task_previews_its_course_deadline_and_state(cx: &mut TestApp
         harness.read(cx, |window, _| title(window)).as_deref(),
         Some("캘린더")
     );
+    harness.finish(cx).await;
+}
+
+/// A card the pointer enters while it fades out cannot be held: once it is
+/// gone, the next card still closes when the pointer leaves.
+#[gpui_kit::test]
+async fn a_card_entered_while_it_fades_out_does_not_hold_the_next_one(cx: &mut TestAppContext) {
+    let (harness, entry) = calendar_task(cx).await;
+    let row = harness.read(cx, |window, _| {
+        window.find_by_label(&entry).bounds().center()
+    });
+    harness.read(cx, |window, cx| window.pointer_move(row, None, cx));
+    let card = until_preview(&harness, cx).await.bounds().center();
+
+    harness.read(cx, |window, cx| window.pointer_move(away(), None, cx));
+    wait(&harness, cx, CLOSE_DELAY.as_millis() as u64 + 20);
+    assert!(
+        harness.read(cx, |window, _| preview(window).is_some()),
+        "the card is still fading out"
+    );
+    harness.read(cx, |window, cx| window.pointer_move(card, None, cx));
+    wait(&harness, cx, 10);
+    harness.settle_motion(cx);
+    assert!(no_preview(&harness, cx), "a fading card does not come back");
+    harness.read(cx, |window, cx| window.pointer_move(away(), None, cx));
+    wait(&harness, cx, 50);
+
+    harness.read(cx, |window, cx| window.pointer_move(row, None, cx));
+    until_preview(&harness, cx).await;
+    harness.read(cx, |window, cx| window.pointer_move(away(), None, cx));
+    wait(&harness, cx, CLOSE_DELAY.as_millis() as u64 + 200);
+    harness.settle_motion(cx);
+    assert!(
+        no_preview(&harness, cx),
+        "the card closes once the pointer left"
+    );
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
+async fn a_todo_s_original_link_previews_its_notice(cx: &mut TestAppContext) {
+    const TODO: &str = "장학금 서류 내기";
+    let seed = |store: &Store, board: &str| {
+        let id = store_notice(store, board)?;
+        store
+            .calendar_create_todo(&rhythm_core::storage::calendar::TodoInput {
+                title: TODO.into(),
+                day: today().to_string(),
+                document_id: Some(id),
+                ..Default::default()
+            })
+            .map(drop)
+    };
+    let harness = Harness::open(
+        cx,
+        Start {
+            page: Page::Calendar,
+            extensions: &[extensions::CALENDAR, extensions::NOTICES],
+            seed: Some(&seed),
+            ..Start::default()
+        },
+    )
+    .await;
+    let link = format!("{TODO} 원문 보기");
+    harness.until(cx, |window, _| shown(window, &link)).await;
+    harness.settle_motion(cx);
+    tab_to(&harness, cx, &link);
+    notice_card_by_keyboard(&harness, cx).await;
+    assert_eq!(
+        harness.read(cx, |window, _| title(window)).as_deref(),
+        Some("캘린더")
+    );
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
+async fn a_week_pane_notice_previews_it(cx: &mut TestAppContext) {
+    let harness = Harness::open(
+        cx,
+        Start {
+            extensions: &[extensions::WEEK, extensions::NOTICES],
+            seed: Some(&seed_notice),
+            ..Start::default()
+        },
+    )
+    .await;
+    // The notice published today, not its deadline's entry (also there).
+    let entry = |window: &mut Window| {
+        window
+            .within("week-pane")
+            .find_all_by_role(Role::Button)
+            .into_iter()
+            .find(|button| button.label() == Some(NOTICE))
+    };
+    harness.until(cx, |window, _| entry(window).is_some()).await;
+    harness.settle_motion(cx);
+    tab_until(&harness, cx, NOTICE, |window| {
+        entry(window).is_some_and(focused)
+    });
+    notice_card_by_keyboard(&harness, cx).await;
+    assert_eq!(
+        harness.read(cx, |window, _| title(window)).as_deref(),
+        Some("오늘")
+    );
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
+async fn a_notification_history_row_previews_its_notice(cx: &mut TestAppContext) {
+    use super::settings_failures::{notifications, seed_history};
+    use rhythm_core::notification::permission::Authorization;
+
+    let harness = notifications(
+        cx,
+        Authorization::Unavailable,
+        &[NOTICE],
+        Some(&seed_history),
+    )
+    .await;
+    let open = format!("{NOTICE} 공지 열기");
+    harness.until(cx, |window, _| shown(window, &open)).await;
+    harness.settle_motion(cx);
+    tab_to(&harness, cx, &open);
+    // The row lies below the window: keyboard focus scrolls it into view
+    // in the next frames, which the headless platform leaves to the test.
+    for _ in 0..3 {
+        harness.read(cx, |window, cx| window.simulate_next_frame(cx));
+    }
+    notice_card_by_keyboard(&harness, cx).await;
+    harness.read(cx, |window, _| {
+        assert!(focused(window.find_by_label(&open)));
+        assert!(window.try_find("reader-title").is_none());
+    });
     harness.finish(cx).await;
 }
 

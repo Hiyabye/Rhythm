@@ -175,6 +175,7 @@ impl Card {
                     .text_color(palette.text)
                     .whitespace_normal()
                     .line_clamp(3)
+                    .text_ellipsis()
                     .child(self.title.clone()),
             )
             .child(
@@ -192,6 +193,7 @@ impl Card {
                         .mt(px(4.))
                         .whitespace_normal()
                         .line_clamp(3)
+                        .text_ellipsis()
                         .child(excerpt),
                 )
             })
@@ -269,8 +271,6 @@ struct State {
     keyboard: bool,
     /// The open card; `None` while closed or still waiting.
     card: Option<Card>,
-    /// Counts openings, so each one plays the card's entrance.
-    opened: usize,
     /// The pending open or close.
     timer: Option<Task<()>>,
 }
@@ -315,7 +315,6 @@ impl State {
             let _ = this.update(cx, |state, cx| {
                 if state.wanted() {
                     state.card = Some(card);
-                    state.opened += 1;
                     cx.notify();
                 }
             });
@@ -339,6 +338,7 @@ impl State {
 
     fn close(&mut self, cx: &mut Context<Self>) {
         self.timer = None;
+        self.over_card = false;
         if self.card.take().is_some() {
             cx.notify();
         }
@@ -365,7 +365,9 @@ impl State {
     }
 
     fn hover_card(&mut self, over: bool, window: &mut Window, cx: &mut Context<Self>) {
-        self.over_card = over;
+        // A card fading out cannot be held: it stops reporting the pointer
+        // once it is gone, so it would hold every later card open.
+        self.over_card = over && self.card.is_some();
         if over {
             if self.card.is_some() {
                 self.timer = None;
@@ -418,10 +420,7 @@ impl RenderOnce for Preview {
         state.update(cx, |state, cx| {
             state.follow_keyboard(keyboard, &subject, clock, window, cx)
         });
-        let (card, opened) = {
-            let state = state.read(cx);
-            (state.card.clone(), state.opened)
-        };
+        let card = state.read(cx).card.clone();
         let shown = motion::presence((self.id.clone(), "card"), card, window, cx);
         let palette = theme::palette(cx);
         let mut wrapper = div()
@@ -456,10 +455,11 @@ impl RenderOnce for Preview {
                         }),
                     ),
             )
-            .enter(
-                ("hover-preview-enter", opened),
-                Enter::fade(motion::ENTRY_FADE),
-            );
+            // One key for every opening: GPUI drops the entrance's state
+            // once the card is gone for a frame, so the next card fades in
+            // again, while a card reopened as it fades out (still drawn)
+            // turns back without starting over from nothing.
+            .enter("hover-preview-enter", Enter::fade(motion::ENTRY_FADE));
         // Placed once the link has its bounds: under it, above it when
         // there is no room below, and kept inside the window.
         wrapper.on_prepaint(move |bounds, window, cx| {

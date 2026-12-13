@@ -393,7 +393,7 @@ async fn a_profile_edit_during_its_save_stays_in_the_draft(cx: &mut TestAppConte
 }
 
 /// Opens 알림·백그라운드 with the OS authorization answered by `status`.
-async fn notifications(
+pub(super) async fn notifications(
     cx: &mut TestAppContext,
     status: Authorization,
     notices: &[&str],
@@ -838,7 +838,7 @@ async fn a_failed_proactive_save_keeps_the_stored_value_and_shows_why(cx: &mut T
 }
 
 /// One delivered notification for notice 0, so 알림 기록 has a row.
-fn seed_history(store: &Store, board: &str) -> Result<(), String> {
+pub(super) fn seed_history(store: &Store, board: &str) -> Result<(), String> {
     let id = store
         .document_id(board, "ui-test-0")?
         .ok_or("the seeded notice")?;
