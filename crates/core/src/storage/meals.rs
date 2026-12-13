@@ -15,11 +15,13 @@ pub struct Meals {
     pub weeks: Vec<MealWeek>,
 }
 
-#[derive(Deserialize)]
-struct StoredMenu {
-    days: Vec<MealDay>,
-    breakfast_common: Meal,
-    drinks: Meal,
+/// The days and week-shared rows of a readable week, as `meal_weeks.menu`
+/// stores them (JSON). The feed apply writes it, this page reads it.
+#[derive(Serialize, Deserialize)]
+pub(super) struct StoredMenu {
+    pub(super) days: Vec<MealDay>,
+    pub(super) breakfast_common: Meal,
+    pub(super) drinks: Meal,
 }
 
 impl Store {

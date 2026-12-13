@@ -1,8 +1,8 @@
 //! The academic calendar's events (#319) and the dormitory menu's weeks
 //! (#318) as the feed mirror stores them.
-use super::super::{archive::web_url, calendar::day_number};
+use super::super::{archive::web_url, calendar::day_number, meals::StoredMenu};
 use super::{short_text, MAX_TEXT};
-use rhythm_feed::record::{Event, Meal, MealCell, MealDay, MealStatus, MealWeek};
+use rhythm_feed::record::{Event, Meal, MealCell, MealStatus, MealWeek};
 use rusqlite::{params, Connection};
 
 /// Stores a calendar event (#319); a malformed one is skipped and counted.
@@ -53,14 +53,6 @@ pub(super) fn remove_event(
 const MAX_MEAL_ITEMS: usize = 24;
 const MAX_MEAL_ITEM: usize = 200;
 
-/// The days and week-shared rows of a readable week, stored as `menu`.
-#[derive(serde::Serialize)]
-struct StoredMenu<'a> {
-    days: &'a [MealDay],
-    breakfast_common: &'a Meal,
-    drinks: &'a Meal,
-}
-
 /// Stores a menu week (#318), replacing whatever the mirror held for that
 /// week; a malformed one is skipped and counted.
 pub(super) fn upsert_meal_week(transaction: &Connection, week: &MealWeek) -> Result<bool, String> {
@@ -97,9 +89,9 @@ pub(super) fn upsert_meal_week(transaction: &Connection, week: &MealWeek) -> Res
         {
             Some(
                 serde_json::to_string(&StoredMenu {
-                    days: &week.days,
-                    breakfast_common,
-                    drinks,
+                    days: week.days.clone(),
+                    breakfast_common: breakfast_common.clone(),
+                    drinks: drinks.clone(),
                 })
                 .map_err(|e| e.to_string())?,
             )
