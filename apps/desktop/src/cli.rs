@@ -41,11 +41,59 @@ notices [--since YYYY-MM-DD] [--limit N], notice <번호>, interests, meals";
 /// Runs `rhythm cli <args>` and returns the process exit status.
 pub(crate) fn main(args: &[String]) -> i32 {
     let reply = run(args);
+    #[cfg(windows)]
+    attach_parent_console();
     // An agent reads stdout. A caller that stopped reading gets nothing more,
-    // and a Windows release build without a console has nowhere to write.
+    // and a Windows release build started with no console has nowhere to write.
     let mut stdout = std::io::stdout().lock();
     let _ = writeln!(stdout, "{}", reply.json()).and_then(|()| stdout.flush());
     reply.exit_code()
+}
+
+/// A Windows release build is a GUI-subsystem program, so typed in a console
+/// it has no usable stdout and its reply would be lost (#683). Then it writes
+/// to the console of the shell that started it, if any. A caller that captures
+/// the output (a pipe or a file) keeps its handle.
+#[cfg(windows)]
+fn attach_parent_console() {
+    use windows::{
+        core::w,
+        Win32::{
+            Foundation::{GENERIC_READ, GENERIC_WRITE},
+            Storage::FileSystem::{
+                CreateFileW, GetFileType, FILE_FLAGS_AND_ATTRIBUTES, FILE_SHARE_WRITE,
+                FILE_TYPE_UNKNOWN, OPEN_EXISTING,
+            },
+            System::Console::{
+                AttachConsole, GetStdHandle, SetStdHandle, ATTACH_PARENT_PROCESS, STD_OUTPUT_HANDLE,
+            },
+        },
+    };
+    // A handle can be set but stale: one a console shell passed down, which
+    // means nothing to a process without a console.
+    let usable = unsafe { GetStdHandle(STD_OUTPUT_HANDLE) }.is_ok_and(|handle| {
+        !handle.is_invalid() && unsafe { GetFileType(handle) } != FILE_TYPE_UNKNOWN
+    });
+    if usable || unsafe { AttachConsole(ATTACH_PARENT_PROCESS) }.is_err() {
+        return;
+    }
+    // Attaching need not replace an unset or stale handle, so stdout is
+    // pointed at the console itself. The standard library reads the handle at
+    // every write and writes to a console as UTF-16, so Korean prints whatever
+    // the code page. The handle stays open until the process exits.
+    if let Ok(console) = unsafe {
+        CreateFileW(
+            w!("CONOUT$"),
+            (GENERIC_READ | GENERIC_WRITE).0,
+            FILE_SHARE_WRITE,
+            None,
+            OPEN_EXISTING,
+            FILE_FLAGS_AND_ATTRIBUTES(0),
+            None,
+        )
+    } {
+        let _ = unsafe { SetStdHandle(STD_OUTPUT_HANDLE, console) };
+    }
 }
 
 fn run(args: &[String]) -> Reply {
