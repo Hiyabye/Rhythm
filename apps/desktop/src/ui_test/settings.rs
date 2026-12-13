@@ -427,4 +427,6 @@ async fn the_agent_pane_shows_and_copies_the_full_command(cx: &mut TestAppContex
         "{copied}"
     );
     harness.finish(cx).await;
+    // The only test that writes a launcher; other tests only remove theirs.
+    let _ = std::fs::remove_dir_all(crate::cli::path_command::test_folder());
 }

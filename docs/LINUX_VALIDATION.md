@@ -74,9 +74,22 @@ The published v3.1.0 AppImage as the production app (`io.github.hiyabye.rhythm`,
 
 Only an image started by a `systemd-run` service left dead `/tmp/.mount_*` mounts behind: systemd stops what remains of the unit when the app exits, including the runtime's FUSE helper. That is a property of the test harness; an image started from a shell, the app grid or the login did not.
 
+## Agent CLI (#585)
+
+The Arch desktop on 2026-12-13, with a debug build and a debug validation AppImage of `main` after #681, a scratch profile and a fresh `HOME` (so the launcher went to a scratch `~/.local/bin`) and scratch `XDG_*` folders. Only local extensions were on; no feed sync ran.
+
+| Check | Observed |
+| --- | --- |
+| Switch and launcher | Turning AI 에이전트 연결 on in 설정 › 확장 기능 wrote `~/.local/bin/rhythm-validation` (mode 0755, the marker line, `exec '<app>' cli "$@"`) and added the AI 에이전트 연결 pane; turning it off removed the file (the folder stayed) and the pane. A relaunch with the switch on or off wrote or removed the launcher the same way; an unrelated file in the folder and a file of that name without the marker were left alone |
+| Pane | Light and dark, maximized and at the 640 px minimum width (pane list as tabs): the launcher's path with the PATH hint, the full command `'<executable>' cli`; 복사 showed 전체 명령을 복사했습니다 and the clipboard held exactly that command |
+| Replies, app running | Through the launcher: `today` with each part disabled or filled as its extension was off or on, `interests` and `calendar` with data, `extension_off` while the extension was off, `not_found`, `invalid` for an unknown command and a range over 62 days (exit 2), `extension_off` for every command after the switch went off (exit 1) |
+| Replies, app closed | After quitting (exit 0), the launcher answered from the profile within 0.1 s, with the quit's stale sockets still in `run/` |
+| AppImage | From a folder with a space in its path, the launch rewrote the launcher to run the quoted image path, not its mount; replies came with the app running and closed, and no extra mount or process stayed. With the image moved, the launcher printed the `unavailable` reply and exited 1; one launch from the new folder pointed it there |
+
 ## Not verified
 
 - An AppImage update from a published release with the production key (the first chance is the release after v3.1.0); the reader and attachment downloads in the production app.
 - Other distributions and desktops: KDE (KWallet, its tray and notifications), an Xorg session (as opposed to XWayland).
 - A real eClass login and sync, notification digests and seat alerts, embedding with a real model on Linux (`llama-server` never started in these runs because AI 분류 was off).
 - The startup (refused-open) window's title bar, and always-on-top on X11 (hidden by user decision).
+- The agent CLI in a release build, under X11 and in the Ubuntu VM.
