@@ -1018,6 +1018,20 @@ mod tests {
         // 23:00 in Korea: the same day in both zones.
         let evening: jiff::Timestamp = "2026-12-14T14:00:00Z".parse().unwrap();
         assert_eq!(published_days("2026-12-14", evening), Some(0));
+        // The Korean day turns at 00:00 KST (15:00 UTC) and stays until the
+        // next 00:00 KST, across 09:00 KST, where the UTC day turns.
+        for (instant, today) in [
+            ("2026-12-13T14:59:59Z", "2026-12-13"),
+            ("2026-12-13T15:00:00Z", "2026-12-14"),
+            ("2026-12-13T23:59:59Z", "2026-12-14"),
+            ("2026-12-14T00:00:00Z", "2026-12-14"),
+            ("2026-12-14T14:59:59Z", "2026-12-14"),
+        ] {
+            let now: jiff::Timestamp = instant.parse().unwrap();
+            assert_eq!(published_days(today, now), Some(0), "{instant}");
+        }
+        // A timestamped `published_at` counts by its date part.
+        assert_eq!(published_days("2026-12-14T08:00:00+09:00", now), Some(0));
     }
 
     #[test]

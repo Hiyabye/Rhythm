@@ -100,4 +100,54 @@ mod tests {
         // 48 original characters lead the term.
         assert_eq!(shown, format!("…{} 장학금 안내", "İ".repeat(47)));
     }
+
+    #[test]
+    fn a_term_right_after_longer_lowercase_letters_keeps_48_characters_before_it() {
+        // No space: the term starts at the first character after the run.
+        let text = format!("{}장학금", "İ".repeat(100));
+        assert_eq!(
+            excerpt(&text, &["장학금"], false),
+            format!("…{}장학금", "İ".repeat(48))
+        );
+    }
+
+    #[test]
+    fn a_term_at_the_start_shows_the_text_from_its_beginning() {
+        let text = format!("İ장학금 {}", "가".repeat(300));
+        let shown = excerpt(&text, &["i\u{307}장학금"], false);
+        assert_eq!(shown, format!("İ장학금 {}…", "가".repeat(235)));
+        // Matching ignores case on both sides.
+        assert_eq!(
+            excerpt("Scholarship 안내", &["SCHOLARSHIP"], false),
+            "Scholarship 안내"
+        );
+    }
+
+    #[test]
+    fn a_term_at_the_end_closes_the_excerpt_without_a_trailing_mark() {
+        let text = format!("{}İ 장학금", "가".repeat(300));
+        assert_eq!(
+            excerpt(&text, &["장학금"], false),
+            format!("…{}İ 장학금", "가".repeat(46))
+        );
+        // A cut body always says it goes on.
+        assert_eq!(
+            excerpt(&text, &["장학금"], true),
+            format!("…{}İ 장학금…", "가".repeat(46))
+        );
+    }
+
+    #[test]
+    fn the_earliest_of_several_terms_leads_and_no_match_starts_at_the_top() {
+        let text = format!("{}장학 {}등록", "가".repeat(100), "나".repeat(200));
+        let shown = excerpt(&text, &["등록", "장학"], false);
+        assert!(
+            shown.starts_with(&format!("…{}장학", "가".repeat(48))),
+            "{shown}"
+        );
+        assert_eq!(
+            excerpt(&text, &["없는 말"], false),
+            format!("{}…", text.chars().take(240).collect::<String>())
+        );
+    }
 }
