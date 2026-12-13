@@ -771,9 +771,7 @@ impl Operation {
         ));
         let cleanup = RemoveOnDrop(snapshot.clone());
         let (schema, documents) = {
-            let store = store
-                .lock()
-                .map_err(|_| "로컬 저장소에 접근할 수 없습니다.")?;
+            let store = crate::storage::lock_store(store)?;
             let (schema, documents) = store.backup_summary()?;
             store.backup_to(&snapshot)?;
             check_cancellation(Some(&self.cancellation))?;
