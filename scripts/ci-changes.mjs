@@ -20,8 +20,9 @@ const rules = {
     /^(rustfmt|clippy)\.toml$/,
     // Windows CI runs these PowerShell scripts before its Rust tests.
     /^scripts\/[^/]+\.ps1$/,
-    // Rust CI stages the pinned llama.cpp build; the real-server test runs it.
-    /^scripts\/(stage-llama\.mjs|llama-cpp\.json)$/,
+    // Rust CI stages the pinned llama.cpp build (the script and every module
+    // it imports); the real-server test runs it.
+    /^scripts\/(stage-llama\.mjs|pinned-download\.mjs|llama-cpp\.json)$/,
     // Rust tests read these through include_str!.
     /^\.impeccable\/design\.json$/, /^scripts\/installer-template\.nsi$/,
     /^tests\/fixtures\/updater-signing\//,

@@ -3,11 +3,11 @@ import { copyFileSync, cpSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, r
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import {
-  checkBinaryIdentity, describeIdentity, hasUpdaterKeys, identityKind, packageIdentity, requireTargetDir,
-  withoutUpdaterSecrets,
+  cargoIdentity, checkBinaryIdentity, commandRunner, describeIdentity, desktopArgs, hasUpdaterKeys, identityKind,
+  llamaResources, withoutUpdaterSecrets,
 } from './desktop-package.mjs';
 import { windowsLicenses } from './licenses.mjs';
-import { publishDistribution, remapFlags } from './release-common.mjs';
+import { builderRemaps, publishDistribution } from './release-common.mjs';
 import { signUpdateFile } from './sign-update.mjs';
 import { vcRuntime } from './stage-llama.mjs';
 import { stageNsis } from './stage-nsis.mjs';
@@ -75,17 +75,10 @@ function installerInclude(cwd, resources) {
 export async function desktop({ platform = process.platform, arch = process.arch, env = process.env,
   args = process.argv.slice(2), cwd = process.cwd(), spawn = spawnSync,
   home = homedir(), stage = stageNsis, log = console.log } = {}) {
-  const [mode = 'dev', ...extra] = args;
-  if (mode !== 'dev' && mode !== 'build') throw new Error('Unknown Windows desktop mode: ' + mode);
-  const release = mode === 'build' && !extra.includes('--debug');
-  const bundle = mode === 'build' && !extra.includes('--no-bundle');
+  const { mode, rest: extra, release, bundle } = desktopArgs(args, 'Windows');
   const targetDir = resolve(cwd, 'target');
   const profileDir = join(targetDir, release ? 'release' : 'debug');
   const distribution = release && bundle ? join(profileDir, 'distribution') : undefined;
-  if (mode === 'build') {
-    const unknown = extra.find((arg) => arg !== '--debug' && arg !== '--no-bundle');
-    if (unknown !== undefined) throw new Error('Unknown Windows build flag: ' + unknown);
-  }
   // Invalidate the previous result even if preflight or staging fails.
   if (distribution) rmSync(distribution, { recursive: true, force: true });
   const updaterEnv = distribution && hasUpdaterKeys(env) ? env : undefined;
@@ -97,27 +90,14 @@ export async function desktop({ platform = process.platform, arch = process.arch
     env.CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS].filter(Boolean).join(' ');
   if (/target-cpu\s*=\s*native/.test(flags)) throw new Error('Portable Windows releases cannot use target-cpu=native.');
 
-  function run(command, argv, { capture = false, commandEnv = childEnv } = {}) {
-    const result = spawn(command, argv, {
-      cwd, env: commandEnv, windowsHide: true, stdio: capture ? 'pipe' : 'inherit', encoding: 'utf8',
-    });
-    if (result.error) throw result.error;
-    if (result.status !== 0) {
-      const stderr = capture ? result.stderr?.trim() : '';
-      throw new Error(command + ' failed (' + (result.signal ?? result.status) + ').' + (stderr ? '\n' + stderr : ''));
-    }
-    return result;
-  }
+  const run = commandRunner({ spawn, cwd, env: childEnv });
   const host = run('rustc', ['-vV'], { capture: true }).stdout.match(/^host: (.+)$/m)?.[1]?.trim();
   if (host !== msvcHost) throw new Error('Install the ' + msvcHost + ' Rust toolchain.');
-  const metadata = run('cargo', ['metadata', '--no-deps', '--format-version', '1', '--locked'], { capture: true });
-  const { target_directory: cargoTargetDir, packages } = JSON.parse(metadata.stdout);
-  requireTargetDir(cargoTargetDir, targetDir, 'Windows');
-  const identity = packageIdentity(packages, kind);
+  const { identity } = cargoIdentity(run, targetDir, 'Windows', kind);
   log(describeIdentity(identity));
   if (bundle) {
     // packageIdentity keeps the validation identifier apart from production.
-    const { identifier, productName, publisher, version } = identity;
+    const { identifier, productName, version } = identity;
     if (/[<>"|?*$]|[ .]$/.test(productName) || identifier.toLowerCase() === productName.toLowerCase() ||
         !/^\d+\.\d+\.\d+$/.test(version)) {
       throw new Error('Windows installer metadata requires a Windows product name distinct from its profile and a plain X.Y.Z version.');
@@ -133,7 +113,7 @@ export async function desktop({ platform = process.platform, arch = process.arch
   }
   // The llama.cpp DLLs need the VC runtime staged above beside the build.
   run(process.execPath, [join(cwd, 'scripts', 'stage-llama.mjs')]);
-  const llama = join(cwd, 'apps', 'desktop', 'binaries', 'llama');
+  const llama = join(cwd, llamaResources);
   const vc = join(cwd, 'apps', 'desktop', 'binaries', 'vc-runtime');
   if (mode === 'dev') {
     const destination = join(profileDir, 'llama');
@@ -145,12 +125,8 @@ export async function desktop({ platform = process.platform, arch = process.arch
     return;
   }
 
-  const commandEnv = release ? remapFlags(childEnv, [
-    [home, 'C:\\home'],
-    [childEnv.CARGO_HOME ?? join(home, '.cargo'), 'C:\\cargo'],
-    [resolve(cwd), 'C:\\rhythm'],
-  ]) : childEnv;
-  run('cargo', ['build', '--locked', ...(release ? ['--release'] : []), '-p', 'rhythm'], { commandEnv });
+  const buildEnv = release ? builderRemaps(childEnv, { home, checkout: resolve(cwd), root: 'C:\\' }) : childEnv;
+  run('cargo', ['build', '--locked', ...(release ? ['--release'] : []), '-p', 'rhythm'], { env: buildEnv });
   checkBinaryIdentity(join(profileDir, 'rhythm.exe'), identity);
   if (!bundle) return;
 

@@ -1,8 +1,64 @@
+// What the macOS, Linux (desktop.mjs) and Windows (desktop-windows.mjs)
+// desktop commands share: arguments, commands, the package identity and the
+// updater keys.
+import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { join, resolve } from 'node:path';
 
-export const productionIdentifier = 'io.github.hiyabye.rhythm';
-export const validationSwitch = 'RHYTHM_VALIDATION_BUILD';
+const productionIdentifier = 'io.github.hiyabye.rhythm';
+const validationSwitch = 'RHYTHM_VALIDATION_BUILD';
+// Where scripts/stage-llama.mjs stages the pinned llama.cpp build.
+export const llamaResources = join('apps', 'desktop', 'binaries', 'llama');
+
+/**
+ * Parses `<mode> [args]`. `dev` forwards its arguments to the app; `build`
+ * accepts only `--debug` (debug profile) and `--no-bundle` (compile only).
+ */
+export function desktopArgs([mode = 'dev', ...rest], platform) {
+  if (mode !== 'dev' && mode !== 'build') throw new Error(`Unknown ${platform} desktop mode: ` + mode);
+  if (mode === 'build') {
+    const unknown = rest.find((arg) => arg !== '--debug' && arg !== '--no-bundle');
+    if (unknown !== undefined) throw new Error(`Unknown ${platform} build flag: ` + unknown);
+  }
+  return {
+    mode,
+    rest,
+    release: mode === 'build' && !rest.includes('--debug'),
+    bundle: mode === 'build' && !rest.includes('--no-bundle'),
+  };
+}
+
+/**
+ * Returns `run(command, args, { env, envOverrides, capture })`, which throws
+ * when the command cannot start or exits unsuccessfully. Commands get `env`
+ * unless a call passes its own.
+ */
+export function commandRunner({ spawn = spawnSync, cwd, env }) {
+  return function run(command, args, { env: commandEnv = env, envOverrides, capture = false } = {}) {
+    const result = spawn(command, args, {
+      cwd, env: { ...commandEnv, ...envOverrides }, windowsHide: true, stdio: capture ? 'pipe' : 'inherit', encoding: 'utf8',
+    });
+    if (result.error) throw result.error;
+    if (result.status !== 0) {
+      const stderr = capture ? result.stderr?.trim() : '';
+      throw new Error(`${command} ${args.join(' ')} failed (${result.signal ?? result.status}).${stderr ? '\n' + stderr : ''}`);
+    }
+    return result;
+  };
+}
+
+/**
+ * Reads the workspace from `cargo metadata`, refuses a target directory other
+ * than the checkout's, and returns it with the identity of the `kind` build.
+ */
+export function cargoIdentity(run, expectedTargetDir, platform, kind) {
+  const metadata = run('cargo', ['metadata', '--no-deps', '--format-version', '1', '--locked'], { capture: true });
+  const { target_directory: targetDir, packages } = JSON.parse(metadata.stdout);
+  if (resolve(targetDir) !== expectedTargetDir) {
+    throw new Error(`${platform} desktop builds require Cargo's target directory to be ${expectedTargetDir}. Cargo reports ${targetDir}.`);
+  }
+  return { targetDir, identity: packageIdentity(packages, kind) };
+}
 
 /**
  * The identity a build is expected to compile in (`Kind::select` in
@@ -21,7 +77,7 @@ export function identityKind(release, env) {
 }
 
 /** Reads both identities from `[package.metadata.rhythm.*]` and returns the one for `kind`. */
-export function packageIdentity(packages, kind) {
+function packageIdentity(packages, kind) {
   const pkg = packages.find(({ name }) => name === 'rhythm');
   const identities = {};
   for (const table of ['production', 'validation']) {
@@ -68,12 +124,6 @@ export function checkBinaryIdentity(binary, { kind, identifier, validationIdenti
 /** Says which app a desktop command builds or runs. */
 export function describeIdentity({ kind, identifier, productName }) {
   return 'Rhythm desktop identity: ' + kind + ', ' + productName + ' (' + identifier + ')';
-}
-
-export function requireTargetDir(targetDir, expectedTargetDir, platform) {
-  if (resolve(targetDir) !== expectedTargetDir) {
-    throw new Error(`${platform} desktop builds require Cargo's target directory to be ${expectedTargetDir}. Cargo reports ${targetDir}.`);
-  }
 }
 
 export function hasUpdaterKeys(env) {
