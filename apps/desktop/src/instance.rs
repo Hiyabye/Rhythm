@@ -326,6 +326,29 @@ pub(crate) async fn ask(data_root: &Path, request: &[u8]) -> Result<Option<Reply
     exchange(&mut stream, request).await.map(Some)
 }
 
+/// Whether this build's app runs in another Windows session: there its CLI
+/// pipe is out of this session's reach (`endpoint::connect`), so a caller in
+/// an SSH login finds the profile locked (#684). Pipe names are machine-wide,
+/// so the pipe could also be another Windows user's app; only a caller whose
+/// own profile is locked asks. Always `false` on macOS and Linux, where the
+/// socket lives in the profile.
+pub(crate) fn cli_in_other_session() -> bool {
+    #[cfg(windows)]
+    return endpoint::cli_in_other_session();
+    #[cfg(not(windows))]
+    false
+}
+
+/// Whether `pipe` is this build's CLI pipe for a session other than `own`.
+/// A test fixture's pipe (`….test.<name>`) never matches.
+#[cfg(any(windows, test))]
+fn other_session_cli_pipe(pipe: &str, own: u32) -> bool {
+    pipe.strip_prefix(crate::IDENTIFIER)
+        .and_then(|rest| rest.strip_prefix(&format!(".{}.", Channel::Cli.name())))
+        .and_then(|session| session.parse::<u32>().ok())
+        .is_some_and(|session| session != own)
+}
+
 /// The CLI side of one request: a length-prefixed request out, a
 /// length-prefixed reply back.
 async fn exchange<S>(stream: &mut S, request: &[u8]) -> Result<Reply, String>
@@ -621,11 +644,43 @@ mod endpoint {
         error.kind() == io::ErrorKind::NotFound
             || error.raw_os_error() == Some(ERROR_PIPE_BUSY.0 as i32)
     }
+
+    /// Lists the machine's pipes without opening any, so the app there sees
+    /// nothing of it.
+    pub(super) fn cli_in_other_session() -> bool {
+        let (Ok(own), Ok(pipes)) = (
+            session_of(unsafe { GetCurrentProcessId() }),
+            std::fs::read_dir(r"\\.\pipe\"),
+        ) else {
+            return false;
+        };
+        pipes.flatten().any(|pipe| {
+            pipe.file_name()
+                .to_str()
+                .is_some_and(|name| super::other_session_cli_pipe(name, own))
+        })
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_this_builds_cli_pipe_in_another_session_counts() {
+        let pipe = |rest: &str| format!("{}{rest}", crate::IDENTIFIER);
+        assert!(other_session_cli_pipe(&pipe(".cli.1"), 0));
+        assert!(!other_session_cli_pipe(&pipe(".cli.1"), 1));
+        // The launch pipe, a test fixture's pipe, another build's or no number.
+        assert!(!other_session_cli_pipe(&pipe(".instance.1"), 0));
+        assert!(!other_session_cli_pipe(&pipe(".cli.1.test.locked"), 0));
+        assert!(!other_session_cli_pipe(&pipe(".cli."), 0));
+        assert!(!other_session_cli_pipe(&pipe("x.cli.1"), 0));
+        assert!(!other_session_cli_pipe(
+            "io.github.hiyabye.rhythm.other.cli.1",
+            0
+        ));
+    }
 
     #[test]
     fn arguments_survive_the_message() {
