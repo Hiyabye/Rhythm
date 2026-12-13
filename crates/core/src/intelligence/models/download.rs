@@ -29,7 +29,7 @@ async fn download_part(
     record.downloaded_bytes = offset;
     record.error = None;
     with_store(store, |s| s.ai_upsert_model(record))?;
-    let mut response = tokio::select! {r=transport.response(url,total,offset,record.resume_etag.as_deref(),cancel.flag())=>r?,_=cancelled(cancel.flag())=>return check_cancel(cancel.flag())};
+    let mut response = tokio::select! {r=transport.response(url,total,offset,record.resume_etag.as_deref(),cancel.flag())=>r?,_=crate::job::cancelled(cancel.flag(),CANCEL_POLL)=>return check_cancel(cancel.flag())};
     let append = match validate_response(&response, offset, total, record.resume_etag.as_deref()) {
         Ok(append) => append,
         Err(error) => {
@@ -61,7 +61,7 @@ async fn download_part(
     loop {
         let next = tokio::select! {
             r = tokio::time::timeout(Duration::from_secs(45), response.body.chunk()) => r.unwrap_or_else(|_| Err("모델 다운로드 응답 시간이 초과되었습니다.".into())),
-            _ = cancelled(cancel.flag()) => Err("모델 설치를 취소했습니다. 다시 선택하면 이어받습니다.".into()),
+            _ = crate::job::cancelled(cancel.flag(), CANCEL_POLL) => Err("모델 설치를 취소했습니다. 다시 선택하면 이어받습니다.".into()),
         };
         let chunk = match next {
             Ok(chunk) if !cancel.is_cancelled() => chunk,
@@ -141,13 +141,7 @@ pub(super) async fn install(
         .map_err(|_| "모델 검증 작업이 중단되었습니다.")?;
         check_cancel(cancel.flag())?;
         match verified {
-            Ok(_) => {
-                model.status = "installed".into();
-                model.sha256 = Some(entry.sha256.clone());
-                model.bytes = entry.bytes;
-                model.downloaded_bytes = entry.bytes;
-                return with_store(store, |s| s.ai_upsert_model(model));
-            }
+            Ok(_) => return mark_installed(store, entry, model),
             // Only Rhythm writes the default `models/` folder, so a final file
             // there that fails verification is its own damaged download:
             // replace it. A chosen folder's file is never deleted.
@@ -203,6 +197,16 @@ pub(super) async fn finalize(
     tokio::fs::rename(part, full)
         .await
         .map_err(|_| "검증한 모델 설치를 마무리하지 못했습니다.")?;
+    mark_installed(store, entry, model)
+}
+/// Records verified weights at their final path as installed. An embedding
+/// install, a fresh download or a kept file adopted again, is the explicit
+/// opt-in that selects the model for classification.
+fn mark_installed(
+    store: &Arc<Mutex<Store>>,
+    entry: &CatalogEntry,
+    model: &mut AiModel,
+) -> Result<(), String> {
     model.status = "installed".into();
     model.sha256 = Some(entry.sha256.clone());
     model.bytes = entry.bytes;
@@ -210,8 +214,6 @@ pub(super) async fn finalize(
     model.error = None;
     with_store(store, |s| s.ai_upsert_model(model))?;
     if entry.kind == "embedding" {
-        // An explicit embedding install is the opt-in: select it for
-        // classification.
         if let Err(error) = with_store(store, |s| {
             let mut preferences = s.ai_preferences()?;
             preferences.embedding_model_id = Some(model.id.clone());

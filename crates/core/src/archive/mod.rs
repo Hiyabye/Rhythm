@@ -5,8 +5,7 @@ pub mod sync;
 #[cfg(windows)]
 pub mod windows_reveal;
 
-pub use network::Client;
-pub use rhythm_sources::{catalog, dates, parser, pdf, selector, tls, transport as network};
+pub use rhythm_sources::{catalog, dates, parser, pdf, selector, transport as network};
 
 use crate::{
     operation_gate::AdmissionGate,

@@ -58,15 +58,50 @@ pub struct Controller {
     pub bodies: body::Bodies,
 }
 type RobotsCache = Mutex<HashMap<String, Result<Arc<Robots>, String>>>;
+/// Ends a job when its task ends. A task that panics or is dropped ends it
+/// too: `busy` would otherwise stay set, and every `wait` (exit, maintenance,
+/// the scheduler) would never return.
+struct JobEnd {
+    controller: Arc<Controller>,
+    task_id: Option<u64>,
+    ended: bool,
+}
+impl JobEnd {
+    fn new(controller: &Arc<Controller>, task_id: Option<u64>) -> Self {
+        Self {
+            controller: controller.clone(),
+            task_id,
+            ended: false,
+        }
+    }
+    /// The task's own end, with the tracked job's result.
+    fn finish(mut self, result: Option<Result<(), String>>, message: String) {
+        self.ended = true;
+        self.controller.end(self.task_id, result, message);
+    }
+}
+impl Drop for JobEnd {
+    fn drop(&mut self) {
+        if !self.ended {
+            self.controller.end(
+                self.task_id,
+                None,
+                "동기화를 중단했습니다. 저장된 자료는 유지됩니다.".into(),
+            );
+        }
+    }
+}
 #[derive(Clone, Debug)]
 pub struct TaskOutcome {
     pub result: Result<(), String>,
     pub cancelled: bool,
 }
 impl Controller {
-    /// A controller whose eClass login lives under the production identifier.
+    /// A controller with the in-memory eClass login, for tests: they never
+    /// reach the operating system's credential store.
+    #[cfg(test)]
     pub fn new() -> Arc<Self> {
-        Self::for_identifier(cybercampus::credentials::PRODUCTION_IDENTIFIER)
+        Self::with_connector(cybercampus::Connector::memory())
     }
     /// The eClass login is kept per bundle identifier, so a validation build
     /// never reads or changes the production login.
@@ -252,7 +287,9 @@ impl Controller {
         }
         self.busy.store(false, Ordering::Release);
     }
-    fn finish_task(&self, task_id: u64, outcome: TaskOutcome, message: String) {
+    /// Records a tracked job's result; whether it counts as cancelled is read
+    /// from the cancel flag here, under the admission lock.
+    fn finish_task(&self, task_id: u64, result: Result<(), String>, message: String) {
         let Ok(_admission) = self.admission.lock() else {
             let _ = self.active_task_id.compare_exchange(
                 task_id,
@@ -264,11 +301,8 @@ impl Controller {
             self.notify_task_completion(task_id);
             return;
         };
-        let cancelled = outcome.result.is_err() && self.cancel.load(Ordering::Acquire);
-        let outcome = TaskOutcome {
-            result: outcome.result,
-            cancelled,
-        };
+        let cancelled = result.is_err() && self.cancel.load(Ordering::Acquire);
+        let outcome = TaskOutcome { result, cancelled };
         if let Ok(mut outcomes) = self.task_outcomes.lock() {
             if let Some(result) = outcomes.get_mut(&task_id) {
                 *result = Some(outcome);
@@ -295,6 +329,17 @@ impl Controller {
                 Ordering::Acquire,
             );
             self.notify_task_completion(task_id);
+        }
+    }
+    /// Ends the job: a tracked one with `result`, or with `message` as its
+    /// error when the task ended without one.
+    fn end(&self, task_id: Option<u64>, result: Option<Result<(), String>>, message: String) {
+        match task_id {
+            Some(task_id) => {
+                let result = result.unwrap_or_else(|| Err(message.clone()));
+                self.finish_task(task_id, result, message);
+            }
+            None => self.finish(message),
         }
     }
     fn notify_task_completion(&self, task_id: u64) {
@@ -381,6 +426,7 @@ impl Controller {
         let controller = self.clone();
         tokio::spawn(async move {
             let _lease = lease;
+            let end = JobEnd::new(&controller, Some(task_id));
             let id = source.definition.id.clone();
             let mut outcome = controller
                 .execute(&store, &root, &*http, source, mode)
@@ -402,15 +448,11 @@ impl Controller {
             if let Err(error) = with_store(&store, |store| store.auto_trash_old()) {
                 eprintln!("Archive: 오래된 공지를 휴지통으로 옮기지 못했습니다: {error}");
             }
-            let task_outcome = TaskOutcome {
-                result: outcome.clone(),
-                cancelled: outcome.is_err() && controller.cancel.load(Ordering::Acquire),
-            };
             let message = match &outcome {
                 Ok(()) => "동기화 작업이 끝났습니다. 정보원별 결과를 확인해 주세요.".into(),
                 Err(error) => error.clone(),
             };
-            controller.finish_task(task_id, task_outcome, message);
+            end.finish(Some(outcome), message);
         });
         Ok((self.status()?, task_id))
     }
@@ -454,6 +496,7 @@ impl Controller {
         let controller = self.clone();
         tokio::spawn(async move {
             let _lease = lease;
+            let end = JobEnd::new(&controller, None);
             let result = async {
                 if from_cybercampus {
                     let bytes = AtomicU64::new(0);
@@ -502,7 +545,8 @@ impl Controller {
                 fill_pdf_body(&store, &root, &controller.cancel, document).await
             }
             .await;
-            controller.finish(
+            end.finish(
+                None,
                 result
                     .map(|_| "첨부 자료 다운로드가 끝났습니다. 저장 상태를 확인해 주세요.".into())
                     .unwrap_or_else(|e| e),

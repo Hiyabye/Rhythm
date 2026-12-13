@@ -5,7 +5,7 @@
 
 use super::{storage_error, App};
 use crate::{
-    extensions::AI,
+    extensions::{off_message, AI},
     intelligence::{classification, model_storage, models},
     storage::{
         intelligence::{AiClassification, AiModel, AiPreferences, SimilarNotice},
@@ -15,7 +15,6 @@ use crate::{
 use serde::Serialize;
 use std::{path::PathBuf, sync::atomic::Ordering};
 
-const OFF: &str = "AI 분류 확장 기능이 꺼져 있습니다.";
 /// The most notices one list page asks about.
 const PAGE: usize = 200;
 
@@ -285,7 +284,7 @@ impl Ai<'_> {
         if self.with_store(|store| store.enabled(AI))? {
             Ok(())
         } else {
-            Err(OFF.into())
+            Err(off_message(AI))
         }
     }
 

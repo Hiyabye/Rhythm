@@ -3,7 +3,7 @@
 //! back by quiet hours, the shared rate limit or a full response queue is simply
 //! tried again on a later pass while its todo is still ahead. A reserved
 //! reminder whose handoff fails is never sent again.
-use super::scheduler::{lock_store, NotificationState};
+use super::{lock_store, notification::NotificationState};
 use crate::shell::{Event, Ui};
 use crate::{archive::sync::SharedStore, storage::calendar::DueReminder};
 use std::sync::Mutex;
@@ -59,7 +59,7 @@ pub(super) async fn deliver(
         return Ok(());
     }
     let authorization = crate::notification::permission::notification_authorization_status().await;
-    if !super::scheduler::notification_authorization_permits(authorization, false) {
+    if !super::notification::notification_authorization_permits(authorization, false) {
         return Ok(());
     }
     #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]

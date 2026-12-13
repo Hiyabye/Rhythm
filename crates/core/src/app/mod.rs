@@ -15,6 +15,8 @@ mod calendar;
 mod cli;
 mod cybercampus;
 mod feed;
+mod loops;
+mod maintenance;
 mod meals;
 mod network;
 mod personalization;
@@ -36,6 +38,7 @@ pub use calendar::Calendar;
 pub use cli::Cli;
 pub use cybercampus::Cybercampus;
 pub use feed::Feed;
+pub use maintenance::MaintenanceGuard;
 pub use meals::Meals;
 #[cfg(any(test, feature = "test-support"))]
 pub use network::{TestNetwork, TestRequest};
@@ -53,13 +56,14 @@ pub use updater::{
 use crate::{
     archive::sync,
     data_lock::{lock_data_dir, DataDirLock},
-    extensions::{self, Loop, Registry},
+    extensions::{self, Registry},
     intelligence,
-    operation_gate::{self, AdmissionGate},
+    operation_gate::AdmissionGate,
     paths,
     shell::{Event, Shell, Ui},
     storage::Store,
 };
+use loops::Loops;
 use std::{
     any::Any,
     fmt,
@@ -71,7 +75,7 @@ use std::{
         Arc, Mutex, OnceLock,
     },
 };
-use tokio::{runtime::Handle, sync::broadcast, task::JoinHandle};
+use tokio::{runtime::Handle, sync::broadcast};
 
 /// What the shell hands [`App::open`].
 pub struct Config {
@@ -177,50 +181,6 @@ pub struct App {
     /// The loops the app owns, each present only while its extension is on.
     /// The scheduler's loop is the Scheduler's own.
     loops: Mutex<Loops>,
-}
-
-#[derive(Default)]
-struct Loops {
-    classifier: Option<ExtensionLoop>,
-    feed: Option<ExtensionLoop>,
-}
-
-/// A running background loop that an extension owns.
-struct ExtensionLoop {
-    stop: Arc<AtomicBool>,
-    task: JoinHandle<()>,
-}
-
-impl ExtensionLoop {
-    /// Starts or stops the loop in `slot` to match `wanted`; returns the task
-    /// it stopped. `wake` ends the loop's wait so it sees the stop at once.
-    fn rematch(
-        slot: &mut Option<Self>,
-        wanted: bool,
-        wake: impl FnOnce(),
-        spawn: impl FnOnce(Arc<AtomicBool>) -> JoinHandle<()>,
-    ) -> Option<JoinHandle<()>> {
-        let running = slot.as_ref().is_some_and(|l| !l.task.is_finished());
-        match (wanted, running) {
-            (true, false) => {
-                let stop = Arc::new(AtomicBool::new(false));
-                *slot = Some(Self {
-                    stop: stop.clone(),
-                    task: spawn(stop),
-                });
-                None
-            }
-            (false, _) => {
-                let stopped = slot.take().map(|running| {
-                    running.stop.store(true, Ordering::Release);
-                    running.task
-                });
-                wake();
-                stopped
-            }
-            (true, true) => None,
-        }
-    }
 }
 
 impl App {
@@ -516,71 +476,18 @@ impl App {
         self.proactive.handle_macos_reminder(request_id).await
     }
 
-    /// Starts or stops each extension-owned loop to match the stored choices
-    /// and returns the loops it stopped, for the caller to join. The choices
-    /// are read under the loop slot's lock, so whichever call runs last
-    /// leaves the loops matching the store. Before [`App::start`] and during
-    /// exit nothing starts.
-    fn match_loops(&self) -> Vec<JoinHandle<()>> {
-        let live = self.started.load(Ordering::Acquire)
-            && !self.maintenance_shutdown.load(Ordering::Acquire);
-        let mut stopped = Vec::new();
-        if let Ok(mut loops) = self.loops.lock() {
-            let wanted = |which: Loop| {
-                live && crate::storage::with_store(&self.store, |s| extensions::runs(s, which))
-                    .unwrap_or(false)
-            };
-            stopped.extend(ExtensionLoop::rematch(
-                &mut loops.classifier,
-                wanted(Loop::Classifier),
-                || self.classifier.wake(),
-                |stop| {
-                    self.runtime.spawn(intelligence::classification::run(
-                        self.classifier.clone(),
-                        self.store.clone(),
-                        self.models.clone(),
-                        self.data_root.clone(),
-                        self.maintenance_shutdown.clone(),
-                        stop,
-                    ))
-                },
-            ));
-            stopped.extend(ExtensionLoop::rematch(
-                &mut loops.feed,
-                wanted(Loop::Feed),
-                || self.feed.wake(),
-                |stop| {
-                    self.runtime.spawn(crate::feed::run_loop(
-                        self.feed.clone(),
-                        self.store.clone(),
-                        self.data_root.clone(),
-                        crate::feed::transport::HttpsTransport::new(self.user_agent),
-                        self.operation_gate.clone(),
-                        self.maintenance_shutdown.clone(),
-                        stop,
-                    ))
-                },
-            ));
-        }
-        // The scheduler decides under its own lock; exit stops it through
-        // `shutdown`.
-        if live {
-            match self.proactive.start() {
-                Ok(task) => stopped.extend(task),
-                // Proactive operation is optional. A scheduler start failure
-                // must not take away archive, AI or settings access.
-                Err(error) => eprintln!("Proactive: 스케줄러를 시작하지 못했습니다: {error}"),
-            }
-        }
-        stopped
-    }
-
-    /// Brings the extension-owned loops in line with the stored choices and
-    /// waits for the ones it stopped, which release their engine first.
-    async fn settle_loops(&self) {
-        for stopped in self.match_loops() {
-            let _ = stopped.await;
-        }
+    /// Runs `operation` under a shared lease and the Store lock, refused while
+    /// extension `id` is off.
+    async fn with_extension<T>(
+        &self,
+        id: &str,
+        operation: impl FnOnce(&Store) -> Result<T, String>,
+    ) -> Result<T, String> {
+        let _lease = self.operation_gate.shared().await?;
+        crate::storage::with_store(&self.store, |s| {
+            extensions::require(s, id)?;
+            operation(s)
+        })
     }
 
     fn views(&self) -> Option<&Arc<dyn StudiumViews>> {
@@ -639,68 +546,6 @@ impl App {
         self.models.wait().await;
         self.classifier.shutdown().await;
     }
-
-    /// Closes admission, stops every job and background loop and waits for
-    /// them, for backup, restore and update installs. Dropping the guard
-    /// restarts the work.
-    pub async fn exclusive_maintenance(&self) -> Result<MaintenanceGuard, String> {
-        let (reservation, studium_completion) = crate::studium::jobs::reserve_maintenance(
-            &self.operation_gate,
-            &self.store,
-            &self.studium,
-        )?;
-        let mut preparation = MaintenancePreparation {
-            reservation: Some(reservation),
-            proactive: self.proactive.clone(),
-            studium_notifications: self.studium_notifications.clone(),
-            views: self.views().cloned(),
-            runtime: self.runtime.clone(),
-            armed: true,
-        };
-        self.archive.cancel();
-        self.archive.bodies.cancel();
-        self.feed.cancel();
-        self.models.cancel();
-        // A command admitted before the reservation may start a download
-        // under the AI gate; cancel again once it has released the gate.
-        let ai_gate = self.ai_gate.lock().await;
-        self.models.cancel();
-        drop(ai_gate);
-        self.proactive.quiesce().await;
-        self.studium_notifications.quiesce().await;
-        if let Some(views) = self.views() {
-            views.quiesce().await;
-        }
-        self.archive.wait().await;
-        self.archive.bodies.wait().await;
-        self.feed.wait().await;
-        if let Some(completion) = studium_completion {
-            completion.wait().await;
-        }
-        self.models.wait().await;
-        let gate = preparation
-            .reservation
-            .take()
-            .expect("maintenance reservation remains until exclusive acquisition")
-            .acquire()
-            .await?;
-        // The guard takes over resuming now, so a caller dropped while the
-        // classifier quiesces still restarts the work, exactly once.
-        let mut guard = MaintenanceGuard {
-            _gate: gate,
-            classifier: self.classifier.clone(),
-            proactive: self.proactive.clone(),
-            studium_notifications: self.studium_notifications.clone(),
-            views: self.views().cloned(),
-            classifier_guard: None,
-        };
-        preparation.armed = false;
-        // A classification batch writes SQLite; exclude it from backup/restore
-        // snapshots. One already in flight is interrupted (its model load or
-        // request ends and nothing is stored) and waited for before returning.
-        guard.classifier_guard = Some(self.classifier.quiesce().await);
-        Ok(guard)
-    }
 }
 
 /// See [`App::studium_view_parts`].
@@ -708,80 +553,4 @@ pub struct StudiumViewParts {
     pub store: sync::SharedStore,
     pub controller: std::sync::Weak<crate::studium::controller::Controller>,
     pub gate: Arc<AdmissionGate>,
-}
-
-pub struct MaintenanceGuard {
-    _gate: operation_gate::MaintenanceGuard,
-    classifier: Arc<intelligence::classification::Controller>,
-    proactive: Arc<crate::proactive::Scheduler>,
-    studium_notifications: Arc<crate::studium::notification::Notifications>,
-    views: Option<Arc<dyn StudiumViews>>,
-    classifier_guard: Option<intelligence::classification::PauseGuard>,
-}
-
-impl MaintenanceGuard {
-    /// Stops the embedding server, which maintenance leaves running while it
-    /// only pauses classification. An update install needs it gone: it runs
-    /// from the install folder the installer replaces. The guard keeps
-    /// classification paused, so nothing restarts it.
-    pub async fn stop_ai_engine(&self) -> Result<(), String> {
-        self.classifier.stop_worker().await
-    }
-
-    /// Keeps maintenance closed and work stopped for the rest of the process.
-    /// [`App::shutdown`] stops the classifier by taking its batch guard, so an
-    /// exit requested while this guard is held must release that guard first,
-    /// or the main thread blocks forever and the window stops responding.
-    pub fn hold_until_exit(mut self) {
-        if let Some(classifier_guard) = self.classifier_guard.take() {
-            classifier_guard.release_for_exit();
-        }
-        std::mem::forget(self);
-    }
-}
-
-impl Drop for MaintenanceGuard {
-    fn drop(&mut self) {
-        drop(self.classifier_guard.take());
-        // Nothing to join: maintenance stopped the loop, and while
-        // `proactive` is off it stays stopped.
-        if let Err(error) = self.proactive.start() {
-            eprintln!("Proactive: 유지보수 후 스케줄러를 다시 시작하지 못했습니다: {error}");
-        }
-        if let Err(error) = self.studium_notifications.start() {
-            eprintln!("Studium: 유지보수 후 알림 수신을 다시 시작하지 못했습니다: {error}");
-        }
-        if let Some(views) = &self.views {
-            if let Err(error) = views.clone().start() {
-                eprintln!("Studium: 표시 재개 실패: {error}");
-            }
-        }
-    }
-}
-
-struct MaintenancePreparation {
-    reservation: Option<operation_gate::MaintenanceReservation>,
-    proactive: Arc<crate::proactive::Scheduler>,
-    studium_notifications: Arc<crate::studium::notification::Notifications>,
-    views: Option<Arc<dyn StudiumViews>>,
-    runtime: Handle,
-    armed: bool,
-}
-
-impl Drop for MaintenancePreparation {
-    fn drop(&mut self) {
-        if !self.armed {
-            return;
-        }
-        let proactive = self.proactive.clone();
-        let studium_notifications = self.studium_notifications.clone();
-        let views = self.views.clone();
-        self.runtime.spawn(async move {
-            proactive.resume_after_quiesce().await;
-            studium_notifications.resume_after_quiesce().await;
-            if let Some(views) = views {
-                views.resume_after_quiesce().await;
-            }
-        });
-    }
 }

@@ -526,10 +526,11 @@ fn requests_stay_on_approved_eclass_routes() {
             "{blocked}"
         );
     }
-    assert!(owns(
-        "https://eclass.sogang.ac.kr/ilos/co/efile_download.acl?FILE_SEQ=A"
-    ));
-    assert!(!owns("https://www.sogang.ac.kr/file.pdf"));
+    assert!(client::validate(
+        &Url::parse("https://eclass.sogang.ac.kr/ilos/co/efile_download.acl?FILE_SEQ=A").unwrap()
+    )
+    .is_ok());
+    assert!(client::validate(&Url::parse("https://www.sogang.ac.kr/file.pdf").unwrap()).is_err());
 }
 
 #[test]
@@ -828,6 +829,66 @@ async fn the_controller_collects_cybercampus_and_keeps_only_scheduler_outcomes()
     assert!(outcome.result.unwrap_err().contains(client::NO_LOGIN));
     assert!(!outcome.cancelled);
     assert_eq!(source_status(&setup), SourceStatus::Failed);
+}
+
+/// An eClass connector with a bug: the first request panics.
+struct Panicking;
+impl client::Http for Panicking {
+    async fn send(
+        &self,
+        _: &Url,
+        _: &Method,
+        _: Option<String>,
+        _: usize,
+        _: &AtomicBool,
+    ) -> Result<Response, String> {
+        panic!("a connector bug");
+    }
+}
+
+/// Exit, maintenance and the scheduler wait for the job with `wait`, so a job
+/// task that panics must still end the job.
+#[tokio::test]
+async fn a_job_that_panics_still_ends_so_waiting_for_it_returns() {
+    let setup = setup(None);
+    let controller = controller(&setup);
+    let start = |http| {
+        controller
+            .start_tracked_with_transport(
+                setup.store.clone(),
+                setup.root.clone(),
+                http,
+                None,
+                SyncMode::Refresh,
+            )
+            .unwrap()
+            .1
+    };
+    let task = start(Arc::new(Panicking));
+    tokio::time::timeout(std::time::Duration::from_secs(10), controller.wait())
+        .await
+        .expect("a panicked job must not stay busy");
+    let outcome = controller.take_task_outcome(task).unwrap().unwrap();
+    assert!(outcome.result.is_err());
+    assert!(!controller.status().unwrap().running);
+    // The next job is admitted and runs.
+    let next = controller
+        .start_tracked_with_transport(
+            setup.store.clone(),
+            setup.root.clone(),
+            Arc::new(Fake::default()),
+            None,
+            SyncMode::Refresh,
+        )
+        .unwrap()
+        .1;
+    controller.wait().await;
+    assert!(controller
+        .take_task_outcome(next)
+        .unwrap()
+        .unwrap()
+        .result
+        .is_ok());
 }
 
 #[tokio::test]
