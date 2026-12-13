@@ -1,6 +1,6 @@
 //! The main window: a sidebar built from the extension registry and one page
 //! at a time. 설정's panes live in `settings/`; the first-run setup flow
-//! (`setup.rs`) replaces the whole window while it shows. A clicked notice
+//! (`setup/`) replaces the whole window while it shows. A clicked notice
 //! opens the reader in place of its page, which keeps its filters and scroll
 //! position.
 //!

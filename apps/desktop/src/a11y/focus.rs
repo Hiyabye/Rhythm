@@ -185,7 +185,7 @@ pub(crate) enum AfterRemoval<K> {
 /// rows of one action), and the list now holds `listed`: the first row after
 /// the first removed one that is still listed, else the last one before it,
 /// else the heading.
-pub(crate) fn after_removal<K: PartialEq + Clone>(
+fn after_removal<K: PartialEq + Clone>(
     order: &[K],
     removed: &[K],
     listed: &[K],

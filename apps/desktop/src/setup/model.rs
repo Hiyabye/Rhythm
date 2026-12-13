@@ -25,10 +25,10 @@ pub(super) enum StepId {
 }
 
 pub(super) struct Step {
-    pub(crate) id: StepId,
-    pub(crate) label: &'static str,
-    pub(crate) title: &'static str,
-    pub(crate) line: &'static str,
+    pub(super) id: StepId,
+    pub(super) label: &'static str,
+    pub(super) title: &'static str,
+    pub(super) line: &'static str,
     extension: Option<&'static str>,
 }
 
