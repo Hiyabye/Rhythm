@@ -185,7 +185,11 @@ impl Client {
                 )
             })
     }
-    async fn send(&self, request: reqwest::RequestBuilder) -> Result<reqwest::Response, Failure> {
+    async fn send(
+        &self,
+        request: reqwest::RequestBuilder,
+        #[cfg_attr(not(all(windows, feature = "studium")), allow(unused_variables))] access: Access,
+    ) -> Result<reqwest::Response, Failure> {
         #[cfg(test)]
         if let Some(script) = &self.test_io {
             return script.send(request).await;
@@ -194,6 +198,15 @@ impl Client {
             if error.is_builder() {
                 Failure::Fatal("학교 응답 검증 값이 올바르지 않습니다.".into())
             } else {
+                // Schannel picks the suites on Windows. When it offers none the
+                // seat server accepts, no connection can work, so say why
+                // instead of blaming the network (#661).
+                #[cfg(all(windows, feature = "studium"))]
+                if access == Access::Studium
+                    && crate::studium::schannel_offers_server_suites() == Some(false)
+                {
+                    return Failure::Fatal(STUDIUM_SUITES_MISSING.into());
+                }
                 Failure::Retry(CONNECTION_FAILED.into())
             }
         })
@@ -262,7 +275,7 @@ impl Client {
                 }
             }
         }
-        let response = tokio::time::timeout(HEADER_WAIT, self.send(request))
+        let response = tokio::time::timeout(HEADER_WAIT, self.send(request, access))
             .await
             .unwrap_or_else(|_| Err(Failure::Retry(TIMED_OUT.into())));
         drop(gate);
@@ -521,6 +534,8 @@ const BODY_WAIT: Duration = Duration::from_secs(90);
 const GATE_WAIT: Duration = Duration::from_secs(120);
 const CONNECTION_FAILED: &str =
     "학교 서버에 안전하게 연결하지 못했습니다. 연결 상태나 인증서 구성을 확인해 주세요.";
+#[cfg(all(windows, feature = "studium"))]
+const STUDIUM_SUITES_MISSING: &str = "이 Windows는 열람실 좌석 서버가 쓰는 오래된 암호화 방식을 더 이상 지원하지 않아 좌석을 확인할 수 없습니다.";
 pub fn validate(url: &Url, access: Access) -> Result<(), String> {
     #[cfg(feature = "studium")]
     if access == Access::Studium {
@@ -629,18 +644,39 @@ mod tests {
         ))
         .await;
         hello.assert_native_without_alpn();
-        // The only suites the seat server accepts (`certificates/README.md`):
-        // ECDHE-RSA-AES128-SHA, AES128-SHA, AES256-SHA. An OS TLS library
-        // that dropped all three could never reach it. Not on Windows: the
-        // CI runner's Windows Server 2025 Schannel offers none of them by
-        // default, while Windows 11 (build 26300) offers all three.
-        #[cfg(not(windows))]
+        // An OS TLS library that dropped all the seat server's suites could
+        // never reach it.
+        let offered = crate::studium::SERVER_SUITES
+            .iter()
+            .any(|(suite, _)| hello.cipher_suites.contains(suite));
+        #[cfg(windows)]
+        {
+            // The list a failed seat connection is explained with must be the
+            // one Schannel offers.
+            assert_eq!(
+                crate::studium::schannel_offers_server_suites(),
+                Some(offered),
+                "{hello:?}"
+            );
+            // The CI runner's Windows Server 2025 offers none of them by
+            // default; a desktop edition must still offer one (#661).
+            if !windows_desktop_edition() {
+                return;
+            }
+        }
         assert!(
-            [0xc013, 0x002f, 0x0035]
-                .iter()
-                .any(|suite| hello.cipher_suites.contains(suite)),
+            offered,
             "offers none of the seat server's suites: {hello:?}"
         );
+    }
+    /// Not Windows Server, by its installation type.
+    #[cfg(all(windows, feature = "studium"))]
+    fn windows_desktop_edition() -> bool {
+        windows_registry::LOCAL_MACHINE
+            .open(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion")
+            .and_then(|key| key.get_string("InstallationType"))
+            .expect("Windows installation type")
+            == "Client"
     }
     #[test]
     fn community_policy_is_limited_to_current_routes_and_robots_allowed_resources() {

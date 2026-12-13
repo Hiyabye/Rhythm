@@ -28,11 +28,16 @@ webpki-roots = "1"
 # The reading-room seat server (`Access::Studium`). Its CBC-only TLS 1.2 suites
 # need OS TLS, so this feature alone enables reqwest's native-tls backend
 # (without ALPN). Only the desktop app enables it; the collector stays
-# Rustls-only.
-studium = ["reqwest/native-tls-no-alpn"]
+# Rustls-only. On Windows it also reads Schannel's cipher-suite list, to
+# explain a seat connection that cannot work (#661).
+studium = ["reqwest/native-tls-no-alpn", "dep:windows"]
 # The loopback ClientHello probe (`test_support`) for the app's and the
 # collector's tests. Enable only as a dev-dependency.
 test-support = []
+
+[target.'cfg(windows)'.dependencies]
+# The version rhythm-core uses.
+windows = { version = "0.62", features = ["Win32_Security_Cryptography"], optional = true }
 
 [dev-dependencies]
 http = "1"
@@ -40,3 +45,8 @@ http-body = "1"
 sha2 = "0.11"
 tokio = { version = "1", features = ["rt-multi-thread", "test-util"] }
 rusqlite = { version = "0.43", default-features = false, features = ["bundled"] }
+
+[target.'cfg(windows)'.dev-dependencies]
+# The version rhythm-core uses; tells a Windows desktop edition from Windows
+# Server in the seat ClientHello test.
+windows-registry = "0.6"
