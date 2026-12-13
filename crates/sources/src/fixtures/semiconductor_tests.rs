@@ -1,13 +1,7 @@
 use super::*;
-use crate::catalog;
 use crate::tests::entry_of;
+use crate::tests::source;
 
-fn source(id: &str) -> SourceDefinition {
-    catalog::definitions()
-        .into_iter()
-        .find(|source| source.id == id)
-        .unwrap()
-}
 fn entry(id: &str, board: &str) -> ListingEntry {
     ListingEntry {
         external_id: id.into(),

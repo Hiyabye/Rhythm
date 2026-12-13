@@ -1,13 +1,7 @@
 use super::*;
-use crate::catalog;
 use crate::tests::entry_of;
+use crate::tests::source;
 
-fn source(id: &str) -> SourceDefinition {
-    catalog::definitions()
-        .into_iter()
-        .find(|source| source.id == id)
-        .unwrap()
-}
 fn clean(parsed: &ArticleInput) {
     assert!(!parsed.title.is_empty());
     assert!(!parsed.body_html.contains("<script"));

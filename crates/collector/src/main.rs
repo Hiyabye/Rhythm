@@ -11,8 +11,8 @@
 //!
 //! The budgets bound each pass of each board; history resumes from its
 //! checkpoint on the next run. Every board's new notices come first; with
-//! `--history-minutes`, the history backlog then runs in turns until that many
-//! minutes after the crawl started (`crawl::run_boards`). A failed board is
+//! `--history-minutes`, the history backlog then runs in turns for that many
+//! minutes after every incremental pass has finished (`crawl::run_boards`). A failed board is
 //! recorded in its health row and printed, and does not fail the run: only a
 //! run that cannot use its state exits with an error. A robots.txt refusal
 //! (HTTP 401/403) is printed as blocked and counts as a failed pass in health.

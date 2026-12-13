@@ -309,7 +309,7 @@ pub(super) fn article(
         }
     }
     merge_inline_resources(&mut resources, inline);
-    if resources.len() > 200
+    if resources.len() > MAX_RESOURCES
         || (body_text.is_empty() && !resources.iter().any(|r| r.kind == "image"))
     {
         return invalid();
@@ -333,5 +333,5 @@ pub(super) fn article(
 }
 
 #[cfg(test)]
-#[path = "fixtures/engineering_tests.rs"]
+#[path = "../fixtures/engineering_tests.rs"]
 mod tests;
