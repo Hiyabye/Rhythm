@@ -30,8 +30,25 @@ pub(super) fn matches_folded(document: &str, term: &str) -> bool {
     })
 }
 
-/// Whole days from `date` (`YYYY-MM-DD…`) to today in UTC.
+/// Whole days from `date` (`YYYY-MM-DD…`) to today in UTC, for the UTC
+/// timestamps (`collected_at`, `last_revision_at`, feedback times).
 pub(super) fn date_days(date: &str) -> Option<i64> {
+    days_before(
+        date,
+        jiff::tz::Offset::UTC
+            .to_datetime(jiff::Timestamp::now())
+            .date(),
+    )
+}
+
+/// Whole days from a notice's `published_at` to `now`'s day in Korea:
+/// `published_at` is a Korean calendar date, so a notice published today
+/// is 0 days old from 00:00 KST, not only after 09:00.
+fn published_days(published_at: &str, now: jiff::Timestamp) -> Option<i64> {
+    days_before(published_at, crate::time::KST.to_datetime(now).date())
+}
+
+fn days_before(date: &str, today: jiff::civil::Date) -> Option<i64> {
     let mut parts = date.get(..10)?.split('-');
     let (year, month, day) = (
         parts.next()?.parse().ok()?,
@@ -42,9 +59,6 @@ pub(super) fn date_days(date: &str) -> Option<i64> {
         return None;
     }
     let date = jiff::civil::Date::new(year, month, day).ok()?;
-    let today = jiff::tz::Offset::UTC
-        .to_datetime(jiff::Timestamp::now())
-        .date();
     Some(i64::from((today - date).get_days()))
 }
 
@@ -337,7 +351,7 @@ pub(super) fn score_candidate(context: &ScoringContext, candidate: &Candidate) -
         score += 8;
         reasons.push("저장한 공지".into());
     }
-    let published_age = date_days(&item.published_at);
+    let published_age = published_days(&item.published_at, jiff::Timestamp::now());
     if !item.historical {
         if let Some(age) = published_age.filter(|age| *age >= 0) {
             let amount = (30 - age.min(30)) as i32 / 5;
@@ -993,7 +1007,18 @@ impl Store {
 
 #[cfg(test)]
 mod tests {
-    use super::date_days;
+    use super::{date_days, published_days};
+
+    #[test]
+    fn a_notice_published_today_in_korea_is_zero_days_old_before_9_am() {
+        // 01:00 on 2026-12-14 in Korea is still 2026-12-13 in UTC.
+        let now: jiff::Timestamp = "2026-12-13T16:00:00Z".parse().unwrap();
+        assert_eq!(published_days("2026-12-14", now), Some(0));
+        assert_eq!(published_days("2026-12-13", now), Some(1));
+        // 23:00 in Korea: the same day in both zones.
+        let evening: jiff::Timestamp = "2026-12-14T14:00:00Z".parse().unwrap();
+        assert_eq!(published_days("2026-12-14", evening), Some(0));
+    }
 
     #[test]
     fn dates_read_as_before_for_freshness() {
