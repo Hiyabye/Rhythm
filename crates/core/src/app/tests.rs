@@ -580,7 +580,8 @@ async fn the_menu_opens_only_while_its_extension_is_on() {
     use crate::extensions::MEALS;
     let directory = tempfile::tempdir().unwrap();
     let app = open(directory.path()).unwrap();
-    assert!(app.meals().weeks().await.unwrap_err().contains("식단"));
+    let off = "식단 확장 기능이 꺼져 있습니다.";
+    assert_eq!(app.meals().weeks().await.unwrap_err(), off);
 
     app.settings().set_extension(MEALS, true).await.unwrap();
     let meals = app.meals().weeks().await.unwrap();
@@ -589,7 +590,7 @@ async fn the_menu_opens_only_while_its_extension_is_on() {
     assert!(meals.today.parse::<jiff::civil::Date>().is_ok());
 
     app.settings().set_extension(MEALS, false).await.unwrap();
-    assert!(app.meals().weeks().await.is_err());
+    assert_eq!(app.meals().weeks().await.unwrap_err(), off);
     app.shutdown().await;
 }
 
@@ -609,10 +610,14 @@ async fn studium_opens_only_while_its_extension_is_on_and_keeps_its_settings() {
         kind: "remaining".into(),
         minimum: 3,
     };
-    let off = |error: String| assert!(error.contains("확장 기능"), "{error}");
+    let off = |error: String| assert_eq!(error, "열람실 확장 기능이 꺼져 있습니다.");
 
-    // Everything off: the page's read and every settings write are closed.
+    // Everything off: the page's read, every settings write and both checks
+    // are closed (the app sends no seat request in any case).
     off(app.studium().snapshot().await.unwrap_err());
+    off(app.studium().start().await.unwrap_err());
+    off(app.studium().automatic_start().await.unwrap_err());
+    off(app.studium_mini().start().await.unwrap_err());
     off(app.studium_mini().snapshot().await.unwrap_err());
     off(app
         .studium()
@@ -789,7 +794,7 @@ async fn ai_opens_only_while_its_extension_is_on() {
     let app = open(directory.path()).unwrap();
     let picked = directory.path().join("picked");
     std::fs::create_dir(&picked).unwrap();
-    let off = |error: String| assert!(error.contains("확장 기능"), "{error}");
+    let off = |error: String| assert_eq!(error, "AI 분류 확장 기능이 꺼져 있습니다.");
 
     // Everything off: the inventory, the switches and stored AI output are
     // closed. Only a cancel is never refused.
@@ -1461,4 +1466,37 @@ async fn a_backup_restored_through_the_app_exits_once_and_the_next_launch_report
         );
         app.shutdown().await;
     }
+}
+
+#[tokio::test]
+async fn a_store_that_cannot_be_locked_gives_one_message_on_every_handle() {
+    let directory = tempfile::tempdir().unwrap();
+    let app = open(directory.path()).unwrap();
+    // A panic while the lock is held poisons it.
+    let store = app.store.clone();
+    let _ = std::thread::spawn(move || {
+        let _guard = store.lock().unwrap();
+        panic!("poison the store");
+    })
+    .join();
+    assert!(app.store.is_poisoned());
+
+    fn locked<T>(result: Result<T, String>) {
+        assert_eq!(result.err().unwrap(), "저장소에 접근할 수 없습니다.");
+    }
+    // The lock comes before any extension check, so every one is refused
+    // the same way while its extension is off too.
+    locked(app.settings().snapshot().await);
+    locked(app.settings().proactive().await);
+    locked(app.settings().update_check());
+    locked(app.settings().set_extension(STUDIUM, true).await);
+    locked(app.studium().snapshot().await);
+    locked(app.studium().start().await);
+    locked(app.studium().automatic_start().await);
+    locked(app.ai().snapshot().await);
+    locked(app.meals().weeks().await);
+    locked(app.cybercampus().tasks().await);
+    locked(app.proactive().snapshot().await);
+    locked(app.personalization().snapshot().await);
+    locked(app.feed().status().await);
 }

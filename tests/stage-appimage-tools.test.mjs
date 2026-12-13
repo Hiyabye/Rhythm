@@ -49,7 +49,10 @@ test('stages both pinned tools as executables and reuses the verified cache', { 
 test('a cached tool that no longer matches its pin is downloaded again', async (t) => {
   const tools = stage(t);
   mkdirSync(tools.cache, { recursive: true });
-  writeFileSync(join(tools.cache, 'runtime-x86_64'), 'tampered runtime');
+  // The same size as the pin: only the SHA-256 tells it apart.
+  const tampered = Buffer.from('pinned runtime BYTES');
+  assert.equal(tampered.length, runtime.length);
+  writeFileSync(join(tools.cache, 'runtime-x86_64'), tampered);
   writeFileSync(join(tools.cache, 'appimagetool-x86_64.AppImage'), tool);
   await tools.run();
   assert.deepEqual(tools.fetched, [pins.runtime.url]);

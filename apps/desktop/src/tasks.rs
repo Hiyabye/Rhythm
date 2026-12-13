@@ -751,10 +751,15 @@ mod tests {
     fn a_day_only_deadline_sorts_at_the_end_of_its_day() {
         // A day-only deadline ends at 23:59:59 KST, after any time that day,
         // though its text sorts before it.
+        // The sort is stable, so the 23:59 rows come after the day-only ones
+        // in the input: only their time can put them first.
         let tasks = [
             task("day", Some("2026-12-15")),
+            task("last", Some("2026-12-15T23:59")),
             task("evening", Some("2026-12-15T18:00")),
+            task("midnight", Some("2026-12-16T00:00")),
             task("past-day", Some("2026-11-20")),
+            task("past-last", Some("2026-11-20T23:59")),
             task("past-evening", Some("2026-11-20T18:00")),
             task("undated", None),
         ];
@@ -764,8 +769,12 @@ mod tests {
                 .map(|task| task.item_id.clone())
                 .collect::<Vec<_>>()
         };
-        assert_eq!(ids(open), ["evening", "day"]);
-        assert_eq!(ids(history), ["past-day", "past-evening", "undated"]);
+        // The same order as core's `cybercampus_tasks`.
+        assert_eq!(ids(open), ["evening", "last", "day", "midnight"]);
+        assert_eq!(
+            ids(history),
+            ["past-day", "past-last", "past-evening", "undated"]
+        );
     }
 
     #[test]

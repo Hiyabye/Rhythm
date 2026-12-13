@@ -869,7 +869,10 @@ async fn a_job_that_panics_still_ends_so_waiting_for_it_returns() {
         .await
         .expect("a panicked job must not stay busy");
     let outcome = controller.take_task_outcome(task).unwrap().unwrap();
-    assert!(outcome.result.is_err());
+    assert_eq!(
+        outcome.result,
+        Err("동기화를 중단했습니다. 저장된 자료는 유지됩니다.".into())
+    );
     assert!(!controller.status().unwrap().running);
     // The next job is admitted and runs.
     let next = controller
@@ -947,6 +950,9 @@ async fn unsubscribing_stops_the_sync_and_cancelling_cancels_the_job() {
             .execute(&setup.store, &setup.root, &http, source, SyncMode::Refresh)
             .await;
         assert_eq!(outcome.is_ok(), unsubscribe, "{outcome:?}");
+        if let Err(error) = outcome {
+            assert_eq!(error, "동기화를 중단했습니다. 저장된 자료는 유지됩니다.");
+        }
         assert_eq!(source_status(&setup), SourceStatus::Cancelled);
         assert_eq!(http.fake.count("/ilos/cls/st/notice/notice_list.acl"), 1);
     }

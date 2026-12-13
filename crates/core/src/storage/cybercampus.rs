@@ -588,6 +588,9 @@ mod tests {
                 &[
                     task("day", Some("2026-12-01")),
                     task("evening", Some("2026-12-01T18:00")),
+                    // Its title sorts after "day", so only the time puts it first.
+                    task("last", Some("2026-12-01T23:59")),
+                    task("midnight", Some("2026-12-02T00:00")),
                     task("next", Some("2026-12-02T09:00")),
                     task("none", None),
                 ],
@@ -599,8 +602,9 @@ mod tests {
             .into_iter()
             .map(|t| t.item_id)
             .collect::<Vec<_>>();
-        // `2026-12-01` means 23:59:59 that day, after 18:00.
-        assert_eq!(ids, ["evening", "day", "next", "none"]);
+        // `2026-12-01` means 23:59:59 that day: after 18:00 and 23:59, before
+        // the next day's 00:00.
+        assert_eq!(ids, ["evening", "last", "day", "midnight", "next", "none"]);
     }
 
     #[test]
