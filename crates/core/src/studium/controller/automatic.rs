@@ -163,7 +163,7 @@ impl Controller {
             changed.as_mut().enable();
             let lease = gate.shared().await?;
             let (running, deadline, wall_deadline, observed_completion) = {
-                let saved = store.lock().map_err(|_| "설정에 접근하지 못했습니다.")?;
+                let saved = crate::storage::lock_store(store)?;
                 gate.ensure_open()?;
                 if shutdown.load(Ordering::Acquire) || !saved.enabled(crate::extensions::STUDIUM)? {
                     return Ok(());
@@ -238,7 +238,7 @@ impl Controller {
             // Store, then atomically register through the existing controller.
             let lease = gate.shared().await?;
             let cycle = {
-                let saved = store.lock().map_err(|_| "설정에 접근하지 못했습니다.")?;
+                let saved = crate::storage::lock_store(store)?;
                 gate.ensure_open()?;
                 if shutdown.load(Ordering::Acquire) || !saved.enabled(crate::extensions::STUDIUM)? {
                     return Ok(());

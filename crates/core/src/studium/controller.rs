@@ -349,7 +349,7 @@ impl Controller {
         store: &Arc<Mutex<Store>>,
         value: RoomState,
     ) -> Result<(), String> {
-        let saved = store.lock().map_err(|_| "설정에 접근하지 못했습니다.")?;
+        let saved = crate::storage::lock_store(store)?;
         if !saved.enabled(crate::extensions::STUDIUM)? || job.cancel.load(Ordering::Acquire) {
             return Err("좌석 확인을 취소했습니다.".into());
         }

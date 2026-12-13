@@ -313,12 +313,9 @@ impl Ai<'_> {
         self.with_store(|store| store.ai_embedding_model_sha())
     }
 
+    /// A store read or write whose own error is logged and shown as
+    /// [`storage_error`]'s message.
     fn with_store<T>(&self, f: impl FnOnce(&Store) -> Result<T, String>) -> Result<T, String> {
-        let store = self
-            .0
-            .store
-            .lock()
-            .map_err(|_| "저장소에 접근할 수 없습니다.")?;
-        f(&store).map_err(storage_error)
+        crate::storage::with_store(&self.0.store, |store| f(store).map_err(storage_error))
     }
 }

@@ -1,6 +1,6 @@
 //! Curated weight installation. This transport is deliberately independent of notice collection.
 use crate::job::{Busy, CancelToken, Slot};
-use crate::storage::{intelligence::AiModel, Store};
+use crate::storage::{intelligence::AiModel, with_store, Store};
 use reqwest::header;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -32,15 +32,6 @@ use hardware::*;
 pub use hardware::{hardware, refresh_disk_space, Hardware};
 use transport::*;
 
-fn with_store<T>(
-    store: &Arc<Mutex<Store>>,
-    f: impl FnOnce(&Store) -> Result<T, String>,
-) -> Result<T, String> {
-    let guard = store
-        .lock()
-        .map_err(|_| "AI 저장소에 접근하지 못했습니다.")?;
-    f(&guard)
-}
 fn check_cancel(cancel: &AtomicBool) -> Result<(), String> {
     if cancel.load(Ordering::Acquire) {
         Err("모델 설치를 취소했습니다. 다시 선택하면 안전하게 이어받습니다.".into())

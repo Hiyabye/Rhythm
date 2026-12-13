@@ -51,15 +51,5 @@ pub fn preserve_lifecycle_settings(
     settings
 }
 
-/// The Store guard with the message of [`crate::storage::with_store`], for a
-/// caller that keeps the lock across several steps.
-fn lock_store(
-    store: &crate::storage::SharedStore,
-) -> Result<std::sync::MutexGuard<'_, Store>, String> {
-    store
-        .lock()
-        .map_err(|_| "로컬 저장소에 접근할 수 없습니다.".to_string())
-}
-
 #[cfg(test)]
 mod tests;
