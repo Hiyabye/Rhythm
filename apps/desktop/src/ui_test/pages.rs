@@ -2,12 +2,12 @@
 
 use super::*;
 use crate::nav::Pane;
-use chrono::{Datelike as _, Days, Utc};
+use jiff::{civil::Date, Timestamp, ToSpan as _};
 use rhythm_core::storage::meals::{Meal, MealCell, MealDay, MealStatus, MealWeek};
 
 fn seed_week(store: &Store, _: &str) -> Result<(), String> {
-    let today = (Utc::now() + chrono::Duration::hours(9)).date_naive();
-    let monday = today - Days::new(today.weekday().num_days_from_monday().into());
+    let today = crate::clock::KST.to_datetime(Timestamp::now()).date();
+    let monday = today - i64::from(today.weekday().to_monday_zero_offset()).days();
     let meal = |name: &str| Meal {
         status: MealCell::Available,
         items: vec![name.into()],
@@ -15,7 +15,7 @@ fn seed_week(store: &Store, _: &str) -> Result<(), String> {
     };
     let days = (0..7)
         .map(|offset| MealDay {
-            day: (monday + Days::new(offset)).to_string(),
+            day: (monday + offset.days()).to_string(),
             breakfast_korean: meal(&format!("김치찌개 {}", offset + 1)),
             breakfast_simple: meal("샌드위치"),
             cup_rice: meal("참치덮밥"),
@@ -72,10 +72,11 @@ async fn meals_is_opt_in_and_explains_the_missing_menu_when_notices_are_off(
 async fn meal_tabs_open_on_today_and_follow_arrow_home_and_end_keys(cx: &mut TestAppContext) {
     let harness = meals(cx).await;
     let today = harness.core(async |app| app.meals().weeks().await).today;
-    let index = chrono::NaiveDate::parse_from_str(&today, "%Y-%m-%d")
+    let index = today
+        .parse::<Date>()
         .unwrap()
         .weekday()
-        .num_days_from_monday() as usize;
+        .to_monday_zero_offset() as usize;
     harness.read(cx, |window, cx| {
         let current = window.find(("meal-tab", index));
         assert_eq!(current.role(), Some(Role::Tab));

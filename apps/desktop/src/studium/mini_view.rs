@@ -19,7 +19,6 @@ use crate::{
     settings::widgets::{error_line, sync_select, Choice},
     theme::{self, radius, text, Palette},
 };
-use chrono::{DateTime, FixedOffset, Utc};
 use gpui_kit::{
     base::Disableable as _,
     component::{
@@ -31,6 +30,7 @@ use gpui_kit::{
     prelude::FluentBuilder as _,
     *,
 };
+use jiff::Timestamp;
 use rhythm_core::{
     extensions::STUDIUM,
     shell::Event,
@@ -63,14 +63,13 @@ fn phase(loading: bool, loaded: bool, enabled: bool) -> Phase {
 /// `11. 10. 오전 12:00:00` in Korean time (the mini view's `clock`), or
 /// 확인 불가.
 fn seoul_clock(value: Option<&str>, format: ClockFormat) -> String {
-    let Some(at) = value.and_then(|at| DateTime::parse_from_rfc3339(at).ok()) else {
+    let Some(at) = value.and_then(|at| at.parse::<Timestamp>().ok()) else {
         return "확인 불가".into();
     };
-    let seoul = at.with_timezone(&FixedOffset::east_opt(9 * 3600).unwrap());
+    let seoul = clock::KST.to_datetime(at);
     format!(
-        "{}. {}. {}",
-        seoul.format("%-m"),
-        seoul.format("%-d"),
+        "{} {}",
+        seoul.strftime("%-m. %-d."),
         clock::time(seoul.time(), true, format)
     )
 }
@@ -157,7 +156,7 @@ pub(crate) struct MiniView {
     busy: bool,
     error: Option<String>,
     event_error: Option<String>,
-    now: DateTime<Utc>,
+    now: Timestamp,
     view_room: String,
     clock: ClockFormat,
     reads: Reads,
@@ -212,7 +211,7 @@ impl MiniView {
         let activation = cx.observe_window_activation(window, |this, window, cx| {
             if window.is_window_active() {
                 motion::follow_os(cx);
-                this.now = Utc::now();
+                this.now = Timestamp::now();
                 this.refresh(true, false, cx);
             }
         });
@@ -222,7 +221,7 @@ impl MiniView {
             cx.background_executor().timer(Duration::from_secs(1)).await;
             if this
                 .update(cx, |this, cx| {
-                    this.now = Utc::now();
+                    this.now = Timestamp::now();
                     cx.notify();
                 })
                 .is_err()
@@ -252,7 +251,7 @@ impl MiniView {
             busy: false,
             error: None,
             event_error: None,
-            now: Utc::now(),
+            now: Timestamp::now(),
             view_room: String::new(),
             clock: ClockFormat::Twelve,
             reads: Reads::default(),
@@ -800,7 +799,7 @@ fn summary_row(
     index: usize,
     label: &'static str,
     state: Option<&RoomState>,
-    now: DateTime<Utc>,
+    now: Timestamp,
     format: ClockFormat,
     palette: &Palette,
 ) -> a11y::Node {

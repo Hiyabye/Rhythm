@@ -10,11 +10,10 @@ pub(crate) use format::{notice_date_todo, TodoPrefill};
 use crate::{
     a11y::{self, Opener},
     backend::Backend,
-    clock::ClockFormat,
+    clock::{self, ClockFormat},
     dialog, motion,
     reader::archive_error,
 };
-use chrono::{Datelike as _, Local, NaiveDate, Utc};
 use format::{
     calendar_event_on, exported, month_weeks, notice_date_on, open_deadline, reminder_options,
     task_day, DayItems,
@@ -29,6 +28,7 @@ use gpui_kit::{
     App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable as _, ScrollAnchor,
     ScrollHandle, SharedString, Subscription, Window,
 };
+use jiff::{civil, Timestamp, ZonedDateTime};
 use rhythm_core::{
     app::App as Rhythm,
     storage::{
@@ -79,11 +79,11 @@ enum Activity {
 
 pub(crate) struct Calendar {
     active: bool,
-    selected: NaiveDate,
+    selected: civil::Date,
     /// Which side the shown month entered from: later months from the
     /// right, earlier ones from the left.
     month_shift: f32,
-    today: NaiveDate,
+    today: civil::Date,
     grid_focus: FocusHandle,
     clock: ClockFormat,
     notices: bool,
@@ -126,7 +126,7 @@ pub(crate) struct Calendar {
 
 impl Calendar {
     pub(crate) fn new(scroll: ScrollHandle, cx: &mut Context<Self>) -> Self {
-        let today = Local::now().date_naive();
+        let today = ZonedDateTime::now().date();
         Self {
             active: false,
             selected: today,
@@ -252,7 +252,7 @@ impl Calendar {
     }
 
     fn update_open_tasks(&mut self) -> bool {
-        let now = Utc::now();
+        let now = Timestamp::now();
         let mut open: Vec<_> = self
             .tasks
             .iter()
@@ -268,7 +268,7 @@ impl Calendar {
     }
 
     pub(crate) fn tick(&mut self, cx: &mut Context<Self>) {
-        let today = Local::now().date_naive();
+        let today = ZonedDateTime::now().date();
         let deadlines_changed = self.update_open_tasks();
         if self.today != today || deadlines_changed {
             self.today = today;
@@ -277,7 +277,7 @@ impl Calendar {
     }
 
     pub(crate) fn show_day(&mut self, day: &str, cx: &mut Context<Self>) {
-        if let Ok(day) = day.parse() {
+        if let Some(day) = clock::day(day) {
             self.select(day, cx);
             self.reveal_day = true;
         }
@@ -301,7 +301,7 @@ impl Calendar {
         cx.notify();
     }
 
-    fn select(&mut self, day: NaiveDate, cx: &mut Context<Self>) {
+    fn select(&mut self, day: civil::Date, cx: &mut Context<Self>) {
         let range_changed = self.move_to(day);
         self.close_form();
         self.reveal_day = false;
@@ -313,7 +313,7 @@ impl Calendar {
 
     /// Selects `day`; a month change sets the side the new month enters
     /// from. Returns whether the month changed.
-    fn move_to(&mut self, day: NaiveDate) -> bool {
+    fn move_to(&mut self, day: civil::Date) -> bool {
         let (from, to) = (
             (self.selected.year(), self.selected.month()),
             (day.year(), day.month()),
@@ -386,7 +386,7 @@ impl Calendar {
         cx.notify();
     }
 
-    fn items(&self, day: NaiveDate) -> DayItems<'_> {
+    fn items(&self, day: civil::Date) -> DayItems<'_> {
         let day = day.to_string();
         DayItems {
             tasks: self
@@ -706,7 +706,7 @@ impl Calendar {
                             ) {
                                 let from = this.save_from.take().unwrap_or_default();
                                 this.end_form(from);
-                                if let Ok(day) = day.parse() {
+                                if let Some(day) = clock::day(&day) {
                                     this.move_to(day);
                                 }
                                 this.feedback = Some(message.into());

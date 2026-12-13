@@ -7,11 +7,10 @@ use crate::{
     clock::{self, ClockFormat},
     nav::{self, Link, Page, Pane},
 };
-use chrono::{DateTime, Datelike as _, NaiveDateTime, TimeZone, Utc};
+use jiff::{civil::Date, tz::TimeZone, ZonedDateTime};
 use rhythm_core::{
     archive::model::{ArchiveSummary, SourceGroup, SourceInfo},
     extensions,
-    storage::cybercampus::CybercampusTask,
 };
 
 /// The source extensions, each with its own sidebar section and the
@@ -158,27 +157,6 @@ pub(crate) fn count_description(label: &str, count: u64) -> String {
     format!("{label} {count}개")
 }
 
-/// Core's eClass time in Korea as a chrono time: core speaks `jiff`, the app
-/// still `chrono` (#690). jiff keeps the seconds and their fraction signed alike.
-pub(crate) fn kst_instant(value: &str) -> Option<DateTime<Utc>> {
-    let at = rhythm_core::storage::cybercampus::kst_instant(value)?;
-    let (seconds, nanos) = (at.as_second(), at.subsec_nanosecond());
-    if nanos < 0 {
-        DateTime::from_timestamp(seconds - 1, (nanos + 1_000_000_000) as u32)
-    } else {
-        DateTime::from_timestamp(seconds, nanos as u32)
-    }
-}
-
-/// Still to do: unsubmitted, and pending or not past its (late) deadline.
-/// The 과제·마감 count uses it.
-pub(crate) fn open_task(task: &CybercampusTask, now: DateTime<Utc>) -> bool {
-    // `now` is the clock's time, which both crates hold exactly as a `SystemTime`.
-    std::time::SystemTime::from(now)
-        .try_into()
-        .is_ok_and(|now| task.open(now))
-}
-
 /// The newest of the checks behind the subscribed boards: the feed's last
 /// successful sync for public boards, Cybercampus's own last run.
 pub(crate) fn last_checked<'a>(
@@ -194,21 +172,17 @@ pub(crate) fn last_checked<'a>(
     }
     checks
         .into_iter()
-        .filter_map(|value| clock::local_time(value, &Utc).map(|at| (at, value)))
+        .filter_map(|value| clock::local_time(value, &TimeZone::UTC).map(|at| (at, value)))
         .max_by_key(|(at, _)| *at)
         .map(|(_, value)| value)
 }
 
 /// `11월 29일`, or `오늘 오후 3:05` for today.
-pub(crate) fn checked_label<Z: TimeZone>(
-    value: &str,
-    now: &DateTime<Z>,
-    format: ClockFormat,
-) -> String {
-    let Some(local) = clock::local_time(value, &now.timezone()) else {
+pub(crate) fn checked_label(value: &str, now: &ZonedDateTime, format: ClockFormat) -> String {
+    let Some(local) = clock::local_time(value, now.time_zone()) else {
         return value.into();
     };
-    if local.date() != now.naive_local().date() {
+    if local.date() != now.date() {
         return format!("{}월 {}일", local.month(), local.day());
     }
     if value.len() == 10 {
@@ -218,13 +192,13 @@ pub(crate) fn checked_label<Z: TimeZone>(
 }
 
 /// `11월 29일 일요일`, the 오늘 header's date.
-pub(crate) fn header_date(now: NaiveDateTime) -> String {
+pub(crate) fn header_date(today: Date) -> String {
     const WEEKDAYS: [&str; 7] = ["월", "화", "수", "목", "금", "토", "일"];
     format!(
         "{}월 {}일 {}요일",
-        now.month(),
-        now.day(),
-        WEEKDAYS[now.weekday().num_days_from_monday() as usize]
+        today.month(),
+        today.day(),
+        WEEKDAYS[today.weekday().to_monday_zero_offset() as usize]
     )
 }
 
@@ -320,8 +294,11 @@ pub(crate) fn link_target(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chrono::{FixedOffset, NaiveDate};
-    use rhythm_core::archive::model::{SourceDefinition, SourceStatus};
+    use jiff::tz::Offset;
+    use rhythm_core::{
+        archive::model::{SourceDefinition, SourceStatus},
+        storage::cybercampus::CybercampusTask,
+    };
 
     fn source(
         id: &str,
@@ -537,36 +514,22 @@ mod tests {
     #[test]
     fn open_tasks_read_deadlines_as_korean_time() {
         // 2026-11-29 14:59:59 UTC is 23:59:59 KST.
-        let now = Utc.with_ymd_and_hms(2026, 11, 29, 14, 59, 0).unwrap();
-        assert!(open_task(
-            &task(Some("2026-11-29"), None, false, false),
-            now
-        ));
-        assert!(open_task(
-            &task(Some("2026-11-29T23:59"), None, false, false),
-            now
-        ));
-        assert!(!open_task(
-            &task(Some("2026-11-29T23:58"), None, false, false),
-            now
-        ));
+        let now: jiff::Timestamp = "2026-11-29T14:59:00Z".parse().unwrap();
+        assert!(task(Some("2026-11-29"), None, false, false).open(now));
+        assert!(task(Some("2026-11-29T23:59"), None, false, false).open(now));
+        assert!(!task(Some("2026-11-29T23:58"), None, false, false).open(now));
         // The late window keeps it open.
-        assert!(open_task(
-            &task(
-                Some("2026-11-28T18:00"),
-                Some("2026-12-01T18:00"),
-                false,
-                false
-            ),
-            now
-        ));
-        assert!(!open_task(
-            &task(Some("2026-11-29T23:59"), None, true, false),
-            now
-        ));
+        assert!(task(
+            Some("2026-11-28T18:00"),
+            Some("2026-12-01T18:00"),
+            false,
+            false
+        )
+        .open(now));
+        assert!(!task(Some("2026-11-29T23:59"), None, true, false).open(now));
         // Pending without a deadline is still to do; no deadline otherwise is not.
-        assert!(open_task(&task(None, None, false, true), now));
-        assert!(!open_task(&task(None, None, false, false), now));
+        assert!(task(None, None, false, true).open(now));
+        assert!(!task(None, None, false, false).open(now));
     }
 
     #[test]
@@ -604,8 +567,10 @@ mod tests {
 
     #[test]
     fn checked_labels_name_today_with_its_time() {
-        let seoul = FixedOffset::east_opt(9 * 3600).unwrap();
-        let now = seoul.with_ymd_and_hms(2026, 11, 29, 15, 0, 0).unwrap();
+        let now = jiff::civil::date(2026, 11, 29)
+            .at(15, 0, 0, 0)
+            .to_zoned_datetime(TimeZone::fixed(Offset::constant(9)))
+            .unwrap();
         assert_eq!(
             checked_label("2026-11-29 03:05:00", &now, ClockFormat::Twelve),
             "오늘 오후 12:05"
@@ -627,12 +592,7 @@ mod tests {
 
     #[test]
     fn the_header_date_names_the_weekday() {
-        let day = |y, m, d| {
-            NaiveDate::from_ymd_opt(y, m, d)
-                .unwrap()
-                .and_hms_opt(9, 0, 0)
-                .unwrap()
-        };
+        let day = |y, m, d| Date::new(y, m, d).unwrap();
         assert_eq!(header_date(day(2026, 11, 29)), "11월 29일 일요일");
         assert_eq!(header_date(day(2026, 11, 30)), "11월 30일 월요일");
     }

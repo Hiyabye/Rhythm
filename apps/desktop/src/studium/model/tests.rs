@@ -3,7 +3,7 @@ use rhythm_core::studium::model::{AutomaticStatus, Preferences};
 
 const SOURCE: &str = "2026-01-02T12:05:03Z";
 
-fn now() -> DateTime<Utc> {
+fn now() -> Timestamp {
     SOURCE.parse().unwrap()
 }
 
@@ -370,7 +370,7 @@ fn favorite_availability_requires_a_verified_number_list_and_labels_old_results(
         favorite_availability(&[3], Some(&numbers), now()),
         "이번 조회에서 빈 선호 좌석이 없습니다."
     );
-    let later = now() + chrono::TimeDelta::seconds(301);
+    let later = now() + jiff::SignedDuration::from_secs(301);
     assert_eq!(
         favorite_availability(&[2], Some(&numbers), later),
         "이전 조회 기준 빈 선호 좌석: 2번. 현재 빈자리 여부는 확인되지 않았습니다."
@@ -411,11 +411,11 @@ fn seat_number_line_marks_favorites_and_only_counts_verified_searches() {
 
 #[test]
 fn source_age_bounds_are_inclusive_and_use_milliseconds() {
-    use chrono::TimeDelta;
-    assert!(!stale(SOURCE, now() + TimeDelta::milliseconds(300_000)));
-    assert!(stale(SOURCE, now() + TimeDelta::milliseconds(300_001)));
-    assert!(!stale(SOURCE, now() - TimeDelta::milliseconds(60_000)));
-    assert!(stale(SOURCE, now() - TimeDelta::milliseconds(60_001)));
+    use jiff::SignedDuration;
+    assert!(!stale(SOURCE, now() + SignedDuration::from_millis(300_000)));
+    assert!(stale(SOURCE, now() + SignedDuration::from_millis(300_001)));
+    assert!(!stale(SOURCE, now() - SignedDuration::from_millis(60_000)));
+    assert!(stale(SOURCE, now() - SignedDuration::from_millis(60_001)));
     assert!(stale("잘못된 시각", now()));
     assert_eq!(seoul_time(None, ClockFormat::Twelve), "확인 불가");
 }
@@ -429,4 +429,27 @@ fn a_map_click_adds_or_removes_a_seat_in_the_favorite_draft() {
     // A draft that does not parse is left for its own error message.
     assert_eq!(toggle_favorite("2, 2", 7, 30), None);
     assert_eq!(toggle_favorite("abc", 7, 30), None);
+}
+
+#[test]
+fn seoul_times_show_the_korean_date_and_seconds() {
+    for (value, twelve, twenty_four) in [
+        (
+            "2026-11-09T15:00:00Z",
+            "2026/11/10 오전 12:00:00",
+            "2026/11/10 00:00:00",
+        ),
+        (
+            "2026-12-31T05:07:09.5+02:00",
+            "2026/12/31 오후 12:07:09",
+            "2026/12/31 12:07:09",
+        ),
+    ] {
+        assert_eq!(seoul_time(Some(value), ClockFormat::Twelve), twelve);
+        assert_eq!(
+            seoul_time(Some(value), ClockFormat::TwentyFour),
+            twenty_four
+        );
+    }
+    assert_eq!(seoul_time(Some("어제"), ClockFormat::Twelve), "확인 불가");
 }

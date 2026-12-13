@@ -8,7 +8,7 @@ use crate::{
     },
     clock::{archive_date, local_time},
 };
-use chrono::{DateTime, Datelike as _, Days, NaiveDate, TimeZone, Utc};
+use jiff::{civil::Date, ToSpan as _, ZonedDateTime};
 use rhythm_core::{
     archive::model::DocumentItem,
     storage::{
@@ -18,8 +18,8 @@ use rhythm_core::{
     },
 };
 
-pub(super) fn pick_date<Z: TimeZone>(value: Option<&str>, today: &chrono::DateTime<Z>) -> String {
-    let Some(day) = value.and_then(|value| local_time(value, &today.timezone())) else {
+pub(super) fn pick_date(value: Option<&str>, today: &ZonedDateTime) -> String {
+    let Some(day) = value.and_then(|value| local_time(value, today.time_zone())) else {
         return archive_date(value, None);
     };
     let short = short_day(day.date());
@@ -49,22 +49,22 @@ pub(super) fn empty_message(sources_on: bool, has_preferences: bool) -> &'static
 const DAY_NOTICE_LIMIT: usize = 5;
 const LATER_DATE_LIMIT: usize = 5;
 
-pub(super) fn week_days(today: NaiveDate) -> [NaiveDate; 7] {
-    std::array::from_fn(|i| today + Days::new(i as u64))
+pub(super) fn week_days(today: Date) -> [Date; 7] {
+    std::array::from_fn(|i| today + (i as i64).days())
 }
 
-pub(super) fn week_day_label(day: NaiveDate, today: NaiveDate) -> &'static str {
+pub(super) fn week_day_label(day: Date, today: Date) -> &'static str {
     if day == today {
         "오늘"
     } else {
-        WEEKDAYS[day.weekday().num_days_from_sunday() as usize]
+        WEEKDAYS[day.weekday().to_sunday_zero_offset() as usize]
     }
 }
 
 /// A day row's spoken name: the shown day name and number read as a date,
 /// with the weekday included when the visual label is 오늘.
-pub(super) fn week_day_name(day: NaiveDate, today: NaiveDate) -> String {
-    let weekday = WEEKDAYS[day.weekday().num_days_from_sunday() as usize];
+pub(super) fn week_day_name(day: Date, today: Date) -> String {
+    let weekday = WEEKDAYS[day.weekday().to_sunday_zero_offset() as usize];
     let date = short_day(day);
     if day == today {
         format!("오늘 {date} {weekday}요일")
@@ -73,11 +73,11 @@ pub(super) fn week_day_name(day: NaiveDate, today: NaiveDate) -> String {
     }
 }
 
-pub(super) fn short_day(day: NaiveDate) -> String {
+pub(super) fn short_day(day: Date) -> String {
     format!("{}월 {}일", day.month(), day.day())
 }
 
-pub(super) fn range_note(first: NaiveDate, last: NaiveDate) -> String {
+pub(super) fn range_note(first: Date, last: Date) -> String {
     let end = if first.month() == last.month() {
         format!("{}일", last.day())
     } else {
@@ -87,12 +87,12 @@ pub(super) fn range_note(first: NaiveDate, last: NaiveDate) -> String {
 }
 
 pub(super) struct WeekLoad {
-    pub(super) day: NaiveDate,
+    pub(super) day: Date,
     pub(super) data: WeekData,
 }
 
 impl WeekLoad {
-    pub(super) fn for_day(&self, today: NaiveDate) -> Option<&WeekData> {
+    pub(super) fn for_day(&self, today: Date) -> Option<&WeekData> {
         (self.day == today).then_some(&self.data)
     }
 }
@@ -116,14 +116,14 @@ pub(super) enum DayEntry<'a> {
 impl WeekData {
     pub(super) fn items<'a>(
         &'a self,
-        day: NaiveDate,
-        now: &DateTime<impl TimeZone>,
+        day: Date,
+        now: &ZonedDateTime,
         tasks: &'a [CybercampusTask],
         calendar: bool,
     ) -> Vec<DayEntry<'a>> {
         let key = day.to_string();
-        let utc = now.with_timezone(&Utc);
-        let zone = now.timezone();
+        let utc = now.timestamp();
+        let zone = now.time_zone();
         let mut tasks: Vec<_> = tasks
             .iter()
             .filter(|task| task_day(task) == Some(&key))
@@ -150,9 +150,10 @@ impl WeekData {
             );
         }
 
-        let mut notices = self.notices.iter().filter(|item| {
-            local_time(&item.published_at, &zone).is_some_and(|at| at.date() == day)
-        });
+        let mut notices = self
+            .notices
+            .iter()
+            .filter(|item| local_time(&item.published_at, zone).is_some_and(|at| at.date() == day));
         items.extend(
             notices
                 .by_ref()
@@ -173,11 +174,11 @@ impl WeekData {
         items
     }
 
-    pub(super) fn truncated(&self, now: &DateTime<impl TimeZone>) -> bool {
+    pub(super) fn truncated(&self, now: &ZonedDateTime) -> bool {
         self.notices.len() == PAGE_SIZE as usize
             && self.notices.last().is_some_and(|item| {
-                local_time(&item.published_at, &now.timezone())
-                    .is_some_and(|at| at.date() >= now.date_naive())
+                local_time(&item.published_at, now.time_zone())
+                    .is_some_and(|at| at.date() >= now.date())
             })
     }
 
@@ -185,7 +186,7 @@ impl WeekData {
         self.dates.iter().flat_map(|data| &data.dates)
     }
 
-    pub(super) fn later_dates(&self, last: NaiveDate) -> impl Iterator<Item = &NoticeDate> {
+    pub(super) fn later_dates(&self, last: Date) -> impl Iterator<Item = &NoticeDate> {
         let key = last.to_string();
         self.notice_dates()
             .filter(move |entry| entry.day > key)
@@ -212,12 +213,12 @@ impl WeekData {
 
 pub(super) fn week_deadlines(
     tasks: &[CybercampusTask],
-    now: &DateTime<impl TimeZone>,
+    now: &ZonedDateTime,
 ) -> Vec<(usize, DeadlineState)> {
-    let days = week_days(now.date_naive());
+    let days = week_days(now.date());
     let first = days[0].to_string();
     let last = days[6].to_string();
-    let utc = now.with_timezone(&Utc);
+    let utc = now.timestamp();
     tasks
         .iter()
         .enumerate()
@@ -263,22 +264,28 @@ fn week_footnote(show_tasks: bool, calendar: bool, events: bool, all_deadlines: 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chrono::FixedOffset;
+    use jiff::tz::{Offset, TimeZone};
+
+    fn seoul() -> TimeZone {
+        TimeZone::fixed(Offset::constant(9))
+    }
 
     #[test]
     fn day_rows_are_read_as_dates() {
-        let today = NaiveDate::from_ymd_opt(2026, 11, 30).unwrap();
+        let today = jiff::civil::date(2026, 11, 30);
         assert_eq!(week_day_name(today, today), "오늘 11월 30일 월요일");
         assert_eq!(
-            week_day_name(today.succ_opt().unwrap(), today),
+            week_day_name(today.tomorrow().unwrap(), today),
             "12월 1일 화요일"
         );
     }
 
     #[test]
     fn dates_use_the_local_year_and_keep_date_only_values() {
-        let seoul = FixedOffset::east_opt(9 * 3600).unwrap();
-        let today = seoul.with_ymd_and_hms(2026, 11, 29, 12, 0, 0).unwrap();
+        let today = jiff::civil::date(2026, 11, 29)
+            .at(12, 0, 0, 0)
+            .to_zoned_datetime(seoul())
+            .unwrap();
         assert_eq!(pick_date(Some("2026-06-03"), &today), "6월 3일");
         assert_eq!(pick_date(Some("2025-12-31"), &today), "2025년 12월 31일");
         assert_eq!(pick_date(Some("2025-12-31 15:30:00"), &today), "1월 1일");
@@ -317,14 +324,14 @@ mod tests {
         );
     }
 
-    fn day(value: &str) -> NaiveDate {
+    fn day(value: &str) -> Date {
         value.parse().unwrap()
     }
 
-    fn now() -> DateTime<FixedOffset> {
-        FixedOffset::east_opt(9 * 3600)
-            .unwrap()
-            .with_ymd_and_hms(2026, 11, 29, 10, 0, 0)
+    fn now() -> ZonedDateTime {
+        jiff::civil::date(2026, 11, 29)
+            .at(10, 0, 0, 0)
+            .to_zoned_datetime(seoul())
             .unwrap()
     }
 
@@ -450,7 +457,7 @@ mod tests {
     #[test]
     fn entries_are_ordered_and_filter_closed_items_and_disabled_layers() {
         let now = now();
-        let today = now.date_naive();
+        let today = now.date();
         let tasks = [
             task("2", "2026-11-29T12:00", None, false),
             task("1", "2026-11-29T09:00", Some("2026-11-29T11:00"), false),
@@ -575,7 +582,7 @@ mod tests {
             task("1", "2026-11-29T14:00", Some("2026-11-29T15:00"), false),
             task("later", "2026-12-06T14:00", None, false),
         ];
-        let zone = now().timezone();
+        let zone = now().time_zone().clone();
         for (time, state, meta) in [
             (
                 "2026-11-29T14:00:00+09:00",
@@ -595,9 +602,9 @@ mod tests {
             ("2026-11-29T15:00:01+09:00", None, None),
         ] {
             let now = time
-                .parse::<DateTime<FixedOffset>>()
+                .parse::<jiff::Timestamp>()
                 .unwrap()
-                .with_timezone(&zone);
+                .to_zoned_datetime(zone.clone());
             let deadlines = week_deadlines(&tasks, &now);
             assert_eq!(
                 deadlines,

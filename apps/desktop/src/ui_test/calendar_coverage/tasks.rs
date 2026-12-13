@@ -6,24 +6,24 @@ const HISTORY: &str = "제출했거나 마감이 지난 항목";
 #[gpui_kit::test]
 async fn tasks_show_soonest_first_and_keep_history_collapsed(cx: &mut TestAppContext) {
     let held = hold_today();
-    let day = held.date + Days::new(2);
+    let day = held.date + 2.days();
     let seed = |store: &Store, _: &str| {
         seed_tasks(
             store,
             &[
-                task("1", "나중 과제", format!("{}T23:59", day + Days::new(2))),
+                task("1", "나중 과제", format!("{}T23:59", day + 2.days())),
                 task("2", "먼저 할 과제", format!("{day}T23:59")),
                 TaskInput {
                     pending: false,
                     status: Some("정상제출".into()),
-                    submitted_at: Some(format!("{}T15:30", day - Days::new(7))),
-                    ..task("3", "끝낸 과제", format!("{}T23:59", day - Days::new(5)))
+                    submitted_at: Some(format!("{}T15:30", day - 7.days())),
+                    ..task("3", "끝낸 과제", format!("{}T23:59", day - 5.days()))
                 },
                 // Never submitted and past its deadline: folded, not dropped.
                 // (eClass's `pending` flag would keep it open, by design.)
                 TaskInput {
                     pending: false,
-                    ..task("4", "놓친 과제", format!("{}T23:59", day - Days::new(4)))
+                    ..task("4", "놓친 과제", format!("{}T23:59", day - 4.days()))
                 },
             ],
         )
@@ -72,7 +72,7 @@ async fn tasks_show_soonest_first_and_keep_history_collapsed(cx: &mut TestAppCon
 #[gpui_kit::test]
 async fn eclass_deadlines_leave_the_grid_when_cybercampus_is_disabled(cx: &mut TestAppContext) {
     let now = today();
-    let day = now + Days::new(3);
+    let day = now + 3.days();
     let seed =
         |store: &Store, _: &str| seed_tasks(store, &[task("1", TASK, format!("{day}T23:59"))]);
     let harness = calendar(
@@ -112,7 +112,7 @@ async fn an_eclass_deadline_prefills_an_unlinked_todo_with_time_and_course(
     cx: &mut TestAppContext,
 ) {
     let held = hold_today();
-    let day = held.date + Days::new(3);
+    let day = held.date + 3.days();
     let seed =
         |store: &Store, _: &str| seed_tasks(store, &[task("1", TASK, format!("{day}T23:59"))]);
     let harness = Harness::open(
@@ -229,7 +229,7 @@ async fn tasks_reload_when_a_sync_finishes(cx: &mut TestAppContext) {
     use rhythm_core::archive::model::SyncMode;
 
     let held = hold_today();
-    let due = format!("{}T23:59", held.date + Days::new(2));
+    let due = format!("{}T23:59", held.date + 2.days());
     let harness = Harness::open(
         cx,
         Start {

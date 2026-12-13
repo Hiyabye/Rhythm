@@ -1,7 +1,7 @@
 //! Calendar layers, todo prefills, exports and the Today week pane.
 
 use super::*;
-use chrono::{Datelike as _, Days, NaiveDate};
+use jiff::{civil::Date, ToSpan as _};
 use rhythm_core::storage::{
     calendar::TodoInput,
     cybercampus::{CourseInput, TaskInput},
@@ -20,7 +20,7 @@ struct TestTime;
 
 #[cfg(target_os = "macos")]
 impl TestTime {
-    fn set(&self, now: chrono::DateTime<chrono::Utc>) {
+    fn set(&self, now: jiff::Timestamp) {
         crate::clock::SCREENSHOT_TIME.set(Some(now));
     }
 }
@@ -32,39 +32,39 @@ impl Drop for TestTime {
     }
 }
 
-/// For calendar tests: the calendar page reads `Local::now()` itself, which
+/// For calendar tests: the calendar page reads `ZonedDateTime::now()` itself, which
 /// a held clock (below) does not move.
-fn today() -> NaiveDate {
-    crate::clock::local_now().date_naive()
+fn today() -> Date {
+    crate::clock::local_now().date()
 }
 
 /// Today, read once for a test of 오늘 or 과제·마감. On macOS the app clock
 /// stays at that instant, so those views agree with the test's dates even
 /// when a run crosses midnight.
 struct HeldDay {
-    date: NaiveDate,
+    date: Date,
     #[cfg(target_os = "macos")]
     _clock: TestTime,
 }
 
 fn hold_today() -> HeldDay {
-    let now = chrono::Utc::now();
+    let now = jiff::Timestamp::now();
     #[cfg(target_os = "macos")]
     let clock = TestTime;
     #[cfg(target_os = "macos")]
     clock.set(now);
     HeldDay {
-        date: now.with_timezone(&chrono::Local).date_naive(),
+        date: now.to_zoned_datetime(jiff::tz::TimeZone::system()).date(),
         #[cfg(target_os = "macos")]
         _clock: clock,
     }
 }
 
-fn month_day(day: u32) -> NaiveDate {
-    today().with_day(day).unwrap()
+fn month_day(day: i8) -> Date {
+    today().with().day(day).build().unwrap()
 }
 
-fn academic_event(store: &Store, start: NaiveDate, end: NaiveDate) -> Result<(), String> {
+fn academic_event(store: &Store, start: Date, end: Date) -> Result<(), String> {
     rhythm_core::app::seed_academic_events_for_test(
         store,
         &[CalendarEvent {
@@ -82,7 +82,7 @@ fn dated_notice(
     board: &str,
     index: usize,
     name: &str,
-    published: NaiveDate,
+    published: Date,
     body: &str,
     saved: bool,
 ) -> Result<i64, String> {
@@ -95,7 +95,7 @@ fn dated_notice(
     Ok(id)
 }
 
-fn written_day(day: NaiveDate) -> String {
+fn written_day(day: Date) -> String {
     format!("{}년 {}월 {}일", day.year(), day.month(), day.day())
 }
 
@@ -123,7 +123,7 @@ fn seed_tasks(store: &Store, tasks: &[TaskInput]) -> Result<(), String> {
     store.cybercampus_replace_tasks("A1", tasks)
 }
 
-fn seed_todo(store: &Store, title: &str, day: NaiveDate, done: bool) -> Result<(), String> {
+fn seed_todo(store: &Store, title: &str, day: Date, done: bool) -> Result<(), String> {
     let todo = store.calendar_create_todo(&TodoInput {
         title: title.into(),
         day: day.to_string(),
@@ -142,14 +142,14 @@ fn value_containing(window: &mut Window, value: &str) -> bool {
         .any(|node| node.value().is_some_and(|text| text.contains(value)))
 }
 
-fn cell_mentions(window: &Window, day: NaiveDate, text: &str) -> bool {
+fn cell_mentions(window: &Window, day: Date, text: &str) -> bool {
     window.try_find(day.to_string()).is_some_and(|cell| {
         cell.role() == Some(Role::GridCell)
             && cell.label().is_some_and(|label| label.contains(text))
     })
 }
 
-fn day_selected(window: &Window, day: NaiveDate) -> bool {
+fn day_selected(window: &Window, day: Date) -> bool {
     window
         .try_find(day.to_string())
         .is_some_and(|cell| cell.role() == Some(Role::GridCell) && cell.selected() == Some(true))
@@ -160,7 +160,7 @@ async fn press_button(harness: &Harness, cx: &mut TestAppContext, name: &str) {
     harness.read(cx, |window, cx| click_in(window, "page", name, cx));
 }
 
-fn set_cell(harness: &Harness, cx: &mut TestAppContext, day: NaiveDate) {
+fn set_cell(harness: &Harness, cx: &mut TestAppContext, day: Date) {
     harness.read(cx, |window, cx| window.click(day.to_string(), cx));
 }
 
@@ -178,7 +178,7 @@ async fn finish_prefill(harness: &Harness, cx: &mut TestAppContext) {
     harness.settle_motion(cx);
 }
 
-fn choose_todo_date(window: &mut Window, cx: &mut App, from: NaiveDate, to: NaiveDate) {
+fn choose_todo_date(window: &mut Window, cx: &mut App, from: Date, to: Date) {
     let fields = window
         .within("calendar-date")
         .find_all_by_role(Role::ComboBox);
@@ -209,7 +209,7 @@ async fn calendar(cx: &mut TestAppContext, extensions: &[&str], seed: Option<See
 #[gpui_kit::test]
 async fn a_notice_span_appears_on_each_covered_calendar_day(cx: &mut TestAppContext) {
     let start = month_day(10);
-    let end = start + Days::new(2);
+    let end = start + 2.days();
     let event = "장학 설명회";
     let seed = |store: &Store, board: &str| {
         let detail = format!(
@@ -234,15 +234,15 @@ async fn a_notice_span_appears_on_each_covered_calendar_day(cx: &mut TestAppCont
         for offset in 0..=2 {
             assert!(cell_mentions(
                 window,
-                start + Days::new(offset),
+                start + offset.days(),
                 "공지 날짜 1개"
             ));
         }
-        for day in [start - Days::new(1), end + Days::new(1)] {
+        for day in [start - 1.days(), end + 1.days()] {
             assert!(!cell_mentions(window, day, "공지 날짜"));
         }
     });
-    set_cell(&harness, cx, start + Days::new(1));
+    set_cell(&harness, cx, start + 1.days());
     harness.read(cx, |window, _| {
         let row = window.find_by_label("일정 장학 설명회");
         assert_eq!(row.role(), Some(Role::Button));
@@ -264,7 +264,7 @@ async fn all_deadlines_adds_only_the_unsaved_deadline_and_persists(cx: &mut Test
             1,
             "저장한 공지",
             day,
-            &format!("행사 일시: {} 13:00", written_day(day - Days::new(1))),
+            &format!("행사 일시: {} 13:00", written_day(day - 1.days())),
             true,
         )?;
         let unsaved = dated_notice(
@@ -276,7 +276,7 @@ async fn all_deadlines_adds_only_the_unsaved_deadline_and_persists(cx: &mut Test
             &format!(
                 "신청 마감: {} 18:00까지.\n행사 일시: {} 13:00",
                 written_day(day),
-                written_day(day + Days::new(1))
+                written_day(day + 1.days())
             ),
             false,
         )?;
@@ -295,7 +295,7 @@ async fn all_deadlines_adds_only_the_unsaved_deadline_and_persists(cx: &mut Test
     .await;
     harness
         .until(cx, |window, _| {
-            cell_mentions(window, day - Days::new(1), "공지 날짜 1개")
+            cell_mentions(window, day - 1.days(), "공지 날짜 1개")
         })
         .await;
     harness.read(cx, |window, _| {
@@ -309,7 +309,7 @@ async fn all_deadlines_adds_only_the_unsaved_deadline_and_persists(cx: &mut Test
     set_cell(&harness, cx, day);
     harness.read(cx, |window, _| {
         assert!(shown(window, "마감 오후 6:00 저장하지 않은 공지"));
-        assert!(!cell_mentions(window, day + Days::new(1), "공지 날짜"));
+        assert!(!cell_mentions(window, day + 1.days(), "공지 날짜"));
     });
     harness.read(cx, |window, cx| open_page(window, "오늘", cx));
     harness.read(cx, |window, cx| open_page(window, "캘린더", cx));
@@ -335,7 +335,7 @@ async fn cached_academic_events_span_days_and_can_be_hidden_without_notices(
     cx: &mut TestAppContext,
 ) {
     let first = month_day(10);
-    let last = first + Days::new(2);
+    let last = first + 2.days();
     let seed = |store: &Store, _: &str| academic_event(store, first, last);
     let toggle = "학사 일정 표시";
     let harness = calendar(cx, &[extensions::CALENDAR], Some(&seed)).await;
@@ -344,17 +344,17 @@ async fn cached_academic_events_span_days_and_can_be_hidden_without_notices(
             cell_mentions(window, first, "학사 일정 1개")
         })
         .await;
-    set_cell(&harness, cx, first + Days::new(1));
+    set_cell(&harness, cx, first + 1.days());
     harness.read(cx, |window, _| {
         assert!(value_containing(
             window,
             "학사 일정은 서강 공지 확장 기능이 켜져 있을 때 받습니다."
         ));
         assert_eq!(window.find_by_label(toggle).checked(), Some(true));
-        for day in [first, first + Days::new(1), last] {
+        for day in [first, first + 1.days(), last] {
             assert!(cell_mentions(window, day, "학사 일정 1개"));
         }
-        assert!(!cell_mentions(window, last + Days::new(1), "학사 일정"));
+        assert!(!cell_mentions(window, last + 1.days(), "학사 일정"));
         assert!(shown(window, "중간시험 할 일로 추가"));
     });
     press_button(&harness, cx, toggle).await;
@@ -387,7 +387,7 @@ async fn an_academic_event_creates_a_todo_on_its_first_day_after_confirmation(
     cx: &mut TestAppContext,
 ) {
     let first = month_day(10);
-    let last = first + Days::new(2);
+    let last = first + 2.days();
     let seed = |store: &Store, _: &str| academic_event(store, first, last);
     let harness = calendar(
         cx,
@@ -439,7 +439,7 @@ async fn an_academic_event_creates_a_todo_on_its_first_day_after_confirmation(
 
 #[gpui_kit::test]
 async fn calendar_export_writes_open_items_to_the_chosen_file(cx: &mut TestAppContext) {
-    let day = today() + Days::new(3);
+    let day = today() + 3.days();
     let seed = |store: &Store, _: &str| {
         seed_todo(store, "장학금 서류", day, false)?;
         seed_todo(store, "끝낸 일", day, true)?;
@@ -637,7 +637,7 @@ async fn notice_prefills_from_calendar_and_reader_keep_the_link_after_editing(
         }
     });
     harness.press(cx, select_all);
-    let moved = day - Days::new(1);
+    let moved = day - 1.days();
     harness.read(cx, |window, cx| {
         window.input("장학금 신청", cx);
         choose_todo_date(window, cx, day, moved);
@@ -666,10 +666,8 @@ async fn notice_prefills_from_calendar_and_reader_keep_the_link_after_editing(
 
 #[gpui_kit::test]
 async fn editing_a_todo_moves_it_and_keeps_the_destination_selected(cx: &mut TestAppContext) {
-    let to = month_day(1)
-        .checked_add_months(chrono::Months::new(1))
-        .unwrap();
-    let from = to - Days::new(1);
+    let to = month_day(1).checked_add(1.month()).ok().unwrap();
+    let from = to - 1.days();
     let seed = |store: &Store, _: &str| seed_todo(store, "보고서 제출", from, false);
     let harness = calendar(cx, &[extensions::CALENDAR], Some(&seed)).await;
     harness
@@ -700,10 +698,8 @@ async fn editing_a_todo_moves_it_and_keeps_the_destination_selected(cx: &mut Tes
 
 #[gpui_kit::test]
 async fn a_todo_saved_into_the_next_month_brings_it_in_from_the_right(cx: &mut TestAppContext) {
-    let to = month_day(1)
-        .checked_add_months(chrono::Months::new(1))
-        .unwrap();
-    let from = to - Days::new(1);
+    let to = month_day(1).checked_add(1.month()).ok().unwrap();
+    let from = to - 1.days();
     let seed = |store: &Store, _: &str| seed_todo(store, "보고서 제출", from, false);
     let harness = calendar(cx, &[extensions::CALENDAR], Some(&seed)).await;
     harness
@@ -733,8 +729,8 @@ async fn reminders_open_their_todo_day_before_and_after_the_window_listens(
     cx: &mut TestAppContext,
 ) {
     let now = today();
-    let pending_day = now.checked_add_months(chrono::Months::new(1)).unwrap();
-    let live_day = now + Days::new(2);
+    let pending_day = now.checked_add(1.month()).ok().unwrap();
+    let live_day = now + 2.days();
     let seed = |store: &Store, _: &str| {
         store
             .calendar_create_todo(&TodoInput {

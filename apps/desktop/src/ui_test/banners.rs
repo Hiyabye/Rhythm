@@ -333,7 +333,7 @@ async fn review_context_sync_completion_reloads_today_picks_and_week(cx: &mut Te
         .id;
     let insert = |index, title: &str| {
         let mut item = super::notice(index, title);
-        item.published_at = crate::clock::local_now().date_naive().to_string();
+        item.published_at = crate::clock::local_now().date().to_string();
         with_store(harness.app.store_for_test(), |store| {
             store.upsert_article(&board, &item, false)
         })
@@ -520,7 +520,7 @@ async fn today_announces_context_and_recommendation_errors_and_retries(cx: &mut 
             extensions: &[extensions::NOTICES, extensions::RECOMMENDATIONS],
             seed: Some(&|store, board| {
                 let mut item = super::notice(0, "새 장학금 안내");
-                item.published_at = chrono::Local::now().date_naive().to_string();
+                item.published_at = jiff::ZonedDateTime::now().date().to_string();
                 store.upsert_article(board, &item, false).map(drop)
             }),
             ..Start::default()

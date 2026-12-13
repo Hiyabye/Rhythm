@@ -1,5 +1,4 @@
 use crate::clock::ClockFormat;
-use chrono::{NaiveTime, Timelike as _};
 use gpui_kit::{
     base::Disableable as _,
     component::{
@@ -11,10 +10,11 @@ use gpui_kit::{
     prelude::FluentBuilder as _,
     *,
 };
+use jiff::civil::Time;
 
 #[derive(Debug)]
 struct TimeValue {
-    time: Option<NaiveTime>,
+    time: Option<Time>,
     // Retain the explicit choice while the hour is unset.
     pm_choice: bool,
 }
@@ -22,23 +22,33 @@ struct TimeValue {
 impl TimeValue {
     fn new(time: Option<&str>) -> Self {
         Self {
-            time: time.and_then(|time| NaiveTime::parse_from_str(time, "%H:%M").ok()),
+            // `HH:MM` only: jiff's parser also reads seconds, which `value`
+            // would drop.
+            time: time.and_then(|value| {
+                value
+                    .parse::<Time>()
+                    .ok()
+                    .filter(|time| time.strftime("%H:%M").to_string() == value)
+            }),
             pm_choice: false,
         }
     }
 
     fn pm(&self) -> bool {
-        self.time.map_or(self.pm_choice, |time| time.hour12().0)
+        self.time.map_or(self.pm_choice, |time| time.hour() >= 12)
     }
 
     fn hour(&self, clock: ClockFormat) -> Option<i64> {
         self.time.map(|time| match clock {
-            ClockFormat::Twelve => i64::from(time.hour12().1),
+            ClockFormat::Twelve => match time.hour() % 12 {
+                0 => 12,
+                hour => i64::from(hour),
+            },
             ClockFormat::TwentyFour => i64::from(time.hour()),
         })
     }
 
-    fn minute(&self) -> u32 {
+    fn minute(&self) -> i8 {
         self.time.map_or(0, |time| time.minute())
     }
 
@@ -48,23 +58,29 @@ impl TimeValue {
                 ClockFormat::Twelve => hour % 12 + if self.pm() { 12 } else { 0 },
                 ClockFormat::TwentyFour => hour,
             };
-            NaiveTime::from_hms_opt(hour as u32, self.minute(), 0)
+            Time::new(i8::try_from(hour).ok()?, self.minute(), 0, 0).ok()
         });
     }
 
     fn set_pm(&mut self, pm: bool) {
         self.pm_choice = pm;
         if let Some(time) = self.time {
-            self.time = time.with_hour(time.hour() % 12 + if pm { 12 } else { 0 });
+            self.time = time
+                .with()
+                .hour(time.hour() % 12 + if pm { 12 } else { 0 })
+                .build()
+                .ok();
         }
     }
 
-    fn set_minute(&mut self, minute: u32) {
-        self.time = self.time.and_then(|time| time.with_minute(minute));
+    fn set_minute(&mut self, minute: i64) {
+        self.time = self
+            .time
+            .and_then(|time| time.with().minute(i8::try_from(minute).ok()?).build().ok());
     }
 
     fn value(&self) -> Option<String> {
-        self.time.map(|time| time.format("%H:%M").to_string())
+        self.time.map(|time| time.strftime("%H:%M").to_string())
     }
 }
 
@@ -171,7 +187,7 @@ impl TimeField {
                         return;
                     };
                     if !this.disabled {
-                        this.time.set_minute(*minute as u32);
+                        this.time.set_minute(*minute);
                         this.changed(cx);
                     }
                 },

@@ -3,27 +3,41 @@
 //! the setting from the snapshot, which `Event::ClockFormatChanged` keeps
 //! current.
 
-use chrono::{
-    DateTime, Datelike as _, Local, NaiveDate, NaiveDateTime, NaiveTime, TimeZone, Timelike as _,
-    Utc,
+use jiff::{
+    civil::{Date, DateTime, Time},
+    tz::{Offset, TimeZone},
+    Timestamp, ZonedDateTime,
 };
+
+/// Korean time, which has no daylight saving time: a fixed offset, never the
+/// `Asia/Seoul` database entry.
+pub(crate) const KST: Offset = Offset::constant(9);
 
 #[cfg(all(test, target_os = "macos"))]
 std::thread_local! {
     // The screenshot generator owns this test thread and its GPUI executor.
-    pub(crate) static SCREENSHOT_TIME: std::cell::Cell<Option<DateTime<Utc>>> = const { std::cell::Cell::new(None) };
+    pub(crate) static SCREENSHOT_TIME: std::cell::Cell<Option<Timestamp>> = const { std::cell::Cell::new(None) };
 }
 
-pub(crate) fn utc_now() -> DateTime<Utc> {
+pub(crate) fn utc_now() -> Timestamp {
     #[cfg(all(test, target_os = "macos"))]
     if let Some(now) = SCREENSHOT_TIME.get() {
         return now;
     }
-    Utc::now()
+    Timestamp::now()
 }
 
-pub(crate) fn local_now() -> DateTime<Local> {
-    utc_now().with_timezone(&Local)
+pub(crate) fn local_now() -> ZonedDateTime {
+    utc_now().to_zoned_datetime(TimeZone::system())
+}
+
+/// A stored day, `YYYY-MM-DD` only: jiff's parser also reads other ISO 8601
+/// forms (`20261205`, a day with a time), which core never writes.
+pub(crate) fn day(value: &str) -> Option<Date> {
+    value
+        .parse::<Date>()
+        .ok()
+        .filter(|day| day.to_string() == value)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -46,18 +60,21 @@ impl ClockFormat {
 }
 
 /// `오후 9:30` or `21:30`, with seconds when asked.
-pub(crate) fn time(value: NaiveTime, seconds: bool, format: ClockFormat) -> String {
-    let rest = if seconds {
-        format!("{:02}:{:02}", value.minute(), value.second())
+pub(crate) fn time(value: Time, seconds: bool, format: ClockFormat) -> String {
+    match (format, seconds) {
+        (ClockFormat::TwentyFour, true) => value.strftime("%H:%M:%S").to_string(),
+        (ClockFormat::TwentyFour, false) => value.strftime("%H:%M").to_string(),
+        (ClockFormat::Twelve, true) => format!("{} {}", half(value), value.strftime("%-I:%M:%S")),
+        (ClockFormat::Twelve, false) => format!("{} {}", half(value), value.strftime("%-I:%M")),
+    }
+}
+
+/// 오전 or 오후: jiff's `%p` writes only English.
+pub(crate) fn half(value: Time) -> &'static str {
+    if value.hour() < 12 {
+        "오전"
     } else {
-        format!("{:02}", value.minute())
-    };
-    match format {
-        ClockFormat::TwentyFour => format!("{:02}:{rest}", value.hour()),
-        ClockFormat::Twelve => {
-            let (afternoon, hour) = value.hour12();
-            format!("{} {hour}:{rest}", if afternoon { "오후" } else { "오전" })
-        }
+        "오후"
     }
 }
 
@@ -87,37 +104,33 @@ pub(crate) fn wall_time(value: &str, format: ClockFormat) -> String {
 /// `YYYY-MM-DD HH:MM:SS` as UTC (collection times), `YYYY-MM-DD` as a local day
 /// and RFC 3339 with its offset; anything else is returned as it is.
 pub(crate) fn archive_date(value: Option<&str>, time: Option<ClockFormat>) -> String {
-    archive_date_in(value, time, &Local)
+    archive_date_in(value, time, &TimeZone::system())
 }
 
 /// A stored time as wall-clock time in `zone`: `YYYY-MM-DD HH:MM:SS` is UTC
 /// (collection times), `YYYY-MM-DD` a local day and RFC 3339 carries its
 /// offset; anything else is `None`.
-pub(crate) fn local_time<Z: TimeZone>(value: &str, zone: &Z) -> Option<NaiveDateTime> {
+pub(crate) fn local_time(value: &str, zone: &TimeZone) -> Option<DateTime> {
     if value.len() == 10 {
-        NaiveDate::parse_from_str(value, "%Y-%m-%d")
-            .ok()
-            .map(|day| day.and_time(NaiveTime::MIN))
+        day(value).map(|day| day.to_datetime(Time::midnight()))
     } else if value.len() == 19 && value.as_bytes()[10] == b' ' {
-        NaiveDateTime::parse_from_str(value, "%Y-%m-%d %H:%M:%S")
+        // jiff's parser would also read `YYYY-MM-DD HH:MM+09` and drop the
+        // offset; a collection time is exactly this form.
+        let utc = value
+            .parse::<DateTime>()
             .ok()
-            .map(|utc| {
-                Utc.from_utc_datetime(&utc)
-                    .with_timezone(zone)
-                    .naive_local()
-            })
+            .filter(|at| at.strftime("%Y-%m-%d %H:%M:%S").to_string() == value)?;
+        let utc = Offset::UTC.to_timestamp(utc).ok()?;
+        Some(zone.to_datetime(utc))
     } else {
-        DateTime::parse_from_rfc3339(value)
+        value
+            .parse::<Timestamp>()
             .ok()
-            .map(|at| at.with_timezone(zone).naive_local())
+            .map(|at| zone.to_datetime(at))
     }
 }
 
-fn archive_date_in<Z: TimeZone>(
-    value: Option<&str>,
-    format: Option<ClockFormat>,
-    zone: &Z,
-) -> String {
+fn archive_date_in(value: Option<&str>, format: Option<ClockFormat>, zone: &TimeZone) -> String {
     let Some(value) = value.filter(|value| !value.is_empty()) else {
         return "기록 없음".into();
     };
@@ -134,7 +147,10 @@ fn archive_date_in<Z: TimeZone>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chrono::FixedOffset;
+
+    fn fixed(hours: i8) -> TimeZone {
+        TimeZone::fixed(Offset::constant(hours))
+    }
 
     const TWELVE: ClockFormat = ClockFormat::Twelve;
     const TWENTY_FOUR: ClockFormat = ClockFormat::TwentyFour;
@@ -152,7 +168,7 @@ mod tests {
 
     #[test]
     fn collection_times_are_utc_shown_in_the_local_zone() {
-        let seoul = FixedOffset::east_opt(9 * 3600).unwrap();
+        let seoul = fixed(9);
         assert_eq!(
             archive_date_in(Some("2026-01-01 12:05:00"), Some(TWELVE), &seoul),
             "2026년 1월 1일 오후 9:05"
@@ -167,7 +183,7 @@ mod tests {
     fn calendar_days_stay_put_in_every_zone() {
         assert_eq!(archive_date(Some("2026-01-01"), None), "2026년 1월 1일");
         for hours in [9, -8, -10] {
-            let zone = FixedOffset::east_opt(hours * 3600).unwrap();
+            let zone = fixed(hours);
             assert_eq!(
                 archive_date_in(Some("2026-01-01"), None, &zone),
                 "2026년 1월 1일"
@@ -181,7 +197,7 @@ mod tests {
 
     #[test]
     fn missing_and_unreadable_values() {
-        let zone = Utc;
+        let zone = TimeZone::UTC;
         assert_eq!(archive_date_in(None, None, &zone), "기록 없음");
         assert_eq!(archive_date_in(Some(""), None, &zone), "기록 없음");
         assert_eq!(
@@ -192,10 +208,44 @@ mod tests {
 
     #[test]
     fn times_with_seconds() {
-        let at = NaiveTime::from_hms_opt(0, 7, 9).unwrap();
+        let at = Time::constant(0, 7, 9, 0);
         assert_eq!(time(at, true, TWELVE), "오전 12:07:09");
         assert_eq!(time(at, true, TWENTY_FOUR), "00:07:09");
         assert_eq!(ClockFormat::from_setting("24h"), TWENTY_FOUR);
         assert_eq!(ClockFormat::from_setting("12h"), TWELVE);
+    }
+
+    #[test]
+    fn clock_text_at_the_edges_of_the_day() {
+        let at = |value: &str| value.parse::<Time>().unwrap();
+        for (value, twelve, twenty_four) in [
+            ("00:00:00", "오전 12:00:00", "00:00:00"),
+            ("11:59:59", "오전 11:59:59", "11:59:59"),
+            ("12:00:00", "오후 12:00:00", "12:00:00"),
+            ("13:05:09", "오후 1:05:09", "13:05:09"),
+            ("23:59:59", "오후 11:59:59", "23:59:59"),
+        ] {
+            assert_eq!(time(at(value), true, TWELVE), twelve);
+            assert_eq!(time(at(value), true, TWENTY_FOUR), twenty_four);
+            assert_eq!(time(at(value), false, TWELVE), twelve[..twelve.len() - 3]);
+            assert_eq!(time(at(value), false, TWENTY_FOUR), &twenty_four[..5]);
+        }
+    }
+
+    #[test]
+    fn stored_forms_read_as_before() {
+        let utc = TimeZone::UTC;
+        for (value, expected) in [
+            ("0999-01-01", "999년 1월 1일 오전 12:00"),
+            ("2026-01-01T09:00:00+09:00", "2026년 1월 1일 오전 12:00"),
+            ("2026-01-01T23:59:59.999-01:00", "2026년 1월 2일 오전 12:59"),
+            ("2026-12-31 23:59:59", "2026년 12월 31일 오후 11:59"),
+            // Neither a day, a collection time nor RFC 3339.
+            ("2026-01-01 12:05+09", "2026-01-01 12:05+09"),
+            ("2026-01-01T12:05:00", "2026-01-01T12:05:00"),
+            ("2026-1-1", "2026-1-1"),
+        ] {
+            assert_eq!(archive_date_in(Some(value), Some(TWELVE), &utc), expected);
+        }
     }
 }

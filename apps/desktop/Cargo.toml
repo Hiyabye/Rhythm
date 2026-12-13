@@ -26,11 +26,12 @@ product-name = "Rhythm Validation"
 embed-resource = "3.0"
 
 [dependencies]
-chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
 # Exact pin, upgraded only on purpose (#343). `x11` (Linux) is off.
 gpui-kit = { version = "=0.13.0", default-features = false, features = ["gpui-pre", "component", "assets"] }
 # Decodes the tray icon; GPUI already builds it.
 image = { version = "0.25", default-features = false, features = ["png"] }
+# Local times in the system zone; the same features as rhythm-core (#690).
+jiff = { version = "1.1", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo", "tzdb-bundle-platform"] }
 rhythm-core = { path = "../../crates/core" }
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "signal", "macros", "net", "io-util", "time"] }
 # Provides the system tray. Disable default features to avoid Linux libappindicator.

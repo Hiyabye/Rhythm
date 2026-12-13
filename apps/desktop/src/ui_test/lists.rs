@@ -653,7 +653,7 @@ async fn an_old_feed_says_it_has_not_been_updated(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 async fn a_fresh_feed_shows_no_banner(cx: &mut TestAppContext) {
-    let now = chrono::Utc::now().to_rfc3339();
+    let now = jiff::Timestamp::now().to_string();
     let harness = Harness::open(
         cx,
         Start {

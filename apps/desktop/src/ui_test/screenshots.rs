@@ -1,9 +1,13 @@
 //! Opt-in README screenshots using the real GPUI window and a synthetic profile.
 
 use super::*;
-use chrono::{Days, Local, NaiveDate};
 use gpui_apple::AppleTextSystem;
 use gpui_kit::{font, platform, HeadlessAppContext, PlatformTextSystem};
+use jiff::{
+    civil::Date,
+    tz::{Offset, TimeZone},
+    ToSpan as _,
+};
 use rhythm_core::storage::{
     cybercampus::{CourseInput, TaskInput},
     personalization::PersonalInterestInput,
@@ -12,7 +16,7 @@ use std::path::Path;
 
 // Core ranking freshness and due_today use the real clock. The fixture
 // dates are more than 30 days old, so those results stay stable.
-const DAY: NaiveDate = NaiveDate::from_ymd_opt(2026, 10, 1).unwrap();
+const DAY: Date = jiff::civil::date(2026, 10, 1);
 const SCHOLARSHIP: &str = "2026학년도 2학기 교내 장학금 신청 안내";
 const HACKATHON: &str = "교내 AI 해커톤 참가팀 모집";
 const TASK: &str = "연결 리스트 구현 과제";
@@ -72,9 +76,9 @@ fn generate() {
         eprintln!("GPUI screenshot generator skipped. Set RHYTHM_GPUI_SCREENSHOTS=1 to enable it.");
         return;
     };
-    let now = DAY.and_hms_opt(3, 0, 0).unwrap().and_utc();
+    let now = Offset::UTC.to_timestamp(DAY.at(3, 0, 0, 0)).unwrap();
     assert_eq!(
-        now.with_timezone(&Local).offset().local_minus_utc(),
+        TimeZone::system().to_offset(now).seconds(),
         9 * 3600,
         "GPUI screenshots require Asia/Seoul. Run with TZ=Asia/Seoul."
     );
@@ -335,11 +339,11 @@ fn seed(store: &Store) -> Result<(), String> {
         .map(|(index, (source, title, category, body, label))| {
             let mut entry = notice(index, title);
             let body = if index == 0 {
-                format!("{body}\n신청 마감: {} 18:00", DAY + Days::new(5))
+                format!("{body}\n신청 마감: {} 18:00", DAY + 5.days())
             } else {
                 body.to_string()
             };
-            entry.published_at = (DAY - Days::new(index as u64)).to_string();
+            entry.published_at = (DAY - (index as i64).days()).to_string();
             entry.category = Some(category.into());
             entry.body_html = body.lines().map(|line| format!("<p>{line}</p>")).collect();
             entry.original = serde_json::json!({"body": body}).to_string();
@@ -376,14 +380,14 @@ fn seed(store: &Store) -> Result<(), String> {
         term: "2".into(),
     });
     store.cybercampus_set_courses(&courses)?;
-    let due = |day: NaiveDate, hour| format!("{day}T{hour:02}:59");
-    let assignment = |id: &str, title: &str, offset, hour| TaskInput {
+    let due = |day: Date, hour| format!("{day}T{hour:02}:59");
+    let assignment = |id: &str, title: &str, offset: i64, hour| TaskInput {
         category: "report".into(),
         item_id: id.into(),
         label: "과제".into(),
         title: title.into(),
         week: Some(9),
-        due_at: Some(due(DAY + Days::new(offset), hour)),
+        due_at: Some(due(DAY + offset.days(), hour)),
         status: Some("미제출".into()),
         ..TaskInput::default()
     };
@@ -392,9 +396,9 @@ fn seed(store: &Store) -> Result<(), String> {
         &[
             assignment("1", TASK, 1, 23),
             TaskInput {
-                due_at: Some(due(DAY - Days::new(2), 23)),
+                due_at: Some(due(DAY - 2.days(), 23)),
                 status: Some("제출 완료".into()),
-                submitted_at: Some(due(DAY - Days::new(3), 14)),
+                submitted_at: Some(due(DAY - 3.days(), 14)),
                 ..assignment("5", SUBMITTED, 0, 0)
             },
         ],

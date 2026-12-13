@@ -1872,10 +1872,7 @@ impl MainWindow {
         let palette = theme::palette(cx);
         let open_tasks = {
             let now = crate::clock::utc_now();
-            self.tasks
-                .iter()
-                .filter(|task| sidebar::open_task(task, now))
-                .count() as u64
+            self.tasks.iter().filter(|task| task.open(now)).count() as u64
         };
         let mut entries: Vec<_> = nav::primary(&enabled, self.trashed())
             .into_iter()
@@ -2377,9 +2374,7 @@ impl MainWindow {
             ))
         } else if self.page == Page::Today {
             // Only the date: the sidebar badges already carry the unread and new counts (#588).
-            Some(sidebar::header_date(
-                crate::clock::local_now().naive_local(),
-            ))
+            Some(sidebar::header_date(crate::clock::local_now().date()))
         } else {
             None
         };

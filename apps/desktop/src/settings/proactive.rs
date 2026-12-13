@@ -22,7 +22,6 @@ use crate::{
     reader::archive_error,
     theme,
 };
-use chrono::{Datelike as _, Local, TimeZone};
 use gpui_kit::{
     base::Disableable as _,
     component::{
@@ -34,6 +33,7 @@ use gpui_kit::{
     prelude::FluentBuilder as _,
     *,
 };
+use jiff::tz::TimeZone;
 use rhythm_core::{
     notification::permission::Authorization,
     proactive::{NotificationActivation, ProactiveSnapshot},
@@ -246,11 +246,11 @@ fn outcome_label(outcome: SchedulerOutcome) -> &'static str {
 /// `26. 11. 29. 오후 9:30` (two-digit year, month and day, then the time
 /// in the clock setting); `fallback` when there is no value, the value
 /// itself when it is no time.
-fn local_timestamp_in<Z: TimeZone>(
+fn local_timestamp_in(
     value: Option<&str>,
     fallback: &str,
     format: ClockFormat,
-    zone: &Z,
+    zone: &TimeZone,
 ) -> String {
     let Some(value) = value.filter(|value| !value.is_empty()) else {
         return fallback.into();
@@ -268,14 +268,14 @@ fn local_timestamp_in<Z: TimeZone>(
 }
 
 fn local_timestamp(value: Option<&str>, fallback: &str, format: ClockFormat) -> String {
-    local_timestamp_in(value, fallback, format, &Local)
+    local_timestamp_in(value, fallback, format, &TimeZone::system())
 }
 
 /// The 상태 row's line.
-fn scheduler_line_in<Z: TimeZone>(
+fn scheduler_line_in(
     scheduler: &ProactiveSchedulerStatus,
     format: ClockFormat,
-    zone: &Z,
+    zone: &TimeZone,
 ) -> String {
     let state = if scheduler.paused {
         "일시 중지"
@@ -1078,8 +1078,11 @@ impl ProactivePane {
             busy || !scheduler_enabled,
         )));
         if !self.compact {
-            let mut status =
-                Row::new("상태").detail(scheduler_line_in(&data.scheduler, self.clock, &Local));
+            let mut status = Row::new("상태").detail(scheduler_line_in(
+                &data.scheduler,
+                self.clock,
+                &TimeZone::system(),
+            ));
             if let Some(error) = scheduler_error(&data.scheduler) {
                 status = status.error_detail(error);
             }
@@ -1475,7 +1478,7 @@ mod tests {
         ProactiveHistoryItem, ProactiveSchedulerStatus, ProactiveSettings, QuietHours,
         SchedulerOutcome, Sender, Status, INTERVALS, SENSITIVITIES,
     };
-    use chrono::FixedOffset;
+    use jiff::tz::{Offset, TimeZone};
     use rhythm_core::storage::proactive::ProactiveEvent;
 
     const ALL: [Authorization; 7] = [
@@ -1683,7 +1686,7 @@ mod tests {
 
     #[test]
     fn timestamps_follow_the_clock_setting_in_the_local_zone() {
-        let seoul = FixedOffset::east_opt(9 * 3600).unwrap();
+        let seoul = TimeZone::fixed(Offset::constant(9));
         let at = Some("2026-01-01T12:05:00.000Z");
         assert_eq!(
             local_timestamp_in(at, "기록 없음", ClockFormat::Twelve, &seoul),
@@ -1735,7 +1738,7 @@ mod tests {
 
     #[test]
     fn the_scheduler_line_says_its_state_runs_and_waiting_notices() {
-        let utc = FixedOffset::east_opt(0).unwrap();
+        let utc = TimeZone::UTC;
         let mut status = scheduler();
         assert_eq!(
             scheduler_line_in(&status, ClockFormat::TwentyFour, &utc),

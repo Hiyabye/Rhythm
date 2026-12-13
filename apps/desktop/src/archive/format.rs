@@ -1,7 +1,7 @@
 //! Formatting, highlighting and group scope helpers for the archive lists.
 
 use crate::{clock, clock::ClockFormat, nav::Page};
-use chrono::NaiveDate;
+use jiff::civil::Date;
 use rhythm_core::archive::model::ItemDeadline;
 use std::{
     collections::{HashMap, HashSet},
@@ -131,29 +131,19 @@ pub(crate) fn fold_rows(
 
 /// Whether the deadline has passed. `closed` is as of the page's read; a
 /// day before today has passed since, on a page left open past midnight.
-pub(crate) fn deadline_closed(deadline: &ItemDeadline, today: NaiveDate) -> bool {
-    deadline.closed
-        || NaiveDate::parse_from_str(&deadline.day, "%Y-%m-%d").is_ok_and(|day| day < today)
+pub(crate) fn deadline_closed(deadline: &ItemDeadline, today: Date) -> bool {
+    deadline.closed || clock::day(&deadline.day).is_some_and(|day| day < today)
 }
 
 /// `마감 12월 1일 오후 6:00 · D-9`, `오늘 마감`, `마감 지남 · 11월 20일`.
-pub(crate) fn deadline_label(
-    deadline: &ItemDeadline,
-    today: NaiveDate,
-    format: ClockFormat,
-) -> String {
-    let Ok(day) = NaiveDate::parse_from_str(&deadline.day, "%Y-%m-%d") else {
+pub(crate) fn deadline_label(deadline: &ItemDeadline, today: Date, format: ClockFormat) -> String {
+    let Some(day) = clock::day(&deadline.day) else {
         return deadline.day.clone();
     };
-    let written = if day.format("%Y").to_string() == today.format("%Y").to_string() {
-        format!("{}월 {}일", day.format("%-m"), day.format("%-d"))
+    let written = if day.year() == today.year() {
+        day.strftime("%-m월 %-d일").to_string()
     } else {
-        format!(
-            "{}년 {}월 {}일",
-            day.format("%Y"),
-            day.format("%-m"),
-            day.format("%-d")
-        )
+        day.strftime("%Y년 %-m월 %-d일").to_string()
     };
     if deadline_closed(deadline, today) {
         return format!("마감 지남 · {written}");
@@ -166,7 +156,7 @@ pub(crate) fn deadline_label(
     if day == today {
         return format!("오늘 마감{time}");
     }
-    let days = (day - today).num_days();
+    let days = (day - today).get_days();
     format!("마감 {written}{time} · D-{days}")
 }
 
@@ -262,8 +252,8 @@ mod tests {
         }
     }
 
-    fn day(value: &str) -> NaiveDate {
-        NaiveDate::parse_from_str(value, "%Y-%m-%d").unwrap()
+    fn day(value: &str) -> Date {
+        value.parse().unwrap()
     }
 
     #[test]
@@ -430,6 +420,26 @@ mod tests {
         assert_eq!(
             organization_label("서강대학교 사이버캠퍼스"),
             "서강대학교 사이버캠퍼스"
+        );
+    }
+
+    #[test]
+    fn deadlines_a_year_away_count_every_day() {
+        assert_eq!(
+            deadline_label(
+                &at("2027-12-01", None, false),
+                day("2026-11-22"),
+                ClockFormat::Twelve
+            ),
+            "마감 2027년 12월 1일 · D-374"
+        );
+        assert_eq!(
+            deadline_label(
+                &at("0999-03-01", None, false),
+                day("0999-02-28"),
+                ClockFormat::Twelve
+            ),
+            "마감 3월 1일 · D-1"
         );
     }
 }

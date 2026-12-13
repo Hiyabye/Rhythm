@@ -6,17 +6,16 @@ use crate::{
     a11y,
     backend::Backend,
     calendar::{format::task_todo, TodoPrefill},
-    clock::{wall_time, ClockFormat},
+    clock::{self, wall_time, ClockFormat, KST},
     fonts,
     icon::{icon, Name},
     motion::{self, Enter, EnterExt as _},
     nav::Link,
     reader::archive_error,
     settings::widgets::{disclosure, error_line, footnote, group_title},
-    sidebar::{kst_instant, link_target, open_task},
+    sidebar::link_target,
     theme::{self, radius, Palette},
 };
-use chrono::{DateTime, Datelike as _, FixedOffset, NaiveDate, TimeDelta, Utc};
 use gpui_kit::{
     component::{
         button::{Button, ButtonVariants as _},
@@ -25,13 +24,16 @@ use gpui_kit::{
     prelude::FluentBuilder as _,
     *,
 };
-use rhythm_core::{archive::model::SourceInfo, storage::cybercampus::CybercampusTask};
+use jiff::{SignedDuration, Timestamp};
+use rhythm_core::{
+    archive::model::SourceInfo,
+    storage::cybercampus::{kst_instant, CybercampusTask},
+};
 use std::{sync::Arc, time::Duration};
 
 const OPEN: &str = "해야 할 일";
 const HISTORY: &str = "제출했거나 마감이 지난 항목";
-const DAY: TimeDelta = TimeDelta::days(1);
-const KST: FixedOffset = FixedOffset::east_opt(9 * 3600).unwrap();
+const DAY: SignedDuration = SignedDuration::from_hours(24);
 
 pub(crate) enum TasksEvent {
     Settings,
@@ -77,7 +79,7 @@ pub(crate) struct TasksPage {
     row_focus: FocusHandle,
     highlight: Option<Task<()>>,
     clock: ClockFormat,
-    now: DateTime<Utc>,
+    now: Timestamp,
     _load: Task<()>,
     _clock: Task<()>,
 }
@@ -504,10 +506,9 @@ fn empty(palette: &Palette, cx: &Context<TasksPage>) -> Div {
 
 fn split(
     tasks: &[CybercampusTask],
-    now: DateTime<Utc>,
+    now: Timestamp,
 ) -> (Vec<&CybercampusTask>, Vec<&CybercampusTask>) {
-    let (mut open, mut rest): (Vec<_>, Vec<_>) =
-        tasks.iter().partition(|task| open_task(task, now));
+    let (mut open, mut rest): (Vec<_>, Vec<_>) = tasks.iter().partition(|task| task.open(now));
     open.sort_by_key(|task| task.due_at.as_deref().unwrap_or("9999"));
     rest.sort_by_key(|task| std::cmp::Reverse(task.due_at.as_deref().unwrap_or("")));
     (open, rest)
@@ -527,7 +528,7 @@ struct Meta {
 }
 
 impl Meta {
-    fn of(task: &CybercampusTask, open: bool, now: DateTime<Utc>, clock: ClockFormat) -> Self {
+    fn of(task: &CybercampusTask, open: bool, now: Timestamp, clock: ClockFormat) -> Self {
         let due = task.due_at.as_deref();
         Self {
             course: task.course_name.clone(),
@@ -585,14 +586,11 @@ fn heading(label: &str, count: usize) -> String {
 }
 
 fn when(value: &str, clock: ClockFormat) -> String {
-    let Some(date) = value
-        .get(..10)
-        .and_then(|day| day.parse::<NaiveDate>().ok())
-    else {
+    let Some(date) = value.get(..10).and_then(clock::day) else {
         return value.to_owned();
     };
     let weekday =
-        ["일", "월", "화", "수", "목", "금", "토"][date.weekday().num_days_from_sunday() as usize];
+        ["일", "월", "화", "수", "목", "금", "토"][date.weekday().to_sunday_zero_offset() as usize];
     let day = format!("{}월 {}일 ({weekday})", date.month(), date.day());
     match value.get(11..16) {
         Some(time) => format!("{day} {}", wall_time(time, clock)),
@@ -600,23 +598,23 @@ fn when(value: &str, clock: ClockFormat) -> String {
     }
 }
 
-fn time_left(due: &str, now: DateTime<Utc>) -> Option<TimeDelta> {
+fn time_left(due: &str, now: Timestamp) -> Option<SignedDuration> {
     Some(kst_instant(due)? - now)
 }
 
-fn remaining(left: TimeDelta, now: DateTime<Utc>) -> String {
-    if left < TimeDelta::zero() {
+fn remaining(left: SignedDuration, now: Timestamp) -> String {
+    if left < SignedDuration::ZERO {
         "마감 지남".into()
     } else if left < DAY {
-        format!("{}시간 남음", left.num_hours())
+        format!("{}시간 남음", left.as_hours())
     } else {
-        let today = now.with_timezone(&KST).date_naive();
-        let due = (now + left).with_timezone(&KST).date_naive();
-        format!("D-{}", (due - today).num_days())
+        let today = KST.to_datetime(now).date();
+        let due = KST.to_datetime(now + left).date();
+        format!("D-{}", (due - today).get_days())
     }
 }
 
-fn urgent(open: bool, left: Option<TimeDelta>) -> bool {
+fn urgent(open: bool, left: Option<SignedDuration>) -> bool {
     open && left.is_some_and(|left| left < DAY)
 }
 
@@ -641,10 +639,10 @@ mod tests {
         heading, progress, remaining, split, time_left, urgent, when, Meta, HISTORY, OPEN,
     };
     use crate::clock::ClockFormat::{Twelve, TwentyFour};
-    use chrono::{DateTime, Utc};
+    use jiff::Timestamp;
     use rhythm_core::storage::cybercampus::CybercampusTask;
 
-    fn utc(value: &str) -> DateTime<Utc> {
+    fn utc(value: &str) -> Timestamp {
         value.parse().unwrap()
     }
 

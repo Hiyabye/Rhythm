@@ -13,13 +13,13 @@ async fn ready(harness: &Harness, cx: &mut TestAppContext) {
         .await;
 }
 
-fn buttons_on(window: &mut Window, day: NaiveDate) -> Vec<ElementSnapshot> {
+fn buttons_on(window: &mut Window, day: Date) -> Vec<ElementSnapshot> {
     window
         .within(format!("week-day-{day}"))
         .find_all_by_role(Role::Button)
 }
 
-fn has_entry(window: &mut Window, day: NaiveDate, label: &str) -> bool {
+fn has_entry(window: &mut Window, day: Date, label: &str) -> bool {
     buttons_on(window, day)
         .iter()
         .any(|node| node.label() == Some(label))
@@ -46,15 +46,15 @@ async fn the_week_keeps_an_ongoing_notice_span_and_links_back_to_its_reader(
     let seed = |store: &Store, board: &str| {
         let detail = format!(
             "행사 일시: {} 13:00 ~ {} 17:00",
-            written_day(day - Days::new(1)),
-            written_day(day + Days::new(1))
+            written_day(day - 1.days()),
+            written_day(day + 1.days())
         );
         dated_notice(
             store,
             board,
             1,
             "장학 설명회",
-            day - Days::new(2),
+            day - 2.days(),
             &detail,
             true,
         )
@@ -74,11 +74,11 @@ async fn the_week_keeps_an_ongoing_notice_span_and_links_back_to_its_reader(
         let first = buttons_on(window, day);
         assert_eq!(first.len(), 1);
         assert_eq!(first[0].label(), Some(IN_PROGRESS));
-        let second = buttons_on(window, day + Days::new(1));
+        let second = buttons_on(window, day + 1.days());
         assert_eq!(second.len(), 1);
         assert_eq!(second[0].label(), Some(IN_PROGRESS));
         assert!(second[0].description().unwrap().contains("오후 5:00"));
-        assert!(buttons_on(window, day + Days::new(2)).is_empty());
+        assert!(buttons_on(window, day + 2.days()).is_empty());
         click_on(window, &first[0], cx);
     });
     harness
@@ -114,11 +114,11 @@ async fn the_week_lists_seven_days_and_puts_future_notice_dates_in_later(cx: &mu
             board,
             7,
             "예약 게시 공지",
-            day + Days::new(4),
+            day + 4.days(),
             "본문",
             false,
         )?;
-        let older = day - Days::new(1);
+        let older = day - 1.days();
         for (index, name, offset) in [(8, "이번 주 공지", 6), (9, "다음 주 공지", 8)] {
             dated_notice(
                 store,
@@ -126,10 +126,7 @@ async fn the_week_lists_seven_days_and_puts_future_notice_dates_in_later(cx: &mu
                 index,
                 name,
                 older,
-                &format!(
-                    "장학금 신청 마감: {}까지",
-                    written_day(day + Days::new(offset))
-                ),
+                &format!("장학금 신청 마감: {}까지", written_day(day + offset.days())),
                 true,
             )?;
         }
@@ -161,8 +158,8 @@ async fn the_week_lists_seven_days_and_puts_future_notice_dates_in_later(cx: &mu
                 .role(),
             Some(Role::Link)
         );
-        assert!(has_entry(window, day + Days::new(4), "예약 게시 공지"));
-        let last = buttons_on(window, day + Days::new(6));
+        assert!(has_entry(window, day + 4.days(), "예약 게시 공지"));
+        let last = buttons_on(window, day + 6.days());
         assert_eq!(last.len(), 1);
         assert_eq!(last[0].label(), Some("마감 이번 주 공지"));
         assert!(last[0].description().unwrap().contains("원문 확인"));
@@ -218,13 +215,13 @@ async fn the_week_lists_seven_days_and_puts_future_notice_dates_in_later(cx: &mu
 async fn the_week_opens_todos_and_academic_events_on_the_clicked_day(cx: &mut TestAppContext) {
     let held = hold_today();
     let day = held.date;
-    let todo_day = day + Days::new(1);
-    let middle = day + Days::new(4);
+    let todo_day = day + 1.days();
+    let middle = day + 4.days();
     let seed = |store: &Store, _: &str| {
         seed_todo(store, "장학금 서류", todo_day, false)?;
         seed_todo(store, "끝낸 일", todo_day, true)?;
-        seed_todo(store, "다음 주 일", day + Days::new(8), false)?;
-        academic_event(store, day + Days::new(3), day + Days::new(5))
+        seed_todo(store, "다음 주 일", day + 8.days(), false)?;
+        academic_event(store, day + 3.days(), day + 5.days())
     };
     let harness = Harness::open(
         cx,
@@ -242,10 +239,10 @@ async fn the_week_opens_todos_and_academic_events_on_the_clicked_day(cx: &mut Te
         assert_eq!(todos[0].label(), Some(OPEN_TODO));
         assert_eq!(todos[0].description(), Some("캘린더에서 보기"));
         for offset in 3..=5 {
-            assert!(has_entry(window, day + Days::new(offset), "학사 중간시험"));
+            assert!(has_entry(window, day + offset.days(), "학사 중간시험"));
         }
-        assert!(!has_entry(window, day + Days::new(2), "학사 중간시험"));
-        assert!(!has_entry(window, day + Days::new(6), "학사 중간시험"));
+        assert!(!has_entry(window, day + 2.days(), "학사 중간시험"));
+        assert!(!has_entry(window, day + 6.days(), "학사 중간시험"));
         click_on(window, &todos[0], cx);
     });
     harness
@@ -350,15 +347,12 @@ async fn a_populated_today_omits_the_first_run_guide(cx: &mut TestAppContext) {
 #[cfg(target_os = "macos")]
 #[gpui_kit::test]
 async fn the_week_rolls_over_at_local_midnight(cx: &mut TestAppContext) {
-    use chrono::{Local, TimeZone as _, Utc};
-
-    let day = NaiveDate::from_ymd_opt(2026, 10, 24).unwrap();
-    let local = |day: NaiveDate, hour, minute| {
-        Local
-            .from_local_datetime(&day.and_hms_opt(hour, minute, 0).unwrap())
-            .single()
+    let day = jiff::civil::date(2026, 10, 24);
+    let local = |day: Date, hour, minute| {
+        jiff::tz::TimeZone::system()
+            .to_ambiguous_timestamp(day.at(hour, minute, 0, 0))
+            .unambiguous()
             .unwrap()
-            .with_timezone(&Utc)
     };
     let clock = TestTime;
     clock.set(local(day, 23, 59));
@@ -379,7 +373,7 @@ async fn the_week_rolls_over_at_local_midnight(cx: &mut TestAppContext) {
         assert!(has_entry(window, day, "어제의 공지"));
         assert!(day_names(window)[0].contains("오늘"));
     });
-    let tomorrow = day + Days::new(1);
+    let tomorrow = day + 1.days();
     clock.set(local(tomorrow, 0, 1));
     cx.executor().advance_clock(Duration::from_secs(2));
     harness
