@@ -94,9 +94,10 @@ fn store() -> (tempfile::TempDir, Store) {
 }
 
 fn date_offset(days_ago: i64) -> String {
-    (chrono::Utc::now().date_naive() - chrono::TimeDelta::days(days_ago))
-        .format("%Y-%m-%d")
-        .to_string()
+    let today = jiff::tz::Offset::UTC
+        .to_datetime(jiff::Timestamp::now())
+        .date();
+    (today - jiff::Span::new().days(days_ago)).to_string()
 }
 
 fn save_interest(store: &Store, name: &str, priority: u8) -> PersonalInterest {

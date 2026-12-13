@@ -2308,8 +2308,8 @@ fn trash_lists_the_categories_of_trashed_notices_only() {
 fn auto_trash_moves_only_old_unsaved_notices_and_keeps_them_restorable() {
     let (_directory, store) = database();
     // Days away from the month cutoff, so month lengths cannot change the answer.
-    let today = (chrono::Utc::now() + chrono::Duration::hours(9)).date_naive();
-    let days_ago = |days: i64| (today - chrono::Duration::days(days)).to_string();
+    let today = crate::time::KST.to_datetime(jiff::Timestamp::now()).date();
+    let days_ago = |days: i64| (today - jiff::Span::new().days(days)).to_string();
     let notice = |id: &str, date: String| {
         store
             .upsert_article("one", &article(id, "공지", "본문", &date), false)

@@ -22,8 +22,8 @@ async fn live_default_room_uses_production_tls_transport_and_parser() {
         .html(rooms::STATUS_URL, &cancel)
         .await
         .expect("common HTML");
-    let summaries =
-        parser::parse_status(&common, chrono::Utc::now().timestamp()).expect("common schema/time");
+    let summaries = parser::parse_status(&common, jiff::Timestamp::now().as_second())
+        .expect("common schema/time");
     for room in rooms::all() {
         summaries[room.id]
             .as_ref()
@@ -33,7 +33,7 @@ async fn live_default_room_uses_production_tls_transport_and_parser() {
         .html(&rooms::get("5").unwrap().url(), &cancel)
         .await
         .expect("detail HTML");
-    let data = parser::parse_seats(&detail, "5", chrono::Utc::now().timestamp())
+    let data = parser::parse_seats(&detail, "5", jiff::Timestamp::now().as_second())
         .expect("detail schema/time/numbers");
     assert_eq!(data.total, 102);
     assert_eq!(
@@ -85,12 +85,12 @@ async fn live_all_room_layouts_use_the_same_validated_detail_response() {
         .html(rooms::STATUS_URL, &cancel)
         .await
         .expect("common");
-    let summaries = parser::parse_status(&common, chrono::Utc::now().timestamp()).unwrap();
+    let summaries = parser::parse_status(&common, jiff::Timestamp::now().as_second()).unwrap();
     drop(common);
     for room in rooms::all() {
         assert!(summaries[room.id].is_ok());
         let detail = session.html(&room.url(), &cancel).await.expect("detail");
-        let data = parser::parse_seats(&detail, room.id, chrono::Utc::now().timestamp())
+        let data = parser::parse_seats(&detail, room.id, jiff::Timestamp::now().as_second())
             .unwrap_or_else(|error| panic!("room {}: {error}", room.id));
         let layout = data
             .layout

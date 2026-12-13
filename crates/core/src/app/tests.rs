@@ -507,8 +507,8 @@ async fn a_reminder_clicked_while_closed_opens_its_day_after_launch() {
     use crate::storage::calendar::TodoInput;
     let directory = tempfile::tempdir().unwrap();
     let token = "ab".repeat(32);
-    let tomorrow = chrono::Local::now().date_naive() + chrono::Duration::days(1);
-    let day = tomorrow.format("%Y-%m-%d").to_string();
+    let tomorrow = jiff::ZonedDateTime::now().date().tomorrow().unwrap();
+    let day = tomorrow.to_string();
     {
         let app = open(directory.path()).unwrap();
         app.settings().set_extension(CALENDAR, true).await.unwrap();
@@ -525,9 +525,7 @@ async fn a_reminder_clicked_while_closed_opens_its_day_after_launch() {
                 reminder_minutes: Some(1440),
                 ..TodoInput::default()
             })?;
-            let sent = (tomorrow - chrono::Duration::days(1))
-                .and_hms_opt(9, 5, 0)
-                .unwrap();
+            let sent = tomorrow.yesterday().unwrap().at(9, 5, 0, 0);
             s.calendar_reminder_reserve(todo.id, &token, sent)?
                 .ok_or_else(|| "not reserved".to_string())?;
             Ok(())
@@ -557,7 +555,7 @@ async fn the_menu_opens_only_while_its_extension_is_on() {
     let meals = app.meals().weeks().await.unwrap();
     // No feed has synced, so there is no week; today is a calendar day.
     assert!(meals.weeks.is_empty());
-    assert!(chrono::NaiveDate::parse_from_str(&meals.today, "%Y-%m-%d").is_ok());
+    assert!(meals.today.parse::<jiff::civil::Date>().is_ok());
 
     app.settings().set_extension(MEALS, false).await.unwrap();
     assert!(app.meals().weeks().await.is_err());

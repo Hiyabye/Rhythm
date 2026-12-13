@@ -128,7 +128,7 @@ fn uncertainty_does_not_rearm_and_successful_nonmatch_rearms_across_reopen() {
     assert!(store.studium_alert_observe(2, &failed).unwrap().is_none());
     let mut old = observation("5", 0, true);
     old.result.as_mut().unwrap().source_time =
-        (chrono::Utc::now() - chrono::Duration::seconds(400)).to_rfc3339();
+        utc_text(jiff::Timestamp::now() - jiff::SignedDuration::from_secs(400));
     assert!(store.studium_alert_observe(2, &old).unwrap().is_none());
     assert!(store
         .studium_alert_observe(3, &observation("5", 3, true))
@@ -212,9 +212,11 @@ fn malformed_status_shape_and_stale_candidates_never_rearm_or_reserve() {
         .studium_alert_observe(5, &observation("5", 0, true))
         .unwrap();
     let mut stale = candidate(&store, "5", 3);
-    stale.data.source_time = (chrono::Utc::now() - chrono::Duration::seconds(400)).to_rfc3339();
+    stale.data.source_time =
+        utc_text(jiff::Timestamp::now() - jiff::SignedDuration::from_secs(400));
     assert!(!store.studium_alert_reserve(&stale, &token(2)).unwrap());
-    stale.data.source_time = (chrono::Utc::now() + chrono::Duration::seconds(120)).to_rfc3339();
+    stale.data.source_time =
+        utc_text(jiff::Timestamp::now() + jiff::SignedDuration::from_secs(120));
     assert!(!store.studium_alert_reserve(&stale, &token(2)).unwrap());
     assert_eq!(count(&store, "studium_alert_attempts"), 1);
 }
@@ -623,4 +625,8 @@ fn a_minimum_beyond_a_reduced_capacity_reads_as_off_without_breaking_rules() {
             .unwrap()["5"]
             .enabled
     );
+}
+
+fn utc_text(at: jiff::Timestamp) -> String {
+    at.to_string()
 }

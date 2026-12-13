@@ -9,7 +9,6 @@ use crate::{
         automatic_start_with_transport, finish_disable, reserve_maintenance, start_with_transport,
     },
 };
-use chrono::{Datelike, Timelike};
 use std::sync::atomic::AtomicUsize;
 use tokio::sync::Semaphore;
 use url::Url;
@@ -143,7 +142,7 @@ impl Transport for Fake {
 }
 
 fn clock() -> String {
-    let now = chrono::Utc::now().with_timezone(&chrono::FixedOffset::east_opt(9 * 3600).unwrap());
+    let now = crate::time::KST.to_datetime(jiff::Timestamp::now());
     let hour = now.hour() % 12;
     format!(
         "{:04}-{:02}-{:02} {} {}:{:02}:{:02} 현재",
@@ -580,7 +579,7 @@ async fn timer_counts_wall_clock_time_that_the_monotonic_clock_missed_during_sle
     let started = tokio::time::Instant::now();
     automatic::due(
         started + Duration::from_secs(3600),
-        chrono::Utc::now() - chrono::Duration::seconds(1),
+        jiff::Timestamp::now() - jiff::SignedDuration::from_secs(1),
     )
     .await;
     assert!(started.elapsed() <= Duration::from_secs(30));
@@ -589,7 +588,7 @@ async fn timer_counts_wall_clock_time_that_the_monotonic_clock_missed_during_sle
     let started = tokio::time::Instant::now();
     automatic::due(
         started + Duration::from_secs(300),
-        chrono::Utc::now() + chrono::Duration::days(1),
+        jiff::Timestamp::now() + jiff::SignedDuration::from_hours(24),
     )
     .await;
     assert_eq!(started.elapsed(), Duration::from_secs(300));

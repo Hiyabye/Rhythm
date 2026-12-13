@@ -475,3 +475,24 @@ fn optional_layout_never_softens_room_time_counts_or_number_validation() {
     .is_err());
     assert!(parse_seats(&page.replace(">102</td>", ">101</td>"), "5", now()).is_err());
 }
+
+#[test]
+fn source_times_read_as_whole_seconds_like_before() {
+    // The parser writes `YYYY-MM-DDTHH:MM:SSZ`; those read as before (#690).
+    for (value, expected) in [
+        ("2026-10-16T15:26:13Z", Ok(1_792_164_373)),
+        ("2026-10-17T00:26:13+09:00", Ok(1_792_164_373)),
+        ("2026-10-16T15:26:13.999Z", Ok(1_792_164_373)),
+        ("2026-10-16T15:26:13", Err(())),
+        ("", Err(())),
+    ] {
+        assert_eq!(
+            timestamp_seconds(value).map_err(|_| ()),
+            expected,
+            "{value}"
+        );
+    }
+    let now = now_timestamp();
+    assert!(now.len() == 20 && now.ends_with('Z'), "{now}");
+    assert_eq!(timestamp_seconds(&now).map(|_| ()), Ok(()));
+}

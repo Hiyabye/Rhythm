@@ -2,14 +2,14 @@
 //! feed's base URL, the last two accepted manifests' `generated_at`, board
 //! health, and how the last attempt ended.
 use super::super::Store;
-use chrono::{DateTime, Utc};
+use jiff::{SignedDuration, Timestamp};
 use rhythm_feed::Manifest;
 use rusqlite::params;
 use serde::Serialize;
 
 /// A manifest older than this shows the stale banner (user decision,
 /// 2026-11-18); the collector publishes every 30 minutes.
-const STALE_AFTER: chrono::Duration = chrono::Duration::hours(3);
+const STALE_AFTER: SignedDuration = SignedDuration::from_hours(3);
 /// Consecutive collector failures before a board is listed as failing (user
 /// decision, 2026-11-18): about 1.5 hours of failed runs.
 pub const FAILING_AFTER: u32 = 3;
@@ -65,10 +65,8 @@ pub struct FeedStatus {
     pub failing_boards: Vec<FeedBoard>,
 }
 
-fn parse_time(text: &str) -> Option<DateTime<Utc>> {
-    DateTime::parse_from_rfc3339(text)
-        .ok()
-        .map(|time| time.with_timezone(&Utc))
+fn parse_time(text: &str) -> Option<Timestamp> {
+    text.parse().ok()
 }
 
 impl Store {
@@ -147,7 +145,7 @@ impl Store {
             .map_err(|e| e.to_string())
     }
 
-    pub fn feed_status(&self, now: DateTime<Utc>) -> Result<FeedStatus, String> {
+    pub fn feed_status(&self, now: Timestamp) -> Result<FeedStatus, String> {
         let (generated_at, checked_at, result, error) = self
             .connection
             .query_row(
@@ -166,7 +164,7 @@ impl Store {
         let stale = generated_at
             .as_deref()
             .and_then(parse_time)
-            .is_some_and(|generated| now - generated > STALE_AFTER);
+            .is_some_and(|generated| now.duration_since(generated) > STALE_AFTER);
         let mut statement = self
             .connection
             .prepare(concat!(

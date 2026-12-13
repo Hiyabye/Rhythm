@@ -18,6 +18,7 @@ pub mod proactive;
 pub mod shell;
 pub mod storage;
 pub mod studium;
+mod time;
 mod updater;
 #[cfg(windows)]
 pub mod windows_autostart;

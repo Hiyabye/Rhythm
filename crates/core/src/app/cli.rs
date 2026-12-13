@@ -5,6 +5,7 @@
 //! [`crate::cli`].
 
 use super::App;
+use crate::time::KST;
 use crate::{
     archive::model::{ArchiveQuery, DocumentItem},
     cli::{self, Command, Error, ErrorCode, Reply},
@@ -17,7 +18,7 @@ use crate::{
         with_store, Store, NOTICE_MISSING,
     },
 };
-use chrono::{DateTime, Days, FixedOffset, SecondsFormat, Utc};
+use jiff::{Timestamp, ToSpan, ZonedDateTime};
 use rhythm_sources::catalog::CYBERCAMPUS_FAMILY;
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -27,7 +28,7 @@ const TODAY_RECOMMENDATIONS: u32 = 8;
 /// 오늘 lists at most this many unread notices; `total` counts them all.
 const TODAY_UNREAD: u32 = 20;
 /// 오늘's todos, dates and tasks cover today and the next six days.
-const TODAY_DAYS: u64 = 6;
+const TODAY_DAYS: i64 = 6;
 
 pub struct Cli<'a>(pub(super) &'a App);
 
@@ -35,14 +36,13 @@ impl Cli<'_> {
     /// Answers one request read from a caller. Every reply, an error too, is
     /// one line of JSON; [`Reply::exit_code`] says how the command ends.
     pub async fn respond(&self, request: &[u8]) -> Reply {
-        self.respond_at(request, chrono::Local::now().fixed_offset())
-            .await
+        self.respond_at(request, ZonedDateTime::now()).await
     }
 
-    async fn respond_at(&self, request: &[u8], now: DateTime<FixedOffset>) -> Reply {
-        match self.answer(request, now).await {
+    async fn respond_at(&self, request: &[u8], now: ZonedDateTime) -> Reply {
+        match self.answer(request, &now).await {
             Ok((freshness, data)) => Reply::data(
-                &now.to_rfc3339_opts(SecondsFormat::Secs, false),
+                &now.strftime("%Y-%m-%dT%H:%M:%S%:z").to_string(),
                 freshness,
                 data,
             ),
@@ -50,11 +50,7 @@ impl Cli<'_> {
         }
     }
 
-    async fn answer(
-        &self,
-        request: &[u8],
-        now: DateTime<FixedOffset>,
-    ) -> Result<(Value, Value), Error> {
+    async fn answer(&self, request: &[u8], now: &ZonedDateTime) -> Result<(Value, Value), Error> {
         let on = self.read(extensions::list).await?;
         let on: Vec<&str> = on.iter().filter(|e| e.enabled).map(|e| e.id).collect();
         let on = |id: &str| on.contains(&id);
@@ -66,7 +62,7 @@ impl Cli<'_> {
             Command::Today => self.today(&on, now).await?,
             Command::Tasks => {
                 require(on(CYBERCAMPUS), CYBERCAMPUS)?;
-                let now = now.to_utc();
+                let now = now.timestamp();
                 let tasks = self
                     .0
                     .cybercampus()
@@ -130,9 +126,9 @@ impl Cli<'_> {
 
     /// When the data last came in: the feed's last successful sync and
     /// Cybercampus's last successful run.
-    async fn freshness(&self, now: DateTime<FixedOffset>) -> Result<Value, Error> {
+    async fn freshness(&self, now: &ZonedDateTime) -> Result<Value, Error> {
         let (feed, sources) = self
-            .read(|s| Ok((s.feed_status(now.to_utc())?.checked_at, s.sources()?)))
+            .read(|s| Ok((s.feed_status(now.timestamp())?.checked_at, s.sources()?)))
             .await?;
         let cybercampus = sources
             .iter()
@@ -142,13 +138,9 @@ impl Cli<'_> {
         Ok(json!({ "feed_synced_at": feed, "cybercampus_synced_at": cybercampus }))
     }
 
-    async fn today(
-        &self,
-        on: &impl Fn(&str) -> bool,
-        now: DateTime<FixedOffset>,
-    ) -> Result<Value, Error> {
-        let today = now.date_naive();
-        let last = (today + Days::new(TODAY_DAYS)).to_string();
+    async fn today(&self, on: &impl Fn(&str) -> bool, now: &ZonedDateTime) -> Result<Value, Error> {
+        let today = now.date();
+        let last = (today + TODAY_DAYS.days()).to_string();
         let from = today.to_string();
         let recommendations = if on(RECOMMENDATIONS) {
             let picks = self
@@ -184,7 +176,7 @@ impl Cli<'_> {
             disabled(NOTICES)
         };
         let tasks = if on(CYBERCAMPUS) {
-            let utc = now.to_utc();
+            let utc = now.timestamp();
             let tasks = self
                 .0
                 .cybercampus()
@@ -252,7 +244,7 @@ impl Cli<'_> {
         on: &impl Fn(&str) -> bool,
         from: &str,
         to: &str,
-        now: DateTime<FixedOffset>,
+        now: &ZonedDateTime,
     ) -> Result<Value, Error> {
         if !on(CALENDAR) && !on(WEEK) {
             return Err(Error::off(
@@ -271,7 +263,7 @@ impl Cli<'_> {
             disabled(CALENDAR)
         };
         let tasks = if on(CYBERCAMPUS) {
-            let utc = now.to_utc();
+            let utc = now.timestamp();
             let tasks = self
                 .0
                 .cybercampus()
@@ -381,9 +373,8 @@ fn disabled(id: &str) -> Value {
 }
 
 /// Today in Korea, which menu weeks are dated by.
-fn korean_day(now: DateTime<FixedOffset>) -> String {
-    let korea = FixedOffset::east_opt(9 * 3600).expect("+09:00 is a valid offset");
-    now.with_timezone(&korea).date_naive().to_string()
+fn korean_day(now: &ZonedDateTime) -> String {
+    KST.to_datetime(now.timestamp()).date().to_string()
 }
 
 fn due_day(task: &CybercampusTask) -> Option<&str> {
@@ -437,7 +428,7 @@ fn recommendation(pick: &PersonalizedRecommendation) -> Value {
     value
 }
 
-fn task(task: &CybercampusTask, now: DateTime<Utc>) -> Value {
+fn task(task: &CybercampusTask, now: Timestamp) -> Value {
     json!({
         "course": task.course_name,
         "title": task.title,

@@ -6,7 +6,6 @@
 use super::scheduler::{lock_store, NotificationState};
 use crate::shell::{Event, Ui};
 use crate::{archive::sync::SharedStore, storage::calendar::DueReminder};
-use chrono::NaiveDate;
 use std::sync::Mutex;
 use tokio::sync::watch;
 
@@ -23,7 +22,7 @@ pub(super) async fn deliver(
     notifications: &mut NotificationState,
     stop: &watch::Receiver<bool>,
 ) -> Result<(), String> {
-    let now = chrono::Local::now().naive_local();
+    let now = jiff::ZonedDateTime::now().datetime();
     let (due, clock) = {
         let store = lock_store(store)?;
         (
@@ -157,9 +156,10 @@ pub fn token_from_uri(uri: &str) -> Option<&str> {
 
 /// Title and body in the user's 12/24-hour format, like the calendar shows them.
 fn text(reminder: &DueReminder, clock: &str) -> (String, String) {
-    let day = NaiveDate::parse_from_str(&reminder.day, "%Y-%m-%d")
-        .map(|day| day.format("%-m월 %-d일").to_string())
-        .unwrap_or_else(|_| reminder.day.clone());
+    let day = match reminder.day.parse::<jiff::civil::Date>() {
+        Ok(day) => format!("{}월 {}일", day.month(), day.day()),
+        Err(_) => reminder.day.clone(),
+    };
     let when = match &reminder.time {
         Some(time) => format!("{day} {}", wall_time(time, clock)),
         None => day,

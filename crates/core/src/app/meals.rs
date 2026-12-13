@@ -14,8 +14,9 @@ impl Meals<'_> {
     pub async fn weeks(&self) -> Result<storage::meals::Meals, String> {
         let _lease = self.0.operation_gate.shared().await?;
         // Menu weeks are Korean dates; the page opens on today there.
-        let today = (chrono::Utc::now() + chrono::Duration::hours(9))
-            .format("%Y-%m-%d")
+        let today = crate::time::KST
+            .to_datetime(jiff::Timestamp::now())
+            .date()
             .to_string();
         with_store(&self.0.store, |s| {
             if !s.enabled(MEALS)? {
