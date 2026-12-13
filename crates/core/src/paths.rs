@@ -13,9 +13,10 @@ pub const IDENTIFIER: &str = "io.github.hiyabye.rhythm";
 /// at an absolute directory through this variable; release builds ignore it.
 pub const VALIDATION_DATA_DIR: &str = "RHYTHM_VALIDATION_DATA_DIR";
 
-/// The data directory for `identifier`: Application Support on macOS, the
-/// non-roaming `%LOCALAPPDATA%` on Windows (archive and model weights stay
-/// out of the roaming profile).
+/// The data directory for `identifier`: Application Support on macOS,
+/// `$XDG_DATA_HOME` (`~/.local/share`) on Linux, the non-roaming
+/// `%LOCALAPPDATA%` on Windows (archive and model weights stay out of the
+/// roaming profile).
 pub fn data_root(identifier: &str) -> Result<PathBuf, String> {
     let default = default_data_root(identifier)?;
     Ok(validation_override(

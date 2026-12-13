@@ -86,11 +86,6 @@ pub fn temp_store() -> (tempfile::TempDir, Store) {
 
 pub const SCHEMA_VERSION: i64 = 46;
 
-// Statements that roll a test profile back below the migration that added each
-// object, newest first; a rollback test joins the ones that migration needs
-// and keeps its own `PRAGMA user_version`. 036 needs none: it rebuilds
-// `notice_classifications` and can run again; nor does 040, which only clears
-// data. 037 and later add their fragment here.
 /// Whether `settings` has `column`; migration 046 dropped `interests` (#631).
 #[cfg(test)]
 pub(crate) fn settings_has_column(store: &Store, column: &str) -> bool {
@@ -104,6 +99,12 @@ pub(crate) fn settings_has_column(store: &Store, column: &str) -> bool {
         .unwrap()
         == 1
 }
+
+// Statements that roll a test profile back below the migration that added each
+// object, newest first; a rollback test joins the ones that migration needs
+// and keeps its own `PRAGMA user_version`. 036 needs none: it rebuilds
+// `notice_classifications` and can run again; nor does 040, which only clears
+// data. 037 and later add their fragment here.
 #[cfg(any(test, feature = "test-support"))]
 pub const UNDO_LEGACY_INTERESTS: &str =
     "ALTER TABLE settings ADD COLUMN interests TEXT NOT NULL DEFAULT ''; ";
