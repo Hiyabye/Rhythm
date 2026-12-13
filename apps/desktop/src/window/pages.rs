@@ -7,7 +7,7 @@ use crate::{
     archive::{self, ArchiveList, ListEvent},
     calendar::TodoPrefill,
     meals::{MealsEvent, MealsPage},
-    nav::{self, Link, Page, Pane, Route, RoutedClicks},
+    nav::{self, Link, Page, Pane},
     reader::{NoticeReader, ReaderEvent},
     sidebar,
     studium::{StudiumEvent, StudiumPage},
@@ -15,7 +15,7 @@ use crate::{
     today::{Today, TodayEvent},
 };
 use gpui_kit::*;
-use rhythm_core::{extensions, shell::Event};
+use rhythm_core::extensions;
 
 impl MainWindow {
     /// Opens a notice (a revision of it, or the latest) in the reader;
@@ -275,13 +275,7 @@ impl MainWindow {
                     };
                     this.open_settings(pane, cx);
                 }
-                StudiumEvent::Activation(activation) => {
-                    if cx.default_global::<RoutedClicks>().first(activation) {
-                        if let Some(route) = Route::of(&Event::NoticeClicked(activation.clone())) {
-                            this.follow(route, cx);
-                        }
-                    }
-                }
+                StudiumEvent::Activation(activation) => this.follow_activation(activation, cx),
             });
             (page, subscription)
         });

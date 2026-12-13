@@ -12,7 +12,7 @@ use crate::{
     theme,
 };
 use gpui_kit::*;
-use rhythm_core::shell::Event;
+use rhythm_core::{proactive::NotificationActivation, shell::Event};
 
 /// A notification click that arrived with no main window open. Core asks
 /// for the window too, but the click event can come first, so the window
@@ -195,6 +195,20 @@ impl MainWindow {
             match replay {
                 Replay::Reader(route) => self.open_notice(route, Page::Today, cx),
                 Replay::Page(route) => self.follow(route, cx),
+            }
+        }
+    }
+
+    /// A notice click a page's snapshot handed over (core's one-shot copy),
+    /// routed unless this click was routed before.
+    pub(super) fn follow_activation(
+        &mut self,
+        activation: &NotificationActivation,
+        cx: &mut Context<Self>,
+    ) {
+        if cx.default_global::<RoutedClicks>().first(activation) {
+            if let Some(route) = Route::of(&Event::NoticeClicked(activation.clone())) {
+                self.follow(route, cx);
             }
         }
     }

@@ -3,7 +3,7 @@
 
 use super::MainWindow;
 use crate::{
-    nav::{Page, Pane, Route, RoutedClicks},
+    nav::{Page, Pane, Route},
     settings::{
         ai::{self, AiPane},
         boards::{BoardsEvent, SourcesPane},
@@ -13,7 +13,7 @@ use crate::{
     },
 };
 use gpui_kit::*;
-use rhythm_core::{extensions, shell::Event};
+use rhythm_core::extensions;
 
 /// 게시판 (공지 피드 and the boards of `sogang_notices`) or 사이버캠퍼스
 /// (the boards of `cybercampus`), made when the pane opens.
@@ -246,14 +246,7 @@ impl MainWindow {
             }
             // As a one-notice notification click opens it.
             PaneEvent::Open(activation) => self.follow(Route::Notice(activation.clone()), cx),
-            PaneEvent::Activation(activation) => {
-                if cx.default_global::<RoutedClicks>().first(activation) {
-                    let event = Event::NoticeClicked(activation.clone());
-                    if let Some(route) = Route::of(&event) {
-                        self.follow(route, cx);
-                    }
-                }
-            }
+            PaneEvent::Activation(activation) => self.follow_activation(activation, cx),
         }
         cx.notify();
     }
