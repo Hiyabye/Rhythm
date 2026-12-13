@@ -4,7 +4,7 @@
 //! table existed or by an older extractor version. Dates are local derived data:
 //! they never leave this device and never feed ranking or notifications.
 use super::{calendar::day_number, trash::NOT_TRASHED, Store};
-use crate::archive::dates::{self, Kind, EXTRACTOR_VERSION, MAX_SPAN_DAYS};
+use crate::archive::dates::{self, Found, Kind, EXTRACTOR_VERSION, MAX_SPAN_DAYS};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::Serialize;
 
@@ -65,31 +65,8 @@ pub(super) fn extract(connection: &Connection, document_id: i64) -> Result<(), S
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
         )
         .map_err(|e| e.to_string())?;
-    // Deleting the extraction row cascades to its dates.
-    connection
-        .execute(
-            "DELETE FROM notice_date_extractions WHERE document_id=?1",
-            [document_id],
-        )
-        .map_err(|e| e.to_string())?;
-    connection
-        .execute(
-            "INSERT INTO notice_date_extractions(document_id,content_hash,version) VALUES(?1,?2,?3)",
-            params![document_id, hash, EXTRACTOR_VERSION],
-        )
-        .map_err(|e| e.to_string())?;
-    for (ordinal, found) in dates::extract_notice(&title, &body, &published)
-        .iter()
-        .enumerate()
-    {
-        connection
-            .execute(
-                "INSERT INTO notice_dates(document_id,ordinal,day,time,end_day,end_time,label,kind) VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",
-                params![document_id, ordinal as i64, found.day, found.time, found.end_day, found.end_time, found.label, kind_name(found.kind)],
-            )
-            .map_err(|e| e.to_string())?;
-    }
-    Ok(())
+    let found = dates::extract_notice(&title, &body, &published);
+    replace(connection, document_id, &hash, EXTRACTOR_VERSION, &found)
 }
 
 /// Replaces a notice's dates with the ones the feed extracted from its full
@@ -102,6 +79,40 @@ pub(super) fn store_feed(
     found: &[rhythm_feed::record::NoticeDate],
 ) -> Result<(), String> {
     use rhythm_feed::record::DateKind;
+    let found: Vec<Found> = found
+        .iter()
+        .map(|date| Found {
+            day: date.day.clone(),
+            time: date.time.clone(),
+            end_day: date.end_day.clone(),
+            end_time: date.end_time.clone(),
+            label: date.label.clone(),
+            kind: match date.kind {
+                DateKind::Deadline => Kind::Deadline,
+                DateKind::Start => Kind::Start,
+                DateKind::Date => Kind::Date,
+            },
+        })
+        .collect();
+    replace(
+        connection,
+        document_id,
+        revision_hash,
+        i64::from(version),
+        &found,
+    )
+}
+
+/// Replaces a notice's dates and records the content and extractor version
+/// they came from.
+fn replace(
+    connection: &Connection,
+    document_id: i64,
+    content_hash: &str,
+    version: i64,
+    found: &[Found],
+) -> Result<(), String> {
+    // Deleting the extraction row cascades to its dates.
     connection
         .execute(
             "DELETE FROM notice_date_extractions WHERE document_id=?1",
@@ -111,25 +122,19 @@ pub(super) fn store_feed(
     connection
         .execute(
             "INSERT INTO notice_date_extractions(document_id,content_hash,version) VALUES(?1,?2,?3)",
-            params![document_id, revision_hash, version],
+            params![document_id, content_hash, version],
         )
         .map_err(|e| e.to_string())?;
     for (ordinal, date) in found.iter().enumerate() {
-        let kind = match date.kind {
-            DateKind::Deadline => Kind::Deadline,
-            DateKind::Start => Kind::Start,
-            DateKind::Date => Kind::Date,
-        };
         connection
             .execute(
                 "INSERT INTO notice_dates(document_id,ordinal,day,time,end_day,end_time,label,kind) VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",
-                params![document_id, ordinal as i64, date.day, date.time, date.end_day, date.end_time, date.label, kind_name(kind)],
+                params![document_id, ordinal as i64, date.day, date.time, date.end_day, date.end_time, date.label, kind_name(date.kind)],
             )
             .map_err(|e| e.to_string())?;
     }
     Ok(())
 }
-
 fn notice_date(row: &rusqlite::Row) -> rusqlite::Result<NoticeDate> {
     Ok(NoticeDate {
         document_id: row.get(0)?,
