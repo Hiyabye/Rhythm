@@ -4,6 +4,7 @@ pub mod app;
 pub mod archive;
 pub mod backup;
 pub mod calendar_export;
+pub mod cli;
 pub mod data_lock;
 pub mod extensions;
 pub mod feed;

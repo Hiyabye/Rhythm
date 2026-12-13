@@ -12,6 +12,7 @@ mod ai;
 mod archive;
 mod backup;
 mod calendar;
+mod cli;
 mod cybercampus;
 mod feed;
 mod meals;
@@ -32,6 +33,7 @@ pub use backup::Backup;
 #[cfg(any(test, feature = "test-support"))]
 pub use calendar::seed_academic_events_for_test;
 pub use calendar::Calendar;
+pub use cli::Cli;
 pub use cybercampus::Cybercampus;
 pub use feed::Feed;
 pub use meals::Meals;
@@ -424,6 +426,10 @@ impl App {
 
     pub fn calendar(&self) -> Calendar<'_> {
         Calendar(self)
+    }
+
+    pub fn cli(&self) -> Cli<'_> {
+        Cli(self)
     }
 
     pub fn cybercampus(&self) -> Cybercampus<'_> {
