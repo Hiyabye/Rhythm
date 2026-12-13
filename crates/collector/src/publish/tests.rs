@@ -900,6 +900,18 @@ fn the_signing_key_is_read_from_openssl_pem() {
 fn timestamps_are_rfc3339_with_milliseconds() {
     let time = UNIX_EPOCH + Duration::from_millis(1_795_489_200_123);
     assert_eq!(timestamp(time), "2026-11-24T03:00:00.123Z");
+    // Milliseconds are truncated, always three digits, and times before 1970
+    // count back from the epoch (GNU `date -u` agrees).
+    let base = UNIX_EPOCH + Duration::from_secs(1_795_489_200);
+    assert_eq!(timestamp(base), "2026-11-24T03:00:00.000Z");
+    assert_eq!(
+        timestamp(base + Duration::from_nanos(999_999_999)),
+        "2026-11-24T03:00:00.999Z"
+    );
+    assert_eq!(
+        timestamp(UNIX_EPOCH - Duration::from_millis(1_500)),
+        "1969-12-31T23:59:58.500Z"
+    );
 }
 
 fn calendar_event(uid: &str, title: &str, day: &str) -> rhythm_sources::calendar::Event {
