@@ -12,6 +12,7 @@ pub const AI: &str = "ai";
 pub const PROACTIVE: &str = "proactive";
 pub const STUDIUM: &str = "studium";
 pub const MEALS: &str = "meals";
+pub const CLI: &str = "cli";
 
 #[derive(Serialize)]
 pub struct ExtensionInfo {
@@ -177,6 +178,13 @@ pub const BUILT_IN: &[Extension] = &[
         MEALS,
         "식단",
         "벨라르미노 학사 식당의 주간 메뉴를 보여 줍니다.",
+    ),
+    // Read-only answers to local agents (#585); it gates every request and
+    // owns no work or loop.
+    Extension::new(
+        CLI,
+        "AI 에이전트 연결",
+        "Claude Code 같은 AI 에이전트가 이 기기에서 할 일, 공지, 일정, 관심사를 읽을 수 있게 합니다. 아무것도 바꾸거나 내보내지 않습니다.",
     ),
 ];
 
@@ -368,7 +376,8 @@ mod tests {
                 AI,
                 PROACTIVE,
                 STUDIUM,
-                MEALS
+                MEALS,
+                CLI
             ]
         );
         // A new profile starts with every extension off.

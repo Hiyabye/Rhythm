@@ -54,6 +54,7 @@ pub mod feed;
 #[cfg(test)]
 mod feed_tests;
 pub use archive::search_terms;
+pub(crate) use archive::NOTICE_MISSING;
 #[cfg(test)]
 mod archive_tests;
 pub mod intelligence;

@@ -158,27 +158,12 @@ pub(crate) fn count_description(label: &str, count: u64) -> String {
     format!("{label} {count}개")
 }
 
-/// eClass shows Korean local time without an offset (`YYYY-MM-DDTHH:MM` or
-/// `YYYY-MM-DD`, the end of that day); read it as KST on any device.
-pub(crate) fn kst_instant(value: &str) -> Option<DateTime<Utc>> {
-    let text = if value.len() == 10 {
-        format!("{value}T23:59:59+09:00")
-    } else {
-        format!("{value}:00+09:00")
-    };
-    DateTime::parse_from_rfc3339(&text)
-        .ok()
-        .map(|at| at.with_timezone(&Utc))
-}
+pub(crate) use rhythm_core::storage::cybercampus::kst_instant;
 
 /// Still to do: unsubmitted, and pending or not past its (late) deadline.
 /// The 과제·마감 count uses it.
 pub(crate) fn open_task(task: &CybercampusTask, now: DateTime<Utc>) -> bool {
-    task.submitted_at.is_none()
-        && (task.pending
-            || task.due_at.as_deref().is_some_and(|due| {
-                kst_instant(task.late_due_at.as_deref().unwrap_or(due)).is_some_and(|at| at >= now)
-            }))
+    task.open(now)
 }
 
 /// The newest of the checks behind the subscribed boards: the feed's last

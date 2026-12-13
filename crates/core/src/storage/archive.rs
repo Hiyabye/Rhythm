@@ -9,6 +9,9 @@ use rhythm_embed::CATEGORIES;
 use rusqlite::{params, params_from_iter, types::Value, OptionalExtension, Row};
 use sha2::{Digest, Sha256};
 
+/// The error for a notice id that is not in the archive.
+pub(crate) const NOTICE_MISSING: &str = "보관된 공지를 찾을 수 없습니다.";
+
 const NOW: &str = "strftime('%Y-%m-%dT%H:%M:%fZ','now')";
 const SOURCE_COLUMNS: &str = "id,name,organization,description,url,family,supported,subscribed,selected,group_id,last_attempt,last_success,last_error,next_page,history_complete,status,discovered,archived,failed,(SELECT COUNT(*) FROM skipped_articles k WHERE k.source_id=sources.id),(SELECT extension_id FROM source_extensions se WHERE se.source_id=sources.id),(SELECT COUNT(*) FROM documents d LEFT JOIN document_state u ON u.document_id=d.id WHERE d.source_id=sources.id AND COALESCE(u.is_read,0)=0 AND NOT EXISTS(SELECT 1 FROM trashed_documents trash WHERE trash.document_id=d.id)),\
 EXISTS(SELECT 1 FROM feed_boards b WHERE b.source_id=sources.id),\
@@ -1351,7 +1354,7 @@ impl Store {
                 [id],
                 item_row,
             )
-            .map_err(|_| "보관된 공지를 찾을 수 없습니다.".to_string())?;
+            .map_err(|_| NOTICE_MISSING.to_string())?;
         let mut statement=self.connection.prepare("SELECT id,collected_at,content_hash FROM document_revisions WHERE document_id=?1 ORDER BY id DESC").map_err(|e|e.to_string())?;
         let revisions = statement
             .query_map([id], |r| {

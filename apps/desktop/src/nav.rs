@@ -313,7 +313,7 @@ mod tests {
 
     #[test]
     fn each_extension_adds_its_own_items() {
-        let cases: [(&str, &[Page], &[Pane]); 11] = [
+        let cases: [(&str, &[Page], &[Pane]); 12] = [
             (
                 "sogang_notices",
                 &[Page::Inbox, Page::Trash],
@@ -333,6 +333,8 @@ mod tests {
             ("proactive", &[], &[Pane::Notifications]),
             ("studium", &[Page::Studium], &[]),
             ("meals", &[Page::Meals], &[]),
+            // Answers `rhythm cli` only; no page of its own.
+            ("cli", &[], &[]),
         ];
         for (id, added_pages, added_panes) in cases {
             let mut want: Vec<Page> = vec![Page::Today];
