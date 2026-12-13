@@ -788,6 +788,33 @@ fn robots_validates_delays_and_html_without_rejecting_empty_policy() {
         .permits(&url));
 }
 
+#[tokio::test]
+async fn a_stop_during_the_robots_delay_ends_at_once_with_the_stop_message() {
+    let url = Url::parse(PNG_URL).unwrap();
+    let policy = Robots::parse(&url, "User-agent: *\nCrawl-delay: 30\n").unwrap();
+    let fake = Fake::new();
+    let cancel = AtomicBool::new(true);
+    let fetched = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        articles::fetch(
+            &fake,
+            &url,
+            None,
+            1024,
+            &cancel,
+            &policy,
+            network::Access::Source,
+        ),
+    )
+    .await
+    .expect("a stop ends the delay");
+    assert_eq!(
+        fetched.err().unwrap(),
+        "동기화를 중단했습니다. 저장된 자료는 유지됩니다."
+    );
+    assert!(fake.paths().is_empty());
+}
+
 #[test]
 fn robots_ignores_an_unreadable_delay_of_a_group_for_another_agent() {
     let url = Url::parse(PNG_URL).unwrap();

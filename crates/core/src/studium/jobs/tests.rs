@@ -235,7 +235,11 @@ async fn command_rechecks_shutdown_and_extension_under_registration_lock() {
             lease,
         )
         .unwrap_err();
-        assert!(error.contains(if shutdown { "종료" } else { "꺼져" }));
+        if shutdown {
+            assert!(error.contains("종료"), "{error}");
+        } else {
+            assert_eq!(error, "열람실 확장 기능이 꺼져 있습니다.");
+        }
         assert_eq!(transport.requests(), 0);
         assert!(h.snapshot().job_id.is_none());
     }
