@@ -35,6 +35,8 @@ test('each area selects only its own jobs', () => {
   assert.deepEqual(classify(['crates/sources/src/parser.rs']), { ...none, rust: true });
   // GPUI source changes run the Rust jobs; its manifest also affects the package.
   assert.deepEqual(classify(['apps/desktop/src/main.rs']), { ...none, rust: true });
+  // The app's tests check the uninstaller's call to it.
+  assert.deepEqual(classify(['scripts/installer-template.nsi']), { ...none, node: true, rust: true, packaging: true });
   assert.deepEqual(classify(['apps/desktop/README.md']), none);
   // apps/desktop's theme test reads the design sidecar.
   assert.deepEqual(classify(['.impeccable/design.json']), { ...none, rust: true });

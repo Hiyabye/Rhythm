@@ -23,6 +23,8 @@ mod updater;
 pub mod windows_autostart;
 #[cfg(any(windows, test, feature = "test-support"))]
 pub mod windows_identity;
+#[cfg(any(windows, test))]
+pub mod windows_path;
 
 /// Writes `bytes` to a new file at `path` and flushes it to the disk
 /// (`F_FULLFSYNC` on macOS). A file renamed into place unflushed can come back

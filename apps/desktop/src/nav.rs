@@ -29,6 +29,7 @@ pub(crate) enum Pane {
     Personalization,
     Ai,
     Notifications,
+    Agent,
     Data,
 }
 
@@ -62,7 +63,7 @@ pub(crate) const NAVIGATION: [Item<Page>; 10] = [
     item(Page::Trash, "휴지통", None),
 ];
 
-pub(crate) const SETTINGS_PANES: [Item<Pane>; 8] = [
+pub(crate) const SETTINGS_PANES: [Item<Pane>; 9] = [
     item(Pane::Extensions, "확장 기능", None),
     item(Pane::General, "일반", None),
     item(Pane::Boards, "게시판", Some("sogang_notices")),
@@ -70,6 +71,8 @@ pub(crate) const SETTINGS_PANES: [Item<Pane>; 8] = [
     item(Pane::Personalization, "개인화", Some("recommendations")),
     item(Pane::Ai, "AI", Some("ai")),
     item(Pane::Notifications, "알림·백그라운드", Some("proactive")),
+    // The command for local AI agents (#585).
+    item(Pane::Agent, "AI 에이전트 연결", Some("cli")),
     item(Pane::Data, "데이터 및 정보", None),
 ];
 
@@ -333,8 +336,8 @@ mod tests {
             ("proactive", &[], &[Pane::Notifications]),
             ("studium", &[Page::Studium], &[]),
             ("meals", &[Page::Meals], &[]),
-            // Answers `rhythm cli` only; no page of its own.
-            ("cli", &[], &[]),
+            // Answers `rhythm cli`; its pane shows the command.
+            ("cli", &[], &[Pane::Agent]),
         ];
         for (id, added_pages, added_panes) in cases {
             let mut want: Vec<Page> = vec![Page::Today];

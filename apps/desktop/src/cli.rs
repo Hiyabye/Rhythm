@@ -6,6 +6,8 @@
 //! Either way core builds the reply (`App::cli`), and nothing here opens a
 //! window, hands a launch over or touches the data folder's other files.
 
+pub(crate) mod path_command;
+
 use crate::instance;
 use rhythm_core::{
     app::{App as Rhythm, Config, OpenError},
@@ -16,6 +18,10 @@ use std::{io::Write, path::Path, sync::Arc, time::Duration};
 
 /// The first argument that makes a launch the agent CLI.
 pub(crate) const SUBCOMMAND: &str = "cli";
+/// The Windows uninstaller's call (`scripts/installer-template.nsi`), which
+/// removes the PATH command (`path_command::uninstall`).
+#[cfg(any(windows, test))]
+pub(crate) const REMOVE_COMMAND: &str = "--remove-cli-command";
 
 /// How long the CLI keeps trying while another launch holds the profile
 /// without answering: an app that is starting, or one too old to listen.

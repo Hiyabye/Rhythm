@@ -545,8 +545,16 @@ Section Uninstall
 
   !insertmacro CheckIfAppIsRunning "$INSTDIR\${MAINBINARYNAME}.exe"
 
+  ; The agent CLI's command (#585): while its files are still here, the app
+  ; removes its own launcher in bin\ and that folder's user Path entry, and
+  ; nothing else. An update keeps both.
+  ${If} $UpdateMode <> 1
+    ExecWait '"$INSTDIR\${MAINBINARYNAME}.exe" --remove-cli-command'
+  ${EndIf}
+
   !insertmacro RhythmUninstallFiles
   Delete "$INSTDIR\uninstall.exe"
+  RMDir "$INSTDIR\bin"
   RMDir "$INSTDIR"
 
   ; Remove shortcuts if not updating
