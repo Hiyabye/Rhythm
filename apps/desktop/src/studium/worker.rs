@@ -166,11 +166,7 @@ impl Views {
         let Ok(_lease) = self.parts.gate.shared().await else {
             return Ok(());
         };
-        let store = self
-            .parts
-            .store
-            .lock()
-            .map_err(|_| "설정에 접근하지 못했습니다.")?;
+        let store = rhythm_core::storage::lock_store(&self.parts.store)?;
         if self.parts.gate.ensure_open().is_err() {
             return Ok(());
         }
