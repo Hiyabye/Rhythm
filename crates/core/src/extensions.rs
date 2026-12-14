@@ -37,6 +37,8 @@ pub enum Work {
     /// The Studium generation. Its disable also needs the view close ticket
     /// and `studium::jobs::finish_disable`, which `App::set_extension` runs.
     Studium,
+    /// The mail sync, explicit or automatic (#586).
+    Mail,
 }
 
 /// A background loop an extension owns. It runs only while the extension is
@@ -50,6 +52,9 @@ pub enum Loop {
     /// The proactive scheduler: Cybercampus source tasks, notice
     /// notifications and todo reminders.
     Scheduler,
+    /// The automatic mail sync every 15 minutes. Besides its extension it
+    /// runs only while `mail_preferences.auto_sync` is on (`App::match_loops`).
+    Mail,
 }
 
 /// Activation tokens a disable clears: one-use records that would otherwise
@@ -139,13 +144,16 @@ pub const BUILT_IN: &[Extension] = &[
     )
     .cancels(&[Work::Archive])
     .settles(&[Work::Archive]),
-    // The user's own mail accounts (#586), read-only. It owns no work or loop
-    // yet: account checks run only on an explicit call.
+    // The user's own mail accounts (#586), read-only: a sync runs on an
+    // explicit call or, while the user turned it on, every 15 minutes.
     Extension::new(
         EMAIL,
         "메일",
         "네이버, 다음, Gmail, 서강대학교 메일을 이 기기에서 읽습니다. 메일함은 읽기만 하고 바꾸지 않습니다.",
-    ),
+    )
+    .cancels(&[Work::Mail])
+    .settles(&[Work::Mail])
+    .runs(&[Loop::Mail]),
     Extension::new(SEARCH, "검색", "보관한 공지를 검색합니다."),
     Extension::new(SAVED, "보관함", "저장한 공지를 모아 봅니다."),
     Extension::new(
@@ -274,17 +282,21 @@ pub struct Registry {
     jobs: std::sync::Arc<crate::archive::sync::Controller>,
     studium: std::sync::Arc<crate::studium::controller::Controller>,
     feed: std::sync::Arc<crate::feed::Controller>,
+    /// The mail sync's slot (`mail::Mail::sync`); clones share it.
+    mail: crate::job::Slot,
 }
 impl Registry {
     pub fn new(
         jobs: std::sync::Arc<crate::archive::sync::Controller>,
         studium: std::sync::Arc<crate::studium::controller::Controller>,
         feed: std::sync::Arc<crate::feed::Controller>,
+        mail: crate::job::Slot,
     ) -> Self {
         Self {
             jobs,
             studium,
             feed,
+            mail,
         }
     }
     pub fn list(&self, store: &Store) -> Result<Vec<ExtensionInfo>, String> {
@@ -312,6 +324,7 @@ impl Registry {
                         self.studium.cancel();
                         self.studium.clear();
                     }
+                    Work::Mail => self.mail.cancel(),
                 }
             }
         }
@@ -355,6 +368,7 @@ impl Registry {
         self.studium.cancel();
         self.feed.cancel();
         self.jobs.bodies.cancel();
+        self.mail.cancel();
     }
 }
 
@@ -377,6 +391,7 @@ mod tests {
         let registry = Registry::new(
             crate::archive::sync::Controller::new(),
             crate::studium::controller::Controller::new(),
+            Default::default(),
             Default::default(),
         );
         let listed = registry.list(&store).unwrap();
@@ -420,6 +435,7 @@ mod tests {
         let registry = Registry::new(
             crate::archive::sync::Controller::new(),
             crate::studium::controller::Controller::new(),
+            Default::default(),
             Default::default(),
         );
         assert!(!store.enabled(STUDIUM).unwrap());

@@ -152,6 +152,7 @@ impl Harness {
                 crate::archive::sync::Controller::new(),
                 controller.clone(),
                 Default::default(),
+                Default::default(),
             ),
             controller,
             gate: Arc::new(AdmissionGate::default()),

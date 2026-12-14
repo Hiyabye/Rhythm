@@ -1751,6 +1751,7 @@ fn disabling_an_extension_cancels_only_the_job_it_owns() {
         controller.clone(),
         crate::studium::controller::Controller::new(),
         Default::default(),
+        Default::default(),
     );
     registry.set(&store, NOTICES, true).unwrap();
     registry.set(&store, CYBERCAMPUS, true).unwrap();

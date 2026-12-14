@@ -10,11 +10,12 @@ use crate::{
     archive::model::{ArchiveQuery, DocumentItem},
     cli::{self, Command, Error, ErrorCode, Reply},
     extensions::{
-        self, off_message, CALENDAR, CLI, CYBERCAMPUS, MEALS, NOTICES, RECOMMENDATIONS, WEEK,
+        self, off_message, CALENDAR, CLI, CYBERCAMPUS, EMAIL, MEALS, NOTICES, RECOMMENDATIONS, WEEK,
     },
     storage::{
         calendar::CalendarTodo,
         cybercampus::CybercampusTask,
+        mail::{MailAccount, MailMessageItem},
         notice_dates::{CalendarEvent, CalendarNoticeDates, NoticeDate},
         personalization::PersonalizedRecommendation,
         with_store, Store, NOTICE_MISSING,
@@ -109,6 +110,14 @@ impl Cli<'_> {
                 require(on(MEALS), MEALS)?;
                 let meals = self.read(|s| s.meal_weeks(&korean_day(now))).await?;
                 json!({ "today": meals.today, "weeks": meals.weeks })
+            }
+            Command::Mails { limit } => {
+                require(on(EMAIL), EMAIL)?;
+                self.mails(limit.unwrap_or(cli::DEFAULT_MAILS)).await?
+            }
+            Command::Mail { id } => {
+                require(on(EMAIL), EMAIL)?;
+                self.mail(id).await?
             }
         };
         Ok((self.freshness(now).await?, data))
@@ -354,6 +363,86 @@ impl Cli<'_> {
             })).collect::<Vec<_>>(),
         }))
     }
+}
+
+impl Cli<'_> {
+    /// The newest stored mail, read locally: listing it never syncs or
+    /// changes a flag.
+    async fn mails(&self, limit: u32) -> Result<Value, Error> {
+        let mail = self.0.mail();
+        let accounts = mail.accounts().await.map_err(Error::unavailable)?;
+        let (items, total) = mail.recent(limit).await.map_err(Error::unavailable)?;
+        let more = total > items.len() as u64;
+        Ok(json!({
+            "accounts": accounts.iter().map(mail_account).collect::<Vec<_>>(),
+            "items": items.iter().map(|recent| {
+                mail_item(&recent.item, &recent.address, &recent.folder, recent.role)
+            }).collect::<Vec<_>>(),
+            "more": more,
+        }))
+    }
+
+    /// One stored message's plain text, never its HTML.
+    async fn mail(&self, id: i64) -> Result<Value, Error> {
+        let mail = self.0.mail();
+        let message = mail.message(id).await.map_err(|error| {
+            if error == super::mail::MESSAGE_MISSING {
+                Error::new(ErrorCode::NotFound, error)
+            } else {
+                Error::unavailable(error)
+            }
+        })?;
+        let accounts = mail.accounts().await.map_err(Error::unavailable)?;
+        let account = accounts.iter().find(|a| a.id == message.item.account_id);
+        let folder =
+            account.and_then(|a| a.folders.iter().find(|f| f.id == message.item.folder_id));
+        let (body, truncated) = bounded(&message.body_text, cli::MAX_MAIL_BODY);
+        Ok(json!({
+            "message": mail_item(
+                &message.item,
+                account.map_or("", |a| a.address.as_str()),
+                folder.map_or("", |f| f.display_name.as_str()),
+                folder.and_then(|f| f.role),
+            ),
+            "to": message.to,
+            "body": body,
+            "body_truncated": truncated,
+            "attachments": message.attachments.iter().map(|attachment| json!({
+                "name": attachment.name,
+                "mime": attachment.mime,
+                "size": attachment.size,
+            })).collect::<Vec<_>>(),
+        }))
+    }
+}
+
+fn mail_account(account: &MailAccount) -> Value {
+    json!({
+        "address": account.address,
+        "service": account.preset,
+        "synced_at": account.synced_at,
+        "last_error": account.last_error,
+    })
+}
+
+fn mail_item(
+    item: &MailMessageItem,
+    address: &str,
+    folder: &str,
+    role: Option<crate::mail::session::Role>,
+) -> Value {
+    json!({
+        "id": item.id,
+        "account": address,
+        "folder": { "name": folder, "role": role },
+        "subject": item.subject,
+        "from": item.from,
+        "sent_at": item.sent_at,
+        "received_at": item.received_at,
+        "seen": item.seen,
+        "too_large": item.too_large,
+        "has_attachments": item.has_attachments,
+    })
 }
 
 fn require(on: bool, id: &str) -> Result<(), Error> {

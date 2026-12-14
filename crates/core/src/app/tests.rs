@@ -907,8 +907,9 @@ async fn assert_core_only(app: &App) {
     assert!(matches!(app.classifier.status().state, "idle" | "disabled"));
     {
         let loops = app.loops.lock().unwrap();
-        assert!(loops.classifier.is_none() && loops.feed.is_none());
+        assert!(loops.classifier.is_none() && loops.feed.is_none() && loops.mail.is_none());
     }
+    assert!(!app.mail.sync.running());
     assert!(!app.proactive.running());
     assert!(!app.studium_notifications.running());
     // No embedding server: its private run directory holds no socket or pid.
@@ -963,6 +964,7 @@ fn every_extension_is_declared_once_and_its_links_exist() {
         (crate::extensions::AI, Loop::Classifier),
         (crate::extensions::NOTICES, Loop::Feed),
         (crate::extensions::PROACTIVE, Loop::Scheduler),
+        (crate::extensions::EMAIL, Loop::Mail),
     ];
     for extension in BUILT_IN {
         let owned: Vec<_> = owners

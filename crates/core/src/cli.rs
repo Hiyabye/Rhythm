@@ -22,6 +22,11 @@ pub const MAX_NOTICES: u32 = 200;
 pub const MAX_CALENDAR_DAYS: i64 = 62;
 /// `notice` returns at most this many bytes of reader text.
 pub const MAX_BODY: usize = 64 * 1024;
+/// `mails` lists this many messages unless the caller asks for another number.
+pub const DEFAULT_MAILS: u32 = 50;
+pub const MAX_MAILS: u32 = 200;
+/// `mail` returns at most this many bytes of a message's plain text.
+pub const MAX_MAIL_BODY: usize = 64 * 1024;
 
 /// One request. Dates are `YYYY-MM-DD`.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -44,6 +49,10 @@ pub enum Command {
     Interests,
     /// The dormitory menu's current and next week.
     Meals,
+    /// The newest synced mail across every account and synced folder.
+    Mails { limit: Option<u32> },
+    /// One synced mail message with its plain text.
+    Mail { id: i64 },
 }
 
 impl Command {
@@ -59,6 +68,8 @@ impl Command {
             Self::Notice { id } => ("notice", json!({ "id": id })),
             Self::Interests => ("interests", json!({})),
             Self::Meals => ("meals", json!({})),
+            Self::Mails { limit } => ("mails", json!({ "limit": limit })),
+            Self::Mail { id } => ("mail", json!({ "id": id })),
         };
         json!({ "schema": SCHEMA, "command": command, "args": args }).to_string()
     }
@@ -99,19 +110,16 @@ impl Command {
             }
             Some("notices") => {
                 let since = args.date("since")?;
-                let limit = match args.take("limit") {
-                    None => None,
-                    Some(value) => match value.as_u64() {
-                        Some(limit @ 1..) if limit <= MAX_NOTICES.into() => Some(limit as u32),
-                        _ => {
-                            return Err(Error::invalid(format!(
-                                "limit은 1부터 {MAX_NOTICES}까지의 수여야 합니다."
-                            )))
-                        }
-                    },
-                };
+                let limit = args.limit(MAX_NOTICES)?;
                 Self::Notices { since, limit }
             }
+            Some("mails") => Self::Mails {
+                limit: args.limit(MAX_MAILS)?,
+            },
+            Some("mail") => match args.take("id").as_ref().and_then(Value::as_i64) {
+                Some(id @ 1..) => Self::Mail { id },
+                Some(_) | None => return Err(Error::invalid("메일 번호가 올바르지 않습니다.")),
+            },
             Some("notice") => match args.take("id").as_ref().and_then(Value::as_i64) {
                 Some(id @ 1..) => Self::Notice { id },
                 Some(_) | None => return Err(Error::invalid("공지 번호가 올바르지 않습니다.")),
@@ -141,6 +149,19 @@ impl Args {
             Some(_) => Err(Error::invalid(format!(
                 "{name}은 YYYY-MM-DD 형식의 날짜여야 합니다."
             ))),
+        }
+    }
+
+    /// An optional `limit` from 1 to `max`.
+    fn limit(&mut self, max: u32) -> Result<Option<u32>, Error> {
+        match self.take("limit") {
+            None => Ok(None),
+            Some(value) => match value.as_u64() {
+                Some(limit @ 1..) if limit <= max.into() => Ok(Some(limit as u32)),
+                _ => Err(Error::invalid(format!(
+                    "limit은 1부터 {max}까지의 수여야 합니다."
+                ))),
+            },
         }
     }
 
@@ -180,7 +201,7 @@ pub enum ErrorCode {
     Invalid,
     /// The `cli` extension, or the one the command reads, is off.
     ExtensionOff,
-    /// No notice has that id.
+    /// No notice or mail message has that id.
     NotFound,
     /// Another instance holds the profile and does not answer.
     Locked,
@@ -316,6 +337,9 @@ mod tests {
             Command::Notice { id: 7 },
             Command::Interests,
             Command::Meals,
+            Command::Mails { limit: None },
+            Command::Mails { limit: Some(200) },
+            Command::Mail { id: 3 },
         ] {
             assert_eq!(
                 Command::parse(command.request().as_bytes()).unwrap(),
@@ -370,6 +394,11 @@ mod tests {
             json!({"schema": 1, "command": "notice", "args": {"id": 0}}),
             json!({"schema": 1, "command": "notice", "args": {"id": "7"}}),
             json!({"schema": 1, "command": "notice"}),
+            json!({"schema": 1, "command": "mails", "args": {"limit": 0}}),
+            json!({"schema": 1, "command": "mails", "args": {"limit": 201}}),
+            json!({"schema": 1, "command": "mails", "args": {"folder": "INBOX"}}),
+            json!({"schema": 1, "command": "mail", "args": {"id": -1}}),
+            json!({"schema": 1, "command": "mail"}),
             json!({"schema": 1, "command": "calendar", "args": {"from": "2026-12-02", "to": "2026-12-01"}}),
             json!({"schema": 1, "command": "calendar", "args": {"from": "2026-12-01", "to": "2027-02-02"}}),
         ];

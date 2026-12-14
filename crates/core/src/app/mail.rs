@@ -1,18 +1,65 @@
-//! The `email` extension's accounts (#586). Every call but `remove_account`
-//! checks the extension in core; network use happens only inside an explicit
-//! add or check, never in the background.
+//! The `email` extension's accounts, sync and local reads (#586). Every
+//! call but `remove_account` checks the extension in core. Network use
+//! happens inside an explicit add, check or sync, and in the automatic sync
+//! ([`run_loop`]), which runs only while `email` and `auto_sync` are both on.
 use super::App;
 use crate::{
-    extensions::{require, EMAIL},
+    extensions::{off_message, require, EMAIL},
+    job::Busy,
     mail::{
         credentials::Credentials,
         presets::{self, Preset, PRESETS},
         session::{Folder, ReadOnlySession},
+        sync::{window_start, Account, Run, Stop, INTERVAL},
         Error,
     },
-    storage::{mail::MailAccount, with_store},
+    operation_gate::{AdmissionGate, EXITING},
+    storage::{
+        mail::{MailAccount, MailFolder, MailMessage, MailMessageItem, MailRecent},
+        with_store, SharedStore,
+    },
+};
+use serde::Serialize;
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc,
 };
 
+/// A page of a folder's messages holds at most this many.
+pub const MAX_PAGE: u32 = 200;
+/// A search returns at most this many messages.
+pub const MAX_SEARCH: u32 = 200;
+
+/// How a sync request ended.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum SyncOutcome {
+    /// Another sync (explicit or automatic) was running; this one did not
+    /// start. Its result shows in the accounts when it ends.
+    AlreadyRunning,
+    Done {
+        accounts: Vec<AccountSync>,
+    },
+}
+
+/// One account's part of a finished sync.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct AccountSync {
+    pub account_id: i64,
+    pub address: String,
+    pub new_messages: usize,
+    /// Rhythm's Korean message, also stored as the account's `last_error`.
+    pub error: Option<String>,
+}
+
+const SYNCING: &str = "메일을 받는 중입니다. 끝난 뒤 다시 확인해 주세요.";
+const NO_PASSWORD: &str = "저장된 비밀번호가 없습니다. 계정을 지우고 다시 추가해 주세요.";
+const STOPPED: &str = "메일 동기화를 멈췄습니다.";
+const NOT_SAVED: &str = "받은 메일을 저장하지 못했습니다.";
+pub(super) const MESSAGE_MISSING: &str = "메일을 찾을 수 없습니다.";
+
+#[cfg(test)]
+mod sync_tests;
 #[cfg(test)]
 mod tests;
 
@@ -48,7 +95,7 @@ impl Mail<'_> {
             return Err("이미 추가한 메일 계정입니다.".into());
         }
         let folders = self
-            .folders(preset, &credentials.address, &credentials.password)
+            .list_folders(preset, &credentials.address, &credentials.password)
             .await
             .map_err(|error| error.message(preset))?;
         app.mail.vault.save(&credentials)?;
@@ -76,22 +123,27 @@ impl Mail<'_> {
     }
 
     /// Logs in and lists the folders again. A failure is also recorded as
-    /// the account's `last_error`.
+    /// the account's `last_error`. Refused while a sync runs.
     pub async fn check_account(&self, id: i64) -> Result<MailAccount, String> {
         let app = self.0;
         let _lease = app.operation_gate.shared().await?;
         self.on()?;
+        // A check takes the sync's slot: no second IMAP session runs, and the
+        // folders are never replaced under a running sync.
+        let _running = match app.mail.sync.begin() {
+            Ok(running) => running,
+            Err(_) => return Err(SYNCING.into()),
+        };
         let account = self.account(id)?;
         let preset = presets::require(&account.preset)?;
         let Some(password) = app.mail.vault.load(&account.address)? else {
-            let message = "저장된 비밀번호가 없습니다. 계정을 지우고 다시 추가해 주세요.";
             with_store(&app.store, |s| {
                 require(s, EMAIL)?;
-                s.mail_record_error(id, message)
+                s.mail_record_error(id, NO_PASSWORD)
             })?;
-            return Err(message.into());
+            return Err(NO_PASSWORD.into());
         };
-        let checked = self.folders(preset, &account.address, &password).await;
+        let checked = self.list_folders(preset, &account.address, &password).await;
         with_store(&app.store, |s| {
             require(s, EMAIL)?;
             match &checked {
@@ -103,8 +155,96 @@ impl Mail<'_> {
         self.account(id)
     }
 
+    /// Syncs one account, or every account with `None`: the last 90 days of
+    /// each synced folder. One sync runs at a time; a request while another
+    /// (explicit or automatic) runs returns [`SyncOutcome::AlreadyRunning`]
+    /// instead of waiting. One account's failure is recorded and the next
+    /// one still syncs.
+    pub async fn sync(&self, account: Option<i64>) -> Result<SyncOutcome, String> {
+        let app = self.0;
+        let _lease = app.operation_gate.shared().await?;
+        self.on()?;
+        if app.maintenance_shutdown.load(Ordering::Acquire) {
+            return Err(EXITING.into());
+        }
+        if let Some(id) = account {
+            self.account(id)?;
+        }
+        sync_accounts(&app.mail, &app.store, &app.maintenance_shutdown, account).await
+    }
+
+    /// An account's folders with their counts.
+    pub async fn folders(&self, account_id: i64) -> Result<Vec<MailFolder>, String> {
+        self.0
+            .with_extension(EMAIL, |s| {
+                s.mail_account(account_id)?
+                    .map(|account| account.folders)
+                    .ok_or_else(|| "메일 계정을 찾을 수 없습니다.".into())
+            })
+            .await
+    }
+
+    /// A folder's messages, newest first: at most `limit` (1 to
+    /// [`MAX_PAGE`]) received before message `before`, or the newest.
+    pub async fn messages(
+        &self,
+        folder_id: i64,
+        before: Option<i64>,
+        limit: u32,
+    ) -> Result<Vec<MailMessageItem>, String> {
+        let limit = page_limit(limit, MAX_PAGE)?;
+        self.0
+            .with_extension(EMAIL, |s| s.mail_messages(folder_id, before, limit))
+            .await
+    }
+
+    /// One stored message in full; reading it changes nothing, here or on
+    /// the server.
+    pub async fn message(&self, id: i64) -> Result<MailMessage, String> {
+        self.0
+            .with_extension(EMAIL, |s| s.mail_message(id))
+            .await?
+            .ok_or_else(|| MESSAGE_MISSING.into())
+    }
+
+    /// Stored messages whose subject, sender or text holds every term of
+    /// `query`, newest first, at most `limit` (1 to [`MAX_SEARCH`]). Mail
+    /// only: 검색 never sees it, and this never sees notices.
+    pub async fn search(&self, query: &str, limit: u32) -> Result<Vec<MailMessageItem>, String> {
+        let limit = page_limit(limit, MAX_SEARCH)?;
+        self.0
+            .with_extension(EMAIL, |s| s.mail_search(query, limit))
+            .await
+    }
+
+    /// The newest stored messages across every account, with where each is,
+    /// and how many are stored in all: the agent CLI's list.
+    pub async fn recent(&self, limit: u32) -> Result<(Vec<MailRecent>, u64), String> {
+        let limit = page_limit(limit, MAX_PAGE)?;
+        self.0
+            .with_extension(EMAIL, |s| {
+                Ok((s.mail_recent(limit)?, s.mail_message_count()?))
+            })
+            .await
+    }
+
+    pub async fn auto_sync(&self) -> Result<bool, String> {
+        self.0.with_extension(EMAIL, |s| s.mail_auto_sync()).await
+    }
+
+    /// Turns the automatic sync every 15 minutes on or off; the loop starts
+    /// or stops (cancelling an automatic sync in progress) before this
+    /// returns. The first automatic sync comes 15 minutes after it starts.
+    pub async fn set_auto_sync(&self, enabled: bool) -> Result<(), String> {
+        let app = self.0;
+        app.with_extension(EMAIL, |s| s.mail_set_auto_sync(enabled))
+            .await?;
+        app.settle_loops().await;
+        Ok(())
+    }
+
     /// Connects, logs in, lists the folders and logs out.
-    async fn folders(
+    async fn list_folders(
         &self,
         preset: &'static Preset,
         address: &str,
@@ -125,5 +265,153 @@ impl Mail<'_> {
 
     fn on(&self) -> Result<(), String> {
         with_store(&self.0.store, |s| require(s, EMAIL))
+    }
+}
+
+fn page_limit(limit: u32, max: u32) -> Result<u32, String> {
+    if (1..=max).contains(&limit) {
+        Ok(limit)
+    } else {
+        Err(format!("한 번에 1개부터 {max}개까지 볼 수 있습니다."))
+    }
+}
+
+/// The sync shared by [`Mail::sync`] and [`run_loop`]; the caller holds a
+/// shared operation lease.
+async fn sync_accounts(
+    mail: &crate::mail::Mail,
+    store: &SharedStore,
+    shutdown: &AtomicBool,
+    only: Option<i64>,
+) -> Result<SyncOutcome, String> {
+    let running = match mail.sync.begin() {
+        Ok(running) => running,
+        Err(Busy::Running) => return Ok(SyncOutcome::AlreadyRunning),
+        Err(Busy::Unavailable) => return Err("메일 동기화 상태를 확인하지 못했습니다.".into()),
+    };
+    // A disable cancels under the Store lock, and only a sync that has
+    // begun: checking before `begin` could let one start after the switch.
+    // Exit sets its flag before it cancels the slot, so a sync that began
+    // after that cancel sees the flag here (as `Feed::sync` does).
+    let accounts = with_store(store, |s| {
+        if shutdown.load(Ordering::Acquire) {
+            return Err(EXITING.into());
+        }
+        require(s, EMAIL)?;
+        s.mail_accounts()
+    })?;
+    let cancel = running.token();
+    let run = Run {
+        store,
+        cancel,
+        limits: mail.limits,
+        since: window_start(jiff::ZonedDateTime::now().date()),
+    };
+    let mut results = Vec::new();
+    for account in accounts {
+        if only.is_some_and(|id| id != account.id) {
+            continue;
+        }
+        let preset = presets::require(&account.preset)?;
+        let (new_messages, error) = match mail.vault.load(&account.address) {
+            Ok(Some(password)) => {
+                let target = Account {
+                    id: account.id,
+                    preset,
+                    address: &account.address,
+                    password: &password,
+                };
+                match run.account(&mail.connector, &target).await {
+                    Ok(count) => (count, None),
+                    Err(Stop::Cancelled) => return Err(STOPPED.into()),
+                    Err(Stop::Off(message)) => return Err(message),
+                    Err(Stop::Mail(error)) => (0, Some(error.message(preset))),
+                    Err(Stop::Store(error)) => {
+                        eprintln!("Mail: {error}");
+                        (0, Some(NOT_SAVED.to_owned()))
+                    }
+                }
+            }
+            Ok(None) => (0, Some(NO_PASSWORD.to_owned())),
+            // The credential store's own Korean message.
+            Err(error) => (0, Some(error)),
+        };
+        // Recorded under the same checks as every commit, so nothing is
+        // written after the switch turned off.
+        let recorded = with_store(store, |s| {
+            if !s.enabled(EMAIL)? {
+                return Err(off_message(EMAIL));
+            }
+            if cancel.is_cancelled() {
+                return Err(STOPPED.into());
+            }
+            s.mail_record_sync(account.id, error.as_deref())
+        });
+        match recorded {
+            Ok(()) => {}
+            // Removed while it synced: nothing to record.
+            Err(error) if error == crate::storage::mail::GONE => continue,
+            Err(error) => return Err(error),
+        }
+        results.push(AccountSync {
+            account_id: account.id,
+            address: account.address,
+            new_messages,
+            error,
+        });
+    }
+    Ok(SyncOutcome::Done { accounts: results })
+}
+
+/// The automatic sync (#586): every [`INTERVAL`] while `email` and
+/// `auto_sync` are on (`App::match_loops` starts and stops it), the first
+/// one an interval after it starts, never at once. Each sync holds a shared
+/// lease, so maintenance finds none running; `stop` also abandons a sync in
+/// progress, which commits nothing of its unfinished chunk.
+pub(super) async fn run_loop(
+    mail: Arc<crate::mail::Mail>,
+    store: SharedStore,
+    gate: Arc<AdmissionGate>,
+    shutdown: Arc<AtomicBool>,
+    stop: Arc<AtomicBool>,
+) {
+    let ending = || shutdown.load(Ordering::Acquire) || stop.load(Ordering::Acquire);
+    loop {
+        let woken = mail.wake.notified();
+        tokio::pin!(woken);
+        // Registered before the flags are read, so a stop signalled between
+        // the read and the wait still ends this wait.
+        woken.as_mut().enable();
+        if ending() {
+            return;
+        }
+        tokio::select! {
+            _ = tokio::time::sleep(INTERVAL) => {}
+            _ = &mut woken => continue,
+        }
+        let woken = mail.wake.notified();
+        tokio::pin!(woken);
+        woken.as_mut().enable();
+        if ending() {
+            return;
+        }
+        // A lease can wait behind maintenance, which may be waiting for
+        // the caller of a stop; a stop must not wait for the lease.
+        let lease = tokio::select! {
+            lease = gate.shared() => lease,
+            _ = &mut woken => continue,
+        };
+        let Ok(_lease) = lease else { continue };
+        if ending() {
+            return;
+        }
+        tokio::select! {
+            result = sync_accounts(&mail, &store, &shutdown, None) => {
+                if let Err(error) = result {
+                    eprintln!("Mail: {error}");
+                }
+            }
+            _ = crate::job::cancelled(&stop, std::time::Duration::from_millis(50)) => return,
+        }
     }
 }

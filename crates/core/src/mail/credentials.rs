@@ -2,7 +2,6 @@
 //! login: never in SQLite, backups, errors, logs or debug output. One item
 //! per account: service `<identifier>.mail`, account = the address.
 use super::presets::Preset;
-#[cfg(any(test, feature = "test-support"))]
 use std::{collections::HashMap, sync::Mutex};
 
 /// A validated address and password for one preset.
@@ -89,30 +88,116 @@ enum Backend {
     Memory(Mutex<HashMap<String, String>>),
 }
 
-/// The passwords of every mail account, keyed by address.
+/// The passwords of every mail account, keyed by address. Reads are cached
+/// for the life of the process, like the eClass login, so the automatic sync
+/// does not ask the OS credential store every 15 minutes; a save or clear
+/// updates the cache.
 pub struct Vault {
     backend: Backend,
+    cached: Mutex<Cache>,
+    #[cfg(any(test, feature = "test-support"))]
+    reads: std::sync::atomic::AtomicUsize,
+    /// Runs once after the next backend read, before its result is cached:
+    /// a test puts a concurrent `clear` there.
+    #[cfg(test)]
+    after_read: Mutex<Option<AfterRead>>,
 }
+
+#[cfg(test)]
+type AfterRead = Box<dyn FnOnce(&Vault) + Send>;
+
+/// The cached passwords and a generation that every save, clear and forget
+/// moves on, under the same lock: a load caches what it read only when no
+/// save or clear happened since it began, so a slow read can never put back
+/// a password that was removed while it ran.
+#[derive(Default)]
+struct Cache {
+    entries: HashMap<String, Option<String>>,
+    generation: u64,
+}
+
 impl Vault {
-    pub fn native(identifier: &str) -> Self {
+    fn with(backend: Backend) -> Self {
         Self {
-            backend: Backend::Native(service_name(identifier)),
+            backend,
+            cached: Mutex::default(),
+            #[cfg(any(test, feature = "test-support"))]
+            reads: Default::default(),
+            #[cfg(test)]
+            after_read: Mutex::default(),
         }
+    }
+    pub fn native(identifier: &str) -> Self {
+        Self::with(Backend::Native(service_name(identifier)))
     }
     #[cfg(any(test, feature = "test-support"))]
     pub fn memory() -> Self {
-        Self {
-            backend: Backend::Memory(Mutex::default()),
-        }
+        Self::with(Backend::Memory(Mutex::default()))
+    }
+    /// How many reads reached the backend, for tests of the cache.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn backend_reads(&self) -> usize {
+        self.reads.load(std::sync::atomic::Ordering::Relaxed)
     }
     pub fn load(&self, address: &str) -> Result<Option<String>, String> {
-        match &self.backend {
+        let began = match self.cached.lock() {
+            Ok(cache) => {
+                if let Some(cached) = cache.entries.get(address) {
+                    return Ok(cached.clone());
+                }
+                Some(cache.generation)
+            }
+            Err(_) => None,
+        };
+        #[cfg(any(test, feature = "test-support"))]
+        self.reads
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let loaded = match &self.backend {
             Backend::Native(service) => native_get(service, address),
             #[cfg(any(test, feature = "test-support"))]
             Backend::Memory(items) => Ok(items.lock().map_err(|_| LOCKED)?.get(address).cloned()),
+        }?;
+        #[cfg(test)]
+        if let Some(hook) = self.after_read.lock().ok().and_then(|mut h| h.take()) {
+            hook(self);
+        }
+        // Only a successful read is cached, and only when nothing changed
+        // the entry meanwhile; an error is asked again.
+        if let (Ok(mut cache), Some(began)) = (self.cached.lock(), began) {
+            if cache.generation == began {
+                cache.entries.insert(address.to_owned(), loaded.clone());
+            }
+        }
+        Ok(loaded)
+    }
+    /// Records what a save or clear just wrote.
+    fn remember(&self, address: &str, password: Option<String>) {
+        if let Ok(mut cache) = self.cached.lock() {
+            cache.generation += 1;
+            cache.entries.insert(address.to_owned(), password);
+        }
+    }
+    /// Forgets the cached entry, so the next load asks the backend.
+    fn forget(&self, address: &str) {
+        if let Ok(mut cache) = self.cached.lock() {
+            cache.generation += 1;
+            cache.entries.remove(address);
         }
     }
     pub fn save(&self, credentials: &Credentials) -> Result<(), String> {
+        // A failed write leaves the store's state unknown: ask it next time.
+        self.forget(&credentials.address);
+        self.save_backend(credentials)?;
+        self.remember(&credentials.address, Some(credentials.password.clone()));
+        Ok(())
+    }
+    pub fn clear(&self, address: &str) -> Result<(), String> {
+        self.forget(address);
+        self.clear_backend(address)?;
+        self.remember(address, None);
+        Ok(())
+    }
+    fn save_backend(&self, credentials: &Credentials) -> Result<(), String> {
         match &self.backend {
             Backend::Native(service) => {
                 native_set(service, &credentials.address, &credentials.password)
@@ -127,7 +212,7 @@ impl Vault {
             }
         }
     }
-    pub fn clear(&self, address: &str) -> Result<(), String> {
+    fn clear_backend(&self, address: &str) -> Result<(), String> {
         match &self.backend {
             Backend::Native(service) => native_clear(service, address),
             #[cfg(any(test, feature = "test-support"))]
@@ -278,5 +363,36 @@ mod tests {
             vault.load("two@gmail.com").unwrap().as_deref(),
             Some("second-pw")
         );
+    }
+
+    #[test]
+    fn reads_are_cached_until_a_save_or_clear() {
+        let vault = Vault::memory();
+        let gmail = find("gmail").unwrap();
+        vault
+            .save(&Credentials::new(gmail, "me@gmail.com", "first-pw").unwrap())
+            .unwrap();
+        // The save filled the cache: no read reaches the backend.
+        for _ in 0..3 {
+            assert_eq!(
+                vault.load("me@gmail.com").unwrap().as_deref(),
+                Some("first-pw")
+            );
+        }
+        assert_eq!(vault.backend_reads(), 0);
+        assert_eq!(vault.load("other@gmail.com").unwrap(), None);
+        assert_eq!(vault.load("other@gmail.com").unwrap(), None);
+        assert_eq!(vault.backend_reads(), 1);
+        // Removing the account must not leave the old password usable.
+        vault.clear("me@gmail.com").unwrap();
+        assert_eq!(vault.load("me@gmail.com").unwrap(), None);
+        vault
+            .save(&Credentials::new(gmail, "me@gmail.com", "second-pw").unwrap())
+            .unwrap();
+        assert_eq!(
+            vault.load("me@gmail.com").unwrap().as_deref(),
+            Some("second-pw")
+        );
+        assert_eq!(vault.backend_reads(), 1);
     }
 }

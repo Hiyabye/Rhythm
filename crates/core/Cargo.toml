@@ -45,6 +45,9 @@ fs4 = "1"
 # `rhythm_sources::tls`, never aws-lc-rs.
 async-imap = { version = "0.12", default-features = false, features = ["runtime-tokio"] }
 tokio-rustls = { version = "0.26", default-features = false, features = ["tls12"] }
+# MIME parsing of synced mail (#586): RFC 2047 words, multipart bodies and
+# legacy charsets (`full_encoding` decodes EUC-KR/CP949 through encoding_rs).
+mail-parser = { version = "1.0.5", default-features = false, features = ["full_encoding"] }
 
 # The retired remote AI key is deleted from the OS credential store on upgrade.
 [target.'cfg(target_os = "macos")'.dependencies]

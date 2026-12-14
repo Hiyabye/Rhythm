@@ -26,6 +26,9 @@ export const macosLicenses = new Map([
     'pin-utils-MIT.txt',
     'self_cell-Apache-2.0.txt',
     'thiserror-MIT.txt',
+    // Its MIME parser for synced mail.
+    'mail-parser-MIT.txt',
+    'encodify-MIT.txt',
     'gpui-Apache-2.0.txt',
     'gpui-component-Apache-2.0.txt',
     'Lucide-ISC.txt',

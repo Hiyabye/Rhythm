@@ -183,6 +183,7 @@ impl Settings<'_> {
                         .await?;
                     }
                     Work::Feed => {}
+                    Work::Mail => app.mail.sync.wait().await,
                 }
             }
             view_result?;

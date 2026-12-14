@@ -3,7 +3,7 @@
 use super::*;
 use crate::{
     app::{Config, OpenError},
-    cli::MAX_BODY,
+    cli::{MAX_BODY, MAX_MAIL_BODY},
     shell::Shell,
     storage::{
         calendar::TodoInput,
@@ -115,7 +115,7 @@ fn off(name: &str) -> Value {
     json!({ "disabled": true, "message": format!("{name} 확장 기능이 꺼져 있습니다.") })
 }
 
-fn every_command() -> [Command; 7] {
+fn every_command() -> [Command; 9] {
     [
         Command::Today,
         Command::Tasks,
@@ -130,6 +130,8 @@ fn every_command() -> [Command; 7] {
         Command::Notice { id: 1 },
         Command::Interests,
         Command::Meals,
+        Command::Mails { limit: None },
+        Command::Mail { id: 1 },
     ]
 }
 
@@ -512,4 +514,215 @@ fn a_long_body_is_cut_at_a_character_boundary() {
     assert!(truncated && cut.len() <= MAX_BODY && body.starts_with(cut));
     assert_eq!(cut.chars().count(), MAX_BODY / 3);
     assert_eq!(bounded("짧은 글", MAX_BODY), ("짧은 글", false));
+}
+
+/// One Gmail account with an INBOX and a Sent folder (Korean name) and three
+/// stored messages; returns their ids, oldest first.
+fn seed_mail(app: &App) -> [i64; 3] {
+    use crate::mail::{
+        parse::{Attachment, Parsed},
+        session::{Folder, Meta, Role},
+    };
+    use crate::storage::mail::NewMessage;
+    let folder = |name: &str, role| Folder {
+        name: name.into(),
+        delimiter: Some("/".into()),
+        role: Some(role),
+        selectable: true,
+    };
+    let message = |uid: u32, time: i64, subject: &str, body: String, flags: &[&str]| NewMessage {
+        meta: Meta {
+            uid,
+            flags: flags.iter().map(|f| f.to_string()).collect(),
+            internal_date: Some(time),
+            size: 1_234,
+        },
+        parsed: Parsed {
+            message_id: Some(format!("{uid}@example.com")),
+            subject: subject.into(),
+            from: "조교 <ta@sogang.ac.kr>".into(),
+            to: "me@gmail.com".into(),
+            sent_at: Some("2026-12-13T00:00:00Z".into()),
+            body_text: body,
+            body_html: Some("<p>html only</p>".into()),
+            attachments: Vec::new(),
+        },
+        too_large: false,
+    };
+    with_store(app.store_for_test(), |s| {
+        let account = s.mail_add_account(
+            "gmail",
+            "me@gmail.com",
+            &[
+                folder("INBOX", Role::Inbox),
+                folder("[Gmail]/&vPSwuNO4ycDVaA-", Role::Sent),
+            ],
+        )?;
+        let (inbox, sent) = (account.folders[0].id, account.folders[1].id);
+        // 2026-12-13T00:00:00Z and an hour and two hours later.
+        let mut with_file = message(
+            2,
+            1_797_123_600,
+            "과제 제출",
+            "x".repeat(MAX_MAIL_BODY + 10),
+            &[],
+        );
+        with_file.parsed.attachments = vec![Attachment {
+            name: "과제.pdf".into(),
+            mime: "application/pdf".into(),
+            size: 9,
+        }];
+        s.mail_insert_messages(
+            inbox,
+            &[
+                message(
+                    1,
+                    1_797_120_000,
+                    "수업 안내",
+                    "월요일 수업은 휴강입니다.".into(),
+                    &["\\Seen"],
+                ),
+                with_file,
+            ],
+        )?;
+        let mut big = message(3, 1_797_127_200, "큰 메일", String::new(), &[]);
+        big.too_large = true;
+        big.parsed.body_html = None;
+        s.mail_insert_messages(sent, &[big])?;
+        let ids: Vec<i64> = s
+            .mail_recent(10)?
+            .into_iter()
+            .rev()
+            .map(|recent| recent.item.id)
+            .collect();
+        Ok([ids[0], ids[1], ids[2]])
+    })
+    .unwrap()
+}
+
+#[tokio::test]
+async fn mail_is_listed_and_read_as_plain_text_while_email_is_on() {
+    let fixture = Fixture::new(&[CLI]).await;
+    let refused = json!({
+        "schema": 1,
+        "error": {"code": "extension_off", "message": "메일 확장 기능이 꺼져 있습니다."},
+    });
+    assert_eq!(
+        fixture.ask(Command::Mails { limit: None }).await,
+        (1, refused.clone())
+    );
+    assert_eq!(fixture.ask(Command::Mail { id: 1 }).await, (1, refused));
+    fixture
+        .app
+        .settings()
+        .set_extension(EMAIL, true)
+        .await
+        .unwrap();
+    let [first, second, third] = seed_mail(&fixture.app);
+    let item = |id, folder: &str, role: &str, subject: &str, received: &str, seen, large, files| {
+        json!({
+            "id": id,
+            "account": "me@gmail.com",
+            "folder": {"name": folder, "role": role},
+            "subject": subject,
+            "from": "조교 <ta@sogang.ac.kr>",
+            "sent_at": "2026-12-13T00:00:00Z",
+            "received_at": received,
+            "seen": seen,
+            "too_large": large,
+            "has_attachments": files,
+        })
+    };
+    let big = item(
+        third,
+        "[Gmail]/보낸편지함",
+        "sent",
+        "큰 메일",
+        "2026-12-13T02:00:00Z",
+        false,
+        true,
+        false,
+    );
+    let file = item(
+        second,
+        "INBOX",
+        "inbox",
+        "과제 제출",
+        "2026-12-13T01:00:00Z",
+        false,
+        false,
+        true,
+    );
+    let read = item(
+        first,
+        "INBOX",
+        "inbox",
+        "수업 안내",
+        "2026-12-13T00:00:00Z",
+        true,
+        false,
+        false,
+    );
+    let account = json!({
+        "address": "me@gmail.com",
+        "service": "gmail",
+        "synced_at": null,
+        "last_error": null,
+    });
+    assert_eq!(
+        fixture.ask(Command::Mails { limit: None }).await,
+        (
+            0,
+            json!({
+                "schema": 1,
+                "generated_at": "2026-12-14T09:00:00+09:00",
+                "freshness": {"feed_synced_at": null, "cybercampus_synced_at": null},
+                "data": {
+                    "accounts": [account.clone()],
+                    "items": [big.clone(), file.clone(), read.clone()],
+                    "more": false,
+                },
+            })
+        )
+    );
+    assert_eq!(
+        fixture.data(Command::Mails { limit: Some(1) }).await,
+        json!({"accounts": [account], "items": [big], "more": true})
+    );
+    // Plain text only, cut to the bound; never the sanitized HTML.
+    let reply = fixture.data(Command::Mail { id: second }).await;
+    assert_eq!(
+        reply,
+        json!({
+            "message": file,
+            "to": "me@gmail.com",
+            "body": "x".repeat(MAX_MAIL_BODY),
+            "body_truncated": true,
+            "attachments": [{"name": "과제.pdf", "mime": "application/pdf", "size": 9}],
+        })
+    );
+    assert!(!reply.to_string().contains("html only"));
+    assert_eq!(
+        fixture.data(Command::Mail { id: first }).await,
+        json!({
+            "message": read,
+            "to": "me@gmail.com",
+            "body": "월요일 수업은 휴강입니다.",
+            "body_truncated": false,
+            "attachments": [],
+        })
+    );
+    assert_eq!(
+        fixture.ask(Command::Mail { id: 9_999 }).await,
+        (
+            1,
+            json!({"schema": 1, "error": {"code": "not_found", "message": "메일을 찾을 수 없습니다."}})
+        )
+    );
+    // Reading changed nothing: the read state is as it was.
+    let items = fixture.app.mail().recent(10).await.unwrap().0;
+    assert_eq!(
+        items.iter().map(|r| r.item.seen).collect::<Vec<_>>(),
+        [false, false, true]
+    );
 }

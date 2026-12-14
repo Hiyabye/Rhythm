@@ -519,6 +519,7 @@ async fn disabling_automatic_joins_its_fetch_clears_results_and_enable_does_not_
         crate::archive::sync::Controller::new(),
         h.controller.clone(),
         Default::default(),
+        Default::default(),
     );
     let changed = registry
         .change(&h.store, STUDIUM, false, || None::<()>)

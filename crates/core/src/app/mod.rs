@@ -164,7 +164,7 @@ pub struct App {
     studium: Arc<crate::studium::controller::Controller>,
     studium_notifications: Arc<crate::studium::notification::Notifications>,
     network: network::Network,
-    mail: crate::mail::Mail,
+    mail: Arc<crate::mail::Mail>,
     registry: Registry,
     classifier: Arc<intelligence::classification::Controller>,
     models: intelligence::models::Controller,
@@ -306,7 +306,12 @@ impl App {
         let hardware = intelligence::models::hardware(&data_root);
         Ok(Self {
             _instance_lock: instance_lock,
-            registry: Registry::new(archive.clone(), studium.clone(), feed.clone()),
+            registry: Registry::new(
+                archive.clone(),
+                studium.clone(),
+                feed.clone(),
+                mail.sync.clone(),
+            ),
             store,
             data_root,
             proactive: Arc::new(proactive),
@@ -322,7 +327,7 @@ impl App {
             studium,
             studium_notifications,
             network,
-            mail,
+            mail: Arc::new(mail),
             classifier,
             models: intelligence::models::Controller::new(config.user_agent),
             hardware,
@@ -553,6 +558,17 @@ impl App {
             self.feed.wake();
             let _ = feed_loop.task.await;
         }
+        let mail_loop = self
+            .loops
+            .lock()
+            .ok()
+            .and_then(|mut loops| loops.mail.take());
+        if let Some(mail_loop) = mail_loop {
+            mail_loop.stop.store(true, Ordering::Release);
+            self.mail.wake.notify_waiters();
+            let _ = mail_loop.task.await;
+        }
+        self.mail.sync.wait().await;
         self.archive.wait().await;
         self.archive.bodies.wait().await;
         self.feed.wait().await;

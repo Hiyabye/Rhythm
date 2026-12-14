@@ -36,7 +36,8 @@ const IN_OTHER_SESSION: &str =
 그 세션에서 명령을 실행하거나 Rhythm을 종료한 뒤 다시 시도해 주세요.";
 
 const USAGE: &str = "쓸 수 있는 명령: today, tasks, calendar --from YYYY-MM-DD --to YYYY-MM-DD, \
-notices [--since YYYY-MM-DD] [--limit N], notice <번호>, interests, meals";
+notices [--since YYYY-MM-DD] [--limit N], notice <번호>, interests, meals, mails [--limit N], \
+mail <번호>";
 
 /// Runs `rhythm cli <args>` and returns the process exit status.
 pub(crate) fn main(args: &[String]) -> i32 {
@@ -221,6 +222,15 @@ fn parse(args: &[String]) -> Result<Command, Error> {
         let index = options.iter().position(|(seen, _)| *seen == key)?;
         Some(options.remove(index).1.to_owned())
     };
+    let number = |limit: Option<String>| -> Result<Option<u32>, Error> {
+        limit
+            .map(|limit| {
+                limit
+                    .parse()
+                    .map_err(|_| invalid("--limit은 수여야 합니다.".into()))
+            })
+            .transpose()
+    };
     let command = match name.as_str() {
         "today" => Command::Today,
         "tasks" => Command::Tasks,
@@ -231,14 +241,10 @@ fn parse(args: &[String]) -> Result<Command, Error> {
         }
         "notices" => Command::Notices {
             since: take("since"),
-            limit: match take("limit") {
-                None => None,
-                Some(limit) => Some(
-                    limit
-                        .parse()
-                        .map_err(|_| invalid("--limit은 수여야 합니다.".into()))?,
-                ),
-            },
+            limit: number(take("limit"))?,
+        },
+        "mails" => Command::Mails {
+            limit: number(take("limit"))?,
         },
         "notice" => match positional.as_slice() {
             [id] => {
@@ -249,6 +255,16 @@ fn parse(args: &[String]) -> Result<Command, Error> {
                 Command::Notice { id }
             }
             _ => return Err(invalid("공지 번호 하나가 필요합니다.".into())),
+        },
+        "mail" => match positional.as_slice() {
+            [id] => {
+                let id = id
+                    .parse()
+                    .map_err(|_| invalid("메일 번호가 올바르지 않습니다.".into()))?;
+                positional.clear();
+                Command::Mail { id }
+            }
+            _ => return Err(invalid("메일 번호 하나가 필요합니다.".into())),
         },
         "interests" => Command::Interests,
         "meals" => Command::Meals,
