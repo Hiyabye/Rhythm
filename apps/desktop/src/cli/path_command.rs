@@ -12,6 +12,9 @@
 //! removed; any other file of that name is left alone and reported. Whether
 //! the folder is on the user's PATH is not checked: a GUI app does not see the
 //! shell's PATH (user decision), so settings show the full command too.
+//!
+//! The same sync places the agent skill (`super::skill`), which follows the
+//! same switch and the same ownership rule.
 
 use std::{
     fs, io,
@@ -29,6 +32,9 @@ pub(crate) enum State {
     /// Another file has the launcher's name; it stays as it is.
     Taken,
     Failed(String),
+    /// The agent the skill is for has no folder, so nothing was written
+    /// (skills only).
+    NoAgent,
 }
 
 /// The launcher's state and where it is.
@@ -41,6 +47,8 @@ pub(crate) struct Status {
     pub(crate) launcher: Option<PathBuf>,
     /// This install's own command, which works without the launcher.
     pub(crate) direct: Option<String>,
+    /// The agent skill, one per agent.
+    pub(crate) skills: Vec<super::skill::Skill>,
 }
 
 /// Launch-time and settings syncs may overlap; the files are written one at
@@ -52,18 +60,21 @@ static SYNC: Mutex<()> = Mutex::new(());
 pub(crate) fn sync(enabled: bool) -> Status {
     let target = target();
     let folder = folder(target.as_deref());
-    sync_in(target, folder, enabled)
+    sync_in(target, folder, super::skill::home(), enabled)
 }
 
-/// [`sync`] for the app at `target`, with the launcher in `folder`.
-fn sync_in(target: Result<PathBuf, String>, folder: Option<PathBuf>, enabled: bool) -> Status {
+/// [`sync`] for the app at `target`, with the launcher in `folder` and the
+/// agents' folders in `home`.
+fn sync_in(
+    target: Result<PathBuf, String>,
+    folder: Option<PathBuf>,
+    home: Option<PathBuf>,
+    enabled: bool,
+) -> Status {
     let _turn = SYNC.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     let name = name();
     let launcher = folder.map(|folder| folder.join(file_name(&name)));
-    let direct = target
-        .as_deref()
-        .ok()
-        .and_then(|target| quoted(target, cfg!(windows)).map(|target| format!("{target} cli")));
+    let direct = direct(target.as_deref().ok());
     let state = match (&launcher, &target) {
         (None, _) => State::Failed("명령을 둘 폴더를 찾지 못했습니다.".into()),
         (Some(launcher), _) if !enabled => remove(launcher),
@@ -75,16 +86,18 @@ fn sync_in(target: Result<PathBuf, String>, folder: Option<PathBuf>, enabled: bo
     };
     #[cfg(windows)]
     let state = path_entry(state, launcher.as_deref(), enabled);
+    let skills = super::skill::sync(home.as_deref(), &name, direct.as_deref(), enabled);
     Status {
         state,
         name,
         launcher,
         direct,
+        skills,
     }
 }
 
 /// `rhythm`, or `rhythm-validation` for a validation build.
-fn name() -> String {
+pub(super) fn name() -> String {
     crate::PRODUCT_NAME.to_lowercase().replace(' ', "-")
 }
 
@@ -94,6 +107,17 @@ fn file_name(name: &str) -> String {
     } else {
         name.to_owned()
     }
+}
+
+/// This install's own command for the app at `target`, quoted for the
+/// platform's shell.
+fn direct(target: Option<&Path>) -> Option<String> {
+    target.and_then(|target| quoted(target, cfg!(windows)).map(|target| format!("{target} cli")))
+}
+
+/// [`direct`] for this install.
+pub(super) fn this_direct() -> Option<String> {
+    direct(target().ok().as_deref())
 }
 
 /// What the launcher runs: the AppImage itself, not its mount, which changes
@@ -124,8 +148,8 @@ pub(crate) fn test_folder() -> PathBuf {
     std::env::temp_dir().join(format!("rhythm-path-command-{}", std::process::id()))
 }
 
-/// The line that marks a launcher as Rhythm's own.
-fn marker() -> String {
+/// The line that marks a launcher (or a skill) as Rhythm's own.
+pub(super) fn marker() -> String {
     format!(
         "Written by Rhythm ({}) for its agent CLI; Rhythm replaces or removes this file.",
         crate::IDENTIFIER
@@ -196,13 +220,13 @@ fn owned(contents: &[u8]) -> bool {
 }
 
 /// What is at `launcher` now: nothing, Rhythm's launcher, or another file.
-enum Found {
+pub(super) enum Found {
     Nothing,
     Ours(Vec<u8>),
     Other,
 }
 
-fn found(launcher: &Path) -> Result<Found, String> {
+pub(super) fn found(launcher: &Path) -> Result<Found, String> {
     match fs::symlink_metadata(launcher) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Found::Nothing),
         Err(error) => Err(error.to_string()),
@@ -224,7 +248,7 @@ fn install(launcher: &Path, script: &str) -> State {
         Err(error) => Err(error),
         Ok(Found::Other) => return State::Taken,
         Ok(Found::Ours(current)) if current == script.as_bytes() => Ok(()),
-        Ok(Found::Nothing | Found::Ours(_)) => write(launcher, script),
+        Ok(Found::Nothing | Found::Ours(_)) => write(launcher, script, true),
     };
     match written {
         Ok(()) => State::Installed,
@@ -233,16 +257,18 @@ fn install(launcher: &Path, script: &str) -> State {
 }
 
 /// Writes beside the launcher and renames over it, so a caller never runs
-/// half a script.
-fn write(launcher: &Path, script: &str) -> Result<(), String> {
+/// (or reads) half a file. An `executable` file gets mode 0755 on Unix.
+pub(super) fn write(launcher: &Path, script: &str, executable: bool) -> Result<(), String> {
     let folder = launcher.parent().expect("the launcher has a folder");
     fs::create_dir_all(folder).map_err(|error| error.to_string())?;
     let mut partial = launcher.as_os_str().to_owned();
     partial.push(".partial");
     let partial = PathBuf::from(partial);
     fs::write(&partial, script).map_err(|error| error.to_string())?;
+    #[cfg(not(unix))]
+    let _ = executable;
     #[cfg(unix)]
-    {
+    if executable {
         use std::os::unix::fs::PermissionsExt;
         fs::set_permissions(&partial, fs::Permissions::from_mode(0o755))
             .map_err(|error| error.to_string())?;
@@ -289,13 +315,18 @@ fn path_entry(state: State, launcher: Option<&Path>, enabled: bool) -> State {
 }
 
 /// `rhythm --remove-cli-command`, which the Windows uninstaller runs before
-/// it deletes the app (not for an update): removes the launcher and its
-/// `Path` entry. Returns the exit status.
+/// it deletes the app (not for an update): removes the launcher, its `Path`
+/// entry and the agent skills. Returns the exit status.
 #[cfg(windows)]
 pub(crate) fn uninstall() -> i32 {
-    match sync(false).state {
-        State::Removed => 0,
-        _ => 1,
+    let status = sync(false);
+    let removed = std::iter::once(&status.state)
+        .chain(status.skills.iter().map(|skill| &skill.state))
+        .all(|state| *state == State::Removed);
+    if removed {
+        0
+    } else {
+        1
     }
 }
 

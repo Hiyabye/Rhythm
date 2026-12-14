@@ -20,6 +20,8 @@ test('markdown never runs the Rust or packaging jobs', () => {
   assert.deepEqual(classify(['scripts/NOTES.md']), { ...none, node: true });
   // A real Rust change in the same diff still runs Rust.
   assert.deepEqual(classify(['crates/sources/src/fixtures/README.md', 'apps/desktop/src/main.rs']), { ...none, rust: true });
+  // Except the agent skill, which the app compiles in with include_str!.
+  assert.deepEqual(classify(['apps/desktop/src/cli/skill/SKILL.md']), { ...none, rust: true });
 });
 
 test('each area selects only its own jobs', () => {

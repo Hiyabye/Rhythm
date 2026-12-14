@@ -44,15 +44,17 @@ const rules = {
 };
 
 // Markdown under apps/, crates/, vendor/ or scripts/ is documentation; no Rust
-// build or test reads it.
+// build or test reads it, except the agent skill the app compiles in.
 const markdown = /\.md$/i;
+const compiledMarkdown = /^apps\/desktop\/src\/cli\/skill\/SKILL\.md$/;
 const ignoresMarkdown = new Set(['rust', 'packaging']);
+const documentation = (file) => markdown.test(file) && !compiledMarkdown.test(file);
 
 // `files` is null when the changed set is unknown, which runs everything.
 export function classify(files, { pullRequest = false } = {}) {
   const all = files === null || files.some((file) => workflow.test(file));
   const flags = Object.fromEntries(Object.entries(rules).map(([name, patterns]) =>
-    [name, all || files.some((file) => !(ignoresMarkdown.has(name) && markdown.test(file))
+    [name, all || files.some((file) => !(ignoresMarkdown.has(name) && documentation(file))
       && patterns.some((pattern) => pattern.test(file)))]));
   if (pullRequest) flags.packaging = false;
   return flags;

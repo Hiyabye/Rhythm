@@ -385,7 +385,8 @@ async fn the_board_filter_narrows_chips_by_name(cx: &mut TestAppContext) {
 
 /// AI 에이전트 연결 (#585): the PATH command's state, then the full command,
 /// which the copy button puts on the clipboard. The launcher goes to the
-/// tests' own folder (`cli::path_command`), never `~/.local/bin`.
+/// tests' own folder (`cli::path_command`), never `~/.local/bin`, and the
+/// skill rows read the tests' own home (`cli::skill`), never `~/.claude`.
 #[gpui_kit::test]
 async fn the_agent_pane_shows_and_copies_the_full_command(cx: &mut TestAppContext) {
     let harness = settings(cx, Pane::Agent, &[extensions::CLI]).await;
@@ -409,6 +410,32 @@ async fn the_agent_pane_shows_and_copies_the_full_command(cx: &mut TestAppContex
             [
                 Some("rhythm-validation 명령".to_string()),
                 Some("전체 명령".to_string())
+            ]
+        );
+        // The tests' home has no agent folder, so each agent's row says so.
+        let mut skills = window.within("group-agent-skill");
+        let rows: Vec<_> = [0_usize, 1]
+            .map(|index| {
+                let row = skills.within(("row", index));
+                [
+                    row.find("row-label").value(),
+                    row.find(("row-detail", 0_usize)).value(),
+                ]
+                .map(|text| text.map(str::to_owned))
+            })
+            .into_iter()
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                [
+                    Some("Claude Code".to_string()),
+                    Some("Claude Code를 찾지 못해 두지 않았습니다.".to_string())
+                ],
+                [
+                    Some("Codex".to_string()),
+                    Some("Codex를 찾지 못해 두지 않았습니다.".to_string())
+                ]
             ]
         );
         click_in(window, "page", copy, cx);
