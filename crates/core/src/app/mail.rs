@@ -13,7 +13,7 @@ use crate::{
         sync::{window_start, Account, Run, Stop, INTERVAL},
         Error,
     },
-    operation_gate::AdmissionGate,
+    operation_gate::{AdmissionGate, EXITING},
     storage::{
         mail::{MailAccount, MailFolder, MailMessage, MailMessageItem, MailRecent},
         with_store, SharedStore,
@@ -52,6 +52,7 @@ pub struct AccountSync {
     pub error: Option<String>,
 }
 
+const SYNCING: &str = "메일을 받는 중입니다. 끝난 뒤 다시 확인해 주세요.";
 const NO_PASSWORD: &str = "저장된 비밀번호가 없습니다. 계정을 지우고 다시 추가해 주세요.";
 const STOPPED: &str = "메일 동기화를 멈췄습니다.";
 const NOT_SAVED: &str = "받은 메일을 저장하지 못했습니다.";
@@ -122,11 +123,17 @@ impl Mail<'_> {
     }
 
     /// Logs in and lists the folders again. A failure is also recorded as
-    /// the account's `last_error`.
+    /// the account's `last_error`. Refused while a sync runs.
     pub async fn check_account(&self, id: i64) -> Result<MailAccount, String> {
         let app = self.0;
         let _lease = app.operation_gate.shared().await?;
         self.on()?;
+        // A check takes the sync's slot: no second IMAP session runs, and the
+        // folders are never replaced under a running sync.
+        let _running = match app.mail.sync.begin() {
+            Ok(running) => running,
+            Err(_) => return Err(SYNCING.into()),
+        };
         let account = self.account(id)?;
         let preset = presets::require(&account.preset)?;
         let Some(password) = app.mail.vault.load(&account.address)? else {
@@ -157,10 +164,13 @@ impl Mail<'_> {
         let app = self.0;
         let _lease = app.operation_gate.shared().await?;
         self.on()?;
+        if app.maintenance_shutdown.load(Ordering::Acquire) {
+            return Err(EXITING.into());
+        }
         if let Some(id) = account {
             self.account(id)?;
         }
-        sync_accounts(&app.mail, &app.store, account).await
+        sync_accounts(&app.mail, &app.store, &app.maintenance_shutdown, account).await
     }
 
     /// An account's folders with their counts.
@@ -271,6 +281,7 @@ fn page_limit(limit: u32, max: u32) -> Result<u32, String> {
 async fn sync_accounts(
     mail: &crate::mail::Mail,
     store: &SharedStore,
+    shutdown: &AtomicBool,
     only: Option<i64>,
 ) -> Result<SyncOutcome, String> {
     let running = match mail.sync.begin() {
@@ -280,7 +291,12 @@ async fn sync_accounts(
     };
     // A disable cancels under the Store lock, and only a sync that has
     // begun: checking before `begin` could let one start after the switch.
+    // Exit sets its flag before it cancels the slot, so a sync that began
+    // after that cancel sees the flag here (as `Feed::sync` does).
     let accounts = with_store(store, |s| {
+        if shutdown.load(Ordering::Acquire) {
+            return Err(EXITING.into());
+        }
         require(s, EMAIL)?;
         s.mail_accounts()
     })?;
@@ -390,7 +406,7 @@ pub(super) async fn run_loop(
             return;
         }
         tokio::select! {
-            result = sync_accounts(&mail, &store, None) => {
+            result = sync_accounts(&mail, &store, &shutdown, None) => {
                 if let Err(error) = result {
                     eprintln!("Mail: {error}");
                 }

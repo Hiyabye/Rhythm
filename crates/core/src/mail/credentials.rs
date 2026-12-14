@@ -94,10 +94,28 @@ enum Backend {
 /// updates the cache.
 pub struct Vault {
     backend: Backend,
-    cached: Mutex<HashMap<String, Option<String>>>,
+    cached: Mutex<Cache>,
     #[cfg(any(test, feature = "test-support"))]
     reads: std::sync::atomic::AtomicUsize,
+    /// Runs once after the next backend read, before its result is cached:
+    /// a test puts a concurrent `clear` there.
+    #[cfg(test)]
+    after_read: Mutex<Option<AfterRead>>,
 }
+
+#[cfg(test)]
+type AfterRead = Box<dyn FnOnce(&Vault) + Send>;
+
+/// The cached passwords and a generation that every save, clear and forget
+/// moves on, under the same lock: a load caches what it read only when no
+/// save or clear happened since it began, so a slow read can never put back
+/// a password that was removed while it ran.
+#[derive(Default)]
+struct Cache {
+    entries: HashMap<String, Option<String>>,
+    generation: u64,
+}
+
 impl Vault {
     fn with(backend: Backend) -> Self {
         Self {
@@ -105,6 +123,8 @@ impl Vault {
             cached: Mutex::default(),
             #[cfg(any(test, feature = "test-support"))]
             reads: Default::default(),
+            #[cfg(test)]
+            after_read: Mutex::default(),
         }
     }
     pub fn native(identifier: &str) -> Self {
@@ -120,14 +140,15 @@ impl Vault {
         self.reads.load(std::sync::atomic::Ordering::Relaxed)
     }
     pub fn load(&self, address: &str) -> Result<Option<String>, String> {
-        if let Some(cached) = self
-            .cached
-            .lock()
-            .ok()
-            .and_then(|c| c.get(address).cloned())
-        {
-            return Ok(cached);
-        }
+        let began = match self.cached.lock() {
+            Ok(cache) => {
+                if let Some(cached) = cache.entries.get(address) {
+                    return Ok(cached.clone());
+                }
+                Some(cache.generation)
+            }
+            Err(_) => None,
+        };
         #[cfg(any(test, feature = "test-support"))]
         self.reads
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -136,19 +157,31 @@ impl Vault {
             #[cfg(any(test, feature = "test-support"))]
             Backend::Memory(items) => Ok(items.lock().map_err(|_| LOCKED)?.get(address).cloned()),
         }?;
-        // Only a successful read is cached; an error is asked again.
-        self.remember(address, loaded.clone());
+        #[cfg(test)]
+        if let Some(hook) = self.after_read.lock().ok().and_then(|mut h| h.take()) {
+            hook(self);
+        }
+        // Only a successful read is cached, and only when nothing changed
+        // the entry meanwhile; an error is asked again.
+        if let (Ok(mut cache), Some(began)) = (self.cached.lock(), began) {
+            if cache.generation == began {
+                cache.entries.insert(address.to_owned(), loaded.clone());
+            }
+        }
         Ok(loaded)
     }
+    /// Records what a save or clear just wrote.
     fn remember(&self, address: &str, password: Option<String>) {
-        if let Ok(mut cached) = self.cached.lock() {
-            cached.insert(address.to_owned(), password);
+        if let Ok(mut cache) = self.cached.lock() {
+            cache.generation += 1;
+            cache.entries.insert(address.to_owned(), password);
         }
     }
     /// Forgets the cached entry, so the next load asks the backend.
     fn forget(&self, address: &str) {
-        if let Ok(mut cached) = self.cached.lock() {
-            cached.remove(address);
+        if let Ok(mut cache) = self.cached.lock() {
+            cache.generation += 1;
+            cache.entries.remove(address);
         }
     }
     pub fn save(&self, credentials: &Credentials) -> Result<(), String> {

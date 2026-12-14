@@ -359,11 +359,13 @@ fn referenced_resources(
 
 /// Takes stored mail out of a backup snapshot (#586, user decision): accounts,
 /// folders and the mail settings stay, every message goes with its search
-/// index, each folder's sync state and account's last sync time are reset so
-/// the next sync after a restore fetches the window again, and `VACUUM`
-/// rewrites the file so that no deleted page keeps message bytes
-/// (`secure_delete` also zeroes the pages the deletes free). Only the
-/// snapshot changes, never the live store.
+/// index, and each folder's sync state and account's last sync time are
+/// reset so the next sync after a restore fetches the window again. With
+/// `secure_delete` on, the deletes zero every page and cell they free, so no
+/// message bytes stay in the file without a `VACUUM`; mail the live store
+/// deleted earlier was zeroed there the same way (`storage::mail`). On a
+/// profile without mail these are a few empty deletes. Only the snapshot
+/// changes, never the live store.
 fn strip_mail(snapshot: &Path) -> Result<(), String> {
     let failed = |_| "백업에서 메일을 지우지 못했습니다.".to_owned();
     let connection = rusqlite::Connection::open(snapshot).map_err(failed)?;
@@ -373,10 +375,10 @@ fn strip_mail(snapshot: &Path) -> Result<(), String> {
              BEGIN;
              DELETE FROM mail_messages;
              INSERT INTO mail_messages_fts(mail_messages_fts) VALUES('delete-all');
-             UPDATE mail_folders SET uid_validity=NULL,last_uid=0;
-             UPDATE mail_accounts SET synced_at=NULL;
-             COMMIT;
-             VACUUM;",
+             UPDATE mail_folders SET uid_validity=NULL,last_uid=0
+               WHERE uid_validity IS NOT NULL OR last_uid<>0;
+             UPDATE mail_accounts SET synced_at=NULL WHERE synced_at IS NOT NULL;
+             COMMIT;",
         )
         .map_err(failed)
 }

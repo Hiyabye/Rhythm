@@ -45,6 +45,8 @@ pub enum Error {
     Disconnected,
     /// Any other refusal or a response Rhythm could not read.
     Server,
+    /// The server refused to open every folder a sync tried.
+    NoFolder,
 }
 
 impl Error {
@@ -68,6 +70,9 @@ impl Error {
             }
             Self::Disconnected => format!("{name} 서버와의 연결이 끊어졌습니다."),
             Self::Server => format!("{name} 서버가 요청을 처리하지 못했습니다."),
+            Self::NoFolder => {
+                format!("{name} 서버가 메일함을 열어 주지 않았습니다. 잠시 뒤 다시 시도해 주세요.")
+            }
         }
     }
 }

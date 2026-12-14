@@ -21,6 +21,9 @@ pub struct Message {
     pub raw: Vec<u8>,
     /// The RFC822.SIZE the server announces; the raw length when `None`.
     pub size: Option<u32>,
+    /// A `BODY.PEEK[]` of this message sends half its literal and then
+    /// nothing more, as a slow or stuck link would.
+    pub stall: bool,
 }
 
 impl Message {
@@ -31,6 +34,7 @@ impl Message {
             day,
             raw: raw.into(),
             size: None,
+            stall: false,
         }
     }
     pub fn flags(mut self, flags: &[&'static str]) -> Self {
@@ -120,6 +124,8 @@ pub struct Script {
     /// Sends the greeting and then never answers anything.
     pub hang: bool,
     pub mailboxes: Mailboxes,
+    /// Folders whose EXAMINE gets a tagged NO.
+    pub refuse_examine: Vec<&'static str>,
     pub on_body_fetch: Option<OnBodyFetch>,
     /// How many body FETCHes the servers of this script have received.
     pub body_fetches: Arc<Mutex<usize>>,
@@ -135,6 +141,7 @@ impl Script {
             close_on: None,
             hang: false,
             mailboxes: Mailboxes::default(),
+            refuse_examine: Vec::new(),
             on_body_fetch: None,
             body_fetches: Arc::default(),
         }
@@ -231,8 +238,13 @@ impl Script {
                 return Ok(());
             }
             if verb == "UID" {
-                let reply = self.uid(tag, arguments, selected.as_deref());
+                let (reply, stalled) = self.uid(tag, arguments, selected.as_deref());
                 stream.write_all(&reply).await?;
+                if stalled {
+                    let mut sink = Vec::new();
+                    let _ = tokio::io::AsyncReadExt::read_to_end(&mut stream, &mut sink).await;
+                    return Ok(());
+                }
                 continue;
             }
             let reply = match verb.as_str() {
@@ -250,6 +262,10 @@ impl Script {
                         ));
                     }
                     reply + &format!("{tag} OK LIST completed\r\n")
+                }
+                "EXAMINE" if self.refuse_examine.contains(&arguments.trim_matches('"')) => {
+                    *selected = None;
+                    format!("{tag} NO [NONEXISTENT] Mailbox unavailable\r\n")
                 }
                 "EXAMINE" => {
                     let name = arguments.trim_matches('"');
@@ -292,8 +308,14 @@ impl Script {
 impl Script {
     /// `UID SEARCH SINCE <day>` and `UID FETCH <set> (<items>)` against the
     /// examined folder; anything else is BAD.
-    fn uid(&self, tag: &str, arguments: &str, selected: Option<&str>) -> Vec<u8> {
-        let bad = || format!("{tag} BAD Unsupported UID command\r\n").into_bytes();
+    /// The reply, and whether the server stalls after sending it.
+    fn uid(&self, tag: &str, arguments: &str, selected: Option<&str>) -> (Vec<u8>, bool) {
+        let bad = || {
+            (
+                format!("{tag} BAD Unsupported UID command\r\n").into_bytes(),
+                false,
+            )
+        };
         let Some(mailbox) = selected.and_then(|name| self.mailboxes.get(name)) else {
             return bad();
         };
@@ -318,7 +340,10 @@ impl Script {
                     reply.push(' ');
                     reply.push_str(&uid);
                 }
-                format!("{reply}\r\n{tag} OK SEARCH completed\r\n").into_bytes()
+                (
+                    format!("{reply}\r\n{tag} OK SEARCH completed\r\n").into_bytes(),
+                    false,
+                )
             }
             "FETCH" => {
                 let Some((set, items)) = rest.split_once(' ') else {
@@ -372,13 +397,17 @@ impl Script {
                                 )
                                 .into_bytes(),
                             );
+                            if message.stall && !header {
+                                reply.extend_from_slice(&bytes[..bytes.len() / 2]);
+                                return (reply, true);
+                            }
                             reply.extend_from_slice(bytes);
                             reply.extend_from_slice(b")\r\n");
                         }
                     }
                 }
                 reply.extend(format!("{tag} OK FETCH completed\r\n").into_bytes());
-                reply
+                (reply, false)
             }
             _ => bad(),
         }

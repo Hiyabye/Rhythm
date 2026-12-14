@@ -44,6 +44,9 @@ pub struct Limits {
     pub chunk_bytes: u64,
     /// A message larger than this is stored as its headers only.
     pub max_message: u32,
+    /// A message larger than this is fetched on its own, so a body that does
+    /// not arrive in time costs only that message (stored as headers).
+    pub single_message: u32,
 }
 
 impl Limits {
@@ -52,6 +55,7 @@ impl Limits {
         chunk_messages: 50,
         chunk_bytes: 16 * 1024 * 1024,
         max_message: 10 * 1024 * 1024,
+        single_message: 1024 * 1024,
     };
 }
 
@@ -126,29 +130,55 @@ impl Run<'_> {
         connector: &Connector,
         account: &Account<'_>,
     ) -> Result<usize, Stop> {
-        let stream = connector.connect(account.preset).await?;
-        let mut session = ReadOnlySession::login(stream, account.address, account.password).await?;
+        let mut session = login(connector, account).await?;
         let folders: Vec<Folder> = session.folders().await?;
         self.commit(|s| s.mail_record_check(account.id, &folders))?;
+        let synced = self.commit(|s| s.mail_sync_folders(account.id))?;
         let mut stored = 0;
-        for folder in self.commit(|s| s.mail_sync_folders(account.id))? {
-            stored += self.folder(&mut session, &folder).await?;
+        let mut opened = 0;
+        for folder in &synced {
+            if let Synced::Yes(count) = self
+                .folder(&mut session, connector, account, folder)
+                .await?
+            {
+                stored += count;
+                opened += 1;
+            }
         }
         // The messages are stored; a failed goodbye changes nothing.
         let _ = session.logout().await;
+        // One refused folder is skipped quietly; all of them is worth saying.
+        if opened == 0 && !synced.is_empty() {
+            return Err(Stop::Mail(Error::NoFolder));
+        }
         Ok(stored)
     }
 
     async fn folder(
         &self,
         session: &mut ReadOnlySession,
+        connector: &Connector,
+        account: &Account<'_>,
         folder: &SyncFolder,
-    ) -> Result<usize, Stop> {
-        let examined = session.examine(&folder.name).await?;
-        // Without UIDVALIDITY no stored UID can be trusted across sessions.
-        let validity = examined.uid_validity.ok_or(Error::Server)?;
-        if folder.uid_validity != Some(validity) {
-            self.commit(|s| s.mail_reset_folder(folder.id, validity))?;
+    ) -> Result<Synced, Stop> {
+        // A folder the server refuses to open (NO or BAD), or opens without
+        // UIDVALIDITY (no stored UID could be trusted), is skipped for this
+        // sync with its stored rows kept; a dropped connection or timeout
+        // still ends the account.
+        let examined = match session.examine(&folder.name).await {
+            Ok(examined) => examined,
+            Err(Error::Server) => return Ok(Synced::Skipped),
+            Err(error) => return Err(error.into()),
+        };
+        let Some(validity) = examined.uid_validity else {
+            return Ok(Synced::Skipped);
+        };
+        if folder.uid_validity != Some(validity)
+            && self
+                .commit_folder(folder.id, |s| s.mail_reset_folder(folder.id, validity))?
+                .is_none()
+        {
+            return Ok(Synced::Skipped);
         }
         let window = if examined.exists == 0 {
             Vec::new()
@@ -160,11 +190,14 @@ impl Run<'_> {
             self.check()?;
             metadata.extend(session.metadata(chunk).await?);
         }
-        self.commit(|s| s.mail_apply_window(folder.id, &metadata))?;
-        let stored: HashSet<u32> = self
-            .commit(|s| s.mail_stored_uids(folder.id))?
-            .into_iter()
-            .collect();
+        let Some(stored) = self.commit_folder(folder.id, |s| {
+            s.mail_apply_window(folder.id, &metadata)?;
+            s.mail_stored_uids(folder.id)
+        })?
+        else {
+            return Ok(Synced::Skipped);
+        };
+        let stored: HashSet<u32> = stored.into_iter().collect();
         let mut missing: Vec<Meta> = metadata
             .into_iter()
             .filter(|meta| !stored.contains(&meta.uid))
@@ -174,14 +207,85 @@ impl Run<'_> {
         let mut inserted = 0;
         for chunk in chunks(&missing, &self.limits) {
             self.check()?;
-            let messages = self.fetch(session, chunk).await?;
-            inserted += self.commit(|s| s.mail_insert_messages(folder.id, &messages))?;
+            let messages = match self.fetch(session, chunk).await {
+                Ok(messages) => messages,
+                Err(Stop::Mail(Error::Timeout)) if chunk.len() == 1 => {
+                    let given_up = self
+                        .give_up(session, connector, account, folder, validity, &chunk[0])
+                        .await?;
+                    match given_up {
+                        Some(count) => {
+                            inserted += count;
+                            continue;
+                        }
+                        None => return Ok(Synced::Skipped),
+                    }
+                }
+                Err(error) => return Err(error),
+            };
+            match self.commit_folder(folder.id, |s| s.mail_insert_messages(folder.id, &messages))? {
+                Some(count) => inserted += count,
+                // Removed by a check while it synced.
+                None => return Ok(Synced::Skipped),
+            }
         }
-        Ok(inserted)
+        Ok(Synced::Yes(inserted))
+    }
+
+    /// A message whose body did not arrive in time is stored as headers
+    /// only (`too_large`), so no later sync tries its body again: first a
+    /// row from the metadata alone, committed before anything else, then,
+    /// on a new session (the old one may be stuck in the middle of the
+    /// body), its `BODY.PEEK[HEADER]` fills the headers in. Returns `None`
+    /// when the folder is gone.
+    async fn give_up(
+        &self,
+        session: &mut ReadOnlySession,
+        connector: &Connector,
+        account: &Account<'_>,
+        folder: &SyncFolder,
+        validity: u32,
+        meta: &Meta,
+    ) -> Result<Option<usize>, Stop> {
+        let placeholder = NewMessage {
+            meta: meta.clone(),
+            parsed: parse::Parsed::default(),
+            too_large: true,
+        };
+        let Some(count) = self.commit_folder(folder.id, |s| {
+            s.mail_insert_messages(folder.id, std::slice::from_ref(&placeholder))
+        })?
+        else {
+            return Ok(None);
+        };
+        *session = login(connector, account).await?;
+        let examined = session.examine(&folder.name).await?;
+        if examined.uid_validity != Some(validity) {
+            // Renumbered meanwhile: the next sync resets the folder.
+            return Ok(Some(count));
+        }
+        match session
+            .bodies(&[meta.uid], Section::Header, HEADER_COST)
+            .await
+        {
+            Ok(found) => {
+                if let Some((_, raw)) = found.into_iter().next() {
+                    let parsed = parse::headers(&raw);
+                    self.commit_folder(folder.id, |s| {
+                        s.mail_set_headers(folder.id, meta.uid, &parsed)
+                    })?;
+                }
+            }
+            // Refused: the row keeps its metadata.
+            Err(Error::Server) => {}
+            Err(error) => return Err(error.into()),
+        }
+        Ok(Some(count))
     }
 
     /// Fetches and parses one chunk: whole messages, and the headers of
-    /// those over the size cap.
+    /// those over the size cap. Each reply may take longer the more the
+    /// chunk's messages announce (`session::body_deadline`).
     async fn fetch(
         &self,
         session: &mut ReadOnlySession,
@@ -190,16 +294,26 @@ impl Run<'_> {
         let too_large = |meta: &Meta| meta.size > self.limits.max_message;
         let mut messages = Vec::with_capacity(chunk.len());
         for (section, large) in [(Section::Whole, false), (Section::Header, true)] {
-            let mut uids: Vec<u32> = chunk
+            let wanted: Vec<&Meta> = chunk
                 .iter()
                 .filter(|meta| too_large(meta) == large)
-                .map(|meta| meta.uid)
                 .collect();
-            if uids.is_empty() {
+            if wanted.is_empty() {
                 continue;
             }
+            let announced: u64 = wanted
+                .iter()
+                .map(|meta| {
+                    if large {
+                        HEADER_COST
+                    } else {
+                        u64::from(meta.size)
+                    }
+                })
+                .sum();
+            let mut uids: Vec<u32> = wanted.iter().map(|meta| meta.uid).collect();
             uids.sort_unstable();
-            for (uid, raw) in session.bodies(&uids, section).await? {
+            for (uid, raw) in session.bodies(&uids, section, announced).await? {
                 let Some(meta) = chunk.iter().find(|meta| meta.uid == uid) else {
                     continue;
                 };
@@ -219,6 +333,22 @@ impl Run<'_> {
             }
         }
         Ok(messages)
+    }
+
+    /// [`Self::commit`] for one folder: `None`, writing nothing, when the
+    /// folder is gone (a check removed it while the sync ran).
+    fn commit_folder<T>(
+        &self,
+        folder: i64,
+        write: impl FnOnce(&Store) -> Result<T, String>,
+    ) -> Result<Option<T>, Stop> {
+        self.commit(|s| {
+            if s.mail_folder_exists(folder)? {
+                write(s).map(Some)
+            } else {
+                Ok(None)
+            }
+        })
     }
 
     fn check(&self) -> Result<(), Stop> {
@@ -243,6 +373,19 @@ impl Run<'_> {
     }
 }
 
+/// How one folder's sync ended.
+enum Synced {
+    /// Opened and synced; this many new messages stored.
+    Yes(usize),
+    /// Refused, without UIDVALIDITY, or removed meanwhile: left as stored.
+    Skipped,
+}
+
+async fn login(connector: &Connector, account: &Account<'_>) -> Result<ReadOnlySession, Stop> {
+    let stream = connector.connect(account.preset).await?;
+    Ok(ReadOnlySession::login(stream, account.address, account.password).await?)
+}
+
 /// The first day of the window that ends `today`.
 pub fn window_start(today: jiff::civil::Date) -> jiff::civil::Date {
     today
@@ -262,7 +405,17 @@ fn chunks<'a>(missing: &'a [Meta], limits: &Limits) -> Vec<&'a [Meta]> {
             u64::from(meta.size)
         };
         let count = index - start;
-        if count > 0 && (count == limits.chunk_messages || bytes + cost > limits.chunk_bytes) {
+        let alone = meta.size > limits.single_message && meta.size <= limits.max_message;
+        let after_alone = count == 1 && {
+            let previous = &missing[start];
+            previous.size > limits.single_message && previous.size <= limits.max_message
+        };
+        if count > 0
+            && (alone
+                || after_alone
+                || count == limits.chunk_messages
+                || bytes + cost > limits.chunk_bytes)
+        {
             chunks.push(&missing[start..index]);
             start = index;
             bytes = 0;
@@ -308,6 +461,7 @@ mod tests {
             chunk_messages: 3,
             chunk_bytes: 1_000,
             max_message: 600,
+            single_message: 600,
         };
         let missing = [
             meta(9, 100),
@@ -325,6 +479,17 @@ mod tests {
         // 9-7 hit the count; 6 then 5 (headers only, 64 KiB) exceeds the
         // bytes alone and goes on its own; 4 and 3 fit together.
         assert_eq!(sizes, [vec![9, 8, 7], vec![6], vec![5], vec![4, 3]]);
+        // A message over the single-message size goes on its own.
+        let limits = Limits {
+            single_message: 300,
+            ..limits
+        };
+        let missing = [meta(9, 100), meta(8, 400), meta(7, 100), meta(6, 100)];
+        let sizes: Vec<Vec<u32>> = chunks(&missing, &limits)
+            .iter()
+            .map(|chunk| chunk.iter().map(|meta| meta.uid).collect())
+            .collect();
+        assert_eq!(sizes, [vec![9], vec![8], vec![7, 6]]);
     }
 
     #[test]

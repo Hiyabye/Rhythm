@@ -905,3 +905,29 @@ fn manifest_that_inflates_past_its_declared_size_is_rejected() {
     // guards the outcome; the explicit `take` is defense in depth.
     assert!(read_manifest(&mut archive).is_err());
 }
+
+#[test]
+fn stripping_mail_from_a_profile_that_never_used_it_writes_nothing() {
+    let workspace = tempfile::tempdir().unwrap();
+    let store = crate::storage::Store::open(&workspace.path().join("live.sqlite3")).unwrap();
+    let snapshot = workspace.path().join("snapshot.sqlite3");
+    store.backup_to(&snapshot).unwrap();
+    let pages = |path: &Path| {
+        let connection = rusqlite::Connection::open(path).unwrap();
+        let count = |pragma: &str| -> i64 {
+            connection
+                .query_row(&format!("PRAGMA {pragma}"), [], |row| row.get(0))
+                .unwrap()
+        };
+        (count("page_count"), count("freelist_count"))
+    };
+    let before = (fs::read(&snapshot).unwrap(), pages(&snapshot));
+    strip_mail(&snapshot).unwrap();
+    let after = (fs::read(&snapshot).unwrap(), pages(&snapshot));
+    // No VACUUM and no rewrite: the same pages and bytes, apart from the
+    // 100-byte file header, whose change counters the empty transaction
+    // moves.
+    assert_eq!(before.1, after.1);
+    assert_eq!(before.0.len(), after.0.len());
+    assert_eq!(before.0[100..], after.0[100..]);
+}

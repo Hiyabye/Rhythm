@@ -100,11 +100,23 @@ pub struct ReadOnlySession {
 /// the reply type, so this cannot be a method.)
 macro_rules! next_response {
     ($session:expr) => {
-        bounded($session.inner.read_response())
-            .await?
+        next_response!($session, COMMAND_TIMEOUT)
+    };
+    ($session:expr, $deadline:expr) => {
+        timeout($deadline, $session.inner.read_response())
+            .await
+            .map_err(|_| Error::Timeout)?
             .map_err(|_| Error::Disconnected)?
             .ok_or(Error::Disconnected)?
     };
+}
+
+/// The longest one reply of a body FETCH may take: the command timeout plus
+/// the announced size of the fetched messages at 64 KiB/s (about 190 s for
+/// a 10 MiB message), so a large message on a slow link can finish while a
+/// server that stops sending is still given up on.
+pub fn body_deadline(announced_bytes: u64) -> std::time::Duration {
+    COMMAND_TIMEOUT + std::time::Duration::from_secs(announced_bytes / (64 * 1024))
 }
 
 impl ReadOnlySession {
@@ -227,7 +239,8 @@ impl ReadOnlySession {
     /// the server no longer has is simply missing from the result.
     pub async fn metadata(&mut self, uids: &[u32]) -> Result<Vec<Meta>, Error> {
         let mut found = Vec::with_capacity(uids.len());
-        self.fetch(uids, "(UID FLAGS INTERNALDATE RFC822.SIZE)", |attributes| {
+        let query = "(UID FLAGS INTERNALDATE RFC822.SIZE)";
+        self.fetch(uids, query, COMMAND_TIMEOUT, |attributes| {
             let mut meta = Meta {
                 uid: 0,
                 flags: Vec::new(),
@@ -254,17 +267,21 @@ impl ReadOnlySession {
     }
 
     /// One `BODY.PEEK` section of each of `uids` (sorted), as raw bytes.
+    /// Each reply may take [`body_deadline`] of `announced_bytes`, the sum
+    /// of the messages' RFC822.SIZE (or a header estimate).
     pub async fn bodies(
         &mut self,
         uids: &[u32],
         section: Section,
+        announced_bytes: u64,
     ) -> Result<Vec<(u32, Vec<u8>)>, Error> {
         let query = match section {
             Section::Whole => "(UID BODY.PEEK[])",
             Section::Header => "(UID BODY.PEEK[HEADER])",
         };
         let mut found = Vec::with_capacity(uids.len());
-        self.fetch(uids, query, |attributes| {
+        let deadline = body_deadline(announced_bytes);
+        self.fetch(uids, query, deadline, |attributes| {
             let mut uid = 0;
             let mut body = None;
             for attribute in attributes {
@@ -294,13 +311,14 @@ impl ReadOnlySession {
     }
 
     /// Runs `UID FETCH <uids> <query>` and hands each FETCH reply's
-    /// attributes to `each`. Each reply must arrive within the command
-    /// timeout; a FETCH the server sends on its own (a flag change of
+    /// attributes to `each`. Each reply must arrive within `deadline`; a
+    /// FETCH the server sends on its own (a flag change of
     /// another message) is filtered by the caller's UID check.
     async fn fetch(
         &mut self,
         uids: &[u32],
         query: &str,
+        deadline: std::time::Duration,
         mut each: impl FnMut(&[AttributeValue<'_>]),
     ) -> Result<(), Error> {
         if uids.is_empty() {
@@ -311,7 +329,7 @@ impl ReadOnlySession {
             .await?
             .map_err(command_error)?;
         loop {
-            let response = next_response!(self);
+            let response = next_response!(self, deadline);
             match response.parsed() {
                 Response::Fetch(_, attributes) => each(attributes),
                 other => {

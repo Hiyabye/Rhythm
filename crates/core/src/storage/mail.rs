@@ -260,7 +260,7 @@ impl Store {
 
     /// Starts a folder over under a new UIDVALIDITY: every stored UID is
     /// meaningless now, so its messages go.
-    pub fn mail_reset_folder(&self, folder_id: i64, uid_validity: u32) -> Result<(), String> {
+    fn mail_reset_folder_inner(&self, folder_id: i64, uid_validity: u32) -> Result<(), String> {
         let transaction = self
             .connection
             .unchecked_transaction()
@@ -284,7 +284,7 @@ impl Store {
     /// reported: rows whose UID is not in `window` (expunged or older than
     /// the window) go, and the others take their current flags. Returns how
     /// many rows went.
-    pub fn mail_apply_window(&self, folder_id: i64, window: &[Meta]) -> Result<usize, String> {
+    fn mail_apply_window_inner(&self, folder_id: i64, window: &[Meta]) -> Result<usize, String> {
         let run = || -> rusqlite::Result<usize> {
             let transaction = self.connection.unchecked_transaction()?;
             let keep: HashSet<u32> = window.iter().map(|meta| meta.uid).collect();
@@ -566,7 +566,7 @@ impl Store {
 
     /// Deletes the account with its folders and messages; false when it was
     /// already gone.
-    pub fn mail_remove_account(&self, id: i64) -> Result<bool, String> {
+    fn mail_remove_account_inner(&self, id: i64) -> Result<bool, String> {
         self.connection
             .execute("DELETE FROM mail_accounts WHERE id=?1", [id])
             .map(|deleted| deleted == 1)
@@ -576,7 +576,7 @@ impl Store {
     /// Records a check that logged in and listed `folders`: folders keep
     /// their sync state by name, gone ones are removed with their messages,
     /// and the last error clears.
-    pub fn mail_record_check(&self, id: i64, folders: &[Folder]) -> Result<(), String> {
+    fn mail_record_check_inner(&self, id: i64, folders: &[Folder]) -> Result<(), String> {
         let transaction = self
             .connection
             .unchecked_transaction()
@@ -628,6 +628,89 @@ impl Store {
             )
             .map_err(|e| e.to_string())?;
         Ok(())
+    }
+}
+
+/// Mail deletes zero what they free (`secure_delete`), so a message that left
+/// the window or an account that was removed leaves no bytes in the file,
+/// and so none in a backup's copy of it (#586).
+impl Store {
+    /// `mail_reset_folder_inner` with freed pages zeroed.
+    pub fn mail_reset_folder(&self, folder_id: i64, uid_validity: u32) -> Result<(), String> {
+        self.securely(|| self.mail_reset_folder_inner(folder_id, uid_validity))
+    }
+
+    /// `mail_apply_window_inner` with freed pages zeroed.
+    pub fn mail_apply_window(&self, folder_id: i64, window: &[Meta]) -> Result<usize, String> {
+        self.securely(|| self.mail_apply_window_inner(folder_id, window))
+    }
+
+    /// `mail_remove_account_inner` with freed pages zeroed.
+    pub fn mail_remove_account(&self, id: i64) -> Result<bool, String> {
+        self.securely(|| self.mail_remove_account_inner(id))
+    }
+
+    /// `mail_record_check_inner` with freed pages zeroed.
+    pub fn mail_record_check(&self, id: i64, folders: &[Folder]) -> Result<(), String> {
+        self.securely(|| self.mail_record_check_inner(id, folders))
+    }
+
+    /// Runs `delete` with `secure_delete` on, then restores the setting.
+    fn securely<T>(&self, delete: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
+        let previous: i64 = self
+            .connection
+            .query_row("PRAGMA secure_delete", [], |row| row.get(0))
+            .map_err(|e| e.to_string())?;
+        self.connection
+            .execute_batch("PRAGMA secure_delete=ON")
+            .map_err(|e| e.to_string())?;
+        let result = delete();
+        let restored = self
+            .connection
+            .execute_batch(&format!("PRAGMA secure_delete={previous}"))
+            .map_err(|e| e.to_string());
+        let value = result?;
+        restored?;
+        Ok(value)
+    }
+
+    /// Whether a folder still exists: a check may remove it while a sync
+    /// runs.
+    pub fn mail_folder_exists(&self, folder_id: i64) -> Result<bool, String> {
+        self.connection
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM mail_folders WHERE id=?1)",
+                [folder_id],
+                |row| row.get(0),
+            )
+            .map_err(|e| e.to_string())
+    }
+
+    /// Fills in the headers of a message stored from its metadata alone
+    /// (its body did not arrive in time).
+    pub fn mail_set_headers(
+        &self,
+        folder_id: i64,
+        uid: u32,
+        parsed: &Parsed,
+    ) -> Result<(), String> {
+        self.connection
+            .execute(
+                "UPDATE mail_messages SET message_id=?3,subject=?4,from_address=?5,
+                   to_addresses=?6,sent_at=?7
+                 WHERE folder_id=?1 AND uid=?2",
+                params![
+                    folder_id,
+                    uid,
+                    parsed.message_id,
+                    parsed.subject,
+                    parsed.from,
+                    parsed.to,
+                    parsed.sent_at
+                ],
+            )
+            .map(|_| ())
+            .map_err(|e| e.to_string())
     }
 }
 

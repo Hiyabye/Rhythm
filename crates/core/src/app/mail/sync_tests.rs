@@ -6,7 +6,7 @@ use super::SyncOutcome;
 use crate::{
     extensions::EMAIL,
     mail::{
-        fake::{Commands, Mailbox, Mailboxes, Message, Script},
+        fake::{Commands, Mailbox, Message, Script},
         Connector, Error,
     },
 };
@@ -294,6 +294,12 @@ async fn a_second_sync_waits_for_nothing_and_a_disable_stops_the_first() {
         tokio::time::sleep(Duration::from_millis(5)).await;
     }
     assert_eq!(app.mail().sync(None).await, Ok(SyncOutcome::AlreadyRunning));
+    // A check would open a second session and replace folders under the
+    // sync: refused while it runs.
+    assert_eq!(
+        app.mail().check_account(1).await.err().as_deref(),
+        Some("메일을 받는 중입니다. 끝난 뒤 다시 확인해 주세요.")
+    );
     // The disable cancels the sync and returns only after it ended.
     app.settings().set_extension(EMAIL, false).await.unwrap();
     assert!(!app.mail.sync.running());
@@ -302,6 +308,54 @@ async fn a_second_sync_waits_for_nothing_and_a_disable_stops_the_first() {
         Some("메일 동기화를 멈췄습니다.")
     );
     app.shutdown().await;
+}
+
+#[tokio::test]
+async fn exit_cancels_a_running_sync_and_refuses_a_late_one() {
+    let directory = tempfile::tempdir().unwrap();
+    let hang = Arc::new(AtomicBool::new(false));
+    let hanging = hang.clone();
+    let connects = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let counted = connects.clone();
+    let script = naver(korean_inbox());
+    let connector = Connector::scripted(move |_| {
+        counted.fetch_add(1, Ordering::SeqCst);
+        let stream =
+            (!hanging.load(Ordering::SeqCst)).then(|| script.clone().spawn(Commands::default()));
+        Box::pin(async move {
+            match stream {
+                Some(stream) => Ok(stream),
+                None => std::future::pending().await,
+            }
+        })
+    });
+    let (app, _) = with_account(directory.path(), connector).await;
+    let app = Arc::new(app);
+    hang.store(true, Ordering::SeqCst);
+    let running = tokio::spawn({
+        let app = app.clone();
+        async move { app.mail().sync(None).await }
+    });
+    while !app.mail.sync.running() {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    // Shutdown cancels the hanging sync instead of waiting for it.
+    tokio::time::timeout(Duration::from_secs(5), app.shutdown())
+        .await
+        .expect("exit does not wait for a full sync");
+    assert!(running.await.unwrap().is_err());
+    let before = connects.load(Ordering::SeqCst);
+    // A sync that comes after exit began is refused before it connects,
+    // also one that already got past the handle's own check (the loop's
+    // path): the flag is checked again under the Store lock after `begin`.
+    assert_eq!(
+        app.mail().sync(None).await.err().as_deref(),
+        Some(crate::operation_gate::EXITING)
+    );
+    let late = super::sync_accounts(&app.mail, &app.store, &AtomicBool::new(true), None).await;
+    assert_eq!(late.err().as_deref(), Some(crate::operation_gate::EXITING));
+    assert_eq!(connects.load(Ordering::SeqCst), before);
+    assert!(!app.mail.sync.running());
 }
 
 fn mail_loop_running(app: &App) -> bool {
@@ -394,26 +448,77 @@ fn contains(haystack: &[u8], needle: &str) -> bool {
 
 #[tokio::test]
 async fn backups_strip_stored_mail_and_a_restore_keeps_accounts_and_settings() {
+    const AGED: &str = "AGED-OUT-MARKER-77341";
+    const REMOVED: &str = "REMOVED-ACCOUNT-MARKER-90215";
     let directory = tempfile::tempdir().unwrap();
     let file = directory.path().join("profile.rhythm-backup");
-    let mailboxes: Mailboxes;
-    let (connector, _) = {
-        let script = naver(korean_inbox());
-        mailboxes = script.mailboxes.clone();
-        script.connector()
-    };
+    let naver_script = naver(korean_inbox());
+    let mailboxes = naver_script.mailboxes.clone();
+    let gmail_script = Script::gmail_korean();
+    for (name, messages) in [
+        (
+            "INBOX",
+            vec![Message::new(
+                1,
+                today(),
+                raw("gmail", "g@example.com", REMOVED),
+            )],
+        ),
+        ("[Gmail]/&vPSwuNO4ycDVaA-", Vec::new()),
+        ("[Gmail]/&vMTUXNO4ycDVaA-", Vec::new()),
+        ("[Gmail]/&yRHGlA-", Vec::new()),
+    ] {
+        gmail_script.mailboxes.set(
+            name,
+            Mailbox {
+                uid_validity: 1,
+                messages,
+            },
+        );
+    }
+    let connector = Connector::scripted(move |preset| {
+        let script = if preset.id == "gmail" {
+            gmail_script.clone()
+        } else {
+            naver_script.clone()
+        };
+        let stream = script.spawn(Commands::default());
+        Box::pin(async move { Ok(stream) })
+    });
     let (app, account) = with_account(directory.path(), connector.clone()).await;
+    let gmail = app
+        .mail()
+        .add_account("gmail", "me@gmail.com", "app-pw")
+        .await
+        .unwrap();
     let mut marked = Message::new(
         4,
         today(),
         raw(&format!("{MARKER} subject"), "x@example.com", "plain"),
     );
     marked.flags = vec!["\\Flagged"];
-    mailboxes.change("INBOX", |inbox| inbox.messages.push(marked));
+    mailboxes.change("INBOX", |inbox| {
+        inbox.messages.push(marked);
+        inbox.messages.push(Message::new(
+            5,
+            today(),
+            raw("old news", "o@example.com", AGED),
+        ));
+    });
     accounts(app.mail().sync(None).await.unwrap());
     app.mail().set_auto_sync(true).await.unwrap();
     // The live database holds the marker (in the message and its index).
     assert_eq!(app.mail().search(MARKER, 10).await.unwrap().len(), 2);
+    assert_eq!(app.mail().search(AGED, 10).await.unwrap().len(), 1);
+    assert_eq!(app.mail().search(REMOVED, 10).await.unwrap().len(), 1);
+    // One message ages out of the window and one account is removed before
+    // the backup: their bytes were zeroed in the live store when deleted.
+    let long_ago = today() - jiff::Span::new().days(120);
+    mailboxes.change("INBOX", |inbox| inbox.messages[4].day = long_ago);
+    accounts(app.mail().sync(Some(account)).await.unwrap());
+    assert!(app.mail().search(AGED, 10).await.unwrap().is_empty());
+    app.mail().remove_account(gmail.id).await.unwrap();
+    assert!(app.mail().search(REMOVED, 10).await.unwrap().is_empty());
 
     app.backup()
         .create(file.clone(), "mail-backup".into())
@@ -421,6 +526,14 @@ async fn backups_strip_stored_mail_and_a_restore_keeps_accounts_and_settings() {
         .unwrap();
     let database = backup_database(&file);
     assert!(!contains(&database, MARKER), "a message is in the backup");
+    assert!(
+        !contains(&database, AGED),
+        "an aged-out message is in the backup"
+    );
+    assert!(
+        !contains(&database, REMOVED),
+        "a removed account's mail is in the backup"
+    );
     assert!(!contains(&database, "금요일까지 제출"));
     assert!(!contains(&database, "kim@example.com"));
     // Accounts and folders are there.

@@ -4,8 +4,9 @@
 use super::{
     fake::{entry, Commands, Mailbox, Mailboxes, Message, Script},
     presets::find,
+    session::{Folder, Role},
     sync::{window_start, Account, Limits, Run, Stop},
-    Connector,
+    Connector, Error,
 };
 use crate::{
     extensions::EMAIL,
@@ -416,9 +417,134 @@ async fn a_connection_dropped_mid_folder_fails_the_account_without_storing() {
         ..Script::accepting(vec![entry("", "INBOX")])
     };
     let setup = setup(script, vec![message(1, RECENT)], Vec::new());
-    assert_eq!(
-        setup.sync().await,
-        Err(Stop::Mail(super::Error::Disconnected))
-    );
+    assert_eq!(setup.sync().await, Err(Stop::Mail(Error::Disconnected)));
     assert!(setup.uids("INBOX").is_empty());
+}
+
+impl Setup {
+    /// Serves the same folders from now on with another script's behavior.
+    fn serve(&mut self, mut script: Script) {
+        script.mailboxes = self.mailboxes.clone();
+        let (connector, commands) = script.connector();
+        self.connector = connector;
+        self.commands = commands;
+    }
+}
+
+#[tokio::test]
+async fn a_folder_the_server_refuses_to_open_is_skipped_with_its_rows_kept() {
+    let mut setup = setup(
+        Script::gmail_korean(),
+        vec![message(1, RECENT), message(2, RECENT)],
+        vec![message(5, RECENT)],
+    );
+    assert_eq!(setup.sync().await, Ok(3));
+    setup
+        .mailboxes
+        .change("INBOX", |inbox| inbox.messages.push(message(3, TODAY)));
+    setup.mailboxes.change("[Gmail]/&vPSwuNO4ycDVaA-", |sent| {
+        sent.messages.push(message(6, TODAY))
+    });
+    setup.serve(Script {
+        refuse_examine: vec!["INBOX"],
+        ..Script::gmail_korean()
+    });
+    // INBOX answers NO: skipped, its rows kept; the later Sent still syncs.
+    assert_eq!(setup.sync().await, Ok(1));
+    assert_eq!(setup.uids("INBOX"), [1, 2]);
+    assert_eq!(setup.uids("[Gmail]/&vPSwuNO4ycDVaA-"), [5, 6]);
+    assert_read_only(&setup.commands);
+
+    // Every folder refused: that is worth an error.
+    setup.serve(Script {
+        refuse_examine: vec![
+            "INBOX",
+            "[Gmail]/&vPSwuNO4ycDVaA-",
+            "[Gmail]/&vMTUXNO4ycDVaA-",
+            "[Gmail]/&yRHGlA-",
+        ],
+        ..Script::gmail_korean()
+    });
+    assert_eq!(setup.sync().await, Err(Stop::Mail(Error::NoFolder)));
+    assert_eq!(
+        Error::NoFolder.message(find("gmail").unwrap()),
+        "Gmail 서버가 메일함을 열어 주지 않았습니다. 잠시 뒤 다시 시도해 주세요."
+    );
+    assert_eq!(setup.uids("INBOX"), [1, 2]);
+}
+
+#[tokio::test]
+async fn a_folder_removed_by_a_check_mid_sync_is_skipped() {
+    let store_slot: Arc<Mutex<Option<(SharedStore, i64)>>> = Arc::default();
+    let hook_store = store_slot.clone();
+    let script = Script::gmail_korean().on_body_fetch(move |number| {
+        if number == 2 {
+            // A check that no longer lists INBOX replaces the folders.
+            let (store, account) = hook_store.lock().unwrap().clone().unwrap();
+            let sent = Folder {
+                name: "[Gmail]/&vPSwuNO4ycDVaA-".into(),
+                delimiter: Some("/".into()),
+                role: Some(Role::Sent),
+                selectable: true,
+            };
+            store
+                .lock()
+                .unwrap()
+                .mail_record_check(account, &[sent])
+                .unwrap();
+        }
+    });
+    let inbox = (1..=5).map(|uid| message(uid, RECENT)).collect();
+    let setup = setup(script, inbox, vec![message(9, RECENT)]);
+    *store_slot.lock().unwrap() = Some((setup.store.clone(), setup.account));
+    let limits = Limits {
+        chunk_messages: 2,
+        ..Limits::DEFAULT
+    };
+    // INBOX's second chunk finds its folder gone and stops quietly; Sent
+    // still syncs.
+    assert_eq!(setup.sync_with(limits, &CancelToken::new()).await, Ok(1));
+    assert_eq!(setup.uids("[Gmail]/&vPSwuNO4ycDVaA-"), [9]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_body_that_never_arrives_is_stored_as_headers_and_not_tried_again() {
+    let mut stuck = message(2, RECENT);
+    // Announced at 2 MiB: fetched on its own, with 30 s + 32 s per reply.
+    stuck.size = Some(2 * 1024 * 1024);
+    stuck.stall = true;
+    let setup = setup(
+        Script::gmail_korean(),
+        vec![message(1, RECENT), stuck, message(3, RECENT)],
+        Vec::new(),
+    );
+    let started = tokio::time::Instant::now();
+    assert_eq!(setup.sync().await, Ok(3));
+    let waited = started.elapsed();
+    assert!(waited >= std::time::Duration::from_secs(62), "{waited:?}");
+    assert!(waited < std::time::Duration::from_secs(90), "{waited:?}");
+    assert_eq!(setup.uids("INBOX"), [1, 2, 3]);
+    {
+        let store = setup.store.lock().unwrap();
+        let inbox = setup_folder(&store, setup.account, "INBOX");
+        let items = store.mail_messages(inbox, None, 10).unwrap();
+        let two = items.iter().find(|item| item.subject == "m2").unwrap();
+        assert!(two.too_large);
+        assert_eq!(two.from, "Kim <kim@example.com>");
+        assert_eq!(store.mail_message(two.id).unwrap().unwrap().body_text, "");
+    }
+    // The body fetch was given up once; the next sync does not ask again.
+    let fetches_of_two = |setup: &Setup| {
+        setup
+            .body_fetches()
+            .iter()
+            .filter(|set| set.as_str() == "2")
+            .count()
+    };
+    assert_eq!(fetches_of_two(&setup), 2, "the body, then the headers");
+    let started = tokio::time::Instant::now();
+    assert_eq!(setup.sync().await, Ok(0));
+    assert!(started.elapsed() < std::time::Duration::from_secs(1));
+    assert_eq!(fetches_of_two(&setup), 2);
+    assert_read_only(&setup.commands);
 }
