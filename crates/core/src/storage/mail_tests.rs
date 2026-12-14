@@ -322,3 +322,46 @@ fn a_profile_newer_than_047_is_refused() {
     drop(connection);
     assert!(Store::open(&path).is_err());
 }
+
+#[test]
+fn a_page_continues_after_its_cursor_even_when_that_row_was_deleted() {
+    let (_directory, store) = temp_store();
+    let account = store
+        .mail_add_account(
+            "naver",
+            "me@naver.com",
+            &[folder("INBOX", Some(Role::Inbox))],
+        )
+        .unwrap();
+    let inbox = account.folders[0].id;
+    for (uid, day) in [(1, 11), (2, 12), (3, 13), (4, 14)] {
+        store
+            .connection
+            .execute(
+                "INSERT INTO mail_messages(folder_id,uid,subject,received_at)
+                 VALUES(?1,?2,?3,?4)",
+                rusqlite::params![
+                    inbox,
+                    uid,
+                    format!("메일 {uid}"),
+                    format!("2026-12-{day}T00:00:00Z")
+                ],
+            )
+            .unwrap();
+    }
+    let subjects = |items: Vec<super::mail::MailMessageItem>| -> Vec<String> {
+        items.into_iter().map(|item| item.subject).collect()
+    };
+    let first = store.mail_messages(inbox, None, 2).unwrap();
+    let cursor = first[1].cursor();
+    assert_eq!(subjects(first), ["메일 4", "메일 3"]);
+    // The page's last row leaves (expunged by a sync) before 더 보기.
+    store
+        .connection
+        .execute("DELETE FROM mail_messages WHERE id=?1", [cursor.id])
+        .unwrap();
+    assert_eq!(
+        subjects(store.mail_messages(inbox, Some(&cursor), 2).unwrap()),
+        ["메일 2", "메일 1"]
+    );
+}

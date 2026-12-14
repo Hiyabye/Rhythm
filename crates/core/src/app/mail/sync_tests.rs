@@ -168,13 +168,16 @@ async fn an_explicit_sync_stores_mail_that_the_local_reads_return() {
         ]
     );
     let inbox = folders[0].id;
-    // Newest first (same INTERNALDATE: by id), paged by the last id.
+    // Newest first (same INTERNALDATE: by id), paged by the last row.
     let first = mail.messages(inbox, None, 2).await.unwrap();
     assert_eq!(
         first.iter().map(|m| m.subject.as_str()).collect::<Vec<_>>(),
         ["Weekly report", "점심 약속"]
     );
-    let next = mail.messages(inbox, Some(first[1].id), 2).await.unwrap();
+    let next = mail
+        .messages(inbox, Some(first[1].cursor()), 2)
+        .await
+        .unwrap();
     assert_eq!(next.len(), 1);
     assert_eq!(next[0].subject, "[공지] 과제 제출 안내");
     assert_eq!(next[0].from, "조교 <ta@sogang.ac.kr>");

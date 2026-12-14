@@ -15,7 +15,7 @@ use crate::{
     },
     operation_gate::{AdmissionGate, EXITING},
     storage::{
-        mail::{MailAccount, MailFolder, MailMessage, MailMessageItem, MailRecent},
+        mail::{MailAccount, MailCursor, MailFolder, MailMessage, MailMessageItem, MailRecent},
         with_store, SharedStore,
     },
 };
@@ -185,16 +185,19 @@ impl Mail<'_> {
     }
 
     /// A folder's messages, newest first: at most `limit` (1 to
-    /// [`MAX_PAGE`]) received before message `before`, or the newest.
+    /// [`MAX_PAGE`]) after `before` (the previous page's last row, which
+    /// may have been deleted since), or the newest.
     pub async fn messages(
         &self,
         folder_id: i64,
-        before: Option<i64>,
+        before: Option<MailCursor>,
         limit: u32,
     ) -> Result<Vec<MailMessageItem>, String> {
         let limit = page_limit(limit, MAX_PAGE)?;
         self.0
-            .with_extension(EMAIL, |s| s.mail_messages(folder_id, before, limit))
+            .with_extension(EMAIL, |s| {
+                s.mail_messages(folder_id, before.as_ref(), limit)
+            })
             .await
     }
 

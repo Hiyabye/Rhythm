@@ -46,6 +46,8 @@ use std::{
         Arc,
     },
 };
+pub(crate) use text::OnLink;
+pub(crate) use view::stored_body;
 
 actions!(reader, [CloseReader]);
 

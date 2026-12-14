@@ -18,11 +18,14 @@ use crate::{
     backup::BackupPane,
     calendar::{Calendar, CalendarEvent},
     clock::ClockFormat,
+    mail::MailPage,
     meals::MealsPage,
     motion::{self, Enter},
     nav::{Deferred, Page, Route},
     reader::{self, NoticeReader},
-    settings::{self, ai::AiPane, personalization::PersonalizationPane, TrashSelect},
+    settings::{
+        self, ai::AiPane, mail::MailPane, personalization::PersonalizationPane, TrashSelect,
+    },
     setup::{self, Setup},
     studium::StudiumPage,
     tasks::TasksPage,
@@ -113,6 +116,8 @@ pub(crate) struct MainWindow {
     personalization: Option<(Entity<PersonalizationPane>, Subscription)>,
     /// AI while its pane is open; dropping it ends its snapshot poll.
     ai: Option<(Entity<AiPane>, Subscription)>,
+    /// 메일 while its pane is open, read again at each opening.
+    mail_pane: Option<(Entity<MailPane>, Subscription)>,
     /// 게시판 or 사이버캠퍼스 while its pane is open; dropping them ends
     /// their polls.
     boards: Option<BoardPanes>,
@@ -151,6 +156,9 @@ pub(crate) struct MainWindow {
     studium: Option<(Entity<StudiumPage>, Subscription)>,
     /// 식단 reads the stored menu weeks on entry, only while shown.
     meals: Option<(Entity<MealsPage>, Subscription)>,
+    /// 메일 reads the stored accounts and messages on entry, only while
+    /// shown.
+    mail: Option<(Entity<MailPage>, Subscription)>,
     /// Where the page was scrolled when a row opened the reader.
     page_offset: Option<Point<Pixels>>,
     scroll: ScrollHandle,
@@ -195,6 +203,12 @@ impl MainWindow {
     #[cfg(test)]
     pub(crate) fn reader_for_test(&self) -> Option<Entity<NoticeReader>> {
         self.reader.as_ref().map(|(reader, _)| reader.clone())
+    }
+
+    /// The 메일 page while it shows.
+    #[cfg(test)]
+    pub(crate) fn mail_page_for_test(&self) -> Option<Entity<crate::mail::MailPage>> {
+        self.mail.as_ref().map(|(page, _)| page.clone())
     }
 
     /// The open list page, for view tests that hand it a page.
@@ -273,6 +287,7 @@ impl MainWindow {
             reveal_history: false,
             personalization: None,
             ai: None,
+            mail_pane: None,
             boards: None,
             busy: false,
             auto_trash: None,
@@ -298,6 +313,7 @@ impl MainWindow {
             tasks_page: None,
             studium: None,
             meals: None,
+            mail: None,
             page_offset: None,
             scroll,
             sidebar_scroll: ScrollHandle::new(),

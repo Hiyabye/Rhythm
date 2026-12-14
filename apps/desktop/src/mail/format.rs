@@ -1,0 +1,287 @@
+//! The 메일 page's and pane's wording: folder names, dates, sizes, row
+//! names and the result of a sync.
+
+use crate::clock::{self, ClockFormat};
+use jiff::{civil::Date, tz::TimeZone};
+use rhythm_core::{
+    app::SyncOutcome,
+    mail::{presets, session::Role},
+    storage::mail::{MailAccount, MailFolder, MailMessageItem},
+};
+
+/// Shown for a message without a subject or a sender.
+pub(crate) const NO_SUBJECT: &str = "(제목 없음)";
+const NO_SENDER: &str = "(보낸 사람 없음)";
+
+/// The folder's name in the folder column: the Korean name of a role the
+/// sync reads, else the decoded name the server gave it.
+pub(crate) fn folder_name(folder: &MailFolder) -> String {
+    match folder.role {
+        Some(Role::Inbox) => "받은편지함".into(),
+        Some(Role::Sent) => "보낸편지함".into(),
+        Some(Role::Archive) => "보관함".into(),
+        Some(Role::Flagged) => "중요 편지함".into(),
+        _ => folder.display_name.clone(),
+    }
+}
+
+/// The folders the column lists: those a sync fetches, the inbox first and
+/// the others in the server's order.
+pub(crate) fn listed(account: &MailAccount) -> Vec<&MailFolder> {
+    let mut folders: Vec<&MailFolder> = account
+        .folders
+        .iter()
+        .filter(|folder| folder.synced && folder.selectable)
+        .collect();
+    folders.sort_by_key(|folder| folder.role != Some(Role::Inbox));
+    folders
+}
+
+/// The folder a page opens on: the first account's inbox, else its first
+/// listed folder.
+pub(crate) fn first_folder(accounts: &[MailAccount]) -> Option<i64> {
+    accounts
+        .iter()
+        .find_map(|account| listed(account).first().map(|folder| folder.id))
+}
+
+/// The service's Korean name.
+pub(crate) fn service(preset: &str) -> &str {
+    presets::find(preset).map_or(preset, |preset| preset.name)
+}
+
+/// A time in a list: the time alone today, the month and day this year,
+/// the whole date before.
+pub(crate) fn list_date(value: &str, clock: ClockFormat) -> String {
+    list_date_in(
+        value,
+        clock,
+        crate::clock::local_now().date(),
+        &TimeZone::system(),
+    )
+}
+
+fn list_date_in(value: &str, format: ClockFormat, today: Date, zone: &TimeZone) -> String {
+    let Some(local) = clock::local_time(value, zone) else {
+        return value.into();
+    };
+    if local.date() == today {
+        clock::time(local.time(), false, format)
+    } else if local.year() == today.year() {
+        format!("{}월 {}일", local.month(), local.day())
+    } else {
+        format!("{}년 {}월 {}일", local.year(), local.month(), local.day())
+    }
+}
+
+pub(crate) fn subject(item: &MailMessageItem) -> &str {
+    if item.subject.trim().is_empty() {
+        NO_SUBJECT
+    } else {
+        &item.subject
+    }
+}
+
+/// The sender's name without the address, or the address alone.
+pub(crate) fn sender(from: &str) -> &str {
+    let from = from.trim();
+    if from.is_empty() {
+        return NO_SENDER;
+    }
+    match from.split_once(" <") {
+        Some((name, _)) if !name.trim().is_empty() => name.trim().trim_matches('"'),
+        _ => from.trim_start_matches('<').trim_end_matches('>'),
+    }
+}
+
+/// A row's accessible name: the subject and the server's read state, as
+/// an archive row says its own.
+pub(crate) fn row_label(item: &MailMessageItem) -> String {
+    let state = if item.seen { "읽음" } else { "읽지 않음" };
+    format!("{} {state}", subject(item))
+}
+
+/// A row's description: sender, date and the marks the row shows.
+pub(crate) fn row_description(item: &MailMessageItem, clock: ClockFormat) -> String {
+    let mut parts = vec![
+        sender(&item.from).to_owned(),
+        list_date(&item.received_at, clock),
+    ];
+    if item.has_attachments {
+        parts.push("첨부 파일 있음".into());
+    }
+    if item.too_large {
+        parts.push(LARGE_MARK.into());
+    }
+    parts.join(" · ")
+}
+
+/// The row mark of a message whose body was not stored.
+pub(crate) const LARGE_MARK: &str = "큰 메일 · 머리글만 저장";
+
+/// The account row's state line: when it last synced, or that it has not.
+pub(crate) fn synced_line(account: &MailAccount, clock: ClockFormat) -> String {
+    let service = service(&account.preset);
+    match &account.synced_at {
+        Some(at) => format!(
+            "{service} · 마지막으로 받은 때 {}",
+            clock::archive_date(Some(at), Some(clock))
+        ),
+        None => format!("{service} · 아직 메일을 받지 않았습니다"),
+    }
+}
+
+/// What a finished 새로고침 says, and the accounts that failed with their
+/// Korean errors.
+pub(crate) fn sync_result(outcome: &SyncOutcome) -> (String, Vec<String>) {
+    match outcome {
+        SyncOutcome::AlreadyRunning => (ALREADY_RUNNING.into(), Vec::new()),
+        SyncOutcome::Done { accounts } => {
+            let errors: Vec<String> = accounts
+                .iter()
+                .filter_map(|account| {
+                    let error = account.error.as_ref()?;
+                    Some(format!("{}: {error}", account.address))
+                })
+                .collect();
+            let new: usize = accounts.iter().map(|account| account.new_messages).sum();
+            let finished = accounts.iter().filter(|a| a.error.is_none()).count();
+            let notice = match (finished, new) {
+                (0, _) if !accounts.is_empty() => "메일을 받지 못했습니다.".into(),
+                (_, 0) => "새 메일이 없습니다.".into(),
+                (_, new) => format!("새 메일 {new}통을 받았습니다."),
+            };
+            (notice, errors)
+        }
+    }
+}
+
+/// 새로고침 while another sync, explicit or automatic, already runs.
+pub(crate) const ALREADY_RUNNING: &str =
+    "이미 메일을 받고 있습니다. 잠시 뒤 다시 새로고침해 주세요.";
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rhythm_core::app::AccountSync;
+
+    fn account_sync(address: &str, new: usize, error: Option<&str>) -> AccountSync {
+        AccountSync {
+            account_id: 1,
+            address: address.into(),
+            new_messages: new,
+            error: error.map(Into::into),
+        }
+    }
+
+    fn folder(role: Option<Role>, name: &str, synced: bool) -> MailFolder {
+        MailFolder {
+            id: 1,
+            name: name.into(),
+            display_name: name.into(),
+            delimiter: Some("/".into()),
+            role,
+            selectable: true,
+            synced,
+            messages: 0,
+            unread: 0,
+        }
+    }
+
+    #[test]
+    fn roles_have_korean_names_and_other_folders_keep_theirs() {
+        assert_eq!(
+            folder_name(&folder(Some(Role::Inbox), "INBOX", true)),
+            "받은편지함"
+        );
+        assert_eq!(
+            folder_name(&folder(Some(Role::Sent), "Sent", true)),
+            "보낸편지함"
+        );
+        assert_eq!(
+            folder_name(&folder(Some(Role::Archive), "A", true)),
+            "보관함"
+        );
+        assert_eq!(
+            folder_name(&folder(Some(Role::Flagged), "F", true)),
+            "중요 편지함"
+        );
+        assert_eq!(
+            folder_name(&folder(None, "수업/자료구조", true)),
+            "수업/자료구조"
+        );
+    }
+
+    #[test]
+    fn only_synced_folders_are_listed_with_the_inbox_first() {
+        let mut sent = folder(Some(Role::Sent), "Sent", true);
+        sent.id = 2;
+        let mut inbox = folder(Some(Role::Inbox), "INBOX", true);
+        inbox.id = 3;
+        let mut trash = folder(Some(Role::Trash), "Trash", false);
+        trash.id = 4;
+        let account = MailAccount {
+            id: 1,
+            preset: "naver".into(),
+            address: "me@naver.com".into(),
+            created_at: String::new(),
+            checked_at: None,
+            synced_at: None,
+            last_error: None,
+            folders: vec![sent, trash, inbox],
+        };
+        let ids: Vec<i64> = listed(&account).iter().map(|folder| folder.id).collect();
+        assert_eq!(ids, [3, 2]);
+        assert_eq!(first_folder(&[account]), Some(3));
+        assert_eq!(first_folder(&[]), None);
+    }
+
+    #[test]
+    fn list_dates_shorten_with_recency() {
+        let seoul = TimeZone::fixed(jiff::tz::Offset::constant(9));
+        let today = jiff::civil::date(2026, 12, 14);
+        let at = |value| list_date_in(value, ClockFormat::Twelve, today, &seoul);
+        assert_eq!(at("2026-12-14T00:30:00Z"), "오전 9:30");
+        assert_eq!(at("2026-12-13T14:59:00Z"), "12월 13일");
+        assert_eq!(at("2026-12-13T15:00:00Z"), "오전 12:00");
+        assert_eq!(at("2026-11-02T03:00:00Z"), "11월 2일");
+        assert_eq!(at("2025-12-31T03:00:00Z"), "2025년 12월 31일");
+        assert_eq!(at("someday"), "someday");
+    }
+
+    #[test]
+    fn senders_are_shown_by_name() {
+        assert_eq!(sender("홍길동 <hong@sogang.ac.kr>"), "홍길동");
+        assert_eq!(sender("\"Sogang\" <a@b.kr>"), "Sogang");
+        assert_eq!(sender("<a@b.kr>"), "a@b.kr");
+        assert_eq!(sender("a@b.kr"), "a@b.kr");
+        assert_eq!(sender(" "), NO_SENDER);
+    }
+
+    #[test]
+    fn a_sync_says_what_came_and_which_accounts_failed() {
+        assert_eq!(
+            sync_result(&SyncOutcome::AlreadyRunning),
+            (ALREADY_RUNNING.into(), vec![])
+        );
+        let done = |accounts| SyncOutcome::Done { accounts };
+        assert_eq!(
+            sync_result(&done(vec![account_sync("a@naver.com", 3, None)])).0,
+            "새 메일 3통을 받았습니다."
+        );
+        assert_eq!(
+            sync_result(&done(vec![account_sync("a@naver.com", 0, None)])).0,
+            "새 메일이 없습니다."
+        );
+        let (notice, errors) = sync_result(&done(vec![
+            account_sync("a@naver.com", 2, None),
+            account_sync("b@gmail.com", 0, Some("Gmail 서버에 연결하지 못했습니다.")),
+        ]));
+        assert_eq!(notice, "새 메일 2통을 받았습니다.");
+        assert_eq!(errors, ["b@gmail.com: Gmail 서버에 연결하지 못했습니다."]);
+        let (notice, errors) =
+            sync_result(&done(vec![account_sync("b@gmail.com", 0, Some("실패"))]));
+        assert_eq!(notice, "메일을 받지 못했습니다.");
+        assert_eq!(errors.len(), 1);
+    }
+}

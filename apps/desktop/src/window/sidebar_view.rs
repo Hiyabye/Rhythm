@@ -503,6 +503,7 @@ fn page_icon(page: Page) -> Name {
         Page::Bookmark => Name::Bookmark,
         Page::Opportunities => Name::Opportunities,
         Page::Tasks => Name::Tasks,
+        Page::Mail => Name::Mail,
         Page::Calendar => Name::Calendar,
         Page::Studium => Name::Boards,
         Page::Meals => Name::Meals,

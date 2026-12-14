@@ -639,6 +639,7 @@ mod calendar;
 mod calendar_coverage;
 mod failures;
 mod lists;
+mod mail;
 mod navigation;
 mod notice_reader;
 mod pages;

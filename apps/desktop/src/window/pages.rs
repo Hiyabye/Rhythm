@@ -6,6 +6,7 @@ use crate::{
     a11y,
     archive::{self, ArchiveList, ListEvent},
     calendar::TodoPrefill,
+    mail::{MailEvent, MailPage},
     meals::{MealsEvent, MealsPage},
     nav::{self, Link, Page, Pane},
     reader::{NoticeReader, ReaderEvent},
@@ -299,6 +300,22 @@ impl MainWindow {
         page.update(cx, |page, cx| page.set_context(notices, clock, cx));
     }
 
+    pub(super) fn sync_mail(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.page != Page::Mail || self.snapshot.is_none() || self.reader.is_some() {
+            self.mail = None;
+            return;
+        }
+        let clock = self.clock();
+        let (page, _) = self.mail.get_or_insert_with(|| {
+            let page = cx.new(|cx| MailPage::new(clock, window, cx));
+            let subscription = cx.subscribe(&page, |this, _, event, cx| match event {
+                MailEvent::Settings => this.open_settings(Pane::Mail, cx),
+            });
+            (page, subscription)
+        });
+        page.update(cx, |page, cx| page.set_context(clock, cx));
+    }
+
     /// Opens a page from the sidebar, optionally scoped to a board, group or
     /// course; it starts with no filters.
     pub(crate) fn navigate(
@@ -316,6 +333,9 @@ impl MainWindow {
         }
         if page != Page::Meals {
             self.meals = None;
+        }
+        if page != Page::Mail {
+            self.mail = None;
         }
         self.page = page;
         self.notice = None;
@@ -387,6 +407,8 @@ impl MainWindow {
                 targets.push(today.read(cx).heading_focus());
             } else if self.page == Page::Calendar {
                 targets.push(self.calendar.read(cx).day_heading());
+            } else if let (Page::Mail, Some((mail, _))) = (self.page, &self.mail) {
+                targets.push(mail.read(cx).heading_focus());
             }
         }
         targets.push(self.main_focus.clone());

@@ -122,9 +122,11 @@ impl MainWindow {
         self.sync_tasks_page(cx);
         self.sync_studium(window, cx);
         self.sync_meals(cx);
+        self.sync_mail(window, cx);
         self.sync_proactive(cx);
         self.sync_personalization(window, cx);
         self.sync_ai(cx);
+        self.sync_mail_pane(window, cx);
         self.sync_boards(cx);
         self.apply_focus(window, cx);
         let calendar_visible = self.page == Page::Calendar && self.snapshot.is_some();
@@ -158,6 +160,9 @@ impl MainWindow {
                 .into_any_element(),
             (Page::Meals, None, None) => div()
                 .children(self.meals.as_ref().map(|(page, _)| page.clone()))
+                .into_any_element(),
+            (Page::Mail, None, None) => div()
+                .children(self.mail.as_ref().map(|(page, _)| page.clone()))
                 .into_any_element(),
             // `sync_list` has made the list of every list page.
             (
@@ -308,8 +313,10 @@ impl MainWindow {
         self.tasks_page = None;
         self.studium = None;
         self.meals = None;
+        self.mail = None;
         self.proactive = None;
         self.ai = None;
+        self.mail_pane = None;
         self.boards = None;
         self.personalization = None;
         let clock = self.clock();

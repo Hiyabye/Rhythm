@@ -13,6 +13,7 @@ pub(crate) enum Page {
     Bookmark,
     Opportunities,
     Tasks,
+    Mail,
     Calendar,
     Studium,
     Meals,
@@ -26,6 +27,7 @@ pub(crate) enum Pane {
     General,
     Boards,
     Cybercampus,
+    Mail,
     Personalization,
     Ai,
     Notifications,
@@ -47,7 +49,7 @@ const fn item<T>(id: T, label: &'static str, extension: Option<&'static str>) ->
     }
 }
 
-pub(crate) const NAVIGATION: [Item<Page>; 10] = [
+pub(crate) const NAVIGATION: [Item<Page>; 11] = [
     item(Page::Today, "오늘", None),
     item(Page::Inbox, "받은 소식", Some("sogang_notices")),
     item(Page::Search, "검색", Some("search")),
@@ -55,6 +57,8 @@ pub(crate) const NAVIGATION: [Item<Page>; 10] = [
     // AI categories with the deadlines found in each notice (#87).
     item(Page::Opportunities, "기회", Some("ai")),
     item(Page::Tasks, "과제·마감", Some("cybercampus")),
+    // The user's own mail accounts, read-only (#586).
+    item(Page::Mail, "메일", Some("email")),
     item(Page::Calendar, "캘린더", Some("calendar")),
     item(Page::Studium, "열람실", Some("studium")),
     // The dormitory menu from the feed (#318).
@@ -63,11 +67,12 @@ pub(crate) const NAVIGATION: [Item<Page>; 10] = [
     item(Page::Trash, "휴지통", None),
 ];
 
-pub(crate) const SETTINGS_PANES: [Item<Pane>; 9] = [
+pub(crate) const SETTINGS_PANES: [Item<Pane>; 10] = [
     item(Pane::Extensions, "확장 기능", None),
     item(Pane::General, "일반", None),
     item(Pane::Boards, "게시판", Some("sogang_notices")),
     item(Pane::Cybercampus, "사이버캠퍼스", Some("cybercampus")),
+    item(Pane::Mail, "메일", Some("email")),
     item(Pane::Personalization, "개인화", Some("recommendations")),
     item(Pane::Ai, "AI", Some("ai")),
     item(Pane::Notifications, "알림·백그라운드", Some("proactive")),
@@ -327,8 +332,7 @@ mod tests {
                 &[Page::Tasks, Page::Trash],
                 &[Pane::Cybercampus],
             ),
-            // The 메일 page and settings pane arrive with #586 PR 3.
-            ("email", &[], &[]),
+            ("email", &[Page::Mail], &[Pane::Mail]),
             ("search", &[Page::Search], &[]),
             ("saved", &[Page::Bookmark], &[]),
             ("recommendations", &[], &[Pane::Personalization]),
