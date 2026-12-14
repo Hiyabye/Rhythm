@@ -49,9 +49,10 @@ impl Error {
                 "{name} 주소나 {}가 맞지 않습니다. {}",
                 preset.password_label, preset.hint
             ),
-            Self::ImapDisabled => {
-                format!("{name}에서 IMAP 사용이 꺼져 있습니다. {}", preset.guide)
-            }
+            Self::ImapDisabled => match preset.imap_hint {
+                Some(hint) => format!("{name}에서 IMAP 사용이 꺼져 있습니다. {hint}"),
+                None => format!("{name}에서 IMAP 사용이 꺼져 있습니다."),
+            },
             Self::Connection => {
                 format!("{name} 서버에 연결하지 못했습니다. 인터넷 연결을 확인해 주세요.")
             }

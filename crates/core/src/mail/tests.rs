@@ -134,10 +134,34 @@ async fn imap_turned_off_says_how_to_turn_it_on() {
     let (session, _) = login(script).await;
     let error = session.err().unwrap();
     assert_eq!(error, Error::ImapDisabled);
-    let naver = find("naver").unwrap();
-    assert!(error
-        .message(naver)
-        .starts_with("네이버 메일에서 IMAP 사용이 꺼져 있습니다. 네이버 ID의 보안 설정에서"));
+    let message = |id| error.message(find(id).unwrap());
+    assert_eq!(
+        message("gmail"),
+        "Gmail에서 IMAP 사용이 꺼져 있습니다. Gmail 설정의 전달 및 POP/IMAP에서 IMAP 사용을 켜 주세요."
+    );
+    assert_eq!(
+        message("naver"),
+        "네이버 메일에서 IMAP 사용이 꺼져 있습니다. 네이버 메일 환경설정의 POP3/IMAP 설정에서 IMAP/SMTP 사용을 켜 주세요."
+    );
+    assert_eq!(
+        message("daum"),
+        "다음 메일에서 IMAP 사용이 꺼져 있습니다. 다음 메일 환경설정의 IMAP/POP3 설정에서 IMAP 사용을 켜 주세요."
+    );
+    // The school server has no switch the user can turn on.
+    assert_eq!(
+        message("sogang"),
+        "서강대학교 메일에서 IMAP 사용이 꺼져 있습니다."
+    );
+}
+
+#[tokio::test]
+async fn a_korean_refusal_naming_the_imap_user_is_a_wrong_password() {
+    let script = Script {
+        login: Login::No("[AUTHENTICATIONFAILED] IMAP 사용자 인증에 실패했습니다".into()),
+        ..Script::naver_english()
+    };
+    let (session, _) = login(script).await;
+    assert_eq!(session.err(), Some(Error::Auth));
 }
 
 #[tokio::test]
@@ -200,4 +224,23 @@ async fn a_huge_folder_list_is_refused() {
     );
     let (session, _) = login(script).await;
     assert_eq!(session.unwrap().folders().await, Err(Error::Server));
+}
+
+#[tokio::test]
+async fn folder_names_over_the_length_cap_are_skipped() {
+    let longest: &'static str =
+        Box::leak("L".repeat(super::session::MAX_NAME_BYTES).into_boxed_str());
+    let too_long: &'static str = Box::leak(
+        "X".repeat(super::session::MAX_NAME_BYTES + 1)
+            .into_boxed_str(),
+    );
+    let script = Script::accepting(vec![
+        super::fake::entry("", "INBOX"),
+        super::fake::entry("", too_long),
+        super::fake::entry("", longest),
+    ]);
+    let (session, _) = login(script).await;
+    let folders = session.unwrap().folders().await.unwrap();
+    let names: Vec<_> = folders.iter().map(|folder| folder.name.len()).collect();
+    assert_eq!(names, [5, super::session::MAX_NAME_BYTES]);
 }

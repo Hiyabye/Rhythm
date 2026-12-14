@@ -35,7 +35,7 @@ fn password(app: &App, address: &str) -> Option<String> {
 const OFF: &str = "메일 확장 기능이 꺼져 있습니다.";
 
 #[tokio::test]
-async fn every_call_is_refused_while_email_is_off() {
+async fn every_call_but_removal_is_refused_while_email_is_off() {
     let directory = tempfile::tempdir().unwrap();
     let (connector, commands) = Script::gmail_korean().connector();
     let app = open(directory.path(), connector);
@@ -49,7 +49,11 @@ async fn every_call_is_refused_while_email_is_off() {
             .as_deref(),
         Some(OFF)
     );
-    assert_eq!(mail.remove_account(1).await.err().as_deref(), Some(OFF));
+    // Removing works while off; there is no account here to remove.
+    assert_eq!(
+        mail.remove_account(1).await.err().as_deref(),
+        Some("메일 계정을 찾을 수 없습니다.")
+    );
     assert_eq!(mail.check_account(1).await.err().as_deref(), Some(OFF));
     assert!(commands.all().is_empty(), "no connection while off");
     assert!(password(&app, "me@gmail.com").is_none());
@@ -226,6 +230,26 @@ async fn an_unreachable_server_saves_nothing() {
     );
     assert!(app.mail().accounts().await.unwrap().is_empty());
     assert!(password(&app, "me@sogang.ac.kr").is_none());
+    app.shutdown().await;
+}
+
+#[tokio::test]
+async fn an_account_can_be_removed_while_email_is_off_without_connecting() {
+    let directory = tempfile::tempdir().unwrap();
+    let (connector, commands) = Script::gmail_korean().connector();
+    let app = opened(directory.path(), connector).await;
+    let account = app
+        .mail()
+        .add_account("gmail", "me@gmail.com", "app-pw")
+        .await
+        .unwrap();
+    let sent = commands.all().len();
+    app.settings().set_extension(EMAIL, false).await.unwrap();
+    app.mail().remove_account(account.id).await.unwrap();
+    assert!(password(&app, "me@gmail.com").is_none());
+    assert_eq!(commands.all().len(), sent, "a removal sends nothing");
+    app.settings().set_extension(EMAIL, true).await.unwrap();
+    assert!(app.mail().accounts().await.unwrap().is_empty());
     app.shutdown().await;
 }
 

@@ -1,6 +1,6 @@
-//! The `email` extension's accounts (#586). Every call checks the extension
-//! in core; network use happens only inside an explicit add or check, never
-//! in the background.
+//! The `email` extension's accounts (#586). Every call but `remove_account`
+//! checks the extension in core; network use happens only inside an explicit
+//! add or check, never in the background.
 use super::App;
 use crate::{
     extensions::{require, EMAIL},
@@ -64,11 +64,11 @@ impl Mail<'_> {
     }
 
     /// Deletes the keychain item, then the account with its folders and
-    /// messages.
+    /// messages. Local only, and never refused while the extension is off:
+    /// removing a credential always works (like `Cybercampus::forget_login`).
     pub async fn remove_account(&self, id: i64) -> Result<(), String> {
         let app = self.0;
         let _lease = app.operation_gate.shared().await?;
-        self.on()?;
         let _changes = app.mail.changes.lock().await;
         let account = self.account(id)?;
         app.mail.vault.clear(&account.address)?;
@@ -85,7 +85,10 @@ impl Mail<'_> {
         let preset = presets::require(&account.preset)?;
         let Some(password) = app.mail.vault.load(&account.address)? else {
             let message = "저장된 비밀번호가 없습니다. 계정을 지우고 다시 추가해 주세요.";
-            with_store(&app.store, |s| s.mail_record_error(id, message))?;
+            with_store(&app.store, |s| {
+                require(s, EMAIL)?;
+                s.mail_record_error(id, message)
+            })?;
             return Err(message.into());
         };
         let checked = self.folders(preset, &account.address, &password).await;

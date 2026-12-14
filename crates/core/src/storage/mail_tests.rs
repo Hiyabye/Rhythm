@@ -189,11 +189,30 @@ fn rows_outside_the_schema_rules_are_refused() {
         format!("UPDATE mail_folders SET selectable=2 WHERE id={folder}"),
         format!("INSERT INTO mail_messages(folder_id,uid,received_at) VALUES({folder},0,'x')"),
         "INSERT INTO mail_folders(account_id,name,selectable) VALUES(999,'INBOX',1)".to_string(),
+        format!(
+            "UPDATE mail_folders SET name='{}' WHERE id={folder}",
+            "x".repeat(1025)
+        ),
+        format!("UPDATE mail_folders SET name='' WHERE id={folder}"),
+        format!(
+            "UPDATE mail_folders SET delimiter='{}' WHERE id={folder}",
+            "/".repeat(1025)
+        ),
         "UPDATE mail_preferences SET auto_sync=2".to_string(),
         "INSERT INTO mail_preferences(id,auto_sync) VALUES(2,0)".to_string(),
     ] {
         assert!(store.connection.execute(&sql, []).is_err(), "{sql}");
     }
+    store
+        .connection
+        .execute(
+            &format!(
+                "UPDATE mail_folders SET name='{}' WHERE id={folder}",
+                "가".repeat(1024)
+            ),
+            [],
+        )
+        .unwrap();
     add_message(&store, folder, 5, "하나");
     assert!(store
         .connection

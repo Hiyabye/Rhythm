@@ -4,6 +4,7 @@ use super::{
     presets::{Preset, Tls},
     BoxStream, Error, Stream, CONNECT_TIMEOUT, HANDSHAKE_TIMEOUT,
 };
+use std::{future::Future, net::SocketAddr, time::Duration};
 use tokio::{
     net::{lookup_host, TcpStream},
     time::timeout,
@@ -19,11 +20,30 @@ pub(crate) async fn connect(preset: &'static Preset) -> Result<BoxStream, Error>
 /// The first public address of the preset's host that accepts a connection.
 /// A private, loopback or link-local answer is never dialed.
 async fn tcp(preset: &Preset) -> Result<TcpStream, Error> {
-    let addresses = lookup_host((preset.host, preset.port))
+    let addresses: Vec<SocketAddr> = lookup_host((preset.host, preset.port))
         .await
-        .map_err(|_| Error::Connection)?;
-    for address in addresses.filter(|address| rhythm_sources::policy::public_ip(address.ip())) {
-        if let Ok(stream) = TcpStream::connect(address).await {
+        .map_err(|_| Error::Connection)?
+        .filter(|address| rhythm_sources::policy::public_ip(address.ip()))
+        .collect();
+    first_answering(&addresses, TcpStream::connect).await
+}
+
+/// The shortest time one address gets before the next is tried.
+const MIN_ATTEMPT: Duration = Duration::from_secs(3);
+
+/// Tries each address in turn, each for its share of [`CONNECT_TIMEOUT`]
+/// (at least [`MIN_ATTEMPT`]), so an address that never answers (a
+/// blackholed IPv6 route) leaves time for the next one. [`connect`] still
+/// bounds the whole search by [`CONNECT_TIMEOUT`].
+async fn first_answering<T, F, Fut>(addresses: &[SocketAddr], connect: F) -> Result<T, Error>
+where
+    F: Fn(SocketAddr) -> Fut,
+    Fut: Future<Output = std::io::Result<T>>,
+{
+    let count = u32::try_from(addresses.len()).unwrap_or(u32::MAX).max(1);
+    let share = (CONNECT_TIMEOUT / count).max(MIN_ATTEMPT);
+    for &address in addresses {
+        if let Ok(Ok(stream)) = timeout(share, connect(address)).await {
             return Ok(stream);
         }
     }
@@ -102,8 +122,10 @@ async fn sogang<S: Stream + 'static>(host: &'static str, stream: S) -> Result<Bo
 }
 
 /// CA bundles of common distributions. The AppImage carries the OpenSSL of
-/// its build system, whose compiled-in certificate folder another
-/// distribution may not have, so the system bundle is loaded as well.
+/// its build system, whose compiled-in `OPENSSLDIR` (Ubuntu's `/usr/lib/ssl`)
+/// another distribution may not have, so the default verify paths can be
+/// empty there; the system's own bundle is loaded as well. It adds no root
+/// the system does not already trust.
 #[cfg(target_os = "linux")]
 const SYSTEM_BUNDLES: [&str; 4] = [
     "/etc/ssl/certs/ca-certificates.crt",
@@ -209,6 +231,46 @@ mod tests {
             Some("mail.sogang.ac.kr")
         );
         assert_eq!(ssl.verify_mode(), SslVerifyMode::PEER);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_address_that_never_answers_leaves_time_for_the_next() {
+        use std::sync::Mutex;
+        let blackholed: SocketAddr = "[2001:db8::1]:993".parse().unwrap();
+        let working: SocketAddr = "192.0.2.1:993".parse().unwrap();
+        let tried = Mutex::new(Vec::new());
+        let started = tokio::time::Instant::now();
+        let connected = first_answering(&[blackholed, working], |address| {
+            tried.lock().unwrap().push(address);
+            async move {
+                if address == blackholed {
+                    std::future::pending::<()>().await;
+                }
+                Ok(address)
+            }
+        })
+        .await;
+        assert_eq!(connected, Ok(working));
+        assert_eq!(*tried.lock().unwrap(), [blackholed, working]);
+        // Half the budget each for two addresses.
+        assert_eq!(started.elapsed(), CONNECT_TIMEOUT / 2);
+
+        // Many addresses still get at least three seconds each.
+        let started = tokio::time::Instant::now();
+        let refused = first_answering(&[blackholed; 10], |_| async {
+            std::future::pending::<std::io::Result<()>>().await
+        })
+        .await;
+        assert_eq!(refused, Err(Error::Connection));
+        assert_eq!(started.elapsed(), MIN_ATTEMPT * 10);
+        // A refused address moves on at once.
+        let started = tokio::time::Instant::now();
+        let refused = first_answering(&[working], |_| async {
+            Err::<(), _>(std::io::Error::from(std::io::ErrorKind::ConnectionRefused))
+        })
+        .await;
+        assert_eq!(refused, Err(Error::Connection));
+        assert_eq!(started.elapsed(), Duration::ZERO);
     }
 
     #[tokio::test(start_paused = true)]

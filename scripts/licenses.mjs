@@ -16,6 +16,16 @@ export const macosLicenses = new Map([
     'Tauri-template-MIT.txt',
     'minisign-verify-MIT.txt',
     'semver-MIT.txt',
+    // The mail extension's IMAP client and what it brings in (#586).
+    'async-imap-MIT.txt',
+    'imap-proto-MIT.txt',
+    'chrono-LICENSE.txt',
+    'stop-token-MIT.txt',
+    'async-channel-MIT.txt',
+    'event-listener-MIT.txt',
+    'pin-utils-MIT.txt',
+    'self_cell-Apache-2.0.txt',
+    'thiserror-MIT.txt',
     'gpui-Apache-2.0.txt',
     'gpui-component-Apache-2.0.txt',
     'Lucide-ISC.txt',
@@ -30,7 +40,8 @@ export const windowsLicenses = new Map([
 ]);
 
 // The AppImage (#647) adds what it bundles beyond the app: the runtime at its
-// start, the build system's OpenSSL, and libstdc++/libgomp beside llama-server.
+// start, the build system's OpenSSL, and libstdc++/libgomp beside llama-server;
+// and tokio-openssl, which only the Linux app links (the Sogang mail server, #586).
 // The macOS-only mac-usernotifications notice stays, as it does on Windows.
 export const linuxLicenses = new Map([
   ...macosLicenses,
@@ -38,5 +49,6 @@ export const linuxLicenses = new Map([
     'AppImage-runtime-NOTICE.txt',
     'OpenSSL-Apache-2.0.txt',
     'GCC-Runtime-Library-Exception-3.1.txt',
+    'tokio-openssl-MIT.txt',
   ].map((name) => [name, 'assets/licenses/' + name]),
 ]);

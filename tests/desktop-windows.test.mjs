@@ -547,7 +547,8 @@ test('a fresh per-user install keeps the default folder under Programs', () => {
 test('every platform includes the shared notices plus only its own', () => {
   const licenses = readdirSync(new URL('../assets/licenses/', import.meta.url)).map((name) => 'assets/licenses/' + name);
   const windowsOnly = ['assets/licenses/Microsoft-VC-Runtime-NOTICE.txt'];
-  const linuxOnly = ['AppImage-runtime-NOTICE.txt', 'OpenSSL-Apache-2.0.txt', 'GCC-Runtime-Library-Exception-3.1.txt']
+  const linuxOnly = ['AppImage-runtime-NOTICE.txt', 'OpenSSL-Apache-2.0.txt', 'GCC-Runtime-Library-Exception-3.1.txt',
+    'tokio-openssl-MIT.txt']
     .map((name) => 'assets/licenses/' + name);
   const shared = licenses.filter((path) => !windowsOnly.includes(path) && !linuxOnly.includes(path));
   assert.deepEqual([...macosLicenses.values()].sort(), ['LICENSE', ...shared].sort());

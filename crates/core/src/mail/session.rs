@@ -13,6 +13,10 @@ use tokio::time::timeout;
 
 /// The most folders one LIST may return before Rhythm stops reading it.
 pub const MAX_FOLDERS: usize = 1_000;
+/// The longest folder name or hierarchy delimiter, in bytes, that Rhythm
+/// stores (migration 047 checks the same bound). Real names are far shorter;
+/// a longer entry is skipped.
+pub const MAX_NAME_BYTES: usize = 1_024;
 
 /// A folder's role: `inbox` for the name RFC 3501 reserves, otherwise only
 /// what the server marks with an RFC 6154 SPECIAL-USE attribute. Names are
@@ -96,6 +100,11 @@ impl ReadOnlySession {
                 .ok_or(Error::Disconnected)?;
             match response.parsed() {
                 Response::MailboxData(MailboxDatum::List(entry)) => {
+                    // One unusable entry is skipped rather than failing the
+                    // whole account.
+                    if !storable(entry) {
+                        continue;
+                    }
                     if folders.len() == MAX_FOLDERS {
                         return Err(Error::Server);
                     }
@@ -135,6 +144,15 @@ impl ReadOnlySession {
     pub async fn logout(mut self) -> Result<(), Error> {
         bounded(self.inner.logout()).await?.map_err(command_error)
     }
+}
+
+fn storable(entry: &MailboxListData<'_>) -> bool {
+    !entry.name.is_empty()
+        && entry.name.len() <= MAX_NAME_BYTES
+        && entry
+            .delimiter
+            .as_ref()
+            .is_none_or(|delimiter| delimiter.len() <= MAX_NAME_BYTES)
 }
 
 fn folder(entry: &MailboxListData<'_>) -> Folder {
@@ -184,8 +202,7 @@ fn command_error(error: ImapError) -> Error {
 }
 
 /// A refused LOGIN is a wrong address or password unless the server says
-/// IMAP is off for the account (Gmail: "Your account is not enabled for IMAP
-/// use"; Naver and Daum answer in Korean or English).
+/// IMAP is off for the account.
 fn login_error(error: ImapError) -> Error {
     match error {
         ImapError::No(text) | ImapError::Bad(text) => {
@@ -199,14 +216,13 @@ fn login_error(error: ImapError) -> Error {
     }
 }
 
+/// Only refusal texts known to mean "IMAP is off": Gmail's "Your account is
+/// not enabled for IMAP use". Naver's and Daum's wording is not recorded yet
+/// (#586 PR 4), so their refusals stay the auth error, whose hint already
+/// says to check the IMAP setting; a loose match such as `IMAP 사용` would
+/// also catch `IMAP 사용자` ("user") in a wrong-password reply.
 fn imap_disabled(text: &str) -> bool {
-    let text = text.to_ascii_lowercase();
-    text.contains("not enabled for imap")
-        || text.contains("imap is disabled")
-        || text.contains("imap access is disabled")
-        || text.contains("imap 사용")
-        || text.contains("imap을 사용")
-        || text.contains("imap 서비스")
+    text.to_ascii_lowercase().contains("not enabled for imap")
 }
 
 #[cfg(test)]
@@ -218,7 +234,15 @@ mod tests {
         assert!(imap_disabled(
             "[ALERT] Your account is not enabled for IMAP use. Please visit your Gmail settings page and enable your account for IMAP access."
         ));
-        assert!(imap_disabled("[UNAVAILABLE] IMAP 사용 설정이 필요합니다."));
+        assert!(imap_disabled(
+            "[ALERT] Your account is not enabled for IMAP use."
+        ));
+        // Unrecorded or ambiguous texts stay the auth error.
+        assert!(!imap_disabled(
+            "[AUTHENTICATIONFAILED] IMAP 사용자 인증에 실패했습니다"
+        ));
+        assert!(!imap_disabled("[UNAVAILABLE] IMAP 서비스 점검 중입니다."));
+        assert!(!imap_disabled("[UNAVAILABLE] IMAP 사용 설정이 필요합니다."));
         assert!(!imap_disabled(
             "[AUTHENTICATIONFAILED] Invalid credentials (Failure)"
         ));

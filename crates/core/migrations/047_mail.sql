@@ -18,9 +18,10 @@ CREATE TABLE mail_accounts(
 CREATE TABLE mail_folders(
   id INTEGER PRIMARY KEY,
   account_id INTEGER NOT NULL REFERENCES mail_accounts(id) ON DELETE CASCADE,
-  -- The name as the server sends it (modified UTF-7), which EXAMINE takes.
-  name TEXT NOT NULL,
-  delimiter TEXT,
+  -- The name as the server sends it (modified UTF-7), which EXAMINE takes;
+  -- LIST entries longer than 1,024 bytes are skipped before they get here.
+  name TEXT NOT NULL CHECK(length(name) BETWEEN 1 AND 1024),
+  delimiter TEXT CHECK(delimiter IS NULL OR length(delimiter) <= 1024),
   -- `inbox` for INBOX, otherwise only an RFC 6154 SPECIAL-USE attribute.
   role TEXT CHECK(role IN ('inbox','all','archive','drafts','flagged','junk','sent','trash')),
   selectable INTEGER NOT NULL CHECK(selectable IN (0,1)),
