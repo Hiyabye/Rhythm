@@ -262,6 +262,22 @@ pub(super) fn open_deadline(task: &CybercampusTask, now: Timestamp) -> bool {
     deadline_state(task, now).is_some()
 }
 
+/// A task's real end time, the order deadlines are listed in: a day-only
+/// deadline ends at 23:59:59 KST, after any time that day, so the raw
+/// `due_at` text would list it too early.
+pub(crate) fn due_instant(task: &CybercampusTask) -> Option<Timestamp> {
+    task.due_at.as_deref().and_then(kst_instant)
+}
+
+/// The indices of the tasks whose deadline is open at `now`, soonest first.
+pub(super) fn open_deadlines(tasks: &[CybercampusTask], now: Timestamp) -> Vec<usize> {
+    let mut open: Vec<_> = (0..tasks.len())
+        .filter(|&index| open_deadline(&tasks[index], now))
+        .collect();
+    open.sort_by_key(|&index| due_instant(&tasks[index]));
+    open
+}
+
 pub(crate) fn task_todo(task: &CybercampusTask) -> Option<TodoPrefill> {
     Some(TodoPrefill {
         todo: TodoInput {
@@ -559,6 +575,21 @@ mod tests {
         assignment.submitted_at = None;
         assignment.due_at = None;
         assert!(!open_deadline(&assignment, now));
+    }
+
+    #[test]
+    fn open_deadlines_list_a_day_only_one_after_timed_ones_on_its_day() {
+        let now = "2026-11-28T03:00:00Z".parse::<Timestamp>().unwrap();
+        let mut submitted = task("2026-11-29T09:00");
+        submitted.submitted_at = Some("2026-11-28T11:00".into());
+        let tasks = [
+            task("2026-11-30"),
+            task("2026-11-30T18:00"),
+            submitted,
+            task("2026-11-29T23:00"),
+            task("2026-11-27"),
+        ];
+        assert_eq!(open_deadlines(&tasks, now), [3, 1, 0]);
     }
 
     #[test]
