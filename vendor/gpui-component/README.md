@@ -6,12 +6,12 @@ Rhythm uses this fixed copy through its root `[patch.crates-io]` entry, so the c
 
 - Upstream: <https://github.com/longbridge/gpui-kit>
 - Package: the crates.io release `gpui-component` 1.0.0 (2026-12-14), the version `gpui-kit` 1.0.0 requires, packaged from gpui-kit `9c586e3a6ee147841a75aed97a33dcc8f47a870f` at `crates/component` (kept in `.cargo_vcs_info.json`).
-- SHA-256 of the published `.crate`, equal to the registry checksum Cargo locked for `gpui-component` 1.0.0 before this patch replaced it: `9f7120d6584a1008974c4cd47085dc7e3a418db22dc499fa2fac062961300339`.
+- SHA-256 of the published `.crate`, equal to the `cksum` of `gpui-component` 1.0.0 in the crates.io index (the root patch replaces the registry entry, so Rhythm's `Cargo.lock` holds no checksum for it): `9f7120d6584a1008974c4cd47085dc7e3a418db22dc499fa2fac062961300339`.
 - The packaged files were extracted from that `.crate`. Apart from the changes below, they are verbatim, including the license file.
 
 ## Local changes
 
-**Korean locale.** `locales/ui.yml` adds a `ko` entry to every one of its 132 keys. Labels use short Korean macOS-style wording and Rhythm's Edit menu terms; months and weekdays use `1월`…`12월` and `일`…`토`, and sentences use polite Korean. No translation keys or existing locales were changed. A file-header comment records Rhythm's modification.
+**Korean locale.** `locales/ui.yml` adds a `ko` entry to every one of its 133 keys, top-level ones such as `Copy` included. Labels use short Korean macOS-style wording and Rhythm's Edit menu terms; months and weekdays use `1월`…`12월` and `일`…`토`, and sentences use polite Korean. No translation keys or existing locales were changed. A file-header comment records Rhythm's modification.
 
 **Rebuild tracking.** `build.rs` declares `cargo:rerun-if-changed=locales`, with a comment recording the local patch. Cargo therefore expands the `t!` macros again when a Korean value changes instead of leaving stale strings in an incremental build.
 
@@ -25,7 +25,7 @@ Rhythm's shared `init_gpui_kit` helper selects the locale with `gpui_kit::compon
 
 ## Re-applying on a gpui-kit upgrade
 
-1. Identify the `gpui-component` version required by the new exact `gpui-kit` pin. Verify the cached `.crate`'s SHA-256 against that version's registry checksum in `Cargo.lock` before replacing this directory.
+1. Identify the `gpui-component` version required by the new exact `gpui-kit` pin. Verify the downloaded `.crate`'s SHA-256 against that version's `cksum` in the crates.io index (`https://index.crates.io/gp/ui/gpui-component`) before replacing this directory; `Cargo.lock` has none for the patched crate.
 2. Extract the published files, keep every upstream license and notice, and rename the new upstream README to `README.upstream.md`. Restore this README, the modification comments, the locale rebuild-tracking line in `build.rs`, and the root patch and workspace exclusion if the replacement removed them.
 3. Port every `ko` entry to the new `locales/ui.yml`, translating any newly added keys as well. Update the expected key count in `packaging_tests::every_component_locale_key_has_a_korean_translation` to the new upstream total; that test must cover every key, not only controls Rhythm uses today.
 4. Compare the new component and base calendar sources. Re-check the month/year ordering instead of assuming the limitation still applies or was fixed. Port the eased button hover in `src/button/button.rs` (above) and any other separately approved local source change.
@@ -41,4 +41,4 @@ cargo test --locked -p rhythm packaging_tests::the_vendored_button_keeps_its_eas
 cargo test --locked -p rhythm ui_test::lists::a_selected_archive_filter_names_its_clear_button_in_korean -- --exact
 ```
 
-The first test parses `locales/ui.yml` line by line and rejects a missing Korean entry or an empty value, including empty quotes. The second checks that the eased button hover is still in `src/button/button.rs` and its timings match Rhythm's `motion/mod.rs`. The third opens the real archive filter harness and checks the selected filter clear button's accessible role and Korean name. None of these tests start the app's background loops or use the real profile.
+The first test parses `locales/ui.yml` line by line, nested and top-level keys alike, and rejects a missing Korean entry or an empty value, including empty quotes. The second checks that the eased button hover is still in `src/button/button.rs` and its timings match Rhythm's `motion/mod.rs`. The third opens the real archive filter harness and checks the selected filter clear button's accessible role and Korean name. None of these tests start the app's background loops or use the real profile.

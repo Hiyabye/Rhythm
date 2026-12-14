@@ -187,6 +187,35 @@ async fn cybercampus_blocks_a_hangul_password_before_submission(cx: &mut TestApp
 }
 
 #[gpui_kit::test]
+async fn cybercampus_drops_line_breaks_from_a_pasted_password(cx: &mut TestAppContext) {
+    let harness = Harness::open(
+        cx,
+        Start {
+            page: Page::Settings(Pane::Cybercampus),
+            extensions: &[extensions::CYBERCAMPUS],
+            ..Start::default()
+        },
+    )
+    .await;
+    harness
+        .until(cx, |window, _| enabled(window, "사이버캠퍼스 비밀번호"))
+        .await;
+    harness.read(cx, |window, cx| {
+        click(window, "사이버캠퍼스 비밀번호", cx);
+        paste(window, "pa ss\r\n", cx);
+    });
+    let view = harness.view.clone();
+    let password = harness.read(cx, |_, cx| {
+        let view = view.upgrade().expect("the main window is open");
+        let panes = view.read(cx).board_panes().expect("the pane is open");
+        panes.sources.read(cx).login_password_for_test(cx)
+    });
+    assert_eq!(password.as_deref(), Some("pa ss"));
+    // Never activate the login button.
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
 async fn studium_opens_with_targets_and_automatic_checks_off(cx: &mut TestAppContext) {
     let harness = studium(cx).await;
     let stored = harness.core(async |app| app.studium().snapshot().await);

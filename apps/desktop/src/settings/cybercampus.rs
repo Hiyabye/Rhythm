@@ -3,6 +3,7 @@
 use super::{
     boards::SourcesPane,
     enter_guard::{EnterGuard, Step},
+    password_paste,
     widgets::{detail, error_line, Group, Hint, Row},
 };
 use crate::{a11y::RevealExt as _, backend::Backend, reader::archive_error, theme};
@@ -133,6 +134,13 @@ pub(super) struct LoginForm {
 }
 
 impl LoginForm {
+    /// What the password field holds: a masked field exposes no value to
+    /// the accessibility tree, so the view tests read it here.
+    #[cfg(test)]
+    pub(super) fn password_for_test(&self, cx: &App) -> String {
+        self.password.read(cx).text().to_string()
+    }
+
     pub(super) fn new(
         sources: &Entity<SourcesPane>,
         window: &mut Window,
@@ -337,7 +345,8 @@ impl Render for LoginForm {
                         .w_full()
                         .content_type(InputContentType::Password)
                         .aria_label("사이버캠퍼스 비밀번호")
-                        .disabled(disabled),
+                        .disabled(disabled)
+                        .on_paste(password_paste::without_line_breaks(&self.password)),
                 ),
             )
             .child(

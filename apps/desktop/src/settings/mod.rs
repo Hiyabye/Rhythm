@@ -21,6 +21,7 @@ pub(crate) use update::{TestUpdateActions, UpdateAction};
 pub(crate) mod enter_guard;
 pub(crate) mod feed;
 mod interest_picker;
+mod password_paste;
 pub(crate) mod personalization;
 pub(crate) mod proactive;
 pub(crate) mod widgets;

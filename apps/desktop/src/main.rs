@@ -296,6 +296,9 @@ mod packaging_tests {
                 section = line.trim_end_matches(':');
             } else if line.starts_with("    en:") {
                 keys.push(format!("{section}.{key}"));
+            } else if line.starts_with("  en:") {
+                // A top-level key (such as `Copy`) holds its translations directly.
+                keys.push(section.to_string());
             } else if let Some(value) = line.strip_prefix("    ko:") {
                 let value = value.trim();
                 assert!(
@@ -303,9 +306,16 @@ mod packaging_tests {
                     "{section}.{key}"
                 );
                 translated.push(format!("{section}.{key}"));
+            } else if let Some(value) = line.strip_prefix("  ko:") {
+                let value = value.trim();
+                assert!(
+                    !value.is_empty() && !matches!(value, "\"\"" | "''"),
+                    "{section}"
+                );
+                translated.push(section.to_string());
             }
         }
-        assert_eq!(keys.len(), 132, "the vendored locale key count");
+        assert_eq!(keys.len(), 133, "the vendored locale key count");
         let missing: Vec<_> = keys
             .iter()
             .filter(|key| !translated.contains(key))

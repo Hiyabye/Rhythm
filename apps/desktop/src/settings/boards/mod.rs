@@ -120,6 +120,14 @@ pub(crate) struct SourcesPane {
 }
 
 impl SourcesPane {
+    /// What the open Cybercampus login form's password field holds.
+    #[cfg(test)]
+    pub(crate) fn login_password_for_test(&self, cx: &App) -> Option<String> {
+        self.login
+            .as_ref()
+            .map(|login| login.read(cx).password_for_test(cx))
+    }
+
     pub(crate) fn new(
         extension: &'static str,
         enabled: bool,
