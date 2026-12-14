@@ -33,8 +33,9 @@ const SKILLS: &str = "에이전트 스킬";
 /// What the skill rows add to [`NOTE`], for the command `name`.
 fn skill_note(name: &str) -> String {
     format!(
-        "스킬은 에이전트에게 이 명령을 쓰는 법을 알려 줍니다. Claude Code나 Codex를 나중에 설치했다면 \
-Rhythm을 다시 실행하세요. 다른 에이전트에는 {name} skill이 출력하는 내용을 스킬로 넣으면 됩니다."
+        "스킬은 에이전트에게 이 명령을 쓰는 법을 알려 줍니다. Codex에서는 \"Rhythm에서 이번 주 마감 \
+알려 줘\"처럼 질문에 Rhythm을 넣어 주세요. Claude Code나 Codex를 나중에 설치했다면 Rhythm을 다시 \
+실행하세요. 다른 에이전트에는 {name} skill이 출력하는 내용을 스킬로 넣으면 됩니다."
     )
 }
 
