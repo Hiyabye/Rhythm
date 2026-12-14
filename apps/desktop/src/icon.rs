@@ -21,6 +21,9 @@ pub(crate) enum Name {
     Search,
     Bookmark,
     Opportunities,
+    Mail,
+    /// A file attached to a mail.
+    Attachment,
     /// A move inside the app (→).
     Arrow,
     /// A control that leaves the app for the browser or the file manager (↗).
@@ -56,6 +59,8 @@ impl Name {
             Self::Search => "m21 21-5-5M18 10a8 8 0 1 1-16 0 8 8 0 0 1 16 0Z",
             Self::Bookmark => "M6 3h12v18l-6-4-6 4V3Z",
             Self::Opportunities => "M5 21V4m0 0h12l-2.5 4.5L17 13H5",
+            Self::Mail => "M3 5h18v14H3V5Zm0 1 9 7 9-7",
+            Self::Attachment => "m20 11-8.5 8.5a5 5 0 0 1-7-7L13 4a3.3 3.3 0 0 1 4.7 4.7l-8.5 8.5a1.7 1.7 0 0 1-2.4-2.4L14.5 7",
             Self::Arrow => "M4 12h16m-6-6 6 6-6 6",
             Self::External => "M7 17 17 7M9 7h8v8",
             Self::Bell => "M6 16v-5a6 6 0 0 1 12 0v5l2 2H4l2-2Zm4 4h4",

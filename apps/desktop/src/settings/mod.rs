@@ -10,6 +10,7 @@ pub(crate) mod ai;
 pub(crate) mod boards;
 mod cybercampus;
 mod data;
+pub(crate) mod mail;
 mod update;
 #[cfg(test)]
 pub(crate) use data::update_steps;
@@ -114,13 +115,15 @@ fn clock_sample(format: ClockFormat) -> &'static str {
     }
 }
 
-/// 확장 기능's two groups: 정보원 (the source extensions) and 기능, each in
-/// core's order.
+/// 확장 기능's two groups: 정보원 (the source extensions, and 메일, which
+/// reads the user's own accounts like 사이버캠퍼스) and 기능, each in core's
+/// order.
 fn extension_groups(extensions: &[ExtensionInfo]) -> [(&'static str, Vec<&ExtensionInfo>); 2] {
     let source = |extension: &&ExtensionInfo| {
-        sidebar::SOURCE_EXTENSIONS
-            .iter()
-            .any(|(id, _)| *id == extension.id)
+        extension.id == extensions::EMAIL
+            || sidebar::SOURCE_EXTENSIONS
+                .iter()
+                .any(|(id, _)| *id == extension.id)
     };
     [
         ("정보원", extensions.iter().filter(source).collect()),
@@ -156,6 +159,7 @@ fn pane_icon(pane: Pane) -> Name {
         Pane::General => Name::Settings,
         Pane::Boards => Name::Boards,
         Pane::Cybercampus => Name::Tasks,
+        Pane::Mail => Name::Mail,
         Pane::Personalization => Name::Person,
         Pane::Ai => Name::Cpu,
         Pane::Notifications => Name::Bell,
@@ -250,6 +254,7 @@ impl MainWindow {
                 .children(self.personalization_pane().cloned())
                 .into_any_element(),
             Pane::Ai => div().children(self.ai_pane().cloned()).into_any_element(),
+            Pane::Mail => div().children(self.mail_pane().cloned()).into_any_element(),
             Pane::Data => self.data(window, cx).into_any_element(),
             Pane::Boards | Pane::Cybercampus => div()
                 .v_flex()
@@ -544,6 +549,7 @@ mod tests {
             extension("sogang_notices", true),
             extension("search", true),
             extension("cybercampus", true),
+            extension("email", true),
             extension("ai", true),
             extension("proactive", true),
         ];
@@ -552,7 +558,7 @@ mod tests {
             members.into_iter().map(|extension| extension.id).collect()
         };
         assert_eq!(sources_title, "정보원");
-        assert_eq!(ids(sources), ["sogang_notices", "cybercampus"]);
+        assert_eq!(ids(sources), ["sogang_notices", "cybercampus", "email"]);
         assert_eq!(features_title, "기능");
         assert_eq!(ids(features), ["search", "ai", "proactive"]);
     }

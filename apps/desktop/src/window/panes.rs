@@ -8,6 +8,7 @@ use crate::{
         ai::{self, AiPane},
         boards::{BoardsEvent, SourcesPane},
         feed::{FeedEvent, FeedPane},
+        mail::{self as mail_pane, MailPane},
         personalization::{self, PersonalizationPane},
         proactive::{PaneEvent, Part, ProactivePane},
     },
@@ -154,6 +155,35 @@ impl MainWindow {
 
     pub(crate) fn ai_pane(&self) -> Option<&Entity<AiPane>> {
         self.ai.as_ref().map(|(pane, _)| pane)
+    }
+
+    /// Makes 메일 when its pane opens, drops it when it closes, and hands it
+    /// the clock setting.
+    pub(super) fn sync_mail_pane(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let open = self.page == Page::Settings(Pane::Mail)
+            && self.reader.is_none()
+            && self.snapshot.is_some();
+        if !open {
+            self.mail_pane = None;
+            return;
+        }
+        let clock = self.clock();
+        let (pane, _) = self.mail_pane.get_or_insert_with(|| {
+            let pane = cx.new(|cx| MailPane::new(clock, window, cx));
+            let subscription = cx.subscribe(&pane, |this, _, event, cx| {
+                let mail_pane::PaneEvent::Notice(notice) = event;
+                if this.shows_notice_of(Page::Settings(Pane::Mail)) {
+                    this.set_notice(notice.clone());
+                }
+                cx.notify();
+            });
+            (pane, subscription)
+        });
+        pane.update(cx, |pane, cx| pane.set_clock(clock, cx));
+    }
+
+    pub(crate) fn mail_pane(&self) -> Option<&Entity<MailPane>> {
+        self.mail_pane.as_ref().map(|(pane, _)| pane)
     }
 
     /// Builds the 게시판 or 사이버캠퍼스 pane and reads its boards on open,

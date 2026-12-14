@@ -939,7 +939,45 @@ impl NoticeReader {
     }
 }
 
-fn colors(palette: &Palette) -> Colors {
+/// A stored body drawn as the notice reader draws one, for the mail reader
+/// (#586): `document`'s blocks, or `text` with its line breaks when the
+/// document is empty. Links open only through `on_link`, on the user's own
+/// click or Enter; an image block draws nothing, since mail keeps none.
+pub(crate) fn stored_body(
+    document: &rhythm_core::archive::reader::Document,
+    text: &str,
+    tables: &std::cell::RefCell<HashMap<u64, ScrollHandle>>,
+    on_link: text::OnLink,
+    palette: &Palette,
+) -> AnyElement {
+    if document.blocks.is_empty() {
+        let inline = rhythm_core::archive::reader::Inline {
+            text: text.to_owned(),
+            runs: Vec::new(),
+        };
+        return text::RichText::new(
+            "reader-plain",
+            text::Display::of(&inline),
+            0,
+            colors(palette),
+            on_link,
+        )
+        .into_any_element();
+    }
+    let image = |_: u64, _: &str, _: &str| div().into_any_element();
+    Body {
+        palette,
+        colors: colors(palette),
+        on_link,
+        image: &image,
+        order: Cell::new(0),
+        tables,
+    }
+    .blocks(&document.blocks, 0)
+    .into_any_element()
+}
+
+pub(super) fn colors(palette: &Palette) -> Colors {
     Colors {
         link: palette.accent.into(),
         code_bg: palette.soft.into(),

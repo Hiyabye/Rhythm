@@ -27,6 +27,7 @@ mod instance;
 #[cfg(target_os = "linux")]
 mod launcher;
 mod lifecycle;
+mod mail;
 mod meals;
 mod menu;
 mod motion;
