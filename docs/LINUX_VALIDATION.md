@@ -113,6 +113,8 @@ The Arch desktop on 2026-12-14, `main` at e173fec plus the ignored greeting test
 | Sogang (`live_sogang_tls_greeting`) | The narrowed OpenSSL connection (TLS 1.2 only, security level 1, `DHE-RSA-AES256-GCM-SHA384`, peer and host-name verification on) to `mail.sogang.ac.kr:293`: connect and handshake in 0.29 s, then the greeting `* OK IMAP4 TIMS(9.4.4 2016.11.24 7.49.2016092217 7.341.2016020415) server ready protocol-version:1.0` |
 | Naver, Daum, Gmail (`live_naver_tls_greeting`, `live_daum_tls_greeting`, `live_gmail_tls_greeting`) | Rustls to `imap.naver.com`, `imap.daum.net` and `imap.gmail.com` on port 993: each greeting started with `* OK` (all three in 0.71 s together); their greeting lines were not kept |
 
+**The AppImage's OpenSSL (#718, 2026-12-14).** The same Sogang test against the OpenSSL the AppImage ships: `libssl.so.3` and `libcrypto.so.3` (OpenSSL 3.0.2, built on Ubuntu 22.04) extracted from the published v3.3.0 AppImage (its checksum matched), loaded through `LD_LIBRARY_PATH` by a debug test binary of `main` at a54644c built against Arch's OpenSSL 3.5 headers (`openssl-3` package), so the runtime library was the bundled one (`LD_DEBUG=libs` showed both initialized from the extracted folder) while the compile-time headers were not Ubuntu's. The narrowed connection completed: connect and handshake in 0.33 s, then the same greeting.
+
 ## Not verified
 
 - The reader and attachment downloads in the production app; a production AppImage update in the Ubuntu VM or from a read-only folder.
@@ -121,4 +123,4 @@ The Arch desktop on 2026-12-14, `main` at e173fec plus the ignored greeting test
 - The startup (refused-open) window's title bar, and always-on-top on X11 (hidden by user decision).
 - The agent CLI in a release build, under X11 and in the Ubuntu VM.
 - The reader's similar-notice preview card (it needs AI vectors).
-- Mail: the AppImage's bundled OpenSSL (Ubuntu 22.04's 3.0) against the Sogang server, and any login, check or sync of a real account.
+- Mail: any login, check or sync of a real account; the mail code inside a release AppImage (the bundled OpenSSL was tried only through a test binary).
