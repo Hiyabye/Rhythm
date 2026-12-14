@@ -13,6 +13,7 @@ pub const PROACTIVE: &str = "proactive";
 pub const STUDIUM: &str = "studium";
 pub const MEALS: &str = "meals";
 pub const CLI: &str = "cli";
+pub const EMAIL: &str = "email";
 
 #[derive(Serialize)]
 pub struct ExtensionInfo {
@@ -138,6 +139,13 @@ pub const BUILT_IN: &[Extension] = &[
     )
     .cancels(&[Work::Archive])
     .settles(&[Work::Archive]),
+    // The user's own mail accounts (#586), read-only. It owns no work or loop
+    // yet: account checks run only on an explicit call.
+    Extension::new(
+        EMAIL,
+        "메일",
+        "네이버, 다음, Gmail, 서강대학교 메일을 이 기기에서 읽습니다. 메일함은 읽기만 하고 바꾸지 않습니다.",
+    ),
     Extension::new(SEARCH, "검색", "보관한 공지를 검색합니다."),
     Extension::new(SAVED, "보관함", "저장한 공지를 모아 봅니다."),
     Extension::new(
@@ -377,6 +385,7 @@ mod tests {
             [
                 NOTICES,
                 CYBERCAMPUS,
+                EMAIL,
                 SEARCH,
                 SAVED,
                 RECOMMENDATIONS,

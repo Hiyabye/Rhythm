@@ -69,6 +69,8 @@ type Responder = dyn Fn(TestRequest) -> BoxFuture<'static, Result<Fetch, FetchEr
 #[derive(Clone)]
 pub struct TestNetwork {
     respond: Arc<Responder>,
+    /// Mail connections (`App::mail()`); offline unless a test scripts them.
+    pub(super) mail: crate::mail::Connector,
 }
 
 #[cfg(any(test, feature = "test-support"))]
@@ -82,7 +84,15 @@ impl TestNetwork {
     ) -> Self {
         Self {
             respond: Arc::new(respond),
+            mail: crate::mail::Connector::offline(),
         }
+    }
+
+    /// Hands mail connections to `connector`, such as a scripted IMAP server
+    /// (`mail::fake`).
+    pub fn with_mail(mut self, connector: crate::mail::Connector) -> Self {
+        self.mail = connector;
+        self
     }
 
     /// Fails every request without opening a connection or resolving a host.

@@ -2184,7 +2184,7 @@ fn at_schema_forty_five(path: &std::path::Path, extra: &str) {
     store
         .connection
         .execute_batch(&format!(
-            "{UNDO_LEGACY_INTERESTS}UPDATE settings SET interests='보안 · 장학금' WHERE id=1; {extra}PRAGMA user_version=45;"
+            "{UNDO_MAIL}{UNDO_LEGACY_INTERESTS}UPDATE settings SET interests='보안 · 장학금' WHERE id=1; {extra}PRAGMA user_version=45;"
         ))
         .unwrap();
 }
