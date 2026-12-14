@@ -64,6 +64,7 @@ pub(super) fn advance_delivery_clock(connection: &Connection) -> Result<String, 
         "proactive_delivery_attempts",
         "studium_alert_attempts",
         "calendar_reminder_attempts",
+        "mail_notification_attempts",
     ] {
         connection
             .execute(
@@ -89,6 +90,7 @@ pub(super) fn delivery_attempt_count(
            SELECT attempted_at FROM proactive_delivery_attempts
            UNION ALL SELECT attempted_at FROM studium_alert_attempts
            UNION ALL SELECT attempted_at FROM calendar_reminder_attempts
+           UNION ALL SELECT attempted_at FROM mail_notification_attempts
          ) WHERE attempted_at>=strftime('%Y-%m-%dT%H:%M:%fZ',?1,'-'||?2||' seconds')",
             params![watermark, seconds as i64],
             |row| row.get(0),
@@ -363,7 +365,8 @@ impl Store {
         if was_notifications_enabled && !settings.notifications_enabled {
             transaction
                 .execute_batch(
-                    "DELETE FROM studium_alert_tokens; DELETE FROM calendar_reminder_tokens;",
+                    "DELETE FROM studium_alert_tokens; DELETE FROM calendar_reminder_tokens;
+                     DELETE FROM mail_notification_tokens; DELETE FROM mail_notification_queue;",
                 )
                 .map_err(|e| e.to_string())?;
         }

@@ -54,6 +54,13 @@ const AUTO_SYNC_OFF: &str = "자동으로 메일을 받지 않습니다.";
 const AUTO_SYNC: &str = "15분마다 메일 받기";
 const AUTO_SYNC_DETAIL: &str =
     "Rhythm이 켜져 있는 동안 15분마다 모든 계정의 새 메일을 확인합니다. 끄면 메일 페이지의 새로고침을 누를 때만 받습니다.";
+const NOTIFY_ON: &str = "새 메일 알림을 켰습니다.";
+const NOTIFY_OFF: &str = "새 메일 알림을 껐습니다.";
+/// Count-only new-mail notifications (#723, user decision).
+const NOTIFY: &str = "새 메일 알림";
+const NOTIFY_DETAIL: &str =
+    "15분마다 받은 메일 중 읽지 않은 새 메일 개수만 알려 줍니다. 보낸 사람과 제목은 보여 주지 않습니다.";
+const NOTIFY_NEEDS: &str = "알림·백그라운드에서 알림 활성화도 켜야 합니다.";
 const PRIVACY: &str = "메일은 이 기기에만 저장되고 Rhythm의 추천이나 AI 분류에 쓰이지 않으며 백업에 들어가지 않습니다. AI 에이전트 연결을 켜면 이 기기의 AI 에이전트도 메일을 읽을 수 있습니다. 메일함은 읽기만 하고 읽음 표시나 삭제 같은 변경은 하지 않습니다. 비밀번호는 운영체제 보안 저장소에만 저장합니다.";
 
 pub(crate) enum PaneEvent {
@@ -68,6 +75,7 @@ pub(crate) struct MailPane {
     /// `None` while they load.
     accounts: Option<Vec<MailAccount>>,
     auto_sync: Option<bool>,
+    notify: Option<bool>,
     /// The preset the form adds an account for.
     preset: &'static str,
     address: Entity<InputState>,
@@ -102,6 +110,7 @@ enum Busy {
     Check(i64),
     Remove(i64),
     AutoSync,
+    Notify,
 }
 
 fn preset(id: &str) -> &'static Preset {
@@ -171,6 +180,7 @@ impl MailPane {
             clock,
             accounts: None,
             auto_sync: None,
+            notify: None,
             preset: PRESETS[0].id,
             address,
             password,
@@ -210,13 +220,17 @@ impl MailPane {
         let generation = self.generation;
         let task = cx.global::<Backend>().run(|app| async move {
             let mail = app.mail();
-            Ok((mail.accounts().await?, mail.auto_sync().await?))
+            Ok((
+                mail.accounts().await?,
+                mail.auto_sync().await?,
+                mail.notify().await?,
+            ))
         });
         cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |this, cx| {
                 match result {
-                    Ok((accounts, auto_sync)) => {
+                    Ok((accounts, auto_sync, notify)) => {
                         let ids: Vec<i64> = accounts.iter().map(|account| account.id).collect();
                         if let Some((from, after)) =
                             a11y::Removal::settle(&mut this.removal, generation, &ids)
@@ -230,6 +244,7 @@ impl MailPane {
                         }
                         this.accounts = Some(accounts);
                         this.auto_sync = Some(auto_sync);
+                        this.notify = Some(notify);
                         this.read_error = None;
                     }
                     Err(error) => this.read_error = Some(archive_error(&error).into()),
@@ -400,6 +415,34 @@ impl MailPane {
         cx.notify();
     }
 
+    fn set_notify(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        if self.busy.is_some() {
+            return;
+        }
+        self.busy = Some(Busy::Notify);
+        self.error = None;
+        self.notice(None, cx);
+        let task = cx
+            .global::<Backend>()
+            .run(move |app| async move { app.mail().set_notify(enabled).await });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            let _ = this.update(cx, |this, cx| {
+                this.busy = None;
+                match result {
+                    Ok(()) => {
+                        this.notify = Some(enabled);
+                        this.notice(Some(if enabled { NOTIFY_ON } else { NOTIFY_OFF }), cx);
+                    }
+                    Err(error) => this.error = Some(archive_error(&error).into()),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
     fn account_row(&self, account: &MailAccount, cx: &mut Context<Self>) -> Row {
         let id = account.id;
         let busy = self.busy.is_some();
@@ -558,6 +601,7 @@ impl Render for MailPane {
                 .rows(accounts.iter().map(|account| self.account_row(account, cx)))
         };
         let auto_sync = self.auto_sync.unwrap_or(false);
+        let notify = self.notify.unwrap_or(false);
         div()
             .v_flex()
             .child(group_heading("계정", None, Some(&self.title_focus)).mt(px(0.)))
@@ -568,19 +612,36 @@ impl Render for MailPane {
             .child(group_title("동기화", None))
             .section(
                 "mail-sync",
-                Group::new("mail-sync").row(
-                    Row::new(AUTO_SYNC)
-                        .hint(Hint::new(AUTO_SYNC, AUTO_SYNC_DETAIL))
-                        .control(
-                            Switch::new("mail-auto-sync")
-                                .checked(auto_sync)
-                                .disabled(self.busy.is_some() || self.auto_sync.is_none())
-                                .accessibility_label(AUTO_SYNC)
-                                .on_click(cx.listener(|this, checked: &bool, _, cx| {
-                                    this.set_auto_sync(*checked, cx)
-                                })),
-                        ),
-                ),
+                Group::new("mail-sync")
+                    .row(
+                        Row::new(AUTO_SYNC)
+                            .hint(Hint::new(AUTO_SYNC, AUTO_SYNC_DETAIL))
+                            .control(
+                                Switch::new("mail-auto-sync")
+                                    .checked(auto_sync)
+                                    .disabled(self.busy.is_some() || self.auto_sync.is_none())
+                                    .accessibility_label(AUTO_SYNC)
+                                    .on_click(cx.listener(|this, checked: &bool, _, cx| {
+                                        this.set_auto_sync(*checked, cx)
+                                    })),
+                            ),
+                    )
+                    .row(
+                        // Not tied to the automatic sync: only its mail is
+                        // announced, so with that off nothing comes.
+                        Row::new(NOTIFY)
+                            .detail(NOTIFY_NEEDS)
+                            .hint(Hint::new(NOTIFY, NOTIFY_DETAIL))
+                            .control(
+                                Switch::new("mail-notify")
+                                    .checked(notify)
+                                    .disabled(self.busy.is_some() || self.notify.is_none())
+                                    .accessibility_label(NOTIFY)
+                                    .on_click(cx.listener(|this, checked: &bool, _, cx| {
+                                        this.set_notify(*checked, cx)
+                                    })),
+                            ),
+                    ),
             )
             .child(footnote(PRIVACY, cx))
     }

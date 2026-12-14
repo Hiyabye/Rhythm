@@ -63,6 +63,8 @@ pub enum Loop {
 pub enum Tokens {
     StudiumAlerts,
     CalendarReminders,
+    /// The new-mail click tokens and the mail waiting to be announced.
+    MailNotifications,
 }
 
 /// The one static declaration of an extension. Extension-specific lifecycle
@@ -153,7 +155,8 @@ pub const BUILT_IN: &[Extension] = &[
     )
     .cancels(&[Work::Mail])
     .settles(&[Work::Mail])
-    .runs(&[Loop::Mail]),
+    .runs(&[Loop::Mail])
+    .clears(&[Tokens::MailNotifications]),
     Extension::new(SEARCH, "검색", "보관한 공지를 검색합니다."),
     Extension::new(SAVED, "보관함", "저장한 공지를 모아 봅니다."),
     Extension::new(
@@ -184,7 +187,11 @@ pub const BUILT_IN: &[Extension] = &[
         "앱이 켜져 있는 동안 새 공지를 알립니다. 로그인 시 실행도 정합니다.",
     )
     .runs(&[Loop::Scheduler])
-    .clears(&[Tokens::StudiumAlerts, Tokens::CalendarReminders])
+    .clears(&[
+        Tokens::StudiumAlerts,
+        Tokens::CalendarReminders,
+        Tokens::MailNotifications,
+    ])
     .announces_from_enable(),
     Extension::new(STUDIUM, "열람실", "열람실의 빈 좌석을 확인합니다.")
         .cancels(&[Work::Studium])

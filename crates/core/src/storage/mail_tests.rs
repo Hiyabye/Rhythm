@@ -1,5 +1,5 @@
 //! Migration 047 and the mail account tables.
-use super::{temp_store, Store, SCHEMA_VERSION, UNDO_MAIL};
+use super::{temp_store, Store, SCHEMA_VERSION, UNDO_MAIL, UNDO_MAIL_NOTIFY};
 use crate::mail::session::{Folder, Role};
 use rusqlite::Connection;
 
@@ -249,7 +249,9 @@ fn at_schema_46(path: &std::path::Path, extra: &str) {
         .unwrap();
     store
         .connection
-        .execute_batch(&format!("{UNDO_MAIL}{extra}PRAGMA user_version=46;"))
+        .execute_batch(&format!(
+            "{UNDO_MAIL_NOTIFY}{UNDO_MAIL}{extra}PRAGMA user_version=46;"
+        ))
         .unwrap();
 }
 
@@ -426,4 +428,520 @@ fn a_snippet_skips_long_leading_web_addresses() {
     let item = store.mail_messages(inbox, None, 1).unwrap().remove(0);
     assert!(item.snippet.starts_with("본문이 여기 있습니다. 가"));
     assert_eq!(item.snippet.chars().count(), 160);
+}
+
+// New-mail notifications (#723): migration 048, the switch, the queue, the
+// reservation and the click tokens.
+
+/// A store whose new-mail notifications may go out: `email`, `proactive`,
+/// global notifications (no quiet hours) and 새 메일 알림 on, with one
+/// account's INBOX and Sent. Returns the folder ids.
+fn notifying() -> (tempfile::TempDir, Store, i64, i64) {
+    let (directory, store) = temp_store();
+    store.set_enabled(crate::extensions::EMAIL, true).unwrap();
+    store
+        .set_enabled(crate::extensions::PROACTIVE, true)
+        .unwrap();
+    let mut settings = store.proactive_settings().unwrap();
+    settings.notifications_enabled = true;
+    settings.quiet_hours.enabled = false;
+    store.proactive_save_settings(&settings).unwrap();
+    store.mail_set_notify(true).unwrap();
+    let account = store
+        .mail_add_account(
+            "naver",
+            "me@naver.com",
+            &[
+                folder("INBOX", Some(Role::Inbox)),
+                folder("Sent Messages", Some(Role::Sent)),
+            ],
+        )
+        .unwrap();
+    let (inbox, sent) = (account.folders[0].id, account.folders[1].id);
+    (directory, store, inbox, sent)
+}
+
+fn new_message(uid: u32, seen: bool) -> super::mail::NewMessage {
+    super::mail::NewMessage {
+        meta: crate::mail::session::Meta {
+            uid,
+            flags: if seen {
+                vec!["\\Seen".into()]
+            } else {
+                Vec::new()
+            },
+            internal_date: Some(1_765_670_400 + i64::from(uid)),
+            size: 100,
+        },
+        parsed: crate::mail::parse::Parsed {
+            subject: format!("메일 {uid}"),
+            ..Default::default()
+        },
+        too_large: false,
+    }
+}
+
+/// Stores `uids` (unread) in `folder` the way the automatic sync does,
+/// after `last_uid`.
+fn arrive(store: &Store, folder: i64, last_uid: u32, uids: &[u32]) {
+    let messages: Vec<_> = uids.iter().map(|uid| new_message(*uid, false)).collect();
+    store
+        .mail_insert_new_messages(folder, &messages, Some(last_uid))
+        .unwrap();
+}
+
+fn message_id(store: &Store, folder: i64, uid: u32) -> i64 {
+    store
+        .connection
+        .query_row(
+            "SELECT id FROM mail_messages WHERE folder_id=?1 AND uid=?2",
+            rusqlite::params![folder, uid],
+            |row| row.get(0),
+        )
+        .unwrap()
+}
+
+fn mail_token(seed: u8) -> String {
+    format!("{seed:02x}").repeat(32)
+}
+
+/// A schema-47 profile with mail settings and an account.
+fn at_schema_47(path: &std::path::Path, extra: &str) {
+    let store = Store::open(path).unwrap();
+    store.mail_set_auto_sync(true).unwrap();
+    store
+        .mail_add_account(
+            "naver",
+            "me@naver.com",
+            &[folder("INBOX", Some(Role::Inbox))],
+        )
+        .unwrap();
+    store
+        .connection
+        .execute_batch(&format!("{UNDO_MAIL_NOTIFY}{extra}PRAGMA user_version=47;"))
+        .unwrap();
+}
+
+#[test]
+fn a_schema_47_profile_keeps_its_mail_settings_and_gains_notifications_off() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("rhythm.sqlite3");
+    at_schema_47(&path, "");
+    let store = Store::open(&path).unwrap();
+    assert_eq!(store.info().unwrap().schema_version, SCHEMA_VERSION);
+    assert!(store.mail_auto_sync().unwrap());
+    assert!(!store.mail_notify().unwrap());
+    assert_eq!(store.mail_accounts().unwrap().len(), 1);
+    for table in [
+        "mail_notification_queue",
+        "mail_notification_attempts",
+        "mail_notification_tokens",
+    ] {
+        assert_eq!(count(&store, &format!("SELECT COUNT(*) FROM {table}")), 0);
+    }
+}
+
+#[test]
+fn a_failed_048_leaves_the_schema_47_profile_unchanged() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("rhythm.sqlite3");
+    // A table left behind makes 048's last table fail.
+    at_schema_47(
+        &path,
+        "CREATE TABLE mail_notification_tokens(sentinel TEXT); INSERT INTO mail_notification_tokens VALUES('keep'); ",
+    );
+    assert!(Store::open(&path).is_err());
+    let connection = Connection::open(&path).unwrap();
+    let version: i64 = connection
+        .query_row("PRAGMA user_version", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(version, 47);
+    let sentinel: String = connection
+        .query_row("SELECT sentinel FROM mail_notification_tokens", [], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    assert_eq!(sentinel, "keep");
+    let columns: Vec<String> = connection
+        .prepare("SELECT name FROM pragma_table_info('mail_preferences')")
+        .unwrap()
+        .query_map([], |row| row.get(0))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert_eq!(columns, ["id", "auto_sync"]);
+    for table in ["mail_notification_queue", "mail_notification_attempts"] {
+        let exists: bool = connection
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name=?1)",
+                [table],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(!exists, "{table} survived the rollback");
+    }
+}
+
+#[test]
+fn the_new_mail_switch_persists_and_off_drops_the_queue_and_tokens() {
+    let (directory, store, inbox, _) = notifying();
+    assert!(store.mail_notify().unwrap());
+    arrive(&store, inbox, 1, &[2, 3]);
+    assert_eq!(
+        store.mail_notification_reserve(&mail_token(1)).unwrap(),
+        Some(2)
+    );
+    arrive(&store, inbox, 3, &[4]);
+    let path = directory.path().join("rhythm.sqlite3");
+    drop(store);
+    let store = Store::open(&path).unwrap();
+    assert!(store.mail_notify().unwrap());
+    // Reopening dropped the held mail and kept the click token.
+    assert!(store.mail_notification_queue().unwrap().is_empty());
+    assert_eq!(store.mail_notification_token_count().unwrap(), 1);
+    arrive(&store, inbox, 4, &[5]);
+    store.mail_set_notify(false).unwrap();
+    assert!(store.mail_notification_queue().unwrap().is_empty());
+    assert_eq!(store.mail_notification_token_count().unwrap(), 0);
+    drop(store);
+    assert!(!Store::open(&path).unwrap().mail_notify().unwrap());
+}
+
+#[test]
+fn only_new_unread_inbox_mail_after_last_uid_is_queued() {
+    let (_directory, store, inbox, sent) = notifying();
+    // The first sync of a folder (last_uid 0) announces nothing.
+    arrive(&store, inbox, 0, &[1, 2]);
+    assert!(store.mail_notification_queue().unwrap().is_empty());
+    // Only UIDs above last_uid, only unread, only INBOX.
+    store
+        .mail_insert_new_messages(
+            inbox,
+            &[
+                new_message(3, false),
+                new_message(4, true),
+                new_message(5, false),
+            ],
+            Some(3),
+        )
+        .unwrap();
+    arrive(&store, sent, 1, &[7]);
+    assert_eq!(
+        store.mail_notification_queue().unwrap(),
+        [message_id(&store, inbox, 5)]
+    );
+    // An explicit sync (no floor) queues nothing.
+    store
+        .mail_insert_messages(inbox, &[new_message(6, false)])
+        .unwrap();
+    assert_eq!(store.mail_notification_queue().unwrap().len(), 1);
+    // Nor while the switch, global notifications, email or proactive is off.
+    store.mail_set_notify(false).unwrap();
+    arrive(&store, inbox, 6, &[8]);
+    store.mail_set_notify(true).unwrap();
+    let mut settings = store.proactive_settings().unwrap();
+    settings.notifications_enabled = false;
+    store.proactive_save_settings(&settings).unwrap();
+    arrive(&store, inbox, 8, &[9]);
+    settings.notifications_enabled = true;
+    store.proactive_save_settings(&settings).unwrap();
+    store
+        .set_enabled(crate::extensions::PROACTIVE, false)
+        .unwrap();
+    arrive(&store, inbox, 9, &[10]);
+    store
+        .set_enabled(crate::extensions::PROACTIVE, true)
+        .unwrap();
+    assert!(store.mail_notification_queue().unwrap().is_empty());
+    arrive(&store, inbox, 10, &[11]);
+    assert_eq!(
+        store.mail_notification_queue().unwrap(),
+        [message_id(&store, inbox, 11)]
+    );
+}
+
+#[test]
+fn a_reservation_counts_only_queued_mail_still_stored_and_unread() {
+    let (_directory, store, inbox, _) = notifying();
+    arrive(&store, inbox, 1, &[2, 3, 4, 5]);
+    // 3 was read elsewhere, 4 left the window.
+    store
+        .connection
+        .execute(
+            "UPDATE mail_messages SET seen=1 WHERE folder_id=?1 AND uid=3",
+            [inbox],
+        )
+        .unwrap();
+    store
+        .connection
+        .execute(
+            "DELETE FROM mail_messages WHERE folder_id=?1 AND uid=4",
+            [inbox],
+        )
+        .unwrap();
+    assert_eq!(store.mail_notification_queue().unwrap().len(), 3);
+    assert_eq!(
+        store.mail_notification_reserve("bad").map_err(|_| ()),
+        Err(())
+    );
+    assert_eq!(
+        store.mail_notification_reserve(&mail_token(1)).unwrap(),
+        Some(2)
+    );
+    // Exactly one attempt and token; the queue is empty.
+    assert!(store.mail_notification_queue().unwrap().is_empty());
+    assert_eq!(store.mail_notification_token_count().unwrap(), 1);
+    assert_eq!(
+        count(&store, "SELECT COUNT(*) FROM mail_notification_attempts"),
+        1
+    );
+    assert_eq!(store.proactive_recent_delivery_attempts(600).unwrap(), 1);
+    // Nothing more to say.
+    assert_eq!(
+        store.mail_notification_reserve(&mail_token(2)).unwrap(),
+        None
+    );
+    // Queued mail that was all read since drops the queue without an attempt.
+    arrive(&store, inbox, 5, &[6]);
+    store
+        .connection
+        .execute("UPDATE mail_messages SET seen=1 WHERE uid=6", [])
+        .unwrap();
+    assert!(store.mail_notification_pending().unwrap());
+    assert_eq!(
+        store.mail_notification_reserve(&mail_token(3)).unwrap(),
+        None
+    );
+    assert!(store.mail_notification_queue().unwrap().is_empty());
+    assert!(!store.mail_notification_pending().unwrap());
+    assert_eq!(
+        count(&store, "SELECT COUNT(*) FROM mail_notification_attempts"),
+        1
+    );
+    assert_eq!(store.mail_notification_token_count().unwrap(), 1);
+}
+
+#[test]
+fn quiet_hours_the_shared_limit_and_a_full_token_set_hold_the_queue() {
+    let (_directory, store, inbox, _) = notifying();
+    arrive(&store, inbox, 1, &[2, 3]);
+    let mut settings = store.proactive_settings().unwrap();
+    let minutes = store.proactive_local_minutes().unwrap();
+    let (start, end) = (
+        (minutes + 24 * 60 - 1) % (24 * 60),
+        (minutes + 2) % (24 * 60),
+    );
+    settings.quiet_hours.enabled = true;
+    settings.quiet_hours.start = format!("{:02}:{:02}", start / 60, start % 60);
+    settings.quiet_hours.end = format!("{:02}:{:02}", end / 60, end % 60);
+    store.proactive_save_settings(&settings).unwrap();
+    assert_eq!(
+        store.mail_notification_reserve(&mail_token(1)).unwrap(),
+        None
+    );
+    settings.quiet_hours.enabled = false;
+    store.proactive_save_settings(&settings).unwrap();
+
+    // Seat, reminder and mail attempts fill the shared window.
+    for table in [
+        "studium_alert_attempts",
+        "calendar_reminder_attempts",
+        "mail_notification_attempts",
+    ] {
+        store
+            .connection
+            .execute(
+                &format!(
+                    "INSERT INTO {table}(attempted_at) VALUES(strftime('%Y-%m-%dT%H:%M:%fZ','now'))"
+                ),
+                [],
+            )
+            .unwrap();
+    }
+    assert_eq!(store.proactive_recent_delivery_attempts(600).unwrap(), 3);
+    assert_eq!(
+        store.mail_notification_reserve(&mail_token(1)).unwrap(),
+        None
+    );
+    assert_eq!(
+        store.mail_notification_queue().unwrap().len(),
+        2,
+        "held, not dropped"
+    );
+    assert_eq!(store.mail_notification_token_count().unwrap(), 0);
+    store
+        .connection
+        .execute_batch(
+            "DELETE FROM studium_alert_attempts; DELETE FROM calendar_reminder_attempts;
+             DELETE FROM mail_notification_attempts;",
+        )
+        .unwrap();
+
+    // A full token set holds it back too.
+    for seed in 0..128u32 {
+        store
+            .connection
+            .execute(
+                "INSERT INTO mail_notification_tokens(token_hash,expires_at,created_at)
+                 VALUES(?1,'9999-01-01T00:00:00.000Z','2026-01-01T00:00:00.000Z')",
+                [format!("{seed:064x}")],
+            )
+            .unwrap();
+    }
+    assert_eq!(
+        store.mail_notification_reserve(&mail_token(1)).unwrap(),
+        None
+    );
+    assert_eq!(store.mail_notification_queue().unwrap().len(), 2);
+    store
+        .connection
+        .execute("DELETE FROM mail_notification_tokens", [])
+        .unwrap();
+    assert_eq!(
+        store.mail_notification_reserve(&mail_token(1)).unwrap(),
+        Some(2)
+    );
+}
+
+#[test]
+fn a_mail_attempt_counts_toward_the_limit_of_every_kind() {
+    let (_directory, store, inbox, _) = notifying();
+    arrive(&store, inbox, 1, &[2]);
+    assert_eq!(
+        store.mail_notification_reserve(&mail_token(1)).unwrap(),
+        Some(1)
+    );
+    for table in ["studium_alert_attempts", "calendar_reminder_attempts"] {
+        store
+            .connection
+            .execute(
+                &format!(
+                    "INSERT INTO {table}(attempted_at) VALUES(strftime('%Y-%m-%dT%H:%M:%fZ','now'))"
+                ),
+                [],
+            )
+            .unwrap();
+    }
+    // Three attempts in the window: the next mail waits.
+    arrive(&store, inbox, 2, &[3]);
+    assert_eq!(
+        store.mail_notification_reserve(&mail_token(2)).unwrap(),
+        None
+    );
+    assert_eq!(store.mail_notification_queue().unwrap().len(), 1);
+}
+
+#[test]
+fn a_click_token_is_one_use_expires_and_needs_email() {
+    let (_directory, store, inbox, _) = notifying();
+    arrive(&store, inbox, 1, &[2]);
+    store
+        .mail_notification_reserve(&mail_token(1))
+        .unwrap()
+        .unwrap();
+    let expires: String = store
+        .connection
+        .query_row(
+            "SELECT expires_at FROM mail_notification_tokens WHERE token_hash=?1",
+            [super::token_digest(&mail_token(1))],
+            |row| row.get(0),
+        )
+        .unwrap();
+    let created: String = store
+        .connection
+        .query_row(
+            "SELECT created_at FROM mail_notification_tokens",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    let lifetime =
+        expires.parse::<jiff::Timestamp>().unwrap() - created.parse::<jiff::Timestamp>().unwrap();
+    assert_eq!(lifetime.as_secs(), 24 * 60 * 60);
+    assert!(!store.mail_notification_consume("bad").unwrap());
+    assert!(!store.mail_notification_consume(&mail_token(9)).unwrap());
+    assert!(store.mail_notification_consume(&mail_token(1)).unwrap());
+    assert!(
+        !store.mail_notification_consume(&mail_token(1)).unwrap(),
+        "one use"
+    );
+
+    // Expired: the delivery clock moved past it.
+    arrive(&store, inbox, 2, &[3]);
+    store
+        .mail_notification_reserve(&mail_token(2))
+        .unwrap()
+        .unwrap();
+    store
+        .connection
+        .execute(
+            "UPDATE proactive_delivery_clock SET max_observed_at='9999-01-01T00:00:00.000Z' WHERE id=1",
+            [],
+        )
+        .unwrap();
+    assert!(!store.mail_notification_consume(&mail_token(2)).unwrap());
+    store
+        .connection
+        .execute_batch(
+            "UPDATE proactive_delivery_clock SET max_observed_at=strftime('%Y-%m-%dT%H:%M:%fZ','now');
+             DELETE FROM mail_notification_attempts;",
+        )
+        .unwrap();
+
+    // Refused while email is off, even when the token is still stored.
+    arrive(&store, inbox, 3, &[4]);
+    store
+        .mail_notification_reserve(&mail_token(3))
+        .unwrap()
+        .unwrap();
+    store
+        .connection
+        .execute(
+            "UPDATE extension_preferences SET enabled=0 WHERE extension_id='email'",
+            [],
+        )
+        .unwrap();
+    assert!(!store.mail_notification_consume(&mail_token(3)).unwrap());
+}
+
+#[test]
+fn turning_off_email_proactive_or_notifications_drops_queue_and_tokens() {
+    let (_directory, store, inbox, _) = notifying();
+    let reserve_and_queue = |store: &Store, seed: u8, last: u32| {
+        store
+            .connection
+            .execute("DELETE FROM mail_notification_attempts", [])
+            .unwrap();
+        arrive(store, inbox, last, &[last + 1]);
+        store
+            .mail_notification_reserve(&mail_token(seed))
+            .unwrap()
+            .unwrap();
+        arrive(store, inbox, last + 1, &[last + 2]);
+        assert_eq!(store.mail_notification_queue().unwrap().len(), 1);
+        assert_eq!(store.mail_notification_token_count().unwrap(), 1);
+    };
+    let dropped = |store: &Store| {
+        assert!(store.mail_notification_queue().unwrap().is_empty());
+        assert_eq!(store.mail_notification_token_count().unwrap(), 0);
+    };
+    reserve_and_queue(&store, 1, 1);
+    store.set_enabled(crate::extensions::EMAIL, false).unwrap();
+    dropped(&store);
+    store.set_enabled(crate::extensions::EMAIL, true).unwrap();
+
+    reserve_and_queue(&store, 2, 10);
+    store
+        .set_enabled(crate::extensions::PROACTIVE, false)
+        .unwrap();
+    dropped(&store);
+    store
+        .set_enabled(crate::extensions::PROACTIVE, true)
+        .unwrap();
+
+    reserve_and_queue(&store, 3, 20);
+    let mut settings = store.proactive_settings().unwrap();
+    settings.notifications_enabled = false;
+    store.proactive_save_settings(&settings).unwrap();
+    dropped(&store);
 }

@@ -245,6 +245,8 @@ pub(super) struct NotificationState {
     #[cfg(any(target_os = "macos", target_os = "linux"))]
     pub(super) pending_reminder: Arc<Mutex<Option<String>>>,
     #[cfg(any(target_os = "macos", target_os = "linux"))]
+    pub(super) pending_mail: Arc<AtomicBool>,
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     pub(super) accepting_callbacks: Arc<AtomicBool>,
     #[cfg(any(target_os = "macos", target_os = "linux"))]
     pub(super) callback_gate: Arc<Mutex<()>>,

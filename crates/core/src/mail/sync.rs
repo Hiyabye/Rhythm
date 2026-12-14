@@ -97,6 +97,9 @@ pub struct Run<'a> {
     pub limits: Limits,
     /// The first day of the window.
     pub since: jiff::civil::Date,
+    /// An automatic sync: new unread INBOX mail is queued for a count-only
+    /// notification (#723). An explicit sync never queues anything.
+    pub automatic: bool,
 }
 
 /// One account to sync.
@@ -190,13 +193,16 @@ impl Run<'_> {
             self.check()?;
             metadata.extend(session.metadata(chunk).await?);
         }
-        let Some(stored) = self.commit_folder(folder.id, |s| {
+        // `last_uid` after any reset above, so a folder's first sync and one
+        // under a new UIDVALIDITY start from 0 and announce nothing.
+        let Some((stored, last_uid)) = self.commit_folder(folder.id, |s| {
             s.mail_apply_window(folder.id, &metadata)?;
-            s.mail_stored_uids(folder.id)
+            Ok((s.mail_stored_uids(folder.id)?, s.mail_last_uid(folder.id)?))
         })?
         else {
             return Ok(Synced::Skipped);
         };
+        let notify_after = self.automatic.then_some(last_uid);
         let stored: HashSet<u32> = stored.into_iter().collect();
         let mut missing: Vec<Meta> = metadata
             .into_iter()
@@ -211,7 +217,15 @@ impl Run<'_> {
                 Ok(messages) => messages,
                 Err(Stop::Mail(Error::Timeout)) if chunk.len() == 1 => {
                     let given_up = self
-                        .give_up(session, connector, account, folder, validity, &chunk[0])
+                        .give_up(
+                            session,
+                            connector,
+                            account,
+                            folder,
+                            validity,
+                            &chunk[0],
+                            notify_after,
+                        )
                         .await?;
                     match given_up {
                         Some(count) => {
@@ -223,7 +237,9 @@ impl Run<'_> {
                 }
                 Err(error) => return Err(error),
             };
-            match self.commit_folder(folder.id, |s| s.mail_insert_messages(folder.id, &messages))? {
+            match self.commit_folder(folder.id, |s| {
+                s.mail_insert_new_messages(folder.id, &messages, notify_after)
+            })? {
                 Some(count) => inserted += count,
                 // Removed by a check while it synced.
                 None => return Ok(Synced::Skipped),
@@ -238,6 +254,7 @@ impl Run<'_> {
     /// on a new session (the old one may be stuck in the middle of the
     /// body), its `BODY.PEEK[HEADER]` fills the headers in. Returns `None`
     /// when the folder is gone.
+    #[allow(clippy::too_many_arguments)]
     async fn give_up(
         &self,
         session: &mut ReadOnlySession,
@@ -246,6 +263,7 @@ impl Run<'_> {
         folder: &SyncFolder,
         validity: u32,
         meta: &Meta,
+        notify_after: Option<u32>,
     ) -> Result<Option<usize>, Stop> {
         let placeholder = NewMessage {
             meta: meta.clone(),
@@ -253,7 +271,7 @@ impl Run<'_> {
             too_large: true,
         };
         let Some(count) = self.commit_folder(folder.id, |s| {
-            s.mail_insert_messages(folder.id, std::slice::from_ref(&placeholder))
+            s.mail_insert_new_messages(folder.id, std::slice::from_ref(&placeholder), notify_after)
         })?
         else {
             return Ok(None);

@@ -424,6 +424,71 @@ async fn the_auto_sync_switch_persists(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+async fn the_new_mail_switch_persists(cx: &mut TestAppContext) {
+    let (harness, _) = open(cx, naver(Login::Accept)).await;
+    go(&harness, cx, Page::Settings(Pane::Mail));
+    let switch = "새 메일 알림";
+    harness.until(cx, |window, _| enabled(window, switch)).await;
+    harness.read(cx, |window, _| {
+        let node = window.find_by_label(switch);
+        assert_eq!(node.role(), Some(Role::Switch));
+        assert_eq!(node.checked(), Some(false), "off by default");
+        // Not tied to the automatic sync, which is off here.
+        assert_eq!(
+            window.find_by_label("15분마다 메일 받기").checked(),
+            Some(false)
+        );
+    });
+    for on in [true, false] {
+        harness.read(cx, |window, cx| click_in(window, "page", switch, cx));
+        harness
+            .until(cx, |window, _| {
+                window.find_by_label(switch).checked() == Some(on) && enabled(window, switch)
+            })
+            .await;
+        assert_eq!(harness.core(async |app| app.mail().notify().await), on);
+        if on {
+            // A pane opened again reads the stored switch.
+            go(&harness, cx, Page::Settings(Pane::General));
+            go(&harness, cx, Page::Settings(Pane::Mail));
+            harness
+                .until(cx, |window, _| {
+                    window.try_find_by_label(switch).and_then(|s| s.checked()) == Some(true)
+                })
+                .await;
+        }
+    }
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
+async fn a_new_mail_click_opens_the_mail_page_only_while_email_is_on(cx: &mut TestAppContext) {
+    let (harness, _) = open(cx, naver(Login::Accept)).await;
+    go(&harness, cx, Page::Today);
+    harness
+        .until(cx, |window, _| title(window).as_deref() == Some("오늘"))
+        .await;
+    harness.app.mail().click_notification_for_test();
+    harness
+        .until(cx, |window, _| title(window).as_deref() == Some("메일"))
+        .await;
+    go(&harness, cx, Page::Today);
+    harness.core(async |app| app.settings().set_extension(extensions::EMAIL, false).await);
+    harness.reload(cx);
+    harness
+        .until(cx, |window, _| {
+            window.within("sidebar").try_find_by_label("메일").is_none()
+        })
+        .await;
+    harness.app.mail().click_notification_for_test();
+    harness.settle_motion(cx);
+    harness.read(cx, |window, _| {
+        assert_eq!(title(window).as_deref(), Some("오늘"));
+    });
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
 async fn folders_list_their_messages_and_the_reader_shows_one(cx: &mut TestAppContext) {
     let (harness, commands) = open(cx, naver(Login::Accept)).await;
     seed(&harness, true);

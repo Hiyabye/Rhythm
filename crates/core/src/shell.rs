@@ -14,6 +14,8 @@ pub enum Event {
     ReminderClicked(String),
     /// A seat alert was clicked: the room's ID.
     StudiumClicked(String),
+    /// A new-mail notification was clicked: open the 메일 page.
+    MailClicked,
     /// The saved theme changed.
     ThemeChanged(String),
     /// The saved 12/24-hour setting changed.

@@ -53,6 +53,8 @@ pub struct Scheduler {
     pending_activation: Arc<Mutex<Option<notification::NotificationActivation>>>,
     /// The day of a clicked todo reminder, for a window that subscribes later.
     pending_reminder: Arc<Mutex<Option<String>>>,
+    /// A clicked new-mail notification, for a window that subscribes later.
+    pending_mail: Arc<AtomicBool>,
     accepting_callbacks: Arc<AtomicBool>,
     callback_gate: Arc<Mutex<()>>,
 }
@@ -92,6 +94,7 @@ impl Scheduler {
             }),
             pending_activation,
             pending_reminder: Arc::new(Mutex::new(None)),
+            pending_mail: Arc::new(AtomicBool::new(false)),
             accepting_callbacks,
             callback_gate,
         }
@@ -144,6 +147,8 @@ impl Scheduler {
             pending_activation: self.pending_activation.clone(),
             #[cfg(any(target_os = "macos", target_os = "linux"))]
             pending_reminder: self.pending_reminder.clone(),
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
+            pending_mail: self.pending_mail.clone(),
             #[cfg(any(target_os = "macos", target_os = "linux"))]
             accepting_callbacks: self.accepting_callbacks.clone(),
             #[cfg(any(target_os = "macos", target_os = "linux"))]
@@ -289,31 +294,54 @@ impl Scheduler {
             .map_err(|_| "할 일 알림 이동 정보를 확인할 수 없습니다.".into())
     }
 
+    /// Records a clicked new-mail notification as its click callback would.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn set_mail_activation(&self) {
+        self.pending_mail.store(true, Ordering::Release);
+    }
+
+    pub fn take_mail_activation(&self) -> bool {
+        self.pending_mail.swap(false, Ordering::AcqRel)
+    }
+
     /// A clicked Windows reminder toast, from startup or second-instance argv.
     #[cfg(windows)]
     pub async fn handle_windows_reminder(&self, uri: &str) -> Result<bool, String> {
         let Some(token) = super::reminders::token_from_uri(uri) else {
             return Ok(false);
         };
-        self.handle_reminder_click(token).await
+        self.handle_click(Click::Reminder(token)).await
+    }
+
+    /// A clicked Windows new-mail toast, from startup or second-instance argv.
+    #[cfg(windows)]
+    pub async fn handle_windows_mail(&self, uri: &str) -> Result<bool, String> {
+        let Some(token) = super::mail::token_from_uri(uri) else {
+            return Ok(false);
+        };
+        self.handle_click(Click::Mail(token)).await
     }
 
     /// A clicked macOS alert that no response task of this process waits
-    /// for, by its request id (#625): a reminder sent before Rhythm last
-    /// quit, or one whose response task stopped waiting. Any other alert
-    /// (a notice digest or seat alert) is not a reminder and does nothing.
+    /// for, by its request id (#625): a reminder or new-mail notification
+    /// sent before Rhythm last quit, or one whose response task stopped
+    /// waiting. Any other alert (a notice digest or seat alert) does nothing.
     #[cfg(target_os = "macos")]
-    pub async fn handle_macos_reminder(&self, request_id: &str) -> Result<bool, String> {
-        let Some(token) = super::reminders::token_from_request_id(request_id) else {
+    pub async fn handle_macos_click(&self, request_id: &str) -> Result<bool, String> {
+        if let Some(token) = super::reminders::token_from_request_id(request_id) {
+            return self.handle_click(Click::Reminder(token)).await;
+        }
+        let Some(token) = super::mail::token_from_request_id(request_id) else {
             return Ok(false);
         };
-        self.handle_reminder_click(token).await
+        self.handle_click(Click::Mail(token)).await
     }
 
-    /// Consumes a reminder token under the same gates as a response task: the
-    /// operation gate, the callback gate and `accepting_callbacks`.
+    /// Consumes a reminder or new-mail token under the same gates as a
+    /// response task: the operation gate, the callback gate and
+    /// `accepting_callbacks`.
     #[cfg(any(windows, target_os = "macos"))]
-    async fn handle_reminder_click(&self, token: &str) -> Result<bool, String> {
+    async fn handle_click(&self, click: Click<'_>) -> Result<bool, String> {
         let _lease = self.operation_gate.shared().await?;
         let _callback_guard = self
             .callback_gate
@@ -322,7 +350,14 @@ impl Scheduler {
         if !self.accepting_callbacks.load(Ordering::Acquire) {
             return Ok(false);
         }
-        super::reminders::activate(&self.store, &self.shell, &self.pending_reminder, token)
+        match click {
+            Click::Reminder(token) => {
+                super::reminders::activate(&self.store, &self.shell, &self.pending_reminder, token)
+            }
+            Click::Mail(token) => {
+                super::mail::activate(&self.store, &self.shell, &self.pending_mail, token)
+            }
+        }
     }
 
     /// Consume a Windows protocol activation after the store is initialized.
@@ -371,6 +406,13 @@ impl Scheduler {
         self.shell.emit(Event::NoticeClicked(activation));
         Ok(true)
     }
+}
+
+/// A click whose token routes without a response task.
+#[cfg(any(windows, target_os = "macos"))]
+enum Click<'a> {
+    Reminder(&'a str),
+    Mail(&'a str),
 }
 
 pub(super) fn profile_interval(profile: &str) -> u32 {
@@ -670,7 +712,10 @@ async fn cycle(
             {
                 notification_error.get_or_insert(error);
             }
-            super::reminders::deliver(store, shell, notifications, stop).await?;
+            if let Err(error) = super::reminders::deliver(store, shell, notifications, stop).await {
+                notification_error.get_or_insert(error);
+            }
+            super::mail::deliver(store, shell, notifications, stop).await?;
         }
     }
     notification_error.map_or(Ok(()), Err)
@@ -707,6 +752,11 @@ where
                         // A long sync must not hold a reminder past its moment.
                         if let Err(error) =
                             super::reminders::deliver(store, shell, notifications, stop).await
+                        {
+                            notification_error.get_or_insert(error);
+                        }
+                        if let Err(error) =
+                            super::mail::deliver(store, shell, notifications, stop).await
                         {
                             notification_error.get_or_insert(error);
                         }

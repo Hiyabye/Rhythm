@@ -384,6 +384,14 @@ pub fn prepare_reminder(title: &str, body: &str, token: &str) -> Result<Prepared
     )
 }
 
+pub fn prepare_mail(title: &str, body: &str, token: &str) -> Result<PreparedToast, String> {
+    prepare_for_uri(
+        title,
+        body,
+        &format!("{}{token}", windows_identity::current().mail_prefix),
+    )
+}
+
 fn prepare_for_uri(title: &str, body: &str, uri: &str) -> Result<PreparedToast, String> {
     if !protocol_registered_to_current_exe() {
         return Err(
@@ -403,6 +411,9 @@ fn prepare_for_uri(title: &str, body: &str, uri: &str) -> Result<PreparedToast, 
             .is_none()
         && windows_identity::current()
             .reminder_token_from_uri(uri)
+            .is_none()
+        && windows_identity::current()
+            .mail_token_from_uri(uri)
             .is_none()
     {
         return Err("알림 활성화 정보가 올바르지 않습니다.".into());

@@ -562,16 +562,98 @@ async fn a_macos_reminder_clicked_while_closed_opens_its_day_after_launch() {
     let app = open(directory.path()).unwrap();
     // A seat alert or notice digest from the earlier process: a UUID id.
     assert!(!app
-        .reminder_click("5F0A6C3E-2B7D-4E8A-9C1F-0D2E3B4A5C6D")
+        .notification_click("5F0A6C3E-2B7D-4E8A-9C1F-0D2E3B4A5C6D")
         .await
         .unwrap());
     let id = format!("reminder.{token}");
-    assert!(app.reminder_click(&id).await.unwrap());
+    assert!(app.notification_click(&id).await.unwrap());
     assert_eq!(
         app.calendar().reminder_activation().await.unwrap(),
         Some(day)
     );
-    assert!(!app.reminder_click(&id).await.unwrap(), "one use");
+    assert!(!app.notification_click(&id).await.unwrap(), "one use");
+    app.shutdown().await;
+}
+
+/// A new-mail notification sent by an earlier Rhythm process (#723), with
+/// the token its click carries.
+#[cfg(any(windows, target_os = "macos"))]
+async fn mail_notification_sent_before_quitting(directory: &std::path::Path) -> String {
+    use crate::archive::sync::with_store;
+    use crate::extensions::{EMAIL, PROACTIVE};
+    use crate::mail::session::{Folder, Meta, Role};
+    let token = "cd".repeat(32);
+    let app = open(directory).unwrap();
+    app.settings().set_extension(EMAIL, true).await.unwrap();
+    app.settings().set_extension(PROACTIVE, true).await.unwrap();
+    with_store(app.store_for_test(), |s| {
+        let mut settings = s.proactive_settings()?;
+        settings.notifications_enabled = true;
+        settings.quiet_hours.enabled = false;
+        s.proactive_save_settings(&settings)?;
+        s.mail_set_notify(true)?;
+        let account = s.mail_add_account(
+            "naver",
+            "me@naver.com",
+            &[Folder {
+                name: "INBOX".into(),
+                delimiter: None,
+                role: Some(Role::Inbox),
+                selectable: true,
+            }],
+        )?;
+        let message = crate::storage::mail::NewMessage {
+            meta: Meta {
+                uid: 2,
+                flags: Vec::new(),
+                internal_date: None,
+                size: 1,
+            },
+            parsed: Default::default(),
+            too_large: false,
+        };
+        s.mail_insert_new_messages(account.folders[0].id, &[message], Some(1))?;
+        s.mail_notification_reserve(&token)?
+            .ok_or_else(|| "not reserved".to_string())?;
+        Ok(())
+    })
+    .unwrap();
+    app.shutdown().await;
+    token
+}
+
+/// A new-mail toast clicked while Rhythm is closed launches it with its URI:
+/// the click opens the 메일 page once.
+#[cfg(windows)]
+#[tokio::test]
+async fn a_mail_notification_clicked_while_closed_opens_mail_after_launch() {
+    let directory = tempfile::tempdir().unwrap();
+    let token = mail_notification_sent_before_quitting(directory.path()).await;
+    let app = open(directory.path()).unwrap();
+    let uri = format!("{}{token}", crate::proactive::mail_prefix());
+    assert!(app.notification_activation(&uri).await.unwrap());
+    assert!(app.mail().notification_activation().await.unwrap());
+    assert!(!app.notification_activation(&uri).await.unwrap(), "one use");
+    app.shutdown().await;
+}
+
+/// The macOS form: the request id `mail.<token>` reaches the next process
+/// through the notification delegate, beside a reminder's `reminder.` id.
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn a_macos_mail_notification_clicked_while_closed_opens_mail_after_launch() {
+    let directory = tempfile::tempdir().unwrap();
+    let token = mail_notification_sent_before_quitting(directory.path()).await;
+    let app = open(directory.path()).unwrap();
+    // A reminder id with this token is not a reminder that was sent.
+    assert!(!app
+        .notification_click(&format!("reminder.{token}"))
+        .await
+        .unwrap());
+    let id = format!("mail.{token}");
+    assert!(app.notification_click(&id).await.unwrap());
+    assert!(app.mail().notification_activation().await.unwrap());
+    assert!(!app.notification_click(&id).await.unwrap(), "one use");
     app.shutdown().await;
 }
 
@@ -974,16 +1056,24 @@ fn every_extension_is_declared_once_and_its_links_exist() {
             .collect();
         assert_eq!(extension.runs, owned, "{}", extension.id);
     }
-    // The cross-extension links: proactive's disable clears both token kinds.
+    // The cross-extension links: proactive's disable clears every token kind.
     let clears = |id: &str| crate::extensions::declaration(id).unwrap().clears;
     assert_eq!(
         clears(crate::extensions::PROACTIVE),
-        [Tokens::StudiumAlerts, Tokens::CalendarReminders]
+        [
+            Tokens::StudiumAlerts,
+            Tokens::CalendarReminders,
+            Tokens::MailNotifications
+        ]
     );
     assert_eq!(clears(crate::extensions::STUDIUM), [Tokens::StudiumAlerts]);
     assert_eq!(
         clears(crate::extensions::CALENDAR),
         [Tokens::CalendarReminders]
+    );
+    assert_eq!(
+        clears(crate::extensions::EMAIL),
+        [Tokens::MailNotifications]
     );
 }
 

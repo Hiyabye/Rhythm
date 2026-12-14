@@ -476,7 +476,8 @@ impl App {
     }
 
     /// Hands a Windows toast activation (its protocol URI) to the seat alerts,
-    /// the todo reminders or the notice digest that sent it.
+    /// the todo reminders, the new-mail notifications or the notice digest
+    /// that sent it.
     #[cfg(windows)]
     pub async fn notification_activation(&self, uri: &str) -> Result<bool, String> {
         if crate::studium::notification::token_from_uri(uri).is_some() {
@@ -485,6 +486,8 @@ impl App {
                 .await
         } else if uri.starts_with(crate::proactive::reminder_prefix()) {
             self.proactive.handle_windows_reminder(uri).await
+        } else if uri.starts_with(crate::proactive::mail_prefix()) {
+            self.proactive.handle_windows_mail(uri).await
         } else {
             self.proactive.handle_windows_activation(uri).await
         }
@@ -492,13 +495,15 @@ impl App {
 
     /// A macOS alert clicked with no response task waiting for it, by its
     /// request id (from [`notification::listen_for_unclaimed_clicks`]): only
-    /// a todo reminder's id carries a token, which opens the calendar on its
-    /// day like a Windows reminder toast (#625). Any other id does nothing.
+    /// a todo reminder's id (`reminder.`) and a new-mail notification's id
+    /// (`mail.`) carry a token, which opens the calendar on the todo's day
+    /// or the 메일 page like the Windows toast (#625, #723). Any other id
+    /// does nothing.
     ///
     /// [`notification::listen_for_unclaimed_clicks`]: crate::notification::listen_for_unclaimed_clicks
     #[cfg(target_os = "macos")]
-    pub async fn reminder_click(&self, request_id: &str) -> Result<bool, String> {
-        self.proactive.handle_macos_reminder(request_id).await
+    pub async fn notification_click(&self, request_id: &str) -> Result<bool, String> {
+        self.proactive.handle_macos_click(request_id).await
     }
 
     /// Runs `operation` under a shared lease and the Store lock, refused while

@@ -355,7 +355,8 @@ async fn exit_cancels_a_running_sync_and_refuses_a_late_one() {
         app.mail().sync(None).await.err().as_deref(),
         Some(crate::operation_gate::EXITING)
     );
-    let late = super::sync_accounts(&app.mail, &app.store, &AtomicBool::new(true), None).await;
+    let late =
+        super::sync_accounts(&app.mail, &app.store, &AtomicBool::new(true), None, false).await;
     assert_eq!(late.err().as_deref(), Some(crate::operation_gate::EXITING));
     assert_eq!(connects.load(Ordering::SeqCst), before);
     assert!(!app.mail.sync.running());
@@ -574,6 +575,170 @@ async fn backups_strip_stored_mail_and_a_restore_keeps_accounts_and_settings() {
         let state =
             crate::storage::with_store(app.store_for_test(), |s| s.mail_folder_state(inbox));
         assert_eq!(state, Ok((None, 0)));
+        app.shutdown().await;
+    }
+}
+
+/// Turns on what new-mail notifications need besides `email`: `proactive`,
+/// global notifications (no quiet hours) and 새 메일 알림.
+async fn notifications_on(app: &App) {
+    app.settings()
+        .set_extension(crate::extensions::PROACTIVE, true)
+        .await
+        .unwrap();
+    crate::storage::with_store(app.store_for_test(), |s| {
+        let mut settings = s.proactive_settings()?;
+        settings.notifications_enabled = true;
+        settings.quiet_hours.enabled = false;
+        s.proactive_save_settings(&settings).map(|_| ())
+    })
+    .unwrap();
+    app.mail().set_notify(true).await.unwrap();
+}
+
+#[tokio::test]
+async fn the_new_mail_switch_is_refused_while_email_is_off_and_survives_reopen() {
+    let directory = tempfile::tempdir().unwrap();
+    let (connector, _) = naver(Vec::new()).connector();
+    let app = open(directory.path(), connector.clone());
+    assert_eq!(app.mail().notify().await.err().as_deref(), Some(OFF));
+    assert_eq!(
+        app.mail().set_notify(true).await.err().as_deref(),
+        Some(OFF)
+    );
+    app.settings().set_extension(EMAIL, true).await.unwrap();
+    assert!(!app.mail().notify().await.unwrap(), "off by default");
+    app.mail().set_notify(true).await.unwrap();
+    assert!(app.mail().notify().await.unwrap());
+    // Not tied to the automatic sync.
+    assert!(!app.mail().auto_sync().await.unwrap());
+    app.shutdown().await;
+    drop(app);
+    let app = open(directory.path(), connector);
+    assert!(app.mail().notify().await.unwrap());
+    app.mail().set_notify(false).await.unwrap();
+    assert!(!app.mail().notify().await.unwrap());
+    app.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_new_mail_click_opens_mail_once_and_only_while_email_is_on() {
+    let directory = tempfile::tempdir().unwrap();
+    let (connector, _) = naver(Vec::new()).connector();
+    let (app, _) = with_account(directory.path(), connector).await;
+    let mut events = app.events();
+    app.mail().click_notification_for_test();
+    assert!(matches!(
+        events.try_recv(),
+        Ok(crate::shell::Event::MailClicked)
+    ));
+    assert!(app.mail().notification_activation().await.unwrap());
+    assert!(
+        !app.mail().notification_activation().await.unwrap(),
+        "one shot"
+    );
+    app.mail().click_notification_for_test();
+    app.settings().set_extension(EMAIL, false).await.unwrap();
+    assert!(
+        !app.mail().notification_activation().await.unwrap(),
+        "refused while email is off"
+    );
+    app.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_backup_holds_no_queued_mail_and_a_restore_drops_mail_click_tokens() {
+    let directory = tempfile::tempdir().unwrap();
+    let file = directory.path().join("profile.rhythm-backup");
+    let script = naver(korean_inbox());
+    let mailboxes = script.mailboxes.clone();
+    let (connector, _) = script.connector();
+    let (app, _) = with_account(directory.path(), connector.clone()).await;
+    notifications_on(&app).await;
+    accounts(app.mail().sync(None).await.unwrap());
+    mailboxes.change("INBOX", |inbox| {
+        inbox
+            .messages
+            .push(Message::new(4, today(), raw("new", "n@example.com", "a")));
+        inbox
+            .messages
+            .push(Message::new(5, today(), raw("newer", "n@example.com", "b")));
+    });
+    // The automatic sync's commit, without waiting 15 minutes for it.
+    super::sync_accounts(
+        &app.mail,
+        app.store_for_test(),
+        &AtomicBool::new(false),
+        None,
+        true,
+    )
+    .await
+    .unwrap();
+    let token = "ab".repeat(32);
+    crate::storage::with_store(app.store_for_test(), |s| {
+        assert_eq!(s.mail_notification_queue()?.len(), 2);
+        // One notification went out; the next new mail waits.
+        assert_eq!(s.mail_notification_reserve(&token)?, Some(2));
+        Ok(())
+    })
+    .unwrap();
+    mailboxes.change("INBOX", |inbox| {
+        inbox.messages.push(Message::new(
+            6,
+            today(),
+            raw("newest", "n@example.com", "c"),
+        ));
+    });
+    super::sync_accounts(
+        &app.mail,
+        app.store_for_test(),
+        &AtomicBool::new(false),
+        None,
+        true,
+    )
+    .await
+    .unwrap();
+
+    app.backup()
+        .create(file.clone(), "mail-notify-backup".into())
+        .await
+        .unwrap();
+    let snapshot = directory.path().join("snapshot.sqlite3");
+    std::fs::write(&snapshot, backup_database(&file)).unwrap();
+    let connection = rusqlite::Connection::open(&snapshot).unwrap();
+    let queued: i64 = connection
+        .query_row("SELECT COUNT(*) FROM mail_notification_queue", [], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    assert_eq!(queued, 0, "the backup holds queued mail");
+    drop(connection);
+    // The live profile keeps its queue.
+    assert_eq!(
+        crate::storage::with_store(app.store_for_test(), |s| s.mail_notification_queue())
+            .unwrap()
+            .len(),
+        1
+    );
+
+    app.backup()
+        .restore(file, true, "mail-notify-restore".into(), || {})
+        .await
+        .unwrap();
+    app.shutdown().await;
+    drop(app);
+    #[cfg(not(windows))]
+    {
+        let app = open(directory.path(), connector);
+        assert!(app.backup().restore_outcome().is_some());
+        assert!(app.mail().notify().await.unwrap());
+        crate::storage::with_store(app.store_for_test(), |s| {
+            assert_eq!(s.mail_notification_token_count()?, 0);
+            assert!(s.mail_notification_queue()?.is_empty());
+            assert!(!s.mail_notification_consume(&token)?);
+            Ok(())
+        })
+        .unwrap();
         app.shutdown().await;
     }
 }

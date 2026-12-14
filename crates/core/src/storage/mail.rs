@@ -17,6 +17,8 @@ use rusqlite::{params, params_from_iter, OptionalExtension};
 use serde::Serialize;
 use std::collections::HashSet;
 
+mod notify;
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct MailAccount {
     pub id: i64,
@@ -253,6 +255,18 @@ impl Store {
             .collect())
     }
 
+    /// A folder's `last_uid`: the highest UID stored since its UIDVALIDITY
+    /// last changed, 0 before its first sync.
+    pub fn mail_last_uid(&self, folder_id: i64) -> Result<u32, String> {
+        self.connection
+            .query_row(
+                "SELECT last_uid FROM mail_folders WHERE id=?1",
+                [folder_id],
+                |row| row.get(0),
+            )
+            .map_err(|e| e.to_string())
+    }
+
     /// A folder's UIDVALIDITY and `last_uid`, for tests.
     #[cfg(test)]
     pub(crate) fn mail_folder_state(&self, folder_id: i64) -> Result<(Option<u32>, u32), String> {
@@ -340,9 +354,35 @@ impl Store {
         folder_id: i64,
         messages: &[NewMessage],
     ) -> Result<usize, String> {
+        self.mail_insert_new_messages(folder_id, messages, None)
+    }
+
+    /// [`Self::mail_insert_messages`] for the automatic sync (#723): with
+    /// `notify_after`, the folder's `last_uid` before this sync, the stored
+    /// messages above it that arrived unread are queued for a new-mail
+    /// notification in the same transaction, when the folder is INBOX and
+    /// new-mail notifications may go out now. A folder's first sync (and one
+    /// after a UIDVALIDITY reset) has `last_uid` 0 and queues nothing.
+    pub fn mail_insert_new_messages(
+        &self,
+        folder_id: i64,
+        messages: &[NewMessage],
+        notify_after: Option<u32>,
+    ) -> Result<usize, String> {
+        let notify_after = match notify_after {
+            Some(floor)
+                if floor > 0
+                    && self.mail_is_inbox(folder_id)?
+                    && self.mail_notifications_allowed()? =>
+            {
+                Some(floor)
+            }
+            _ => None,
+        };
         let run = || -> rusqlite::Result<usize> {
             let transaction = self.connection.unchecked_transaction()?;
             let mut inserted = 0;
+            let mut queued = Vec::new();
             {
                 let mut insert = transaction.prepare(
                     "INSERT OR IGNORE INTO mail_messages(folder_id,uid,message_id,subject,
@@ -359,7 +399,7 @@ impl Store {
                         .map(|time| time.to_string())
                         .or_else(|| parsed.sent_at.clone())
                         .unwrap_or_else(|| jiff::Timestamp::now().to_string());
-                    inserted += insert.execute(params![
+                    let added = insert.execute(params![
                         folder_id,
                         message.meta.uid,
                         parsed.message_id,
@@ -376,6 +416,20 @@ impl Store {
                         serde_json::to_string(&parsed.attachments).unwrap_or_else(|_| "[]".into()),
                         message.too_large,
                     ])?;
+                    inserted += added;
+                    if added == 1
+                        && !message.meta.seen()
+                        && notify_after.is_some_and(|floor| message.meta.uid > floor)
+                    {
+                        queued.push(transaction.last_insert_rowid());
+                    }
+                }
+                let mut queue = transaction.prepare(&format!(
+                    "INSERT OR IGNORE INTO mail_notification_queue(message_id,queued_at)
+                     VALUES(?1,{NOW})"
+                ))?;
+                for id in queued {
+                    queue.execute([id])?;
                 }
             }
             transaction.execute(
