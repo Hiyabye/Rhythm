@@ -83,6 +83,21 @@ pub async fn client_hello(builder: reqwest::ClientBuilder) -> ClientHello {
     parse(&record)
 }
 
+/// Runs `connect` against a loopback listener and returns the ClientHello it
+/// sends, for a TLS client that is not reqwest (the mail connections). The
+/// handshake is never answered, so `connect` should ignore its own failure.
+pub async fn client_hello_from<F: std::future::Future<Output = ()>>(
+    connect: impl FnOnce(SocketAddr) -> F,
+) -> ClientHello {
+    let listener = TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind the loopback probe");
+    let address = listener.local_addr().expect("probe address");
+    let client = tokio::time::timeout(WAIT, connect(address));
+    let (_, record) = tokio::join!(client, first_record(&listener, address));
+    parse(&record)
+}
+
 /// Accepts one connection and reads its first TLS record, header included.
 async fn first_record(listener: &TcpListener, address: SocketAddr) -> Vec<u8> {
     let (stream, _) = tokio::time::timeout(WAIT, listener.accept())

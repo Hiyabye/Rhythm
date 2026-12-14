@@ -40,6 +40,11 @@ sha2 = "0.11"
 zip = { version = "9.2.2", default-features = false, features = ["deflate"] }
 # Free disk space for model downloads and backups.
 fs4 = "1"
+# The read-only IMAP client of the `email` extension (#586) and the Rustls
+# stream of its public mail presets (`mail::connect`); ring comes from
+# `rhythm_sources::tls`, never aws-lc-rs.
+async-imap = { version = "0.12", default-features = false, features = ["runtime-tokio"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["tls12"] }
 
 # The retired remote AI key is deleted from the OS credential store on upgrade.
 [target.'cfg(target_os = "macos")'.dependencies]
@@ -48,6 +53,8 @@ block2 = "0.6.2"
 mac-usernotifications = { version = "=0.3.1", default-features = false }
 objc2-user-notifications = { version = "0.3.2", features = ["block2", "UNUserNotificationCenter", "UNNotificationSettings"] }
 keyring = { version = "4.2", default-features = false, features = ["v1", "apple-native-keyring-store"] }
+# The Sogang mail server through the OS TLS stack (#586).
+tokio-native-tls = "0.3"
 # The freedesktop notification sender (#647). D-Bus connections run on the
 # Tokio runtime the shell passes in, so core keeps no runtime of its own;
 # `futures-core` is the trait zbus's signal streams implement.
@@ -58,12 +65,18 @@ futures-core = "0.3"
 # through keyring's zbus store. That store runs zbus 5 on its own executor,
 # the zbus GPUI already builds on Linux, not the zbus 6 above.
 keyring = { version = "4.2", default-features = false, features = ["v1"] }
+# The Sogang mail server only (#586): it offers nothing but 1024-bit DHE,
+# which OpenSSL refuses below security level 1 (`mail::connect`).
+openssl = "0.10"
+tokio-openssl = "0.6.5"
 [target.'cfg(windows)'.dependencies]
 # Job objects tie the embedding server to Rhythm; disk and memory checks; the
 # WinRT toast sender with its shortcut, protocol and settings checks; the
 # agent CLI's PATH change broadcast.
 windows = { version = "0.62", features = ["Data_Xml_Dom", "UI_Notifications", "Foundation", "Storage_Provider", "Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_SystemInformation", "Win32_System_Threading", "Win32_System_ProcessStatus", "Win32_UI_Shell", "Win32_UI_Shell_Common", "Win32_UI_Shell_PropertiesSystem", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Variant", "Win32_System_Registry", "Win32_System_WinRT", "Win32_System_JobObjects", "Win32_System_Diagnostics_ToolHelp", "Win32_Security", "Win32_UI_WindowsAndMessaging"] }
 keyring = { version = "4.2", default-features = false, features = ["v1", "windows-native-keyring-store"] }
+# The Sogang mail server through Schannel (#586).
+tokio-native-tls = "0.3"
 # The per-user Run/StartupApproved values and the protocol check.
 windows-registry = "0.6"
 

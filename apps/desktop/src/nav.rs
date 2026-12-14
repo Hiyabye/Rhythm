@@ -316,7 +316,7 @@ mod tests {
 
     #[test]
     fn each_extension_adds_its_own_items() {
-        let cases: [(&str, &[Page], &[Pane]); 12] = [
+        let cases: [(&str, &[Page], &[Pane]); 13] = [
             (
                 "sogang_notices",
                 &[Page::Inbox, Page::Trash],
@@ -327,6 +327,8 @@ mod tests {
                 &[Page::Tasks, Page::Trash],
                 &[Pane::Cybercampus],
             ),
+            // The 메일 page and settings pane arrive with #586 PR 3.
+            ("email", &[], &[]),
             ("search", &[Page::Search], &[]),
             ("saved", &[Page::Bookmark], &[]),
             ("recommendations", &[], &[Pane::Personalization]),

@@ -11,6 +11,7 @@ pub mod feed;
 pub mod intelligence;
 pub mod job;
 pub mod lifecycle;
+pub mod mail;
 pub mod notification;
 pub mod operation_gate;
 pub mod paths;

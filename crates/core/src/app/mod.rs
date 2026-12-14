@@ -16,6 +16,7 @@ mod cli;
 mod cybercampus;
 mod feed;
 mod loops;
+mod mail;
 mod maintenance;
 mod meals;
 mod network;
@@ -38,6 +39,7 @@ pub use calendar::Calendar;
 pub use cli::Cli;
 pub use cybercampus::Cybercampus;
 pub use feed::Feed;
+pub use mail::Mail;
 pub use maintenance::MaintenanceGuard;
 pub use meals::Meals;
 #[cfg(any(test, feature = "test-support"))]
@@ -162,6 +164,7 @@ pub struct App {
     studium: Arc<crate::studium::controller::Controller>,
     studium_notifications: Arc<crate::studium::notification::Notifications>,
     network: network::Network,
+    mail: crate::mail::Mail,
     registry: Registry,
     classifier: Arc<intelligence::classification::Controller>,
     models: intelligence::models::Controller,
@@ -197,20 +200,26 @@ impl App {
         #[cfg(test)]
         let archive =
             sync::Controller::with_connector(crate::archive::cybercampus::Connector::memory());
+        #[cfg(not(test))]
+        let vault = crate::mail::credentials::Vault::native(&config.identifier);
+        #[cfg(test)]
+        let vault = crate::mail::credentials::Vault::memory();
+        let mail = crate::mail::Mail::new(vault, crate::mail::Connector::Live);
         Self::open_in(
             data_root,
             &resources,
             config,
             updater,
             archive,
+            mail,
             network::Network::live,
         )
     }
 
     /// [`App::open`] in `data_root`, with `resources` as the resource
-    /// directory and the in-memory eClass login instead of the OS credential
-    /// store, for tests: it reads no environment variable and no keychain.
-    /// Archive and seat requests fail locally.
+    /// directory and the in-memory eClass login and mail passwords instead of
+    /// the OS credential store, for tests: it reads no environment variable
+    /// and no keychain. Archive, seat and mail requests fail locally.
     #[cfg(any(test, feature = "test-support"))]
     pub fn open_in_dir(
         data_root: PathBuf,
@@ -220,8 +229,9 @@ impl App {
         Self::open_in_dir_with_network(data_root, resources, config, TestNetwork::offline())
     }
 
-    /// Like [`App::open_in_dir`], with scripted archive and seat replies.
-    /// Feed transport, model downloads and Cybercampus HTTP are separate.
+    /// Like [`App::open_in_dir`], with scripted archive and seat replies and,
+    /// through [`TestNetwork::with_mail`], mail connections. Feed transport,
+    /// model downloads and Cybercampus HTTP are separate.
     #[cfg(any(test, feature = "test-support"))]
     pub fn open_in_dir_with_network(
         data_root: PathBuf,
@@ -232,7 +242,11 @@ impl App {
         let updater = config.take_updater()?;
         let archive =
             sync::Controller::with_connector(crate::archive::cybercampus::Connector::memory());
-        Self::open_in(data_root, resources, config, updater, archive, |_| {
+        let mail = crate::mail::Mail::new(
+            crate::mail::credentials::Vault::memory(),
+            network.mail.clone(),
+        );
+        Self::open_in(data_root, resources, config, updater, archive, mail, |_| {
             Ok(network::Network::Scripted(network))
         })
     }
@@ -243,6 +257,7 @@ impl App {
         config: Config,
         updater: updater::State,
         archive: Arc<sync::Controller>,
+        mail: crate::mail::Mail,
         make_network: impl FnOnce(&'static str) -> Result<network::Network, String>,
     ) -> Result<Self, OpenError> {
         let failed = |error: String| OpenError::Failed(error);
@@ -307,6 +322,7 @@ impl App {
             studium,
             studium_notifications,
             network,
+            mail,
             classifier,
             models: intelligence::models::Controller::new(config.user_agent),
             hardware,
@@ -398,6 +414,10 @@ impl App {
 
     pub fn feed(&self) -> Feed<'_> {
         Feed(self)
+    }
+
+    pub fn mail(&self) -> Mail<'_> {
+        Mail(self)
     }
 
     pub fn meals(&self) -> Meals<'_> {

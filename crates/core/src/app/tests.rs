@@ -895,7 +895,7 @@ async fn assert_core_only(app: &App) {
         );
     }
     let snapshot = app.settings().snapshot().await.unwrap();
-    assert_eq!(snapshot.extensions.len(), 12);
+    assert_eq!(snapshot.extensions.len(), 13);
     assert!(snapshot.extensions.iter().all(|e| !e.enabled));
     assert!(!app.archive.status().unwrap().running);
     assert!(!app.feed.running());
@@ -943,7 +943,7 @@ async fn a_fresh_profile_runs_only_the_core_and_returns_to_it_after_each_extensi
 #[test]
 fn every_extension_is_declared_once_and_its_links_exist() {
     use crate::extensions::{Loop, Tokens, BUILT_IN};
-    assert_eq!(BUILT_IN.len(), 12);
+    assert_eq!(BUILT_IN.len(), 13);
     let mut ids: Vec<_> = BUILT_IN.iter().map(|e| e.id).collect();
     ids.sort_unstable();
     ids.dedup();
