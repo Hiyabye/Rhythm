@@ -698,6 +698,7 @@ List:
     it: Ricerca...
 Copy:
   en: Copy
+  ko: "복사"
   ar: "نسخ"
   da: "Kopiér"
   es: "Copiar"
@@ -767,6 +768,11 @@ Input:
     zh-CN: 全部替换
     zh-HK: 全部替換
     zh-TW: 全部取代
+  Whole Word:
+    en: Whole Word
+    ko: "단어 단위로 일치"
+    zh-CN: 全字匹配
+    zh-HK: 全字匹配
   Clear:
     en: Clear
     ko: "지우기"

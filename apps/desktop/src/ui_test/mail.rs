@@ -189,6 +189,57 @@ async fn the_page_and_pane_appear_only_while_email_is_on(cx: &mut TestAppContext
     harness.finish(cx).await;
 }
 
+async fn mail_form(cx: &mut TestAppContext) -> Harness {
+    let harness = Harness::open(
+        cx,
+        Start {
+            page: Page::Settings(Pane::Mail),
+            extensions: &[extensions::EMAIL],
+            ..Start::default()
+        },
+    )
+    .await;
+    harness
+        .until(cx, |window, _| shown(window, "메일 계정 추가"))
+        .await;
+    harness
+}
+
+#[gpui_kit::test]
+async fn a_pasted_app_password_loses_its_line_breaks_and_keeps_its_spaces(cx: &mut TestAppContext) {
+    let harness = mail_form(cx).await;
+    harness.read(cx, |window, cx| {
+        click_in(window, "page", "앱 비밀번호", cx);
+        paste(window, "pa ss\r\n", cx);
+    });
+    let view = harness.view.clone();
+    let password = harness.read(cx, |_, cx| {
+        let view = view.upgrade().expect("the main window is open");
+        let pane = view.read(cx).mail_pane().expect("the pane is open").clone();
+        pane.read(cx).password_for_test(cx)
+    });
+    assert_eq!(password, "pa ss");
+    // Never press 추가: it would log in.
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
+async fn the_address_field_keeps_gpui_kits_paste(cx: &mut TestAppContext) {
+    let harness = mail_form(cx).await;
+    harness.read(cx, |window, cx| {
+        click_in(window, "page", "메일 주소", cx);
+        paste(window, "me\r\n@naver.com", cx);
+    });
+    harness.read(cx, |window, _| {
+        // Not a password field: each pasted line break becomes a space.
+        assert_eq!(
+            window.find_by_label("메일 주소").value(),
+            Some("me @naver.com")
+        );
+    });
+    harness.finish(cx).await;
+}
+
 #[gpui_kit::test]
 async fn an_account_is_added_after_a_refused_password_and_the_field_is_cleared(
     cx: &mut TestAppContext,

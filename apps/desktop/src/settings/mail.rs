@@ -14,6 +14,7 @@
 
 use super::{
     enter_guard::{EnterGuard, Step},
+    password_paste,
     widgets::{
         error_line, footnote, group_heading, group_title, segmented, Group, Hint, Row, Segment,
     },
@@ -476,6 +477,7 @@ impl MailPane {
                     .content_type(InputContentType::Password)
                     .aria_label(preset.password_label)
                     .disabled(self.adding)
+                    .on_paste(password_paste::without_line_breaks(&self.password))
                     .into_any_element(),
             ))
             .child(

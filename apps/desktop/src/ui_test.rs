@@ -605,6 +605,13 @@ fn click_in(window: &mut Window, column: &'static str, label: &str, cx: &mut App
     click_on(window, &target, cx);
 }
 
+/// Puts `text` on the clipboard and pastes it into the focused control, as
+/// the paste shortcut does.
+fn paste(window: &mut Window, text: &str, cx: &mut App) {
+    cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(text.to_owned()));
+    window.dispatch_action(Box::new(gpui_kit::component::input::Paste), cx);
+}
+
 fn shown(window: &Window, label: &str) -> bool {
     window.try_find_by_label(label).is_some()
 }
