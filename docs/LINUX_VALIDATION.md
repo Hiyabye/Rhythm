@@ -104,6 +104,15 @@ The Arch desktop (GNOME 51 on Wayland and through XWayland) with a debug validat
 | Excerpts (#704) | No `external_image` leftovers |
 | Themes and X11 | Light and dark; the card under X11 (`WM_CLASS` the validation identifier) |
 
+## Mail TLS (#586)
+
+The Arch desktop on 2026-12-14, `main` at e173fec plus the ignored greeting tests in `crates/core/src/mail/connect.rs`, each run once with `cargo test --locked -p rhythm-core <test> -- --ignored --nocapture`. The debug test binary linked the system OpenSSL 4.1.1. Each test connects through the app's own `connect` for its preset, reads the IMAP greeting and closes: no IMAP command, no login, no credentials or keychain.
+
+| Check | Observed |
+| --- | --- |
+| Sogang (`live_sogang_tls_greeting`) | The narrowed OpenSSL connection (TLS 1.2 only, security level 1, `DHE-RSA-AES256-GCM-SHA384`, peer and host-name verification on) to `mail.sogang.ac.kr:293`: connect and handshake in 0.29 s, then the greeting `* OK IMAP4 TIMS(9.4.4 2016.11.24 7.49.2016092217 7.341.2016020415) server ready protocol-version:1.0` |
+| Naver, Daum, Gmail (`live_naver_tls_greeting`, `live_daum_tls_greeting`, `live_gmail_tls_greeting`) | Rustls to `imap.naver.com`, `imap.daum.net` and `imap.gmail.com` on port 993: each greeting started with `* OK` (all three in 0.71 s together); their greeting lines were not kept |
+
 ## Not verified
 
 - The reader and attachment downloads in the production app; a production AppImage update in the Ubuntu VM or from a read-only folder.
@@ -112,3 +121,4 @@ The Arch desktop (GNOME 51 on Wayland and through XWayland) with a debug validat
 - The startup (refused-open) window's title bar, and always-on-top on X11 (hidden by user decision).
 - The agent CLI in a release build, under X11 and in the Ubuntu VM.
 - The reader's similar-notice preview card (it needs AI vectors).
+- Mail: the AppImage's bundled OpenSSL (Ubuntu 22.04's 3.0) against the Sogang server, and any login, check or sync of a real account.

@@ -273,6 +273,65 @@ mod tests {
         assert_eq!(started.elapsed(), Duration::ZERO);
     }
 
+    /// Connects to the preset's server through the app's own [`connect`],
+    /// reads the IMAP greeting line within [`COMMAND_TIMEOUT`] and closes.
+    /// It sends no IMAP command and no credentials: a live check of the
+    /// per-platform TLS path only.
+    async fn live_greeting(id: &str) {
+        use crate::mail::COMMAND_TIMEOUT;
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let preset = find(id).unwrap();
+        let started = std::time::Instant::now();
+        let mut stream = connect(preset).await.unwrap();
+        let connected = started.elapsed();
+        let mut line = Vec::new();
+        let mut byte = [0u8; 1];
+        timeout(COMMAND_TIMEOUT, async {
+            while !line.ends_with(b"\r\n") && line.len() < 4096 {
+                if stream.read(&mut byte).await.unwrap() == 0 {
+                    break;
+                }
+                line.push(byte[0]);
+            }
+        })
+        .await
+        .expect("greeting within the command timeout");
+        let _ = stream.shutdown().await;
+        let greeting = String::from_utf8_lossy(&line);
+        println!(
+            "{id} ({}:{}): connect + TLS {connected:?}, greeting after {:?}: {}",
+            preset.host,
+            preset.port,
+            started.elapsed(),
+            greeting.trim_end()
+        );
+        assert!(greeting.starts_with("* OK"), "{greeting:?}");
+    }
+
+    #[tokio::test]
+    #[ignore = "bounded live check; reaches mail.sogang.ac.kr:293, greeting only"]
+    async fn live_sogang_tls_greeting() {
+        live_greeting("sogang").await;
+    }
+
+    #[tokio::test]
+    #[ignore = "bounded live check; reaches imap.naver.com:993, greeting only"]
+    async fn live_naver_tls_greeting() {
+        live_greeting("naver").await;
+    }
+
+    #[tokio::test]
+    #[ignore = "bounded live check; reaches imap.daum.net:993, greeting only"]
+    async fn live_daum_tls_greeting() {
+        live_greeting("daum").await;
+    }
+
+    #[tokio::test]
+    #[ignore = "bounded live check; reaches imap.gmail.com:993, greeting only"]
+    async fn live_gmail_tls_greeting() {
+        live_greeting("gmail").await;
+    }
+
     #[tokio::test(start_paused = true)]
     async fn a_silent_server_times_out_the_handshake() {
         let (client, _server) = tokio::io::duplex(1024);
