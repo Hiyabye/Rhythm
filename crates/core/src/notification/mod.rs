@@ -31,7 +31,7 @@ pub(crate) fn is_activation(
 /// Hands the request id of every click no response task waits for to
 /// `on_click` (#625): an alert from an earlier Rhythm process (also the click
 /// that launched Rhythm), or one whose task stopped waiting; the shell passes
-/// each id to [`App::reminder_click`](crate::app::App::reminder_click).
+/// each id to [`App::notification_click`](crate::app::App::notification_click).
 ///
 /// It also makes Rhythm's delegate the notification center's again: only the
 /// delegate set last receives clicks, and GPUI sets its own when its system

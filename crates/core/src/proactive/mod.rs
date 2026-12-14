@@ -1,5 +1,7 @@
 //! The in-app scheduler (Cybercampus source tasks), the notice notification
-//! pipeline and todo reminders. The UI's calls are `App::proactive()`.
+//! pipeline, todo reminders and new-mail notifications. The UI's calls are
+//! `App::proactive()`.
+mod mail;
 mod notification;
 mod reminders;
 pub mod scheduler;
@@ -10,6 +12,8 @@ use crate::storage::{
 };
 use serde::Serialize;
 
+#[cfg(any(windows, test))]
+pub use mail::{token_from_uri as mail_token_from_uri, token_prefix as mail_prefix};
 pub use notification::NotificationActivation;
 #[cfg(any(windows, test))]
 pub use reminders::{token_from_uri as reminder_token_from_uri, token_prefix as reminder_prefix};

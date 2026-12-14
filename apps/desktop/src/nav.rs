@@ -144,6 +144,8 @@ pub(crate) enum Route {
         )]
         String,
     ),
+    /// A new-mail notification: the 메일 page.
+    Mail,
 }
 
 impl Route {
@@ -159,6 +161,7 @@ impl Route {
             Event::StudiumClicked(room) if ROOMS.iter().any(|known| known.id == room) => {
                 Some(Self::Room(room.clone()))
             }
+            Event::MailClicked => Some(Self::Mail),
             _ => None,
         }
     }
@@ -169,6 +172,7 @@ impl Route {
             Self::History => Page::Settings(Pane::Notifications),
             Self::Day(_) => Page::Calendar,
             Self::Room(_) => Page::Studium,
+            Self::Mail => Page::Mail,
         }
     }
 
@@ -203,12 +207,13 @@ pub(crate) fn arrival(route: &Route, loaded: bool, setup: bool) -> Arrival {
 }
 
 /// The clicks kept by [`arrival`]: the last of each kind (a notice or
-/// digest, a seat alert, a reminder), routed in that order, the order in
-/// which the window handles them after loading and after the setup flow,
-/// so a reminder or seat page wins over a notice.
+/// digest, a new-mail notification, a seat alert, a reminder), routed in
+/// that order, the order in which the window handles them after loading and
+/// after the setup flow, so a reminder or seat page wins over the others.
 #[derive(Default)]
 pub(crate) struct Deferred {
     notice: Option<Route>,
+    mail: Option<Route>,
     room: Option<Route>,
     day: Option<Route>,
 }
@@ -217,6 +222,7 @@ impl Deferred {
     pub(crate) fn keep(&mut self, route: Route) {
         let slot = match route {
             Route::Notice(_) | Route::History => &mut self.notice,
+            Route::Mail => &mut self.mail,
             Route::Room(_) => &mut self.room,
             Route::Day(_) => &mut self.day,
         };
@@ -224,10 +230,15 @@ impl Deferred {
     }
 
     pub(crate) fn take(&mut self) -> Vec<Route> {
-        [self.notice.take(), self.room.take(), self.day.take()]
-            .into_iter()
-            .flatten()
-            .collect()
+        [
+            self.notice.take(),
+            self.mail.take(),
+            self.room.take(),
+            self.day.take(),
+        ]
+        .into_iter()
+        .flatten()
+        .collect()
     }
 
     /// The clicks kept while the setup flow showed, once it has ended on
@@ -405,6 +416,9 @@ mod tests {
         let room = Route::of(&Event::StudiumClicked("19".into())).unwrap();
         assert!(matches!(&room, Route::Room(r) if r == "19"));
         assert_eq!(room.page(), Page::Studium);
+        let mail = Route::of(&Event::MailClicked).unwrap();
+        assert!(matches!(mail, Route::Mail));
+        assert_eq!(mail.page(), Page::Mail);
     }
 
     #[test]
@@ -447,7 +461,7 @@ mod tests {
         let notice = Route::Notice(activation(vec![3]));
         let day = Route::Day("2026-12-03".into());
         let room = Route::Room("19".into());
-        for route in [&notice, &Route::History, &day, &room] {
+        for route in [&notice, &Route::History, &day, &room, &Route::Mail] {
             assert_eq!(arrival(route, false, false), Arrival::Keep);
             assert_eq!(arrival(route, false, true), Arrival::Keep);
             assert_eq!(arrival(route, true, false), Arrival::Now);
@@ -455,6 +469,7 @@ mod tests {
         assert_eq!(arrival(&notice, true, true), Arrival::Keep);
         assert_eq!(arrival(&day, true, true), Arrival::Keep);
         assert_eq!(arrival(&room, true, true), Arrival::Keep);
+        assert_eq!(arrival(&Route::Mail, true, true), Arrival::Keep);
         assert_eq!(arrival(&Route::History, true, true), Arrival::Drop);
     }
 
@@ -464,13 +479,16 @@ mod tests {
         deferred.keep(Route::Day("2026-12-03".into()));
         deferred.keep(Route::Day("2026-12-04".into()));
         deferred.keep(Route::Room("19".into()));
+        deferred.keep(Route::Mail);
+        deferred.keep(Route::Mail);
         deferred.keep(Route::History);
         deferred.keep(Route::Notice(activation(vec![3])));
         let routes = deferred.take();
-        assert_eq!(routes.len(), 3);
+        assert_eq!(routes.len(), 4);
         assert!(matches!(&routes[0], Route::Notice(a) if a.event_id == 3));
-        assert!(matches!(&routes[1], Route::Room(r) if r == "19"));
-        assert!(matches!(&routes[2], Route::Day(d) if d == "2026-12-04"));
+        assert!(matches!(&routes[1], Route::Mail));
+        assert!(matches!(&routes[2], Route::Room(r) if r == "19"));
+        assert!(matches!(&routes[3], Route::Day(d) if d == "2026-12-04"));
         // Replayed once.
         assert!(deferred.take().is_empty());
     }
@@ -518,6 +536,8 @@ mod tests {
             Some(Page::Settings(Pane::Notifications))
         );
         assert_eq!(Route::History.arrive(&[], 0), None);
+        assert_eq!(Route::Mail.arrive(&["email"], 0), Some(Page::Mail));
+        assert_eq!(Route::Mail.arrive(&["proactive"], 0), None);
         let notice = Route::Notice(activation(vec![3]));
         assert_eq!(notice.arrive(&["sogang_notices"], 0), Some(Page::Inbox));
         assert_eq!(notice.arrive(&["cybercampus"], 0), None);

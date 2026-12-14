@@ -23,6 +23,7 @@ pub struct WindowsIdentity {
     pub notification_prefix: String,
     pub studium_prefix: String,
     pub reminder_prefix: String,
+    pub mail_prefix: String,
     pub protocol_reg_key: String,
     pub protocol_command_reg_key: String,
 }
@@ -89,6 +90,7 @@ impl WindowsIdentity {
         let notification_prefix = format!("{scheme}://notification/");
         let studium_prefix = format!("{scheme}://studium/");
         let reminder_prefix = format!("{scheme}://reminder/");
+        let mail_prefix = format!("{scheme}://mail/");
         let protocol_reg_key = format!("Software\\Classes\\{scheme}");
         let protocol_command_reg_key = format!("Software\\Classes\\{scheme}\\shell\\open\\command");
         Self {
@@ -97,6 +99,7 @@ impl WindowsIdentity {
             notification_prefix,
             studium_prefix,
             reminder_prefix,
+            mail_prefix,
             protocol_reg_key,
             protocol_command_reg_key,
         }
@@ -117,6 +120,11 @@ impl WindowsIdentity {
         let token = uri.strip_prefix(self.reminder_prefix.as_str())?;
         crate::storage::notification_activation::valid_token(token).then_some(token)
     }
+
+    pub fn mail_token_from_uri<'a>(&self, uri: &'a str) -> Option<&'a str> {
+        let token = uri.strip_prefix(self.mail_prefix.as_str())?;
+        crate::storage::notification_activation::valid_token(token).then_some(token)
+    }
 }
 
 #[cfg(test)]
@@ -132,6 +140,7 @@ mod tests {
         assert_eq!(id.notification_prefix, "rhythm-win://notification/");
         assert_eq!(id.studium_prefix, "rhythm-win://studium/");
         assert_eq!(id.reminder_prefix, "rhythm-win://reminder/");
+        assert_eq!(id.mail_prefix, "rhythm-win://mail/");
         assert_eq!(id.protocol_reg_key, r"Software\Classes\rhythm-win");
         assert_eq!(
             id.protocol_command_reg_key,
@@ -186,6 +195,12 @@ mod tests {
             Some(token.as_str())
         );
         assert_eq!(prod.reminder_token_from_uri(&val_reminder), None);
+
+        let val_mail = format!("{}{token}", val.mail_prefix);
+        assert_eq!(val.mail_token_from_uri(&val_mail), Some(token.as_str()));
+        assert_eq!(prod.mail_token_from_uri(&val_mail), None);
+        assert_eq!(val.reminder_token_from_uri(&val_mail), None);
+        assert_eq!(val.mail_token_from_uri(&val_reminder), None);
     }
 
     #[test]

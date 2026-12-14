@@ -77,9 +77,10 @@ pub(crate) fn apply_event(event: Event, cx: &mut App) {
                 this.sync_reader(cx);
             }
             // Routed above, or not a day or room at all.
-            Event::NoticeClicked(_) | Event::ReminderClicked(_) | Event::StudiumClicked(_) => {
-                return
-            }
+            Event::NoticeClicked(_)
+            | Event::ReminderClicked(_)
+            | Event::StudiumClicked(_)
+            | Event::MailClicked => return,
             Event::UpdateAvailable(_) => return,
         }
         cx.notify();
@@ -139,6 +140,8 @@ impl MainWindow {
                 self.calendar
                     .update(cx, |calendar, cx| calendar.show_day(day, cx));
                 self.scroll.set_offset(Point::default());
+            } else if matches!(&route, Route::Mail) {
+                self.navigate(page, String::new(), String::new(), cx);
             } else if matches!(&route, Route::Room(_)) {
                 if self.page == Page::Studium && self.reader.is_none() {
                     if let Some((studium, _)) = &self.studium {
@@ -240,7 +243,13 @@ impl MainWindow {
                 .ok()
                 .flatten()
                 .map(Event::StudiumClicked);
-            Ok([notice, day, room])
+            let mail = app
+                .mail()
+                .notification_activation()
+                .await
+                .unwrap_or(false)
+                .then_some(Event::MailClicked);
+            Ok([notice, mail, day, room])
         });
         cx.spawn(async move |this, cx| {
             let Ok(clicks) = task.await else {

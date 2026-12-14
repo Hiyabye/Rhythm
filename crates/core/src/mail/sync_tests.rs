@@ -88,11 +88,21 @@ fn setup(script: Script, inbox: Vec<Message>, sent: Vec<Message>) -> Setup {
 
 impl Setup {
     async fn sync_with(&self, limits: Limits, cancel: &CancelToken) -> Result<usize, Stop> {
+        self.sync_as(limits, cancel, false).await
+    }
+
+    async fn sync_as(
+        &self,
+        limits: Limits,
+        cancel: &CancelToken,
+        automatic: bool,
+    ) -> Result<usize, Stop> {
         let run = Run {
             store: &self.store,
             cancel,
             limits,
             since: window_start(TODAY),
+            automatic,
         };
         let account = Account {
             id: self.account,
@@ -551,4 +561,200 @@ async fn a_body_that_never_arrives_is_stored_as_headers_and_not_tried_again() {
     assert!(started.elapsed() < std::time::Duration::from_secs(1));
     assert_eq!(fetches_of_two(&setup), 2);
     assert_read_only(&setup.commands);
+}
+
+/// New-mail notifications may go out: `proactive`, global notifications
+/// (no quiet hours) and 새 메일 알림 on.
+fn notifying(setup: &Setup) {
+    let store = setup.store.lock().unwrap();
+    store
+        .set_enabled(crate::extensions::PROACTIVE, true)
+        .unwrap();
+    let mut settings = store.proactive_settings().unwrap();
+    settings.notifications_enabled = true;
+    settings.quiet_hours.enabled = false;
+    store.proactive_save_settings(&settings).unwrap();
+    store.mail_set_notify(true).unwrap();
+}
+
+impl Setup {
+    async fn automatic(&self) -> Result<usize, Stop> {
+        self.sync_as(Limits::DEFAULT, &CancelToken::new(), true)
+            .await
+    }
+
+    /// The UIDs queued for a new-mail notification, with their folder.
+    fn queued(&self) -> Vec<(String, u32)> {
+        let store = self.store.lock().unwrap();
+        let ids = store.mail_notification_queue().unwrap();
+        let folders = store.mail_folders(self.account).unwrap();
+        let mut queued = Vec::new();
+        for folder in folders {
+            for item in store.mail_messages(folder.id, None, 200).unwrap() {
+                if ids.contains(&item.id) {
+                    let uid = store
+                        .mail_message(item.id)
+                        .unwrap()
+                        .unwrap()
+                        .item
+                        .subject
+                        .trim_start_matches('m')
+                        .parse()
+                        .unwrap();
+                    queued.push((folder.name.clone(), uid));
+                }
+            }
+        }
+        queued.sort();
+        queued
+    }
+}
+
+#[tokio::test]
+async fn only_an_automatic_sync_queues_new_unread_inbox_mail() {
+    let setup = setup(
+        Script::gmail_korean(),
+        vec![message(1, RECENT), message(2, RECENT)],
+        vec![message(3, RECENT)],
+    );
+    notifying(&setup);
+    // A folder's first sync announces nothing, even automatically.
+    assert_eq!(setup.automatic().await, Ok(3));
+    assert!(setup.queued().is_empty());
+    setup.mailboxes.change("INBOX", |inbox| {
+        inbox.messages.push(message(4, TODAY));
+        inbox.messages.push(message(5, TODAY).flags(&["\\Seen"]));
+    });
+    setup.mailboxes.change("[Gmail]/&vPSwuNO4ycDVaA-", |sent| {
+        sent.messages.push(message(6, TODAY))
+    });
+    // An explicit sync stores them and queues nothing.
+    assert_eq!(setup.sync().await, Ok(3));
+    assert!(setup.queued().is_empty());
+    // The next new mail comes with the automatic sync: only unread INBOX
+    // mail above the previous last_uid.
+    setup.mailboxes.change("INBOX", |inbox| {
+        inbox.messages.push(message(7, TODAY));
+        inbox.messages.push(message(8, TODAY).flags(&["\\Seen"]));
+        inbox.messages.push(message(9, TODAY));
+    });
+    setup.mailboxes.change("[Gmail]/&vPSwuNO4ycDVaA-", |sent| {
+        sent.messages.push(message(10, TODAY))
+    });
+    assert_eq!(setup.automatic().await, Ok(4));
+    assert_eq!(
+        setup.queued(),
+        [("INBOX".to_owned(), 7), ("INBOX".to_owned(), 9)]
+    );
+    assert_read_only(&setup.commands);
+}
+
+#[tokio::test]
+async fn a_new_uidvalidity_announces_nothing() {
+    let setup = setup(
+        Script::gmail_korean(),
+        vec![message(1, RECENT), message(2, RECENT)],
+        Vec::new(),
+    );
+    notifying(&setup);
+    assert_eq!(setup.automatic().await, Ok(2));
+    setup.mailboxes.change("INBOX", |inbox| {
+        inbox.uid_validity = 8;
+        inbox.messages = vec![message(1, RECENT), message(2, RECENT), message(3, TODAY)];
+    });
+    assert_eq!(setup.automatic().await, Ok(3));
+    assert!(setup.queued().is_empty());
+}
+
+#[tokio::test]
+async fn an_automatic_sync_queues_nothing_while_notifications_are_off() {
+    let setup = setup(Script::gmail_korean(), vec![message(1, RECENT)], Vec::new());
+    notifying(&setup);
+    assert_eq!(setup.automatic().await, Ok(1));
+    setup.store.lock().unwrap().mail_set_notify(false).unwrap();
+    setup
+        .mailboxes
+        .change("INBOX", |inbox| inbox.messages.push(message(2, TODAY)));
+    assert_eq!(setup.automatic().await, Ok(1));
+    {
+        let store = setup.store.lock().unwrap();
+        store.mail_set_notify(true).unwrap();
+        let mut settings = store.proactive_settings().unwrap();
+        settings.notifications_enabled = false;
+        store.proactive_save_settings(&settings).unwrap();
+    }
+    setup
+        .mailboxes
+        .change("INBOX", |inbox| inbox.messages.push(message(3, TODAY)));
+    assert_eq!(setup.automatic().await, Ok(1));
+    assert!(setup.queued().is_empty());
+}
+
+#[tokio::test]
+async fn an_inbox_whose_window_was_empty_announces_its_first_new_mail() {
+    let setup = setup(Script::gmail_korean(), Vec::new(), Vec::new());
+    notifying(&setup);
+    assert_eq!(setup.automatic().await, Ok(0));
+    assert_eq!(setup.state("INBOX"), (Some(7), 0));
+    setup
+        .mailboxes
+        .change("INBOX", |inbox| inbox.messages.push(message(1, TODAY)));
+    assert_eq!(setup.automatic().await, Ok(1));
+    assert_eq!(setup.queued(), [("INBOX".to_owned(), 1)]);
+}
+
+#[tokio::test]
+async fn a_first_sync_cut_short_and_then_completed_announces_nothing() {
+    let cancel = CancelToken::new();
+    let cancelled = cancel.clone();
+    let script = Script::gmail_korean().on_body_fetch(move |number| {
+        if number == 2 {
+            cancelled.cancel();
+        }
+    });
+    let inbox = (1..=5).map(|uid| message(uid, RECENT)).collect();
+    let setup = setup(script, inbox, Vec::new());
+    notifying(&setup);
+    let limits = Limits {
+        chunk_messages: 2,
+        ..Limits::DEFAULT
+    };
+    assert_eq!(
+        setup.sync_as(limits, &cancel, true).await,
+        Err(Stop::Cancelled)
+    );
+    assert_eq!(setup.state("INBOX"), (Some(7), 5));
+    // Mail that arrives before the first sync completes is part of the
+    // window it had not stored yet, even above last_uid.
+    setup
+        .mailboxes
+        .change("INBOX", |inbox| inbox.messages.push(message(6, TODAY)));
+    assert_eq!(
+        setup.sync_as(limits, &CancelToken::new(), true).await,
+        Ok(4)
+    );
+    assert!(setup.queued().is_empty());
+    // A first sync cut short by the per-sync limit does not count either.
+    let setup = {
+        let inbox = (1..=3).map(|uid| message(uid, RECENT)).collect();
+        let setup = self::setup(Script::gmail_korean(), inbox, Vec::new());
+        notifying(&setup);
+        setup
+    };
+    let few = Limits {
+        new_per_folder: 2,
+        ..Limits::DEFAULT
+    };
+    assert_eq!(setup.sync_as(few, &CancelToken::new(), true).await, Ok(2));
+    setup
+        .mailboxes
+        .change("INBOX", |inbox| inbox.messages.push(message(4, TODAY)));
+    assert_eq!(setup.sync_as(few, &CancelToken::new(), true).await, Ok(2));
+    assert!(setup.queued().is_empty());
+    // Now the whole window is stored, so the next new mail is announced.
+    setup
+        .mailboxes
+        .change("INBOX", |inbox| inbox.messages.push(message(5, TODAY)));
+    assert_eq!(setup.sync_as(few, &CancelToken::new(), true).await, Ok(1));
+    assert_eq!(setup.queued(), [("INBOX".to_owned(), 5)]);
 }

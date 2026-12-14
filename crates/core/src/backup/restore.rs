@@ -415,6 +415,7 @@ pub(super) fn clear_restored_activation_tokens(stage: &Path) -> Result<(), Strin
         "notification_activation_tokens",
         "studium_alert_tokens",
         "calendar_reminder_tokens",
+        "mail_notification_tokens",
     ] {
         let exists: bool = connection
             .query_row(

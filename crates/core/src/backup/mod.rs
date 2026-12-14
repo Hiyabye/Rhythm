@@ -360,7 +360,8 @@ fn referenced_resources(
 /// Takes stored mail out of a backup snapshot (#586, user decision): accounts,
 /// folders and the mail settings stay, every message goes with its search
 /// index, and each folder's sync state and account's last sync time are
-/// reset so the next sync after a restore fetches the window again. With
+/// reset so the next sync after a restore fetches the window again; the
+/// new-mail notification queue (message ids only, #723) goes too. With
 /// `secure_delete` on, the deletes zero every page and cell they free, so no
 /// message bytes stay in the file without a `VACUUM`; mail the live store
 /// deleted earlier was zeroed there the same way (`storage::mail`). On a
@@ -373,10 +374,11 @@ fn strip_mail(snapshot: &Path) -> Result<(), String> {
         .execute_batch(
             "PRAGMA secure_delete=ON;
              BEGIN;
+             DELETE FROM mail_notification_queue;
              DELETE FROM mail_messages;
              INSERT INTO mail_messages_fts(mail_messages_fts) VALUES('delete-all');
-             UPDATE mail_folders SET uid_validity=NULL,last_uid=0
-               WHERE uid_validity IS NOT NULL OR last_uid<>0;
+             UPDATE mail_folders SET uid_validity=NULL,last_uid=0,window_synced=0
+               WHERE uid_validity IS NOT NULL OR last_uid<>0 OR window_synced<>0;
              UPDATE mail_accounts SET synced_at=NULL WHERE synced_at IS NOT NULL;
              COMMIT;",
         )

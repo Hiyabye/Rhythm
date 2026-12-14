@@ -170,7 +170,14 @@ impl Mail<'_> {
         if let Some(id) = account {
             self.account(id)?;
         }
-        sync_accounts(&app.mail, &app.store, &app.maintenance_shutdown, account).await
+        sync_accounts(
+            &app.mail,
+            &app.store,
+            &app.maintenance_shutdown,
+            account,
+            false,
+        )
+        .await
     }
 
     /// An account's folders with their counts.
@@ -246,6 +253,39 @@ impl Mail<'_> {
         Ok(())
     }
 
+    /// The 새 메일 알림 switch (#723): a count-only notification for new
+    /// unread INBOX mail that the automatic sync found (default off).
+    pub async fn notify(&self) -> Result<bool, String> {
+        self.0.with_extension(EMAIL, |s| s.mail_notify()).await
+    }
+
+    /// Turning it off drops the mail waiting to be announced and every
+    /// click token.
+    pub async fn set_notify(&self, enabled: bool) -> Result<(), String> {
+        self.0
+            .with_extension(EMAIL, |s| s.mail_set_notify(enabled))
+            .await
+    }
+
+    /// One-shot fallback for a new-mail click that arrived before the UI
+    /// subscribed to [`Event::MailClicked`](crate::shell::Event): `true`
+    /// while `email` is still on.
+    pub async fn notification_activation(&self) -> Result<bool, String> {
+        let app = self.0;
+        let _lease = app.operation_gate.shared().await?;
+        with_store(&app.store, |s| {
+            let clicked = app.proactive.take_mail_activation();
+            Ok(clicked && s.enabled(EMAIL)?)
+        })
+    }
+
+    /// Records the pending activation and sends the event as an OS click would.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn click_notification_for_test(&self) {
+        self.0.proactive.set_mail_activation();
+        self.0.ui.emit(crate::shell::Event::MailClicked);
+    }
+
     /// Connects, logs in, lists the folders and logs out.
     async fn list_folders(
         &self,
@@ -280,12 +320,14 @@ fn page_limit(limit: u32, max: u32) -> Result<u32, String> {
 }
 
 /// The sync shared by [`Mail::sync`] and [`run_loop`]; the caller holds a
-/// shared operation lease.
+/// shared operation lease. Only the `automatic` one queues new mail for a
+/// notification (#723).
 async fn sync_accounts(
     mail: &crate::mail::Mail,
     store: &SharedStore,
     shutdown: &AtomicBool,
     only: Option<i64>,
+    automatic: bool,
 ) -> Result<SyncOutcome, String> {
     let running = match mail.sync.begin() {
         Ok(running) => running,
@@ -309,6 +351,7 @@ async fn sync_accounts(
         cancel,
         limits: mail.limits,
         since: window_start(jiff::ZonedDateTime::now().date()),
+        automatic,
     };
     let mut results = Vec::new();
     for account in accounts {
@@ -409,7 +452,7 @@ pub(super) async fn run_loop(
             return;
         }
         tokio::select! {
-            result = sync_accounts(&mail, &store, &shutdown, None) => {
+            result = sync_accounts(&mail, &store, &shutdown, None, true) => {
                 if let Err(error) = result {
                     eprintln!("Mail: {error}");
                 }

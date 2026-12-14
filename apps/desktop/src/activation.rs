@@ -2,8 +2,9 @@
 //! toast's `rhythm-win:` URI starts Rhythm, or a later launch forwards it to
 //! the running one. Core checks the one-use token, shows the main window and
 //! emits the click, which `window::apply_event` routes (#345). On macOS a
-//! reminder clicked after the process that sent it quit arrives through the
-//! notification delegate instead, by its request id (#625).
+//! reminder or new-mail notification clicked after the process that sent it
+//! quit arrives through the notification delegate instead, by its request id
+//! (#625, #723).
 
 use gpui_kit::App;
 
@@ -18,6 +19,7 @@ pub(crate) fn dispatch(args: &[String], cx: &mut App) -> bool {
             &identity.notification_prefix,
             &identity.studium_prefix,
             &identity.reminder_prefix,
+            &identity.mail_prefix,
         ]
         .iter()
         .any(|prefix| value.starts_with(prefix.as_str()))
@@ -27,6 +29,7 @@ pub(crate) fn dispatch(args: &[String], cx: &mut App) -> bool {
     if notification::windows::token_from_uri(uri).is_none()
         && studium::notification::token_from_uri(uri).is_none()
         && proactive::reminder_token_from_uri(uri).is_none()
+        && proactive::mail_token_from_uri(uri).is_none()
     {
         eprintln!("올바르지 않은 알림 연결을 거부했습니다.");
         return true;
@@ -51,8 +54,8 @@ pub(crate) fn dispatch(_: &[String], _: &mut App) -> bool {
 }
 
 /// Clicks on macOS alerts that no response task of this process waits for
-/// (#625): a todo reminder sent before Rhythm last quit, which launched it or
-/// reached it later. Called while the app finishes launching, so the click
+/// (#625): a todo reminder or new-mail notification sent before Rhythm last
+/// quit, which launched it or reached it later. Called while the app finishes launching, so the click
 /// that launched it is not lost; the ids wait here until
 /// [`serve_unclaimed_clicks`] runs.
 #[cfg(target_os = "macos")]
@@ -65,7 +68,8 @@ pub(crate) fn listen_for_unclaimed_clicks() -> tokio::sync::mpsc::UnboundedRecei
 }
 
 /// Hands each click [`listen_for_unclaimed_clicks`] received to core, which
-/// opens the calendar on a reminder's day and ignores any other alert.
+/// opens the calendar on a reminder's day or the 메일 page for a new-mail
+/// notification and ignores any other alert.
 #[cfg(target_os = "macos")]
 pub(crate) fn serve_unclaimed_clicks(
     mut clicks: tokio::sync::mpsc::UnboundedReceiver<String>,
@@ -74,7 +78,7 @@ pub(crate) fn serve_unclaimed_clicks(
 ) {
     runtime.spawn(async move {
         while let Some(id) = clicks.recv().await {
-            if let Err(error) = app.reminder_click(&id).await {
+            if let Err(error) = app.notification_click(&id).await {
                 eprintln!("알림을 열지 못했습니다: {error}");
             }
         }
