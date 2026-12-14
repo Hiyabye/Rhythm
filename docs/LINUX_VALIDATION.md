@@ -115,6 +115,20 @@ The Arch desktop on 2026-12-14, `main` at e173fec plus the ignored greeting test
 
 **The AppImage's OpenSSL (#718, 2026-12-14).** The same Sogang test against the OpenSSL the AppImage ships: `libssl.so.3` and `libcrypto.so.3` (OpenSSL 3.0.2, built on Ubuntu 22.04) extracted from the published v3.3.0 AppImage (its checksum matched), loaded through `LD_LIBRARY_PATH` by a debug test binary of `main` at a54644c built against Arch's OpenSSL 3.5 headers (`openssl-3` package), so the runtime library was the bundled one (`LD_DEBUG=libs` showed both initialized from the extracted folder) while the compile-time headers were not Ubuntu's. The narrowed connection completed: connect and handshake in 0.33 s, then the same greeting.
 
+## Mail pages, deadline order and gpui-kit 1.0.0 (2026-12-14)
+
+The Arch desktop on 2026-12-14, a debug validation build of `main` at 71bb6c1 (gpui-kit 1.0.0, #712, the email extension, #724) on GNOME Wayland, driven remotely with ydotool and portal screenshots. The profile was `write_populated_native_profile` in a scratch folder plus made-up rows written with `sqlite3`: one Gmail account with two folders (`INBOX`, `Projects/2026`) and five messages (Korean text, a body that starts with a long link, an HTML body with one listed attachment, a header-only message over the size cap), one Cybercampus course with three deadlines on the same day (09:00, 18:00 and day-only) and the Cybercampus board subscribed. The app ran with a fresh `HOME` and `XDG_*` folders and on its own D-Bus session without a secret service, so no keyring was reached and no prompt appeared; it made no network request (서강대학교 공지 off, no 새로고침 or 연결 확인).
+
+| Check | Observed |
+| --- | --- |
+| Window (gpui-kit 1.0.0) | The window drew its content on Wayland: 오늘, 캘린더, 메일, 설정 and their panes |
+| Deadline order (#712) | 오늘's 앞으로 7일 and 캘린더's day panel listed the 16th as 09:00, then 18:00, then the day-only deadline |
+| 메일 page | Unread dots, the nested folder shown as 2026, the oversized message as 큰 메일 · 머리글만 저장, the attachment mark; the message that starts with a link previewed the text after it (#724); a search for `newsletter` found that message; opening a message showed its sender, recipients, local date, the HTML body's bold text and 첨부 파일 1개 with the note that Rhythm does not download attachments |
+| 설정 › 메일 | The account with 마지막으로 받은 때 in local time, the four preset tabs, 15분마다 메일 받기 off and the privacy note |
+| Password paste (#725) | With `pa ss` and CRLF on the clipboard (set by a small GTK window), Ctrl+V in 앱 비밀번호 showed 5 mask characters, with no line break and no trailing space |
+
+An emoji in a subject drew as an empty box: this desktop has no emoji font installed (`fc-list` lists none). Early runs started from `hc exec` ended with exit status 0 a little later; the same build started as a systemd user unit stayed up through 10 GNOME overview cycles and later commands, so those exits came from the remote shell's process cleanup, not the app.
+
 ## Not verified
 
 - The reader and attachment downloads in the production app; a production AppImage update in the Ubuntu VM or from a read-only folder.
@@ -123,4 +137,4 @@ The Arch desktop on 2026-12-14, `main` at e173fec plus the ignored greeting test
 - The startup (refused-open) window's title bar, and always-on-top on X11 (hidden by user decision).
 - The agent CLI in a release build, under X11 and in the Ubuntu VM.
 - The reader's similar-notice preview card (it needs AI vectors).
-- Mail: any login, check or sync of a real account; the mail code inside a release AppImage (the bundled OpenSSL was tried only through a test binary).
+- Mail: any login, check or sync of a real account; the mail code inside a release AppImage (the bundled OpenSSL was tried only through a test binary); the 주소 field's paste.
