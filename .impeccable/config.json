@@ -1,7 +1,9 @@
 {
   "detector": {
     "ignoreRules": [],
-    "ignoreFiles": [],
+    "ignoreFiles": [
+      "crates/sources/src/fixtures/**"
+    ],
     "ignoreValues": [
       {
         "rule": "design-system-font",
