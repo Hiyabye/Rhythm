@@ -377,8 +377,8 @@ fn strip_mail(snapshot: &Path) -> Result<(), String> {
              DELETE FROM mail_notification_queue;
              DELETE FROM mail_messages;
              INSERT INTO mail_messages_fts(mail_messages_fts) VALUES('delete-all');
-             UPDATE mail_folders SET uid_validity=NULL,last_uid=0
-               WHERE uid_validity IS NOT NULL OR last_uid<>0;
+             UPDATE mail_folders SET uid_validity=NULL,last_uid=0,window_synced=0
+               WHERE uid_validity IS NOT NULL OR last_uid<>0 OR window_synced<>0;
              UPDATE mail_accounts SET synced_at=NULL WHERE synced_at IS NOT NULL;
              COMMIT;",
         )

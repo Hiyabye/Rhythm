@@ -193,22 +193,29 @@ impl Run<'_> {
             self.check()?;
             metadata.extend(session.metadata(chunk).await?);
         }
-        // `last_uid` after any reset above, so a folder's first sync and one
-        // under a new UIDVALIDITY start from 0 and announce nothing.
-        let Some((stored, last_uid)) = self.commit_folder(folder.id, |s| {
+        // Read after any reset above. Only a folder whose window an earlier
+        // sync stored in full announces new mail (#723): never a first sync,
+        // one that was cancelled or cut short, or one under a new
+        // UIDVALIDITY, whose mail is not new. An empty window counts, so a
+        // quiet INBOX announces its first new mail (floor 0).
+        let Some((stored, (last_uid, window_synced))) = self.commit_folder(folder.id, |s| {
             s.mail_apply_window(folder.id, &metadata)?;
-            Ok((s.mail_stored_uids(folder.id)?, s.mail_last_uid(folder.id)?))
+            Ok((
+                s.mail_stored_uids(folder.id)?,
+                s.mail_folder_sync_state(folder.id)?,
+            ))
         })?
         else {
             return Ok(Synced::Skipped);
         };
-        let notify_after = self.automatic.then_some(last_uid);
+        let notify_after = (self.automatic && window_synced).then_some(last_uid);
         let stored: HashSet<u32> = stored.into_iter().collect();
         let mut missing: Vec<Meta> = metadata
             .into_iter()
             .filter(|meta| !stored.contains(&meta.uid))
             .collect();
         missing.sort_unstable_by_key(|meta| std::cmp::Reverse(meta.uid));
+        let whole_window = missing.len() <= self.limits.new_per_folder;
         missing.truncate(self.limits.new_per_folder);
         let mut inserted = 0;
         for chunk in chunks(&missing, &self.limits) {
@@ -244,6 +251,13 @@ impl Run<'_> {
                 // Removed by a check while it synced.
                 None => return Ok(Synced::Skipped),
             }
+        }
+        if whole_window
+            && self
+                .commit_folder(folder.id, |s| s.mail_mark_window_synced(folder.id))?
+                .is_none()
+        {
+            return Ok(Synced::Skipped);
         }
         Ok(Synced::Yes(inserted))
     }

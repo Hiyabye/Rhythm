@@ -48,7 +48,10 @@ pub(super) async fn deliver(
         return Ok(());
     }
     let authorization = crate::notification::permission::notification_authorization_status().await;
-    if !super::notification::notification_authorization_permits(authorization, false) {
+    if !permitted_or_dropped(
+        store,
+        super::notification::notification_authorization_permits(authorization, false),
+    )? {
         return Ok(());
     }
     #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
@@ -133,6 +136,17 @@ pub(super) async fn deliver(
         }
     }
     Ok(())
+}
+
+/// Whether delivery may go on. Without OS permission the queued mail is
+/// dropped, as when none of it is unread any more (no attempt, no token):
+/// permission granted later must not announce mail that arrived while it
+/// could not be shown, which unlike a reminder never stops being due.
+fn permitted_or_dropped(store: &SharedStore, permits: bool) -> Result<bool, String> {
+    if !permits {
+        lock_store(store)?.mail_notification_clear_queue()?;
+    }
+    Ok(permits)
 }
 
 /// Consumes a clicked notification's token, then shows the window and asks
@@ -251,6 +265,63 @@ mod tests {
         assert!(matches!(events.try_recv(), Ok(Event::MailClicked)));
         assert!(!activate(&store, &ui, &pending, &token).unwrap(), "one use");
         assert_eq!(shell.0.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn without_os_permission_the_queue_is_dropped() {
+        let (_directory, store) = crate::storage::temp_store();
+        store.set_enabled(crate::extensions::EMAIL, true).unwrap();
+        store
+            .set_enabled(crate::extensions::PROACTIVE, true)
+            .unwrap();
+        let mut settings = store.proactive_settings().unwrap();
+        settings.notifications_enabled = true;
+        settings.quiet_hours.enabled = false;
+        store.proactive_save_settings(&settings).unwrap();
+        store.mail_set_notify(true).unwrap();
+        let account = store
+            .mail_add_account(
+                "naver",
+                "me@naver.com",
+                &[crate::mail::session::Folder {
+                    name: "INBOX".into(),
+                    delimiter: None,
+                    role: Some(crate::mail::session::Role::Inbox),
+                    selectable: true,
+                }],
+            )
+            .unwrap();
+        let message = |uid| crate::storage::mail::NewMessage {
+            meta: crate::mail::session::Meta {
+                uid,
+                flags: Vec::new(),
+                internal_date: None,
+                size: 1,
+            },
+            parsed: Default::default(),
+            too_large: false,
+        };
+        store
+            .mail_insert_new_messages(account.folders[0].id, &[message(1), message(2)], Some(0))
+            .unwrap();
+        let store: SharedStore = std::sync::Arc::new(std::sync::Mutex::new(store));
+        assert!(permitted_or_dropped(&store, true).unwrap());
+        assert_eq!(
+            store
+                .lock()
+                .unwrap()
+                .mail_notification_queue()
+                .unwrap()
+                .len(),
+            2
+        );
+        assert!(!permitted_or_dropped(&store, false).unwrap());
+        let store = store.lock().unwrap();
+        assert!(store.mail_notification_queue().unwrap().is_empty());
+        assert!(!store.mail_notification_pending().unwrap());
+        // Dropped, not announced: no attempt and no token.
+        assert_eq!(store.mail_notification_token_count().unwrap(), 0);
+        assert_eq!(store.proactive_recent_delivery_attempts(600).unwrap(), 0);
     }
 
     #[test]

@@ -570,6 +570,14 @@ fn a_failed_048_leaves_the_schema_47_profile_unchanged() {
         .collect::<Result<_, _>>()
         .unwrap();
     assert_eq!(columns, ["id", "auto_sync"]);
+    let synced_column: bool = connection
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('mail_folders') WHERE name='window_synced')",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert!(!synced_column, "window_synced survived the rollback");
     for table in ["mail_notification_queue", "mail_notification_attempts"] {
         let exists: bool = connection
             .query_row(
@@ -610,8 +618,11 @@ fn the_new_mail_switch_persists_and_off_drops_the_queue_and_tokens() {
 #[test]
 fn only_new_unread_inbox_mail_after_last_uid_is_queued() {
     let (_directory, store, inbox, sent) = notifying();
-    // The first sync of a folder (last_uid 0) announces nothing.
-    arrive(&store, inbox, 0, &[1, 2]);
+    // Without a floor (an explicit sync, or a folder the sync does not
+    // announce for yet) nothing is queued.
+    store
+        .mail_insert_messages(inbox, &[new_message(1, false), new_message(2, false)])
+        .unwrap();
     assert!(store.mail_notification_queue().unwrap().is_empty());
     // Only UIDs above last_uid, only unread, only INBOX.
     store
@@ -944,4 +955,28 @@ fn turning_off_email_proactive_or_notifications_drops_queue_and_tokens() {
     settings.notifications_enabled = false;
     store.proactive_save_settings(&settings).unwrap();
     dropped(&store);
+}
+
+#[test]
+fn a_floor_of_zero_queues_every_new_unread_message() {
+    // A folder whose earlier windows were empty: its first new mail counts.
+    let (_directory, store, inbox, _) = notifying();
+    arrive(&store, inbox, 0, &[1, 2]);
+    assert_eq!(
+        store.mail_notification_queue().unwrap(),
+        [message_id(&store, inbox, 1), message_id(&store, inbox, 2)]
+    );
+}
+
+#[test]
+fn the_window_marker_starts_off_and_a_reset_clears_it() {
+    let (_directory, store, inbox, _) = notifying();
+    assert_eq!(store.mail_folder_sync_state(inbox).unwrap(), (0, false));
+    store
+        .mail_insert_messages(inbox, &[new_message(4, false)])
+        .unwrap();
+    store.mail_mark_window_synced(inbox).unwrap();
+    assert_eq!(store.mail_folder_sync_state(inbox).unwrap(), (4, true));
+    store.mail_reset_folder(inbox, 9).unwrap();
+    assert_eq!(store.mail_folder_sync_state(inbox).unwrap(), (0, false));
 }

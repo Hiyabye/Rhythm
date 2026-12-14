@@ -715,7 +715,9 @@ async fn cycle(
             if let Err(error) = super::reminders::deliver(store, shell, notifications, stop).await {
                 notification_error.get_or_insert(error);
             }
-            super::mail::deliver(store, shell, notifications, stop).await?;
+            if let Err(error) = super::mail::deliver(store, shell, notifications, stop).await {
+                notification_error.get_or_insert(error);
+            }
         }
     }
     notification_error.map_or(Ok(()), Err)

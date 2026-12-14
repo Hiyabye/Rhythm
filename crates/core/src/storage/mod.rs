@@ -127,7 +127,7 @@ pub(crate) fn settings_has_column(store: &Store, column: &str) -> bool {
 // `notice_classifications` and can run again; nor does 040, which only clears
 // data. 037 and later add their fragment here.
 #[cfg(any(test, feature = "test-support"))]
-pub const UNDO_MAIL_NOTIFY: &str = "DROP TABLE mail_notification_tokens; DROP TABLE mail_notification_attempts; DROP TABLE mail_notification_queue; ALTER TABLE mail_preferences DROP COLUMN notify; ";
+pub const UNDO_MAIL_NOTIFY: &str = "DROP TABLE mail_notification_tokens; DROP TABLE mail_notification_attempts; DROP TABLE mail_notification_queue; ALTER TABLE mail_preferences DROP COLUMN notify; ALTER TABLE mail_folders DROP COLUMN window_synced; ";
 #[cfg(any(test, feature = "test-support"))]
 pub const UNDO_MAIL: &str = "DROP TABLE mail_messages_fts; DROP TABLE mail_messages; DROP TABLE mail_folders; DROP TABLE mail_accounts; DROP TABLE mail_preferences; ";
 #[cfg(any(test, feature = "test-support"))]

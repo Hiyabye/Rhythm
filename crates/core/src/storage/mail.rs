@@ -255,15 +255,28 @@ impl Store {
             .collect())
     }
 
-    /// A folder's `last_uid`: the highest UID stored since its UIDVALIDITY
-    /// last changed, 0 before its first sync.
-    pub fn mail_last_uid(&self, folder_id: i64) -> Result<u32, String> {
+    /// A folder's `last_uid` (the highest UID stored since its UIDVALIDITY
+    /// last changed, 0 while none is) and whether its window has been stored
+    /// in full since then (`window_synced`, #723).
+    pub fn mail_folder_sync_state(&self, folder_id: i64) -> Result<(u32, bool), String> {
         self.connection
             .query_row(
-                "SELECT last_uid FROM mail_folders WHERE id=?1",
+                "SELECT last_uid,window_synced FROM mail_folders WHERE id=?1",
                 [folder_id],
-                |row| row.get(0),
+                |row| Ok((row.get(0)?, row.get(1)?)),
             )
+            .map_err(|e| e.to_string())
+    }
+
+    /// Records that a sync stored the folder's whole window: mail that
+    /// arrives after this is new (#723).
+    pub fn mail_mark_window_synced(&self, folder_id: i64) -> Result<(), String> {
+        self.connection
+            .execute(
+                "UPDATE mail_folders SET window_synced=1 WHERE id=?1 AND window_synced=0",
+                [folder_id],
+            )
+            .map(|_| ())
             .map_err(|e| e.to_string())
     }
 
@@ -303,7 +316,7 @@ impl Store {
             .map_err(|e| e.to_string())?;
         let updated = transaction
             .execute(
-                "UPDATE mail_folders SET uid_validity=?2,last_uid=0 WHERE id=?1",
+                "UPDATE mail_folders SET uid_validity=?2,last_uid=0,window_synced=0 WHERE id=?1",
                 params![folder_id, uid_validity],
             )
             .map_err(|e| e.to_string())?;
@@ -361,8 +374,10 @@ impl Store {
     /// `notify_after`, the folder's `last_uid` before this sync, the stored
     /// messages above it that arrived unread are queued for a new-mail
     /// notification in the same transaction, when the folder is INBOX and
-    /// new-mail notifications may go out now. A folder's first sync (and one
-    /// after a UIDVALIDITY reset) has `last_uid` 0 and queues nothing.
+    /// new-mail notifications may go out now. The sync passes it only for a
+    /// folder whose window was stored in full before
+    /// ([`Self::mail_folder_sync_state`]), so a first sync and one after a
+    /// UIDVALIDITY reset queue nothing.
     pub fn mail_insert_new_messages(
         &self,
         folder_id: i64,
@@ -371,9 +386,7 @@ impl Store {
     ) -> Result<usize, String> {
         let notify_after = match notify_after {
             Some(floor)
-                if floor > 0
-                    && self.mail_is_inbox(folder_id)?
-                    && self.mail_notifications_allowed()? =>
+                if self.mail_is_inbox(folder_id)? && self.mail_notifications_allowed()? =>
             {
                 Some(floor)
             }

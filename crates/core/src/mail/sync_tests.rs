@@ -689,3 +689,72 @@ async fn an_automatic_sync_queues_nothing_while_notifications_are_off() {
     assert_eq!(setup.automatic().await, Ok(1));
     assert!(setup.queued().is_empty());
 }
+
+#[tokio::test]
+async fn an_inbox_whose_window_was_empty_announces_its_first_new_mail() {
+    let setup = setup(Script::gmail_korean(), Vec::new(), Vec::new());
+    notifying(&setup);
+    assert_eq!(setup.automatic().await, Ok(0));
+    assert_eq!(setup.state("INBOX"), (Some(7), 0));
+    setup
+        .mailboxes
+        .change("INBOX", |inbox| inbox.messages.push(message(1, TODAY)));
+    assert_eq!(setup.automatic().await, Ok(1));
+    assert_eq!(setup.queued(), [("INBOX".to_owned(), 1)]);
+}
+
+#[tokio::test]
+async fn a_first_sync_cut_short_and_then_completed_announces_nothing() {
+    let cancel = CancelToken::new();
+    let cancelled = cancel.clone();
+    let script = Script::gmail_korean().on_body_fetch(move |number| {
+        if number == 2 {
+            cancelled.cancel();
+        }
+    });
+    let inbox = (1..=5).map(|uid| message(uid, RECENT)).collect();
+    let setup = setup(script, inbox, Vec::new());
+    notifying(&setup);
+    let limits = Limits {
+        chunk_messages: 2,
+        ..Limits::DEFAULT
+    };
+    assert_eq!(
+        setup.sync_as(limits, &cancel, true).await,
+        Err(Stop::Cancelled)
+    );
+    assert_eq!(setup.state("INBOX"), (Some(7), 5));
+    // Mail that arrives before the first sync completes is part of the
+    // window it had not stored yet, even above last_uid.
+    setup
+        .mailboxes
+        .change("INBOX", |inbox| inbox.messages.push(message(6, TODAY)));
+    assert_eq!(
+        setup.sync_as(limits, &CancelToken::new(), true).await,
+        Ok(4)
+    );
+    assert!(setup.queued().is_empty());
+    // A first sync cut short by the per-sync limit does not count either.
+    let setup = {
+        let inbox = (1..=3).map(|uid| message(uid, RECENT)).collect();
+        let setup = self::setup(Script::gmail_korean(), inbox, Vec::new());
+        notifying(&setup);
+        setup
+    };
+    let few = Limits {
+        new_per_folder: 2,
+        ..Limits::DEFAULT
+    };
+    assert_eq!(setup.sync_as(few, &CancelToken::new(), true).await, Ok(2));
+    setup
+        .mailboxes
+        .change("INBOX", |inbox| inbox.messages.push(message(4, TODAY)));
+    assert_eq!(setup.sync_as(few, &CancelToken::new(), true).await, Ok(2));
+    assert!(setup.queued().is_empty());
+    // Now the whole window is stored, so the next new mail is announced.
+    setup
+        .mailboxes
+        .change("INBOX", |inbox| inbox.messages.push(message(5, TODAY)));
+    assert_eq!(setup.sync_as(few, &CancelToken::new(), true).await, Ok(1));
+    assert_eq!(setup.queued(), [("INBOX".to_owned(), 5)]);
+}
