@@ -469,7 +469,6 @@ async fn backups_strip_stored_mail_and_a_restore_keeps_accounts_and_settings() {
         ),
         ("[Gmail]/&vPSwuNO4ycDVaA-", Vec::new()),
         ("[Gmail]/&vMTUXNO4ycDVaA-", Vec::new()),
-        ("[Gmail]/&yRHGlA-", Vec::new()),
     ] {
         gmail_script.mailboxes.set(
             name,
