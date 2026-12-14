@@ -737,9 +737,12 @@ impl Store {
 pub(crate) const GONE: &str = "메일 계정을 찾을 수 없습니다.";
 const FOLDER_GONE: &str = "메일함을 찾을 수 없습니다.";
 
-/// The columns `item` reads, with `m` the message and `f` its folder.
+/// The columns `item` reads, with `m` the message and `f` its folder. The
+/// body slice is much wider than a snippet: a mail can open with tracking
+/// links hundreds of characters long, which `snippet` drops, and the words
+/// after them must still fill the preview.
 const ITEM_COLUMNS: &str = "m.id,f.account_id,m.folder_id,m.subject,m.from_address,m.sent_at,
-   m.received_at,m.seen,m.flags,m.too_large,m.attachments<>'[]',substr(m.body_text,1,400)";
+   m.received_at,m.seen,m.flags,m.too_large,m.attachments<>'[]',substr(m.body_text,1,2000)";
 const ITEM_COUNT: usize = 12;
 const ITEM_FROM: &str = "FROM mail_messages m JOIN mail_folders f ON f.id=m.folder_id";
 
