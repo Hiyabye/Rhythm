@@ -397,3 +397,33 @@ fn list_snippets_leave_out_web_addresses_but_the_message_keeps_them() {
     assert_eq!(message.body_text, body);
     assert!(message.item.snippet.starts_with("이번 주"));
 }
+
+#[test]
+fn a_snippet_skips_long_leading_web_addresses() {
+    let (_directory, store) = temp_store();
+    let account = store
+        .mail_add_account(
+            "naver",
+            "me@naver.com",
+            &[folder("INBOX", Some(Role::Inbox))],
+        )
+        .unwrap();
+    let inbox = account.folders[0].id;
+    let body = format!(
+        "[https://t.example.com/{}]\n<https://u.example.com/{}>\n본문이 여기 있습니다. {}",
+        "a".repeat(500),
+        "b".repeat(500),
+        "가".repeat(300)
+    );
+    store
+        .connection
+        .execute(
+            "INSERT INTO mail_messages(folder_id,uid,subject,received_at,body_text)
+             VALUES(?1,1,'안내','2026-12-14T00:00:00Z',?2)",
+            rusqlite::params![inbox, body],
+        )
+        .unwrap();
+    let item = store.mail_messages(inbox, None, 1).unwrap().remove(0);
+    assert!(item.snippet.starts_with("본문이 여기 있습니다. 가"));
+    assert_eq!(item.snippet.chars().count(), 160);
+}
