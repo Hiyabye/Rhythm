@@ -55,6 +55,7 @@ fn unusable_arguments_are_refused_as_invalid() {
         "",
         "mark-read",
         "today extra",
+        "skill extra",
         "today --since 2026-12-01",
         "calendar --from 2026-12-01",
         "calendar --to 2026-12-01 --from",

@@ -7,6 +7,7 @@
 //! window, hands a launch over or touches the data folder's other files.
 
 pub(crate) mod path_command;
+pub(crate) mod skill;
 
 use crate::instance;
 use rhythm_core::{
@@ -18,6 +19,8 @@ use std::{io::Write, path::Path, sync::Arc, time::Duration};
 
 /// The first argument that makes a launch the agent CLI.
 pub(crate) const SUBCOMMAND: &str = "cli";
+/// `rhythm cli skill`: prints the agent skill (`skill`) instead of a reply.
+const SKILL: &str = "skill";
 /// The Windows uninstaller's call (`scripts/installer-template.nsi`), which
 /// removes the PATH command (`path_command::uninstall`).
 #[cfg(any(windows, test))]
@@ -37,18 +40,34 @@ const IN_OTHER_SESSION: &str =
 
 const USAGE: &str = "쓸 수 있는 명령: today, tasks, calendar --from YYYY-MM-DD --to YYYY-MM-DD, \
 notices [--since YYYY-MM-DD] [--limit N], notice <번호>, interests, meals, mails [--limit N], \
-mail <번호>";
+mail <번호>, skill";
 
 /// Runs `rhythm cli <args>` and returns the process exit status.
 pub(crate) fn main(args: &[String]) -> i32 {
-    let reply = run(args);
+    let (output, status) = match args {
+        // Needs no profile and no running app.
+        [first] if first == SKILL => (
+            skill::text(
+                &path_command::name(),
+                path_command::this_direct().as_deref(),
+                false,
+            ),
+            0,
+        ),
+        _ => {
+            let reply = run(args);
+            (format!("{}\n", reply.json()), reply.exit_code())
+        }
+    };
     #[cfg(windows)]
     attach_parent_console();
     // An agent reads stdout. A caller that stopped reading gets nothing more,
     // and a Windows release build started with no console has nowhere to write.
     let mut stdout = std::io::stdout().lock();
-    let _ = writeln!(stdout, "{}", reply.json()).and_then(|()| stdout.flush());
-    reply.exit_code()
+    let _ = stdout
+        .write_all(output.as_bytes())
+        .and_then(|()| stdout.flush());
+    status
 }
 
 /// A Windows release build is a GUI-subsystem program, so typed in a console
@@ -232,6 +251,7 @@ fn parse(args: &[String]) -> Result<Command, Error> {
             .transpose()
     };
     let command = match name.as_str() {
+        SKILL => return Err(invalid("skill에는 인수를 붙이지 않습니다.".into())),
         "today" => Command::Today,
         "tasks" => Command::Tasks,
         "calendar" => {

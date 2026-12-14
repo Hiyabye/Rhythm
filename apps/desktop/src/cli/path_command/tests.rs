@@ -173,8 +173,15 @@ fn tests_keep_the_launcher_in_a_folder_of_their_own() {
 #[test]
 fn sync_installs_and_removes_the_launcher() {
     let scratch = Scratch::new("sync");
+    let home = scratch.0.join("home");
+    fs::create_dir_all(home.join(".claude")).unwrap();
     let app = PathBuf::from("/opt/Rhythm/rhythm");
-    let on = sync_in(Ok(app.clone()), Some(scratch.0.clone()), true);
+    let on = sync_in(
+        Ok(app.clone()),
+        Some(scratch.0.clone()),
+        Some(home.clone()),
+        true,
+    );
     assert_eq!(on.state, State::Installed);
     assert_eq!(on.name, "rhythm-validation");
     let launcher = on.launcher.unwrap();
@@ -184,15 +191,25 @@ fn sync_installs_and_removes_the_launcher() {
         quoted(&app, cfg!(windows)).map(|app| format!("{app} cli"))
     );
     assert!(owned(&fs::read(&launcher).unwrap()));
-    let off = sync_in(Ok(app), Some(scratch.0.clone()), false);
+    // The skill follows the same switch, with this install's command.
+    let skill = home.join(".claude/skills/rhythm-validation/SKILL.md");
+    let skills: Vec<_> = on.skills.iter().map(|skill| skill.state.clone()).collect();
+    assert_eq!(skills, [State::Installed, State::NoAgent]);
+    assert!(fs::read_to_string(&skill).unwrap().contains(&format!(
+        "run `{} <command>`",
+        on.direct.as_deref().unwrap()
+    )));
+    let off = sync_in(Ok(app), Some(scratch.0.clone()), Some(home.clone()), false);
     assert_eq!(off.state, State::Removed);
     assert!(!launcher.exists());
+    assert!(!skill.exists());
     // Without a folder or an app path there is nothing to write.
-    let no_home = sync_in(Ok(PathBuf::from("/x")), None, true);
+    let no_home = sync_in(Ok(PathBuf::from("/x")), None, None, true);
     assert!(matches!(no_home.state, State::Failed(_)));
     let no_app = sync_in(
         Err("앱 경로를 찾지 못했습니다.".into()),
         Some(scratch.0.clone()),
+        None,
         true,
     );
     assert_eq!(
