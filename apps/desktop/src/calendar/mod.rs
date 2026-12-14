@@ -15,7 +15,7 @@ use crate::{
     reader::archive_error,
 };
 use format::{
-    calendar_event_on, exported, month_weeks, notice_date_on, open_deadline, reminder_options,
+    calendar_event_on, exported, month_weeks, notice_date_on, open_deadlines, reminder_options,
     task_day, DayItems,
 };
 use gpui_kit::{
@@ -252,14 +252,7 @@ impl Calendar {
     }
 
     fn update_open_tasks(&mut self) -> bool {
-        let now = Timestamp::now();
-        let mut open: Vec<_> = self
-            .tasks
-            .iter()
-            .enumerate()
-            .filter_map(|(index, task)| open_deadline(task, now).then_some(index))
-            .collect();
-        open.sort_by(|&a, &b| self.tasks[a].due_at.cmp(&self.tasks[b].due_at));
+        let open = open_deadlines(&self.tasks, Timestamp::now());
         if open == self.open_tasks {
             return false;
         }

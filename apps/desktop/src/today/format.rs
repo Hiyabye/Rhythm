@@ -3,8 +3,8 @@
 use crate::{
     archive::PAGE_SIZE,
     calendar::format::{
-        calendar_event_on, deadline_state, keyed_notice_dates, notice_date_on, task_day,
-        DeadlineState, WEEKDAYS,
+        calendar_event_on, deadline_state, due_instant, keyed_notice_dates, notice_date_on,
+        task_day, DeadlineState, WEEKDAYS,
     },
     clock::{archive_date, local_time},
 };
@@ -129,7 +129,7 @@ impl WeekData {
             .filter(|task| task_day(task) == Some(&key))
             .filter_map(|task| deadline_state(task, utc).map(|state| (task, state)))
             .collect();
-        tasks.sort_by(|(a, _), (b, _)| a.due_at.cmp(&b.due_at));
+        tasks.sort_by_key(|(task, _)| due_instant(task));
         let mut items: Vec<_> = tasks
             .into_iter()
             .map(|(task, state)| DayEntry::Task(task, state))
@@ -528,6 +528,25 @@ mod tests {
             ]
         );
         assert!(data.items(day("2026-12-01"), &now, &tasks, true).is_empty());
+    }
+
+    #[test]
+    fn a_day_only_deadline_follows_timed_ones_on_its_day() {
+        let now = now();
+        let tasks = [
+            task("day-only", "2026-11-30", None, false),
+            task("evening", "2026-11-30T18:00", None, false),
+        ];
+        let data = WeekData::default();
+        let ids: Vec<_> = data
+            .items(day("2026-11-30"), &now, &tasks, false)
+            .into_iter()
+            .map(|entry| match entry {
+                DayEntry::Task(task, _) => task.item_id.as_str(),
+                _ => unreachable!("only tasks were seeded"),
+            })
+            .collect();
+        assert_eq!(ids, ["evening", "day-only"]);
     }
 
     #[test]
