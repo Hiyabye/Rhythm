@@ -1,17 +1,23 @@
 //! The `email` extension's mail access (#586): the fixed presets, the
-//! keychain-only passwords, the TLS connection per preset and platform, and a
-//! read-only IMAP session. `App::mail()` is the handle; the tables are
-//! `storage/mail.rs`. Mail never feeds AI, ranking, notice dates,
-//! recommendations or the archive search.
+//! keychain-only passwords, the TLS connection per preset and platform, a
+//! read-only IMAP session, the 90-day message sync and MIME parsing.
+//! `App::mail()` is the handle; the tables are `storage/mail.rs`. Mail never
+//! feeds AI, ranking, notice dates, recommendations or the archive search.
 
+pub mod charset;
 pub mod connect;
 pub mod credentials;
 #[cfg(any(test, feature = "test-support"))]
 pub mod fake;
+pub mod parse;
 pub mod presets;
 pub mod session;
+pub mod sync;
+#[cfg(test)]
+mod sync_tests;
 #[cfg(test)]
 mod tests;
+pub mod utf7;
 
 use presets::Preset;
 use std::{fmt, time::Duration};
@@ -112,13 +118,17 @@ impl Connector {
     }
 }
 
-/// What `App` keeps for mail: the password store, the connector and a gate
-/// that serializes account changes, so two adds of one address cannot clear
-/// each other's password.
+/// What `App` keeps for mail: the password store, the connector, a gate
+/// that serializes account changes (so two adds of one address cannot clear
+/// each other's password), the one sync slot that explicit and automatic
+/// syncs share, and the automatic loop's wake-up.
 pub struct Mail {
     pub(crate) vault: credentials::Vault,
     pub(crate) connector: Connector,
     pub(crate) changes: tokio::sync::Mutex<()>,
+    pub(crate) sync: crate::job::Slot,
+    pub(crate) wake: tokio::sync::Notify,
+    pub(crate) limits: sync::Limits,
 }
 
 impl Mail {
@@ -127,6 +137,9 @@ impl Mail {
             vault,
             connector,
             changes: tokio::sync::Mutex::new(()),
+            sync: Default::default(),
+            wake: Default::default(),
+            limits: sync::Limits::DEFAULT,
         }
     }
 }

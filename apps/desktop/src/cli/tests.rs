@@ -40,6 +40,9 @@ fn arguments_become_commands() {
         ("notice 42", Command::Notice { id: 42 }),
         ("interests", Command::Interests),
         ("meals", Command::Meals),
+        ("mails", Command::Mails { limit: None }),
+        ("mails --limit=20", Command::Mails { limit: Some(20) }),
+        ("mail 7", Command::Mail { id: 7 }),
     ];
     for (text, command) in cases {
         assert_eq!(parse(&args(text)), Ok(command), "{text}");
@@ -60,6 +63,11 @@ fn unusable_arguments_are_refused_as_invalid() {
         "notice",
         "notice x",
         "notice 1 2",
+        "mails --limit many",
+        "mails 3",
+        "mail",
+        "mail seven",
+        "mail 1 --limit 2",
     ] {
         let error = parse(&args(text)).unwrap_err();
         assert_eq!(error.code, ErrorCode::Invalid, "{text}");

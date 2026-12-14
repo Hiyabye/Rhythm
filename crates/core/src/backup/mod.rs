@@ -357,6 +357,30 @@ fn referenced_resources(
     Ok(files)
 }
 
+/// Takes stored mail out of a backup snapshot (#586, user decision): accounts,
+/// folders and the mail settings stay, every message goes with its search
+/// index, each folder's sync state and account's last sync time are reset so
+/// the next sync after a restore fetches the window again, and `VACUUM`
+/// rewrites the file so that no deleted page keeps message bytes
+/// (`secure_delete` also zeroes the pages the deletes free). Only the
+/// snapshot changes, never the live store.
+fn strip_mail(snapshot: &Path) -> Result<(), String> {
+    let failed = |_| "백업에서 메일을 지우지 못했습니다.".to_owned();
+    let connection = rusqlite::Connection::open(snapshot).map_err(failed)?;
+    connection
+        .execute_batch(
+            "PRAGMA secure_delete=ON;
+             BEGIN;
+             DELETE FROM mail_messages;
+             INSERT INTO mail_messages_fts(mail_messages_fts) VALUES('delete-all');
+             UPDATE mail_folders SET uid_validity=NULL,last_uid=0;
+             UPDATE mail_accounts SET synced_at=NULL;
+             COMMIT;
+             VACUUM;",
+        )
+        .map_err(failed)
+}
+
 /// Rejects a snapshot whose schema version or notice count differs from the
 /// values recorded when the backup started.
 fn validate_snapshot_summary(
@@ -777,6 +801,8 @@ impl Operation {
             check_cancellation(Some(&self.cancellation))?;
             (schema, documents)
         };
+        strip_mail(&snapshot)?;
+        check_cancellation(Some(&self.cancellation))?;
         let result = create_cancellable(
             destination,
             &snapshot,

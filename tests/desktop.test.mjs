@@ -481,7 +481,7 @@ test('app contains the executable, plist, icon, llama.cpp and all notices', opti
     'Tauri-template-MIT.txt', 'minisign-verify-MIT.txt', 'semver-MIT.txt',
     'async-imap-MIT.txt', 'imap-proto-MIT.txt', 'chrono-LICENSE.txt', 'stop-token-MIT.txt',
     'async-channel-MIT.txt', 'event-listener-MIT.txt', 'pin-utils-MIT.txt',
-    'self_cell-Apache-2.0.txt', 'thiserror-MIT.txt']) {
+    'self_cell-Apache-2.0.txt', 'thiserror-MIT.txt', 'mail-parser-MIT.txt', 'encodify-MIT.txt']) {
     expected.set(name, 'assets/licenses/' + name);
   }
   const notices = absolute('Resources', 'licenses');

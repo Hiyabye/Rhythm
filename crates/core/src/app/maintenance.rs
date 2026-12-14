@@ -27,6 +27,7 @@ impl App {
         self.archive.cancel();
         self.archive.bodies.cancel();
         self.feed.cancel();
+        self.mail.sync.cancel();
         self.models.cancel();
         // A command admitted before the reservation may start a download
         // under the AI gate; cancel again once it has released the gate.
@@ -41,6 +42,7 @@ impl App {
         self.archive.wait().await;
         self.archive.bodies.wait().await;
         self.feed.wait().await;
+        self.mail.sync.wait().await;
         if let Some(completion) = studium_completion {
             completion.wait().await;
         }

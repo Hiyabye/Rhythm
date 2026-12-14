@@ -1,11 +1,17 @@
 //! A read-only IMAP session. The async-imap session stays private, so this
-//! type is the whole surface: LOGIN, LIST, EXAMINE and LOGOUT. Nothing here
-//! can SELECT, STORE, COPY, MOVE, EXPUNGE, APPEND, CREATE, DELETE, RENAME or
-//! (UN)SUBSCRIBE, so no call can change the mailbox on the server.
+//! type is the whole surface: LOGIN, LIST, EXAMINE, `UID SEARCH`, `UID FETCH`
+//! of metadata or `BODY.PEEK` sections, and LOGOUT. Nothing here can SELECT,
+//! STORE, COPY, MOVE, EXPUNGE, APPEND, CREATE, DELETE, RENAME or
+//! (UN)SUBSCRIBE, or fetch a section without `.PEEK` (which sets `\Seen`),
+//! so no call can change the mailbox on the server. Every command string is
+//! fixed here; callers pass only UIDs and a date.
 use super::{BoxStream, Error, COMMAND_TIMEOUT};
 use async_imap::{
     error::Error as ImapError,
-    imap_proto::{MailboxDatum, MailboxListData, NameAttribute, Response, Status},
+    imap_proto::{
+        AttributeValue, MailboxDatum, MailboxListData, MessageSection, NameAttribute, Response,
+        SectionPath, Status,
+    },
 };
 use serde::Serialize;
 use std::future::Future;
@@ -53,8 +59,52 @@ pub struct Examined {
     pub uid_next: Option<u32>,
 }
 
+/// What `UID FETCH (UID FLAGS INTERNALDATE RFC822.SIZE)` reported about one
+/// message.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Meta {
+    pub uid: u32,
+    /// Each flag as the server wrote it (`\Seen`, `$Label1`).
+    pub flags: Vec<String>,
+    /// INTERNALDATE as a Unix time; `None` when missing or unreadable.
+    pub internal_date: Option<i64>,
+    pub size: u32,
+}
+
+impl Meta {
+    pub fn seen(&self) -> bool {
+        self.flags
+            .iter()
+            .any(|flag| flag.eq_ignore_ascii_case("\\Seen"))
+    }
+}
+
+/// Which `BODY.PEEK` section to fetch.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Section {
+    /// `BODY.PEEK[]`: the whole message.
+    Whole,
+    /// `BODY.PEEK[HEADER]`: the header block of a message over the size cap.
+    Header,
+}
+
+/// The most UIDs one `UID SEARCH` reply may carry before Rhythm stops
+/// reading it; a 90-day window is far smaller.
+pub const MAX_SEARCH: usize = 200_000;
+
 pub struct ReadOnlySession {
     inner: async_imap::Session<BoxStream>,
+}
+
+/// The next reply within the command timeout. (async-imap does not export
+/// the reply type, so this cannot be a method.)
+macro_rules! next_response {
+    ($session:expr) => {
+        bounded($session.inner.read_response())
+            .await?
+            .map_err(|_| Error::Disconnected)?
+            .ok_or(Error::Disconnected)?
+    };
 }
 
 impl ReadOnlySession {
@@ -134,6 +184,7 @@ impl ReadOnlySession {
         let mailbox = bounded(self.inner.examine(name))
             .await?
             .map_err(command_error)?;
+        self.drain();
         Ok(Examined {
             exists: mailbox.exists,
             uid_validity: mailbox.uid_validity,
@@ -141,9 +192,212 @@ impl ReadOnlySession {
         })
     }
 
+    /// The UIDs of the examined folder's messages with an INTERNALDATE on or
+    /// after `day` (`UID SEARCH SINCE`, which compares dates only).
+    pub async fn search_since(&mut self, day: jiff::civil::Date) -> Result<Vec<u32>, Error> {
+        let command = format!("UID SEARCH SINCE {}", day.strftime("%-d-%b-%Y"));
+        let tag = bounded(self.inner.run_command(&command))
+            .await?
+            .map_err(command_error)?;
+        let mut uids = Vec::new();
+        loop {
+            let response = next_response!(self);
+            match response.parsed() {
+                Response::MailboxData(MailboxDatum::Search(found)) => {
+                    if uids.len() + found.len() > MAX_SEARCH {
+                        return Err(Error::Server);
+                    }
+                    uids.extend(found.iter().copied().filter(|&uid| uid > 0));
+                }
+                other => {
+                    if let Some(done) = done(other, &tag)? {
+                        done?;
+                        break;
+                    }
+                }
+            }
+        }
+        self.drain();
+        uids.sort_unstable();
+        uids.dedup();
+        Ok(uids)
+    }
+
+    /// Flags, INTERNALDATE and size of `uids` in the examined folder. A UID
+    /// the server no longer has is simply missing from the result.
+    pub async fn metadata(&mut self, uids: &[u32]) -> Result<Vec<Meta>, Error> {
+        let mut found = Vec::with_capacity(uids.len());
+        self.fetch(uids, "(UID FLAGS INTERNALDATE RFC822.SIZE)", |attributes| {
+            let mut meta = Meta {
+                uid: 0,
+                flags: Vec::new(),
+                internal_date: None,
+                size: 0,
+            };
+            for attribute in attributes {
+                match attribute {
+                    AttributeValue::Uid(uid) => meta.uid = *uid,
+                    AttributeValue::Flags(flags) => {
+                        meta.flags = flags.iter().map(|flag| flag.to_string()).collect()
+                    }
+                    AttributeValue::InternalDate(date) => meta.internal_date = internal_date(date),
+                    AttributeValue::Rfc822Size(size) => meta.size = *size,
+                    _ => {}
+                }
+            }
+            if meta.uid > 0 && uids.binary_search(&meta.uid).is_ok() {
+                found.push(meta);
+            }
+        })
+        .await?;
+        Ok(found)
+    }
+
+    /// One `BODY.PEEK` section of each of `uids` (sorted), as raw bytes.
+    pub async fn bodies(
+        &mut self,
+        uids: &[u32],
+        section: Section,
+    ) -> Result<Vec<(u32, Vec<u8>)>, Error> {
+        let query = match section {
+            Section::Whole => "(UID BODY.PEEK[])",
+            Section::Header => "(UID BODY.PEEK[HEADER])",
+        };
+        let mut found = Vec::with_capacity(uids.len());
+        self.fetch(uids, query, |attributes| {
+            let mut uid = 0;
+            let mut body = None;
+            for attribute in attributes {
+                match attribute {
+                    AttributeValue::Uid(value) => uid = *value,
+                    AttributeValue::BodySection {
+                        section: None,
+                        data: Some(data),
+                        ..
+                    } if section == Section::Whole => body = Some(data.to_vec()),
+                    AttributeValue::BodySection {
+                        section: Some(SectionPath::Full(MessageSection::Header)),
+                        data: Some(data),
+                        ..
+                    } if section == Section::Header => body = Some(data.to_vec()),
+                    _ => {}
+                }
+            }
+            if let Some(body) = body {
+                if uid > 0 && uids.binary_search(&uid).is_ok() {
+                    found.push((uid, body));
+                }
+            }
+        })
+        .await?;
+        Ok(found)
+    }
+
+    /// Runs `UID FETCH <uids> <query>` and hands each FETCH reply's
+    /// attributes to `each`. Each reply must arrive within the command
+    /// timeout; a FETCH the server sends on its own (a flag change of
+    /// another message) is filtered by the caller's UID check.
+    async fn fetch(
+        &mut self,
+        uids: &[u32],
+        query: &str,
+        mut each: impl FnMut(&[AttributeValue<'_>]),
+    ) -> Result<(), Error> {
+        if uids.is_empty() {
+            return Ok(());
+        }
+        let command = format!("UID FETCH {} {query}", uid_set(uids));
+        let tag = bounded(self.inner.run_command(&command))
+            .await?
+            .map_err(command_error)?;
+        loop {
+            let response = next_response!(self);
+            match response.parsed() {
+                Response::Fetch(_, attributes) => each(attributes),
+                other => {
+                    if let Some(done) = done(other, &tag)? {
+                        done?;
+                        break;
+                    }
+                }
+            }
+        }
+        self.drain();
+        Ok(())
+    }
+
+    /// Empties async-imap's buffer of untagged replies it set aside during
+    /// EXAMINE (EXISTS, RECENT, flag updates). It drops them when full rather
+    /// than block, but they need not stay in memory for a whole sync.
+    fn drain(&mut self) {
+        while self.inner.unsolicited_responses.try_recv().is_ok() {}
+    }
+
     pub async fn logout(mut self) -> Result<(), Error> {
         bounded(self.inner.logout()).await?.map_err(command_error)
     }
+}
+
+/// The end of the command tagged `tag`: `Some(Ok)` for OK, `Some(Err)` for a
+/// refusal, `None` for any other reply; BYE is a disconnect.
+fn done(
+    response: &Response<'_>,
+    tag: &async_imap::imap_proto::RequestId,
+) -> Result<Option<Result<(), Error>>, Error> {
+    match response {
+        Response::Done {
+            tag: done, status, ..
+        } if done == tag => Ok(Some(match status {
+            Status::Ok => Ok(()),
+            _ => Err(Error::Server),
+        })),
+        Response::Data {
+            status: Status::Bye,
+            ..
+        } => Err(Error::Disconnected),
+        _ => Ok(None),
+    }
+}
+
+/// `uids` (sorted) as an IMAP sequence set with ranges: `3,5:9,12`.
+pub(crate) fn uid_set(uids: &[u32]) -> String {
+    let mut set = String::new();
+    let mut index = 0;
+    while index < uids.len() {
+        let start = uids[index];
+        let mut end = start;
+        while index + 1 < uids.len() && uids[index + 1] == end + 1 {
+            index += 1;
+            end = uids[index];
+        }
+        if !set.is_empty() {
+            set.push(',');
+        }
+        if start == end {
+            set.push_str(&start.to_string());
+        } else {
+            set.push_str(&format!("{start}:{end}"));
+        }
+        index += 1;
+    }
+    set
+}
+
+/// An RFC 3501 date-time (`14-Dec-2026 09:05:00 +0900`, the day possibly
+/// space-padded) as a Unix time.
+fn internal_date(text: &str) -> Option<i64> {
+    let text = text.trim();
+    let padded;
+    let text = if text.as_bytes().get(1) == Some(&b'-') {
+        padded = format!("0{text}");
+        padded.as_str()
+    } else {
+        text
+    };
+    jiff::fmt::strtime::parse("%d-%b-%Y %H:%M:%S %z", text)
+        .and_then(|time| time.to_timestamp())
+        .ok()
+        .map(|time| time.as_second())
 }
 
 fn storable(entry: &MailboxListData<'_>) -> bool {
@@ -227,7 +481,28 @@ fn imap_disabled(text: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::imap_disabled;
+    use super::{imap_disabled, internal_date, uid_set};
+
+    #[test]
+    fn uid_sets_use_ranges() {
+        assert_eq!(uid_set(&[3, 5, 6, 7, 8, 9, 12]), "3,5:9,12");
+        assert_eq!(uid_set(&[1]), "1");
+        assert_eq!(uid_set(&[1, 2]), "1:2");
+    }
+
+    #[test]
+    fn internal_dates_read_with_their_offset() {
+        // 2026-12-14 09:05:00 +09:00 is 00:05:00 UTC.
+        assert_eq!(
+            internal_date("14-Dec-2026 09:05:00 +0900"),
+            Some(1_797_206_700)
+        );
+        assert_eq!(
+            internal_date(" 4-Dec-2026 00:00:00 +0000"),
+            Some(1_796_342_400)
+        );
+        assert_eq!(internal_date("yesterday"), None);
+    }
 
     #[test]
     fn imap_off_is_told_apart_from_a_wrong_password() {

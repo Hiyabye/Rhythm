@@ -16,6 +16,7 @@ use tokio::task::JoinHandle;
 pub(super) struct Loops {
     pub(super) classifier: Option<ExtensionLoop>,
     pub(super) feed: Option<ExtensionLoop>,
+    pub(super) mail: Option<ExtensionLoop>,
 }
 
 /// A running background loop that an extension owns.
@@ -96,6 +97,24 @@ impl App {
                         self.store.clone(),
                         self.data_root.clone(),
                         crate::feed::transport::HttpsTransport::new(self.user_agent),
+                        self.operation_gate.clone(),
+                        self.maintenance_shutdown.clone(),
+                        stop,
+                    ))
+                },
+            ));
+            // Automatic mail sync is a network request the user opts into
+            // twice: the extension and its own switch.
+            let auto_sync =
+                || crate::storage::with_store(&self.store, |s| s.mail_auto_sync()).unwrap_or(false);
+            stopped.extend(ExtensionLoop::rematch(
+                &mut loops.mail,
+                wanted(Loop::Mail) && auto_sync(),
+                || self.mail.wake.notify_waiters(),
+                |stop| {
+                    self.runtime.spawn(super::mail::run_loop(
+                        self.mail.clone(),
+                        self.store.clone(),
                         self.operation_gate.clone(),
                         self.maintenance_shutdown.clone(),
                         stop,

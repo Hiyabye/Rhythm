@@ -53,7 +53,7 @@ pub fn search_terms(query: &str) -> Result<Vec<&str>, String> {
     Ok(terms)
 }
 /// Trigram FTS needs three characters; shorter terms rely on LIKE alone.
-fn fts_expression(terms: &[&str]) -> Option<String> {
+pub(in crate::storage) fn fts_expression(terms: &[&str]) -> Option<String> {
     let indexed: Vec<String> = terms
         .iter()
         .filter(|term| term.chars().count() >= 3)
@@ -61,7 +61,7 @@ fn fts_expression(terms: &[&str]) -> Option<String> {
         .collect();
     (!indexed.is_empty()).then(|| indexed.join(" AND "))
 }
-fn like_pattern(term: &str) -> String {
+pub(in crate::storage) fn like_pattern(term: &str) -> String {
     format!(
         "%{}%",
         term.replace('\\', "\\\\")

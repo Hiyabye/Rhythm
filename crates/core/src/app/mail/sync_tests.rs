@@ -1,0 +1,464 @@
+//! `App::mail()` sync, local reads, the automatic loop and the backup rule,
+//! against scripted IMAP servers with synthetic messages and the in-memory
+//! vault; no test here reaches a real mail server or keychain.
+use super::super::{tests::config, App, TestNetwork};
+use super::SyncOutcome;
+use crate::{
+    extensions::EMAIL,
+    mail::{
+        fake::{Commands, Mailbox, Mailboxes, Message, Script},
+        Connector, Error,
+    },
+};
+use std::{
+    io::Read,
+    path::Path,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
+    time::Duration,
+};
+
+const OFF: &str = "메일 확장 기능이 꺼져 있습니다.";
+/// A unique string that must never reach a backup.
+const MARKER: &str = "ZEBRA-MARKER-58613";
+
+fn today() -> jiff::civil::Date {
+    jiff::ZonedDateTime::now().date()
+}
+
+fn raw(subject: &str, from: &str, body: &str) -> Vec<u8> {
+    format!(
+        "From: {from}\r\nTo: me@naver.com\r\nSubject: {subject}\r\n\
+         Date: Mon, 14 Dec 2026 09:00:00 +0900\r\n\
+         Content-Type: text/plain; charset=utf-8\r\n\r\n{body}\r\n"
+    )
+    .into_bytes()
+}
+
+/// Naver's folders: INBOX holds `inbox`, every other synced folder is empty
+/// and the skipped ones (Drafts, Deleted Messages, Spam) are unscripted, so
+/// examining them would fail the sync.
+fn naver(inbox: Vec<Message>) -> Script {
+    let script = Script::naver_english();
+    script.mailboxes.set(
+        "INBOX",
+        Mailbox {
+            uid_validity: 3,
+            messages: inbox,
+        },
+    );
+    for name in ["Sent Messages", "Trash", "Classes/CSE4100"] {
+        script.mailboxes.set(
+            name,
+            Mailbox {
+                uid_validity: 3,
+                messages: Vec::new(),
+            },
+        );
+    }
+    script
+}
+
+fn korean_inbox() -> Vec<Message> {
+    let day = today();
+    vec![
+        Message::new(
+            1,
+            day,
+            raw(
+                "[공지] 과제 제출 안내",
+                "조교 <ta@sogang.ac.kr>",
+                "금요일까지 제출",
+            ),
+        ),
+        Message::new(
+            2,
+            day,
+            raw("점심 약속", "Kim <kim@example.com>", "내일 12시"),
+        )
+        .flags(&["\\Seen"]),
+        Message::new(3, day, raw("Weekly report", "boss@example.com", MARKER)),
+    ]
+}
+
+fn open(root: &Path, connector: Connector) -> App {
+    let app = App::open_in_dir_with_network(
+        root.join("data"),
+        &root.join("resources"),
+        config(),
+        TestNetwork::offline().with_mail(connector),
+    )
+    .unwrap();
+    app.feed.postpone();
+    app
+}
+
+async fn with_account(root: &Path, connector: Connector) -> (App, i64) {
+    let app = open(root, connector);
+    app.settings().set_extension(EMAIL, true).await.unwrap();
+    let account = app
+        .mail()
+        .add_account("naver", "me@naver.com", "app-pw")
+        .await
+        .unwrap();
+    (app, account.id)
+}
+
+fn accounts(outcome: SyncOutcome) -> Vec<super::AccountSync> {
+    match outcome {
+        SyncOutcome::Done { accounts } => accounts,
+        SyncOutcome::AlreadyRunning => panic!("no other sync runs"),
+    }
+}
+
+#[tokio::test]
+async fn sync_and_every_read_are_refused_while_email_is_off() {
+    let directory = tempfile::tempdir().unwrap();
+    let (connector, commands) = naver(korean_inbox()).connector();
+    let app = open(directory.path(), connector);
+    let mail = app.mail();
+    assert_eq!(mail.sync(None).await.err().as_deref(), Some(OFF));
+    assert_eq!(mail.folders(1).await.err().as_deref(), Some(OFF));
+    assert_eq!(mail.messages(1, None, 10).await.err().as_deref(), Some(OFF));
+    assert_eq!(mail.message(1).await.err().as_deref(), Some(OFF));
+    assert_eq!(mail.search("과제", 10).await.err().as_deref(), Some(OFF));
+    assert_eq!(mail.recent(10).await.err().as_deref(), Some(OFF));
+    assert_eq!(mail.auto_sync().await.err().as_deref(), Some(OFF));
+    assert_eq!(mail.set_auto_sync(true).await.err().as_deref(), Some(OFF));
+    assert!(commands.all().is_empty());
+    app.shutdown().await;
+}
+
+#[tokio::test]
+async fn an_explicit_sync_stores_mail_that_the_local_reads_return() {
+    let directory = tempfile::tempdir().unwrap();
+    let (connector, commands) = naver(korean_inbox()).connector();
+    let (app, account) = with_account(directory.path(), connector).await;
+    let mail = app.mail();
+    let synced = accounts(mail.sync(None).await.unwrap());
+    assert_eq!(
+        synced,
+        [super::AccountSync {
+            account_id: account,
+            address: "me@naver.com".into(),
+            new_messages: 3,
+            error: None,
+        }]
+    );
+    let listed = mail.accounts().await.unwrap();
+    assert!(listed[0].synced_at.is_some() && listed[0].last_error.is_none());
+
+    let folders = mail.folders(account).await.unwrap();
+    let summary: Vec<_> = folders
+        .iter()
+        .map(|f| (f.display_name.as_str(), f.synced, f.messages, f.unread))
+        .collect();
+    assert_eq!(
+        summary,
+        [
+            ("INBOX", true, 3, 2),
+            ("Sent Messages", true, 0, 0),
+            ("Drafts", false, 0, 0),
+            ("Deleted Messages", false, 0, 0),
+            ("Spam", false, 0, 0),
+            ("Trash", true, 0, 0),
+            ("Classes/CSE4100", true, 0, 0),
+        ]
+    );
+    let inbox = folders[0].id;
+    // Newest first (same INTERNALDATE: by id), paged by the last id.
+    let first = mail.messages(inbox, None, 2).await.unwrap();
+    assert_eq!(
+        first.iter().map(|m| m.subject.as_str()).collect::<Vec<_>>(),
+        ["Weekly report", "점심 약속"]
+    );
+    let next = mail.messages(inbox, Some(first[1].id), 2).await.unwrap();
+    assert_eq!(next.len(), 1);
+    assert_eq!(next[0].subject, "[공지] 과제 제출 안내");
+    assert_eq!(next[0].from, "조교 <ta@sogang.ac.kr>");
+    assert!(mail.messages(inbox, None, 0).await.is_err());
+    assert!(mail.messages(inbox, None, 201).await.is_err());
+    let full = mail.message(next[0].id).await.unwrap();
+    assert_eq!(full.body_text, "금요일까지 제출\n");
+    assert_eq!(
+        mail.message(9_999).await.err().as_deref(),
+        Some("메일을 찾을 수 없습니다.")
+    );
+
+    // Korean search: two-character terms by substring, longer ones through
+    // the trigram index, every term required; sender addresses too.
+    let found = |query: &str| {
+        let mail = app.mail();
+        let query = query.to_owned();
+        async move {
+            mail.search(&query, 10)
+                .await
+                .unwrap()
+                .into_iter()
+                .map(|m| m.subject)
+                .collect::<Vec<_>>()
+        }
+    };
+    assert_eq!(found("과제").await, ["[공지] 과제 제출 안내"]);
+    assert_eq!(found("제출 안내").await, ["[공지] 과제 제출 안내"]);
+    assert_eq!(found("약속 12시").await, ["점심 약속"]);
+    assert_eq!(found("kim@example").await, ["점심 약속"]);
+    assert!(found("과제 점심").await.is_empty());
+    assert!(found("   ").await.is_empty());
+    // Reading changed nothing: no STORE, no body fetch without PEEK.
+    for command in commands.all() {
+        let upper = command.to_ascii_uppercase();
+        assert!(
+            !upper.contains("STORE") && !upper.contains("BODY["),
+            "{command}"
+        );
+    }
+    app.shutdown().await;
+}
+
+#[tokio::test]
+async fn one_failing_account_does_not_stop_the_next() {
+    let directory = tempfile::tempdir().unwrap();
+    let gmail_down = Arc::new(AtomicBool::new(false));
+    let down = gmail_down.clone();
+    let naver_script = naver(korean_inbox());
+    let gmail_script = Script::gmail_korean();
+    let connector = Connector::scripted(move |preset| {
+        let stream = match preset.id {
+            "gmail" if down.load(Ordering::SeqCst) => Err(Error::Connection),
+            "gmail" => Ok(gmail_script.clone().spawn(Commands::default())),
+            _ => Ok(naver_script.clone().spawn(Commands::default())),
+        };
+        Box::pin(async move { stream })
+    });
+    let app = open(directory.path(), connector);
+    app.settings().set_extension(EMAIL, true).await.unwrap();
+    let mail = app.mail();
+    let gmail = mail
+        .add_account("gmail", "me@gmail.com", "app-pw")
+        .await
+        .unwrap();
+    let naver = mail
+        .add_account("naver", "me@naver.com", "app-pw")
+        .await
+        .unwrap();
+    gmail_down.store(true, Ordering::SeqCst);
+    let synced = accounts(mail.sync(None).await.unwrap());
+    let failed = "Gmail 서버에 연결하지 못했습니다. 인터넷 연결을 확인해 주세요.";
+    assert_eq!(synced[0].account_id, gmail.id);
+    assert_eq!(synced[0].error.as_deref(), Some(failed));
+    assert_eq!(
+        (synced[1].account_id, synced[1].new_messages),
+        (naver.id, 3)
+    );
+    assert_eq!(synced[1].error, None);
+    let listed = mail.accounts().await.unwrap();
+    assert_eq!(listed[0].last_error.as_deref(), Some(failed));
+    assert!(listed[0].synced_at.is_none());
+    assert!(listed[1].synced_at.is_some());
+    // Syncing only the healthy account touches only it.
+    let only = accounts(mail.sync(Some(naver.id)).await.unwrap());
+    assert_eq!(only.len(), 1);
+    assert_eq!(only[0].new_messages, 0);
+    assert!(mail.sync(Some(9_999)).await.is_err());
+    app.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_second_sync_waits_for_nothing_and_a_disable_stops_the_first() {
+    let directory = tempfile::tempdir().unwrap();
+    let hang = Arc::new(AtomicBool::new(false));
+    let hanging = hang.clone();
+    let script = naver(korean_inbox());
+    let connector = Connector::scripted(move |_| {
+        let stream =
+            (!hanging.load(Ordering::SeqCst)).then(|| script.clone().spawn(Commands::default()));
+        Box::pin(async move {
+            match stream {
+                Some(stream) => Ok(stream),
+                // A server that never answers the connect.
+                None => std::future::pending().await,
+            }
+        })
+    });
+    let (app, _) = with_account(directory.path(), connector).await;
+    let app = Arc::new(app);
+    hang.store(true, Ordering::SeqCst);
+    let first = tokio::spawn({
+        let app = app.clone();
+        async move { app.mail().sync(None).await }
+    });
+    while !app.mail.sync.running() {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    assert_eq!(app.mail().sync(None).await, Ok(SyncOutcome::AlreadyRunning));
+    // The disable cancels the sync and returns only after it ended.
+    app.settings().set_extension(EMAIL, false).await.unwrap();
+    assert!(!app.mail.sync.running());
+    assert_eq!(
+        first.await.unwrap().err().as_deref(),
+        Some("메일 동기화를 멈췄습니다.")
+    );
+    app.shutdown().await;
+}
+
+fn mail_loop_running(app: &App) -> bool {
+    app.loops
+        .lock()
+        .unwrap()
+        .mail
+        .as_ref()
+        .is_some_and(|l| !l.task.is_finished())
+}
+
+fn examines(commands: &Commands) -> usize {
+    commands
+        .all()
+        .iter()
+        .filter(|c| c.starts_with("EXAMINE"))
+        .count()
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_automatic_sync_runs_every_fifteen_minutes_only_while_both_switches_are_on() {
+    let directory = tempfile::tempdir().unwrap();
+    let (connector, commands) = naver(korean_inbox()).connector();
+    let (app, _) = with_account(directory.path(), connector.clone()).await;
+    app.start(None);
+    // `email` on, `auto_sync` off (the default): no loop, no request.
+    assert!(!app.mail().auto_sync().await.unwrap());
+    assert!(!mail_loop_running(&app));
+    tokio::time::sleep(Duration::from_secs(3_600)).await;
+    assert_eq!(examines(&commands), 0);
+
+    app.mail().set_auto_sync(true).await.unwrap();
+    assert!(mail_loop_running(&app));
+    // Not at once: the first sync comes a full interval later.
+    tokio::time::sleep(Duration::from_secs(14 * 60)).await;
+    assert_eq!(examines(&commands), 0);
+    tokio::time::sleep(Duration::from_secs(2 * 60)).await;
+    while app.mail.sync.running() || examines(&commands) == 0 {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    let after_first = examines(&commands);
+    assert!(after_first > 0);
+    tokio::time::sleep(Duration::from_secs(15 * 60)).await;
+    while app.mail.sync.running() || examines(&commands) == after_first {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+
+    // Switching it off stops the loop before the call returns.
+    app.mail().set_auto_sync(false).await.unwrap();
+    assert!(!mail_loop_running(&app));
+    let sent = commands.all().len();
+    tokio::time::sleep(Duration::from_secs(3_600)).await;
+    assert_eq!(commands.all().len(), sent);
+
+    // `auto_sync` stays on while `email` is off: still no loop.
+    app.mail().set_auto_sync(true).await.unwrap();
+    app.settings().set_extension(EMAIL, false).await.unwrap();
+    assert!(!mail_loop_running(&app));
+    tokio::time::sleep(Duration::from_secs(3_600)).await;
+    assert_eq!(commands.all().len(), sent);
+    app.shutdown().await;
+    drop(app);
+
+    // At launch: off stays off, on starts the loop without an immediate sync.
+    let app = open(directory.path(), connector);
+    app.start(None);
+    assert!(!mail_loop_running(&app));
+    app.settings().set_extension(EMAIL, true).await.unwrap();
+    assert!(mail_loop_running(&app));
+    tokio::time::sleep(Duration::from_secs(60)).await;
+    assert_eq!(commands.all().len(), sent);
+    app.shutdown().await;
+    assert!(!mail_loop_running(&app));
+}
+
+/// The decompressed database file of a backup archive.
+fn backup_database(path: &Path) -> Vec<u8> {
+    let mut archive = zip::ZipArchive::new(std::fs::File::open(path).unwrap()).unwrap();
+    let mut entry = archive.by_name("rhythm.sqlite3").unwrap();
+    let mut bytes = Vec::new();
+    entry.read_to_end(&mut bytes).unwrap();
+    bytes
+}
+
+fn contains(haystack: &[u8], needle: &str) -> bool {
+    haystack
+        .windows(needle.len())
+        .any(|window| window == needle.as_bytes())
+}
+
+#[tokio::test]
+async fn backups_strip_stored_mail_and_a_restore_keeps_accounts_and_settings() {
+    let directory = tempfile::tempdir().unwrap();
+    let file = directory.path().join("profile.rhythm-backup");
+    let mailboxes: Mailboxes;
+    let (connector, _) = {
+        let script = naver(korean_inbox());
+        mailboxes = script.mailboxes.clone();
+        script.connector()
+    };
+    let (app, account) = with_account(directory.path(), connector.clone()).await;
+    let mut marked = Message::new(
+        4,
+        today(),
+        raw(&format!("{MARKER} subject"), "x@example.com", "plain"),
+    );
+    marked.flags = vec!["\\Flagged"];
+    mailboxes.change("INBOX", |inbox| inbox.messages.push(marked));
+    accounts(app.mail().sync(None).await.unwrap());
+    app.mail().set_auto_sync(true).await.unwrap();
+    // The live database holds the marker (in the message and its index).
+    assert_eq!(app.mail().search(MARKER, 10).await.unwrap().len(), 2);
+
+    app.backup()
+        .create(file.clone(), "mail-backup".into())
+        .await
+        .unwrap();
+    let database = backup_database(&file);
+    assert!(!contains(&database, MARKER), "a message is in the backup");
+    assert!(!contains(&database, "금요일까지 제출"));
+    assert!(!contains(&database, "kim@example.com"));
+    // Accounts and folders are there.
+    assert!(contains(&database, "me@naver.com"));
+    assert!(contains(&database, "Classes/CSE4100"));
+    // The live profile keeps its mail.
+    assert_eq!(app.mail().search(MARKER, 10).await.unwrap().len(), 2);
+
+    app.backup()
+        .restore(file, true, "mail-restore".into(), || {})
+        .await
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(10), app.shutdown())
+        .await
+        .expect("shutdown waits for nothing the restore holds");
+    drop(app);
+
+    // Reopening in this process works only off Windows (see the app's own
+    // restore test).
+    #[cfg(not(windows))]
+    {
+        let app = open(directory.path(), connector);
+        assert!(app.backup().restore_outcome().is_some());
+        let mail = app.mail();
+        let listed = mail.accounts().await.unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].id, account);
+        assert_eq!(listed[0].address, "me@naver.com");
+        assert!(listed[0].synced_at.is_none(), "the sync time was reset");
+        assert!(listed[0].folders.iter().all(|f| f.messages == 0));
+        assert!(mail.auto_sync().await.unwrap());
+        assert!(mail.search(MARKER, 10).await.unwrap().is_empty());
+        // The folder state was reset, so the next sync fetches the window
+        // again under whatever UIDVALIDITY the server reports.
+        let inbox = listed[0].folders[0].id;
+        let state =
+            crate::storage::with_store(app.store_for_test(), |s| s.mail_folder_state(inbox));
+        assert_eq!(state, Ok((None, 0)));
+        app.shutdown().await;
+    }
+}
