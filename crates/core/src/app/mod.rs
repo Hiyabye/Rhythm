@@ -39,9 +39,7 @@ pub use calendar::Calendar;
 pub use cli::Cli;
 pub use cybercampus::Cybercampus;
 pub use feed::Feed;
-pub use mail::{
-    AccountSync, Mail, SyncOutcome, MAX_PAGE as MAIL_MAX_PAGE, MAX_SEARCH as MAIL_MAX_SEARCH,
-};
+pub use mail::{AccountSync, Mail, SyncOutcome, MAX_SEARCH as MAIL_MAX_SEARCH};
 pub use maintenance::MaintenanceGuard;
 pub use meals::Meals;
 #[cfg(any(test, feature = "test-support"))]

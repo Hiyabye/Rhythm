@@ -72,6 +72,25 @@ pub struct MailMessageItem {
     pub snippet: String,
 }
 
+/// Where a page of a folder's messages ends: the last row's receipt time
+/// and id. A page after it holds the messages ordered after those values,
+/// so it still works when that row has been deleted since.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MailCursor {
+    pub received_at: String,
+    pub id: i64,
+}
+
+impl MailMessageItem {
+    /// The cursor of a page that ends with this message.
+    pub fn cursor(&self) -> MailCursor {
+        MailCursor {
+            received_at: self.received_at.clone(),
+            id: self.id,
+        }
+    }
+}
+
 /// One stored message in full. `body_html` is sanitized HTML without
 /// images, never the original.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -391,24 +410,25 @@ impl Store {
         Ok(())
     }
 
-    /// A folder's messages, newest first: up to `limit` received before the
-    /// message `before` (a previous page's last id), or the newest.
+    /// A folder's messages, newest first: up to `limit` ordered after
+    /// `before` (a previous page's last row), or the newest.
     pub fn mail_messages(
         &self,
         folder_id: i64,
-        before: Option<i64>,
+        before: Option<&MailCursor>,
         limit: u32,
     ) -> Result<Vec<MailMessageItem>, String> {
         let mut sql = format!("SELECT {ITEM_COLUMNS} {ITEM_FROM} WHERE m.folder_id=?1");
         if before.is_some() {
-            sql.push_str(
-                " AND (m.received_at,m.id) < (SELECT received_at,id FROM mail_messages WHERE id=?3)",
-            );
+            sql.push_str(" AND (m.received_at,m.id) < (?3,?4)");
         }
         sql.push_str(" ORDER BY m.received_at DESC,m.id DESC LIMIT ?2");
         let mut statement = self.connection.prepare(&sql).map_err(|e| e.to_string())?;
         let rows = match before {
-            Some(before) => statement.query_map(params![folder_id, limit, before], item),
+            Some(before) => statement.query_map(
+                params![folder_id, limit, before.received_at, before.id],
+                item,
+            ),
             None => statement.query_map(params![folder_id, limit], item),
         };
         rows.and_then(|rows| rows.collect::<Result<_, _>>())

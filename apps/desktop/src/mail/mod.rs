@@ -19,7 +19,7 @@ use gpui_kit::{
     *,
 };
 use rhythm_core::{
-    app::SyncOutcome,
+    app::{SyncOutcome, MAIL_MAX_SEARCH},
     archive::reader::Document,
     storage::mail::{MailAccount, MailMessage, MailMessageItem},
 };
@@ -42,6 +42,8 @@ struct List {
     loading: bool,
     /// The last page came back full, so 더 보기 may find more.
     more: bool,
+    /// A search came back with its limit: older matches are not shown.
+    capped: bool,
 }
 
 /// The message in the reader.
@@ -85,6 +87,11 @@ pub(crate) struct MailPage {
     row_focus: a11y::Handles<i64>,
     heading_focus: FocusHandle,
     reader_focus: FocusHandle,
+    /// 목록으로 돌아가기, which holds focus while a message loads, so
+    /// Escape reaches the reader.
+    back_focus: FocusHandle,
+    /// The most a search lists ([`MAIL_MAX_SEARCH`]; lowered in tests).
+    search_limit: u32,
     focus_to: Option<Focus>,
     /// How the list or reader last drawn entered, by its key.
     body: (String, Enter),
@@ -120,6 +127,8 @@ impl MailPage {
             row_focus: a11y::Handles::default(),
             heading_focus: cx.focus_handle(),
             reader_focus: cx.focus_handle(),
+            back_focus: cx.focus_handle(),
+            search_limit: MAIL_MAX_SEARCH,
             focus_to: None,
             body: (String::new(), Enter::fade(crate::motion::ENTRY_FADE)),
             tables: RefCell::default(),
@@ -134,6 +143,11 @@ impl MailPage {
             self.clock = clock;
             cx.notify();
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_search_limit_for_test(&mut self, limit: u32) {
+        self.search_limit = limit;
     }
 
     /// The list heading, where focus goes when the focused row is gone.
@@ -179,8 +193,9 @@ impl MailPage {
         }
         let generation = self.list_generation;
         let before = more
-            .then(|| self.list.items.last().map(|item| item.id))
+            .then(|| self.list.items.last().map(MailMessageItem::cursor))
             .flatten();
+        let limit = self.search_limit;
         let (query, folder) = (self.query.clone(), self.folder);
         if query.is_none() && folder.is_none() {
             self.list = List::default();
@@ -189,7 +204,7 @@ impl MailPage {
         }
         let task = cx.global::<Backend>().run(move |app| async move {
             match (query, folder) {
-                (Some(query), _) => app.mail().search(&query, PAGE).await,
+                (Some(query), _) => app.mail().search(&query, limit).await,
                 (None, Some(folder)) => app.mail().messages(folder, before, PAGE).await,
                 (None, None) => Ok(Vec::new()),
             }
@@ -198,6 +213,7 @@ impl MailPage {
         if !more {
             self.list.items.clear();
             self.list.more = false;
+            self.list.capped = false;
         }
         cx.notify();
         let search = self.query.is_some();
@@ -213,6 +229,7 @@ impl MailPage {
                         // A search reads one page: there is no cursor for
                         // its order.
                         this.list.more = !search && items.len() == PAGE as usize;
+                        this.list.capped = search && items.len() == limit as usize;
                         this.list.items.extend(items);
                         this.error = None;
                     }
@@ -321,11 +338,11 @@ impl MailPage {
                         let (notice, errors) = format::sync_result(&outcome);
                         this.sync_notice = Some(notice.into());
                         this.sync_errors = errors;
+                        // The list under an open reader reads again too, so
+                        // closing the reader shows the new rows.
                         if matches!(outcome, SyncOutcome::Done { .. }) {
                             this.load_accounts(cx);
-                            if this.open.is_none() {
-                                this.load_list(false, cx);
-                            }
+                            this.load_list(false, cx);
                         }
                     }
                     Err(error) => this.sync_errors = vec![archive_error(&error)],
@@ -343,12 +360,17 @@ impl MailPage {
             return;
         };
         let target = match request {
-            Focus::Reader => {
-                if self.open.as_ref().is_none_or(|open| open.message.is_none()) {
+            Focus::Reader => match &self.open {
+                None => None,
+                // The request stays until the message has loaded.
+                Some(open) if open.message.is_none() => {
+                    if !self.back_focus.is_focused(window) {
+                        a11y::focus(&self.back_focus, window, cx);
+                    }
                     return;
                 }
-                Some(self.reader_focus.clone())
-            }
+                Some(_) => Some(self.reader_focus.clone()),
+            },
             Focus::Row(id) => self
                 .row_focus
                 .find(&id)

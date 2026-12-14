@@ -199,8 +199,12 @@ impl MailPage {
                                 this.folder_focus.get(id, cx).focus(window, cx);
                             }))
                             .on_key_down(cx.listener(move |this, event: &KeyDownEvent, _, cx| {
-                                let key = event.keystroke.key.as_str();
+                                let Some(key) = plain_key(event) else {
+                                    return;
+                                };
                                 let target = match key {
+                                    // The rows are a search's, not this folder's.
+                                    "right" if this.query.is_some() => None,
                                     "right" => Some(Focus::FirstRow),
                                     key => step(&order, id, key).map(Focus::Folder),
                                 };
@@ -261,7 +265,9 @@ impl MailPage {
         let title = self.heading_text(accounts);
         let count = (!self.list.loading).then_some(self.list.items.len());
         let label = match count {
-            Some(count) if self.list.more => format!("{title}, {count}통 이상"),
+            Some(count) if self.list.more || self.list.capped => {
+                format!("{title}, {count}통 이상")
+            }
             Some(count) => format!("{title}, {count}통"),
             None => title.clone(),
         };
@@ -314,6 +320,20 @@ impl MailPage {
                 "mail-heading-unit",
                 self.list_heading(accounts, cx),
             ))
+            .when(self.list.capped && !self.list.loading, |list| {
+                list.child(
+                    a11y::label(
+                        "mail-search-capped",
+                        format!(
+                            "최근 {}통만 보여 줍니다. 검색어를 더 자세히 입력해 주세요.",
+                            self.list.items.len()
+                        ),
+                    )
+                    .pb(px(6.))
+                    .text_size(px(12.))
+                    .text_color(palette.secondary),
+                )
+            })
             .when(self.list.loading && rows.is_empty(), |list| {
                 list.child(
                     a11y::live_status("mail-list-loading", LOADING)
@@ -411,7 +431,9 @@ impl MailPage {
                         cx.listener(move |this, _: &ClickEvent, _, cx| this.open_message(id, cx)),
                     )
                     .on_key_down(cx.listener(move |this, event: &KeyDownEvent, _, cx| {
-                        let key = event.keystroke.key.as_str();
+                        let Some(key) = plain_key(event) else {
+                            return;
+                        };
                         let target = match key {
                             "left" => this
                                 .folder
@@ -522,6 +544,7 @@ impl MailPage {
     fn reader(&self, cx: &mut Context<Self>) -> AnyElement {
         let palette = *theme::palette(cx);
         let back = Button::new("mail-back")
+            .track_focus(&self.back_focus)
             .ghost()
             .small()
             .label("목록으로 돌아가기")
@@ -529,6 +552,7 @@ impl MailPage {
         let Some((message, document)) = self.open.as_ref().and_then(|open| open.message.as_ref())
         else {
             return div()
+                .id("mail-reader")
                 .v_flex()
                 .gap(px(12.))
                 .items_start()
@@ -566,13 +590,6 @@ impl MailPage {
             .id("mail-reader")
             .v_flex()
             .gap(px(14.))
-            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
-                if event.keystroke.key == "escape" {
-                    cx.stop_propagation();
-                    window.prevent_default();
-                    this.close_message(cx);
-                }
-            }))
             .child(div().h_flex().child(back))
             .child(
                 div()
@@ -651,6 +668,17 @@ impl MailPage {
             &palette,
         )
     }
+}
+
+/// A key pressed without modifiers, for the list's arrow keys.
+fn plain_key(event: &KeyDownEvent) -> Option<&str> {
+    let modifiers = event.keystroke.modifiers;
+    let held = modifiers.control
+        || modifiers.alt
+        || modifiers.shift
+        || modifiers.platform
+        || modifiers.function;
+    (!held).then_some(event.keystroke.key.as_str())
 }
 
 fn note(id: &'static str, text: &'static str, palette: &Palette) -> a11y::Node {
@@ -771,6 +799,12 @@ fn empty_state(
 
 impl Render for MailPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.render_page(window, cx)
+    }
+}
+
+impl MailPage {
+    fn render_page(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let palette = *theme::palette(cx);
         if self.open.is_none() {
             self.row_focus.prune(window);
@@ -816,18 +850,23 @@ impl Render for MailPage {
             });
         let accounts = match &self.accounts {
             None => {
-                return div().child(
-                    a11y::live_status("mail-loading", LOADING)
-                        .text_size(px(12.))
-                        .text_color(palette.secondary),
-                );
+                return div()
+                    .child(
+                        a11y::live_status("mail-loading", LOADING)
+                            .text_size(px(12.))
+                            .text_color(palette.secondary),
+                    )
+                    .into_any_element();
             }
             Some(Err(failure)) => {
                 return div()
-                    .child(a11y::alert("mail-error", failure.clone()).text_color(palette.danger));
+                    .child(a11y::alert("mail-error", failure.clone()).text_color(palette.danger))
+                    .into_any_element();
             }
             Some(Ok(accounts)) if accounts.is_empty() => {
-                return div().child(a11y::reveal("mail-no-accounts", self.no_accounts(cx)));
+                return div()
+                    .child(a11y::reveal("mail-no-accounts", self.no_accounts(cx)))
+                    .into_any_element();
             }
             Some(Ok(accounts)) => accounts.clone(),
         };
@@ -844,9 +883,22 @@ impl Render for MailPage {
         let stacked = window.viewport_size().width < STACKED_WIDTH;
         let folders = self.folders(&accounts, cx);
         self.apply_focus(window, cx);
+        let reading = self.open.is_some();
         div()
+            .id("mail-page")
             .v_flex()
             .gap(px(14.))
+            // Escape leaves the reader from anywhere on the page (the
+            // toolbar included), also while the message loads.
+            .when(reading, |page| {
+                page.on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                    if event.keystroke.key == "escape" {
+                        cx.stop_propagation();
+                        window.prevent_default();
+                        this.close_message(cx);
+                    }
+                }))
+            })
             .child(a11y::reveal("mail-toolbar-unit", self.toolbar(cx)))
             .children(sync.map(|sync| a11y::reveal("mail-sync-unit", sync)))
             .children(error.map(|error| a11y::reveal("mail-error-unit", error)))
@@ -871,5 +923,6 @@ impl Render for MailPage {
                             .child(div().child(main).enter(SharedString::from(key), entrance)),
                     ),
             )
+            .into_any_element()
     }
 }

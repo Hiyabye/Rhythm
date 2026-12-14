@@ -255,11 +255,16 @@ async fn an_account_is_added_after_a_refused_password_and_the_field_is_cleared(
         assert!(empty(cx), "the refused password is gone from the field");
         assert_eq!(window.find_by_label("메일 주소").value(), Some(ADDRESS));
     });
-    harness.read(cx, |window, cx| {
-        click_in(window, "page", password, cx);
-        window.input("right-pw", cx);
-        click_in(window, "page", "메일 계정 추가", cx);
-    });
+    // Focus left the disabled 추가 for the password field, to type again.
+    harness
+        .until(cx, |window, _| focused(window.find_by_label(password)))
+        .await;
+    // Enter in the field adds, once the frame of the typing has passed
+    // (an Enter in that frame commits an IME syllable instead).
+    harness.read(cx, |window, cx| window.input("right-pw", cx));
+    harness.read(cx, |window, cx| window.simulate_next_frame(cx));
+    cx.run_until_parked();
+    harness.press(cx, "enter");
     harness
         .until(cx, |window, _| {
             shown(window, &format!("{ADDRESS} 계정 삭제"))
@@ -268,7 +273,15 @@ async fn an_account_is_added_after_a_refused_password_and_the_field_is_cleared(
     harness.read(cx, |window, cx| {
         assert!(empty(cx));
         assert!(shown(window, ADDED));
+        assert!(window
+            .find_by_label("메일 주소")
+            .value()
+            .is_none_or(str::is_empty));
     });
+    // Ready for another account.
+    harness
+        .until(cx, |window, _| focused(window.find_by_label("메일 주소")))
+        .await;
     let accounts = harness.core(async |app| app.mail().accounts().await);
     assert_eq!(accounts.len(), 1);
     assert!(!commands
@@ -279,11 +292,14 @@ async fn an_account_is_added_after_a_refused_password_and_the_field_is_cleared(
 }
 
 #[gpui_kit::test]
-async fn removing_an_account_asks_first(cx: &mut TestAppContext) {
+async fn removing_an_account_asks_first_and_focus_moves_on(cx: &mut TestAppContext) {
     let (harness, _) = open(cx, naver(Login::Accept)).await;
     seed(&harness, false);
+    let other = "me@daum.net";
+    harness.core(async |app| app.mail().add_account("daum", other, "app-pw").await);
     go(&harness, cx, Page::Settings(Pane::Mail));
     let remove = format!("{ADDRESS} 계정 삭제");
+    let remove_other = format!("{other} 계정 삭제");
     harness.until(cx, |window, _| shown(window, &remove)).await;
     for answer in ["cancel", "ok"] {
         harness.read(cx, |window, cx| click_in(window, "page", &remove, cx));
@@ -296,11 +312,32 @@ async fn removing_an_account_asks_first(cx: &mut TestAppContext) {
             cx.run_until_parked();
             assert_eq!(
                 harness.core(async |app| app.mail().accounts().await).len(),
-                1
+                2
             );
         }
     }
-    harness.until(cx, |window, _| !shown(window, &remove)).await;
+    // Focus goes to the next account's 삭제.
+    harness
+        .until(cx, |window, _| {
+            !shown(window, &remove) && focused(window.find_by_label(&remove_other))
+        })
+        .await;
+    assert_eq!(
+        harness.core(async |app| app.mail().accounts().await).len(),
+        1
+    );
+    // The last one leaves focus on the 계정 heading.
+    harness.press(cx, "enter");
+    harness
+        .until(cx, |window, _| window.try_find("ok").is_some())
+        .await;
+    harness.read(cx, |window, cx| window.click("ok", cx));
+    harness.until_dialog_closed(cx).await;
+    harness
+        .until(cx, |window, _| {
+            !shown(window, &remove_other) && focused(window.find("group-title-계정"))
+        })
+        .await;
     assert!(harness
         .core(async |app| app.mail().accounts().await)
         .is_empty());
@@ -459,7 +496,7 @@ async fn refresh_syncs_and_says_when_a_sync_already_runs(cx: &mut TestAppContext
     harness
         .until(cx, |window, _| {
             label_of(window, "mail-sync-result").as_deref()
-                == Some("이미 메일을 받고 있습니다. 끝나면 목록에 나타납니다.")
+                == Some("이미 메일을 받고 있습니다. 잠시 뒤 다시 새로고침해 주세요.")
         })
         .await;
     running.abort();
@@ -582,5 +619,83 @@ async fn the_keyboard_goes_from_folder_to_list_to_reader_and_back(cx: &mut TestA
     harness
         .until(cx, |window, _| focused(window.find_by_label("받은편지함")))
         .await;
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
+async fn a_sync_under_the_reader_shows_its_rows_after_escape(cx: &mut TestAppContext) {
+    let script = naver(Login::Accept);
+    let (harness, _) = open(cx, script.clone()).await;
+    seed(&harness, true);
+    go(&harness, cx, Page::Mail);
+    harness
+        .until(cx, |window, _| subjects(window).len() == 4)
+        .await;
+    harness.read(cx, |window, cx| {
+        let row = row(window, SCHOLARSHIP);
+        click_on(window, &row, cx);
+    });
+    harness
+        .until(cx, |window, _| window.try_find("mail-subject").is_some())
+        .await;
+    const NEW: &str = "새로 온 공지";
+    script.mailboxes.change("INBOX", |inbox| {
+        inbox.messages.push(Message::new(
+            8,
+            today(),
+            plain(NEW, "n@naver.com", "새 메일"),
+        ));
+    });
+    harness.read(cx, |window, cx| click_in(window, "page", "새로고침", cx));
+    harness
+        .until(cx, |window, _| {
+            label_of(window, "mail-sync-result").as_deref() == Some("새 메일 1통을 받았습니다.")
+        })
+        .await;
+    // Focus is on 새로고침, outside the reader: Escape still leaves it.
+    harness.press(cx, "escape");
+    harness
+        .until(cx, |window, _| {
+            window.try_find("mail-subject").is_none()
+                && subjects(window).len() == 5
+                && subjects(window).iter().any(|subject| subject == NEW)
+        })
+        .await;
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
+async fn a_search_at_its_limit_says_older_matches_are_left_out(cx: &mut TestAppContext) {
+    let (harness, _) = open(cx, naver(Login::Accept)).await;
+    seed(&harness, true);
+    go(&harness, cx, Page::Mail);
+    harness
+        .until(cx, |window, _| subjects(window).len() == 4)
+        .await;
+    // Two of the inbox's subjects hold 학; the limit is lowered to two.
+    let view = harness.view.upgrade().expect("the main window is open");
+    cx.update(|cx| {
+        let page = view.read(cx).mail_page_for_test().expect("the page shows");
+        page.update(cx, |page, _| page.set_search_limit_for_test(2));
+    });
+    drop(view);
+    harness.read(cx, |window, cx| {
+        click_in(window, "page", "메일 검색", cx);
+        window.input("학", cx);
+    });
+    harness.press(cx, "enter");
+    harness
+        .until(cx, |window, _| {
+            window.try_find("mail-search-capped").is_some() && subjects(window).len() == 2
+        })
+        .await;
+    harness.read(cx, |window, _| {
+        let heading = label_of(window, "mail-list-heading").unwrap();
+        assert!(heading.ends_with(", 2통 이상"), "{heading}");
+        assert_eq!(
+            label_of(window, "mail-search-capped").as_deref(),
+            Some("최근 2통만 보여 줍니다. 검색어를 더 자세히 입력해 주세요.")
+        );
+    });
     harness.finish(cx).await;
 }

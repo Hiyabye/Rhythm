@@ -157,7 +157,8 @@ pub(crate) fn sync_result(outcome: &SyncOutcome) -> (String, Vec<String>) {
 }
 
 /// 새로고침 while another sync, explicit or automatic, already runs.
-pub(crate) const ALREADY_RUNNING: &str = "이미 메일을 받고 있습니다. 끝나면 목록에 나타납니다.";
+pub(crate) const ALREADY_RUNNING: &str =
+    "이미 메일을 받고 있습니다. 잠시 뒤 다시 새로고침해 주세요.";
 
 #[cfg(test)]
 mod tests {

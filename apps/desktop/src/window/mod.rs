@@ -205,6 +205,12 @@ impl MainWindow {
         self.reader.as_ref().map(|(reader, _)| reader.clone())
     }
 
+    /// The 메일 page while it shows.
+    #[cfg(test)]
+    pub(crate) fn mail_page_for_test(&self) -> Option<Entity<crate::mail::MailPage>> {
+        self.mail.as_ref().map(|(page, _)| page.clone())
+    }
+
     /// The open list page, for view tests that hand it a page.
     #[cfg(test)]
     pub(crate) fn archive_list(&self) -> Option<&Entity<ArchiveList>> {

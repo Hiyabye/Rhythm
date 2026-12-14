@@ -6,8 +6,18 @@
 //! The password lives in the field only until 추가 hands it to core, which
 //! keeps it in the OS credential store; the field is cleared after every
 //! attempt and the pane keeps no copy.
+//!
+//! Focus: after 추가 it goes to the address field (success, ready for
+//! another account) or the password field (refused, to type it again);
+//! after a removal to the next account's 삭제, else the previous one's,
+//! else the 계정 heading; each only while the user has not moved it.
 
-use super::widgets::{error_line, footnote, group_title, segmented, Group, Hint, Row, Segment};
+use super::{
+    enter_guard::{EnterGuard, Step},
+    widgets::{
+        error_line, footnote, group_heading, group_title, segmented, Group, Hint, Row, Segment,
+    },
+};
 use crate::{
     a11y::{self, RevealExt as _},
     backend::Backend,
@@ -21,7 +31,7 @@ use gpui_kit::{
     base::Disableable as _,
     component::{
         button::{Button, ButtonVariants as _},
-        input::{Input, InputContentType, InputState},
+        input::{Input, InputContentType, InputEvent, InputState},
         switch::Switch,
         Sizable as _, StyledExt as _,
     },
@@ -43,7 +53,7 @@ const AUTO_SYNC_OFF: &str = "자동으로 메일을 받지 않습니다.";
 const AUTO_SYNC: &str = "15분마다 메일 받기";
 const AUTO_SYNC_DETAIL: &str =
     "Rhythm이 켜져 있는 동안 15분마다 모든 계정의 새 메일을 확인합니다. 끄면 메일 페이지의 새로고침을 누를 때만 받습니다.";
-const PRIVACY: &str = "메일은 이 기기에만 저장되고 추천이나 AI에 쓰이지 않으며 백업에 들어가지 않습니다. 메일함은 읽기만 하고 읽음 표시나 삭제 같은 변경은 하지 않습니다. 비밀번호는 운영체제 보안 저장소에만 저장합니다.";
+const PRIVACY: &str = "메일은 이 기기에만 저장되고 Rhythm의 추천이나 AI 분류에 쓰이지 않으며 백업에 들어가지 않습니다. AI 에이전트 연결을 켜면 이 기기의 AI 에이전트도 메일을 읽을 수 있습니다. 메일함은 읽기만 하고 읽음 표시나 삭제 같은 변경은 하지 않습니다. 비밀번호는 운영체제 보안 저장소에만 저장합니다.";
 
 pub(crate) enum PaneEvent {
     /// The page's save notice.
@@ -66,6 +76,24 @@ pub(crate) struct MailPane {
     busy: Option<Busy>,
     error: Option<SharedString>,
     read_error: Option<SharedString>,
+    /// Counts account reads, so a removal knows which read shows it.
+    generation: u64,
+    remove_focus: a11y::Handles<i64>,
+    /// The 계정 heading, where focus goes after the last account leaves.
+    title_focus: FocusHandle,
+    removal: Option<a11y::Removal<i64>>,
+    /// Where focus goes on the next frame, if it is still where it was.
+    focus_to: Option<(a11y::Opener, PaneFocus)>,
+    enter: [EnterGuard; 2],
+    _subscriptions: [Subscription; 3],
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PaneFocus {
+    Address,
+    Password,
+    Remove(i64),
+    Title,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -93,6 +121,14 @@ fn preset_segments() -> Vec<Segment<&'static str>> {
         .collect()
 }
 
+/// The address field's placeholder: an example address of the preset.
+fn example_address(preset: &Preset) -> String {
+    format!(
+        "아이디@{}",
+        preset.domains.first().copied().unwrap_or("example.com")
+    )
+}
+
 /// The account row's accessible delete label.
 fn remove_label(address: &str) -> String {
     format!("{address} 계정 삭제")
@@ -104,8 +140,32 @@ fn check_label(address: &str) -> String {
 
 impl MailPane {
     pub(crate) fn new(clock: ClockFormat, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let address = cx.new(|cx| InputState::new(window, cx).placeholder("주소"));
+        let address =
+            cx.new(|cx| InputState::new(window, cx).placeholder(example_address(&PRESETS[0])));
         let password = cx.new(|cx| InputState::new(window, cx).masked(true));
+        // Enter in either field adds, unless it commits an IME syllable.
+        let inputs = [&address, &password];
+        let [address_events, password_events] = [0, 1].map(|index| {
+            cx.subscribe_in(
+                inputs[index],
+                window,
+                move |this: &mut Self, _, event: &InputEvent, window, cx| match this.enter[index]
+                    .event(event)
+                {
+                    Step::AwaitFrame => {
+                        let pane = cx.entity().downgrade();
+                        window.on_next_frame(move |_, cx| {
+                            let _ = pane.update(cx, |this, _| this.enter[index].frame());
+                        });
+                        cx.notify();
+                    }
+                    Step::Submit => this.add(window, cx),
+                    Step::Redraw | Step::Nothing => {}
+                },
+            )
+        });
+        // Marked text notifies the input without emitting Change.
+        let password_changed = cx.observe(&password, |_, _, cx| cx.notify());
         let mut this = Self {
             clock,
             accounts: None,
@@ -117,6 +177,13 @@ impl MailPane {
             busy: None,
             error: None,
             read_error: None,
+            generation: 0,
+            remove_focus: a11y::Handles::default(),
+            title_focus: cx.focus_handle(),
+            removal: None,
+            focus_to: None,
+            enter: Default::default(),
+            _subscriptions: [address_events, password_events, password_changed],
         };
         this.load(cx);
         this
@@ -136,7 +203,10 @@ impl MailPane {
         }
     }
 
-    fn load(&mut self, cx: &mut Context<Self>) {
+    /// Reads the accounts and the switch; returns the read's generation.
+    fn load(&mut self, cx: &mut Context<Self>) -> u64 {
+        self.generation += 1;
+        let generation = self.generation;
         let task = cx.global::<Backend>().run(|app| async move {
             let mail = app.mail();
             Ok((mail.accounts().await?, mail.auto_sync().await?))
@@ -146,6 +216,17 @@ impl MailPane {
             let _ = this.update(cx, |this, cx| {
                 match result {
                     Ok((accounts, auto_sync)) => {
+                        let ids: Vec<i64> = accounts.iter().map(|account| account.id).collect();
+                        if let Some((from, after)) =
+                            a11y::Removal::settle(&mut this.removal, generation, &ids)
+                        {
+                            let target = match after {
+                                a11y::AfterRemoval::Stay => None,
+                                a11y::AfterRemoval::Row(id) => Some(PaneFocus::Remove(id)),
+                                a11y::AfterRemoval::Heading => Some(PaneFocus::Title),
+                            };
+                            this.focus_to = target.map(|target| (from, target));
+                        }
                         this.accounts = Some(accounts);
                         this.auto_sync = Some(auto_sync);
                         this.read_error = None;
@@ -156,6 +237,7 @@ impl MailPane {
             });
         })
         .detach();
+        generation
     }
 
     fn notice(&self, notice: Option<&'static str>, cx: &mut Context<Self>) {
@@ -170,6 +252,7 @@ impl MailPane {
         if self.adding || address.is_empty() || password.is_empty() {
             return;
         }
+        let from = a11y::Opener::record(window, cx);
         self.password
             .update(cx, |field, cx| field.set_value("", window, cx));
         self.adding = true;
@@ -185,15 +268,20 @@ impl MailPane {
             let _ = window.update(cx, |_, window, cx| {
                 let _ = this.update(cx, |this, cx| {
                     this.adding = false;
-                    match result {
+                    let target = match result {
                         Ok(_) => {
                             this.address
                                 .update(cx, |field, cx| field.set_value("", window, cx));
                             this.notice(Some(ADDED), cx);
                             this.load(cx);
+                            PaneFocus::Address
                         }
-                        Err(error) => this.error = Some(archive_error(&error).into()),
-                    }
+                        Err(error) => {
+                            this.error = Some(archive_error(&error).into());
+                            PaneFocus::Password
+                        }
+                    };
+                    this.focus_to = Some((from, target));
                     cx.notify();
                 });
             });
@@ -233,6 +321,14 @@ impl MailPane {
         if self.busy.is_some() {
             return;
         }
+        // Recorded at the press: the dialog hands focus back to this button.
+        let order = self
+            .accounts
+            .iter()
+            .flatten()
+            .map(|account| account.id)
+            .collect();
+        let removal = a11y::Removal::new(order, vec![id], window, cx);
         let answer = dialog::confirm(
             &format!(
                 "{address} 계정을 삭제할까요? 이 기기에 받아 둔 이 계정의 메일과 저장한 비밀번호를 지웁니다. 메일 서비스의 메일은 그대로 남습니다."
@@ -258,11 +354,17 @@ impl MailPane {
             let result = task.await;
             let _ = this.update(cx, |this, cx| {
                 this.busy = None;
+                let ok = result.is_ok();
                 match result {
                     Ok(()) => this.notice(Some(REMOVED), cx),
                     Err(error) => this.error = Some(archive_error(&error).into()),
                 }
-                this.load(cx);
+                let generation = this.load(cx);
+                if ok {
+                    let mut removal = removal;
+                    removal.read_by(generation);
+                    this.removal = Some(removal);
+                }
                 cx.notify();
             });
         })
@@ -322,6 +424,7 @@ impl MailPane {
         )
         .control(
             Button::new(("mail-remove", id as u64))
+                .track_focus(&self.remove_focus.get(id, cx))
                 .small()
                 .danger()
                 .label("삭제")
@@ -399,9 +502,12 @@ impl MailPane {
                 &preset_segments(),
                 Some(self.preset),
                 self.adding,
-                cx.listener(|this, id: &&'static str, _, cx| {
+                cx.listener(|this, id: &&'static str, window, cx| {
                     this.preset = id;
                     this.error = None;
+                    let example = example_address(self::preset(id));
+                    this.address
+                        .update(cx, |field, cx| field.set_placeholder(example, window, cx));
                     cx.notify();
                 }),
                 cx,
@@ -426,6 +532,8 @@ impl MailPane {
 impl Render for MailPane {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = *theme::palette(cx);
+        self.remove_focus.prune(window);
+        self.apply_focus(window, cx);
         let error = self.error.clone().or_else(|| self.read_error.clone());
         let error = motion_error(error, window, cx);
         let Some(accounts) = self.accounts.clone() else {
@@ -450,7 +558,7 @@ impl Render for MailPane {
         let auto_sync = self.auto_sync.unwrap_or(false);
         div()
             .v_flex()
-            .child(group_title("계정", None).mt(px(0.)))
+            .child(group_heading("계정", None, Some(&self.title_focus)).mt(px(0.)))
             .section("mail-accounts", list)
             .children(error)
             .child(group_title("계정 추가", None))
@@ -473,6 +581,26 @@ impl Render for MailPane {
                 ),
             )
             .child(footnote(PRIVACY, cx))
+    }
+}
+
+impl MailPane {
+    fn apply_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((from, target)) = self.focus_to.take() else {
+            return;
+        };
+        if !from.unmoved(window, cx) {
+            return;
+        }
+        let handle = match target {
+            PaneFocus::Address => Some(self.address.read(cx).focus_handle(cx)),
+            PaneFocus::Password => Some(self.password.read(cx).focus_handle(cx)),
+            PaneFocus::Remove(id) => self.remove_focus.find(&id),
+            PaneFocus::Title => Some(self.title_focus.clone()),
+        };
+        if let Some(handle) = handle {
+            a11y::focus(&handle, window, cx);
+        }
     }
 }
 
