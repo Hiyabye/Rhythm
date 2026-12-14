@@ -52,6 +52,8 @@ fn the_skill_names_the_command_and_its_fallback() {
 run `'/opt/Rhythm/rhythm' cli <command>` instead.\n"
     ));
     assert!(!skill.contains("{{"), "{skill}");
+    // Whatever line ends the checkout gave the template.
+    assert!(!skill.contains('\r'));
     assert!(!skill.contains(&marker()));
     // Without this install's path there is no fallback.
     let bare = text("rhythm", None, false);

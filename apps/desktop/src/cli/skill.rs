@@ -49,8 +49,11 @@ pub(super) fn text(name: &str, direct: Option<&str>, owned: bool) -> String {
     let fallback = direct
         .map(|direct| format!(" If `{name}` is not found, run `{direct} <command>` instead."))
         .unwrap_or_default();
-    // The fallback last: a path never gets a placeholder filled in.
+    // A Windows checkout may give the template CRLF line ends; the skill
+    // always has LF. The fallback last: a path never gets a placeholder
+    // filled in.
     TEMPLATE
+        .replace("\r\n", "\n")
         .replace("{{marker}}\n", &marker)
         .replace("{{name}}", name)
         .replace("{{fallback}}", &fallback)
