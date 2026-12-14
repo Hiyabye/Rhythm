@@ -27,7 +27,7 @@ embed-resource = "3.0"
 
 [dependencies]
 # Exact pin, upgraded only on purpose (#343). `x11` (Linux) is off.
-gpui-kit = { version = "=0.13.0", default-features = false, features = ["gpui-pre", "component", "assets"] }
+gpui-kit = { version = "=1.0.0", default-features = false, features = ["gpui-pre", "component", "assets"] }
 # Decodes the tray icon; GPUI already builds it.
 image = { version = "0.25", default-features = false, features = ["png"] }
 # Local times in the system zone; the same features as rhythm-core (#690).
@@ -44,7 +44,7 @@ raw-window-handle = "0.6"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # GPUI's X11 backend beside its Wayland one, which gpui-kit always builds (#647).
-gpui-kit = { version = "=0.13.0", default-features = false, features = ["x11"] }
+gpui-kit = { version = "=1.0.0", default-features = false, features = ["x11"] }
 # The StatusNotifierItem tray over D-Bus (ksni) with muda's GTK-free menu
 # snapshots, instead of the default GTK/libappindicator backend (#647).
 tray-icon = { version = "0.28", default-features = false, features = ["ksni"] }
@@ -72,7 +72,7 @@ windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Security_Au
 # GPUI's headless test platform and gpui-kit's test API (#353): test builds
 # only. It also turns on gpui's Linux `x11`/`wayland` flags, which do nothing
 # on macOS and Windows.
-gpui-kit = { version = "=0.13.0", default-features = false, features = ["gpui-pre", "component", "assets", "test-support"] }
+gpui-kit = { version = "=1.0.0", default-features = false, features = ["gpui-pre", "component", "assets", "test-support"] }
 rhythm-core = { path = "../../crates/core", features = ["test-support"] }
 serde_json = "1"
 
