@@ -365,3 +365,35 @@ fn a_page_continues_after_its_cursor_even_when_that_row_was_deleted() {
         ["메일 2", "메일 1"]
     );
 }
+
+#[test]
+fn list_snippets_leave_out_web_addresses_but_the_message_keeps_them() {
+    let (_directory, store) = temp_store();
+    let account = store
+        .mail_add_account(
+            "naver",
+            "me@naver.com",
+            &[folder("INBOX", Some(Role::Inbox))],
+        )
+        .unwrap();
+    let inbox = account.folders[0].id;
+    let body = "[https://cdn.example.com/banner/2026/12/very-long-image-name.png]\n\n\
+                이번 주 공지입니다.  자세한 내용은 https://example.com/a?b=c 에서\n\
+                확인하세요(HTTPS://Example.com/x). 링크:<http://example.com/y>";
+    store
+        .connection
+        .execute(
+            "INSERT INTO mail_messages(folder_id,uid,subject,received_at,body_text)
+             VALUES(?1,1,'안내','2026-12-14T00:00:00Z',?2)",
+            rusqlite::params![inbox, body],
+        )
+        .unwrap();
+    let item = store.mail_messages(inbox, None, 1).unwrap().remove(0);
+    assert_eq!(
+        item.snippet,
+        "이번 주 공지입니다. 자세한 내용은 에서 확인하세요 링크:"
+    );
+    let message = store.mail_message(item.id).unwrap().unwrap();
+    assert_eq!(message.body_text, body);
+    assert!(message.item.snippet.starts_with("이번 주"));
+}

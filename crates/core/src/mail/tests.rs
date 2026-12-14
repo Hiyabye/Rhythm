@@ -54,9 +54,9 @@ async fn gmail_roles_come_from_special_use_not_localized_names() {
             ("[Gmail]/&wqTTOA-", Some(Role::Junk), true),
             ("[Gmail]/&vMTUXNO4ycDVaA-", Some(Role::Flagged), true),
             ("[Gmail]/&1zTJwNG1-", Some(Role::Trash), true),
-            ("[Gmail]/&yRHGlA-", None, true),
         ]
     );
+    // 중요 (`\Important`, RFC 8457) repeats INBOX and All Mail: not listed.
     assert_eq!(folders[0].delimiter.as_deref(), Some("/"));
     let examined = session.examine("[Gmail]/&vPSwuNO4ycDVaA-").await.unwrap();
     assert_eq!(examined.exists, 3);

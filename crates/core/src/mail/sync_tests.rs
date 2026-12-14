@@ -68,15 +68,13 @@ fn setup(script: Script, inbox: Vec<Message>, sent: Vec<Message>) -> Setup {
             messages: sent,
         },
     );
-    for name in ["[Gmail]/&vMTUXNO4ycDVaA-", "[Gmail]/&yRHGlA-"] {
-        mailboxes.set(
-            name,
-            Mailbox {
-                uid_validity: 7,
-                messages: Vec::new(),
-            },
-        );
-    }
+    mailboxes.set(
+        "[Gmail]/&vMTUXNO4ycDVaA-",
+        Mailbox {
+            uid_validity: 7,
+            messages: Vec::new(),
+        },
+    );
     let (connector, commands) = script.connector();
     Setup {
         _directory: directory,
@@ -188,12 +186,14 @@ async fn a_first_sync_stores_the_window_of_the_synced_folders_only() {
         ],
         vec![message(5, RECENT)],
     );
-    // All Mail, Junk, Trash and Drafts hold mail too, which must never be read.
+    // All Mail, Junk, Trash, Drafts and 중요 (`\Important`) hold mail too,
+    // which must never be read.
     for name in [
         "[Gmail]/&yATMtLz0rQDVaA-",
         "[Gmail]/&wqTTOA-",
         "[Gmail]/&1zTJwNG1-",
         "[Gmail]/&x4TC3Lz0rQDVaA-",
+        "[Gmail]/&yRHGlA-",
     ] {
         setup.mailboxes.set(
             name,
@@ -213,7 +213,6 @@ async fn a_first_sync_stores_the_window_of_the_synced_folders_only() {
             "INBOX",
             "[Gmail]/&vPSwuNO4ycDVaA-",
             "[Gmail]/&vMTUXNO4ycDVaA-",
-            "[Gmail]/&yRHGlA-"
         ]
     );
     assert_read_only(&setup.commands);
@@ -223,6 +222,12 @@ async fn a_first_sync_stores_the_window_of_the_synced_folders_only() {
         .contains(&"UID SEARCH SINCE 15-Sep-2026".to_owned()));
 
     let store = setup.store.lock().unwrap();
+    // 중요 is not stored at all, so it is neither listed nor synced.
+    assert!(!store
+        .mail_folders(setup.account)
+        .unwrap()
+        .iter()
+        .any(|folder| folder.name == "[Gmail]/&yRHGlA-"));
     let inbox = setup_folder(&store, setup.account, "INBOX");
     let items = store.mail_messages(inbox, None, 10).unwrap();
     assert_eq!(
@@ -461,7 +466,6 @@ async fn a_folder_the_server_refuses_to_open_is_skipped_with_its_rows_kept() {
             "INBOX",
             "[Gmail]/&vPSwuNO4ycDVaA-",
             "[Gmail]/&vMTUXNO4ycDVaA-",
-            "[Gmail]/&yRHGlA-",
         ],
         ..Script::gmail_korean()
     });

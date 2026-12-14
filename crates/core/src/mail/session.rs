@@ -164,7 +164,7 @@ impl ReadOnlySession {
                 Response::MailboxData(MailboxDatum::List(entry)) => {
                     // One unusable entry is skipped rather than failing the
                     // whole account.
-                    if !storable(entry) {
+                    if !storable(entry) || important(entry) {
                         continue;
                     }
                     if folders.len() == MAX_FOLDERS {
@@ -425,6 +425,19 @@ fn storable(entry: &MailboxListData<'_>) -> bool {
             .delimiter
             .as_ref()
             .is_none_or(|delimiter| delimiter.len() <= MAX_NAME_BYTES)
+}
+
+/// Whether the entry is a folder marked `\Important` (RFC 8457), such as
+/// Gmail's 중요, a view of messages that are also in INBOX or All Mail. Like
+/// `\All` it is never synced; it is dropped here rather than stored, so it
+/// is neither listed nor shown, and the role column needs no new value.
+/// INBOX is never dropped.
+fn important(entry: &MailboxListData<'_>) -> bool {
+    !entry.name.eq_ignore_ascii_case("INBOX")
+        && entry.name_attributes.iter().any(|attribute| {
+            matches!(attribute, NameAttribute::Extension(extension)
+                if extension.eq_ignore_ascii_case("\\Important"))
+        })
 }
 
 fn folder(entry: &MailboxListData<'_>) -> Folder {

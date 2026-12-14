@@ -73,7 +73,8 @@ async fn an_account_is_added_checked_and_removed_with_its_password() {
         .await
         .unwrap();
     assert_eq!(account.address, "me@gmail.com");
-    assert_eq!(account.folders.len(), 9);
+    // Nine LIST entries; 중요 (`\Important`) is not stored.
+    assert_eq!(account.folders.len(), 8);
     assert_eq!(
         password(&app, "me@gmail.com").as_deref(),
         Some("abcd efgh ijkl mnop")

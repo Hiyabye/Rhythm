@@ -14,15 +14,29 @@ pub(crate) const NO_SUBJECT: &str = "(제목 없음)";
 const NO_SENDER: &str = "(보낸 사람 없음)";
 
 /// The folder's name in the folder column: the Korean name of a role the
-/// sync reads, else the decoded name the server gave it.
+/// sync reads, else the last level of the decoded name the server gave it
+/// (`[Gmail]/중요` shows as 중요). Commands keep using the raw name.
 pub(crate) fn folder_name(folder: &MailFolder) -> String {
     match folder.role {
         Some(Role::Inbox) => "받은편지함".into(),
         Some(Role::Sent) => "보낸편지함".into(),
         Some(Role::Archive) => "보관함".into(),
         Some(Role::Flagged) => "중요 편지함".into(),
-        _ => folder.display_name.clone(),
+        _ => leaf(folder).into(),
     }
+}
+
+/// The decoded name after its last hierarchy delimiter. Modified UTF-7
+/// encodes only non-ASCII text, so the delimiter (ASCII) sits at the same
+/// places in the decoded name as in the raw one.
+fn leaf(folder: &MailFolder) -> &str {
+    let name = folder.display_name.as_str();
+    folder
+        .delimiter
+        .as_deref()
+        .filter(|delimiter| !delimiter.is_empty())
+        .and_then(|delimiter| name.rsplit(delimiter).find(|part| !part.is_empty()))
+        .unwrap_or(name)
 }
 
 /// The folders the column lists: those a sync fetches, the inbox first and
@@ -208,8 +222,30 @@ mod tests {
         );
         assert_eq!(
             folder_name(&folder(None, "수업/자료구조", true)),
-            "수업/자료구조"
+            "자료구조"
         );
+        assert_eq!(folder_name(&folder(None, "Classes", true)), "Classes");
+    }
+
+    #[test]
+    fn a_nested_folder_shows_its_last_level() {
+        let mut important = folder(None, "[Gmail]/&yRHGlA-", true);
+        important.display_name = "[Gmail]/중요".into();
+        assert_eq!(folder_name(&important), "중요");
+        // Another delimiter, and a trailing one.
+        let mut dotted = folder(None, "INBOX.Lectures.CSE4100", true);
+        dotted.display_name = dotted.name.clone();
+        dotted.delimiter = Some(".".into());
+        assert_eq!(folder_name(&dotted), "CSE4100");
+        let mut trailing = folder(None, "수업/", true);
+        trailing.display_name = trailing.name.clone();
+        assert_eq!(folder_name(&trailing), "수업");
+        // No delimiter: the whole name.
+        let mut flat = folder(None, "a/b", true);
+        flat.delimiter = None;
+        assert_eq!(folder_name(&flat), "a/b");
+        // The raw name stays what commands use.
+        assert_eq!(important.name, "[Gmail]/&yRHGlA-");
     }
 
     #[test]

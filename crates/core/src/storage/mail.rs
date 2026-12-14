@@ -761,14 +761,37 @@ fn item(row: &rusqlite::Row<'_>) -> rusqlite::Result<MailMessageItem> {
             .any(|flag| flag.eq_ignore_ascii_case("\\Flagged")),
         too_large: row.get(9)?,
         has_attachments: row.get(10)?,
-        snippet: start
-            .split_whitespace()
-            .collect::<Vec<_>>()
-            .join(" ")
-            .chars()
-            .take(SNIPPET_CHARS)
-            .collect(),
+        snippet: snippet(&start),
     })
+}
+
+/// A list row's preview: the start of the plain text on one line, without
+/// web addresses. Plain-text mail often spells out a link (`[https://…]`),
+/// which says nothing in a one-line preview; the reader keeps the full text.
+fn snippet(start: &str) -> String {
+    start
+        .split_whitespace()
+        .map(without_url)
+        .filter(|word| !word.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .take(SNIPPET_CHARS)
+        .collect()
+}
+
+/// The word up to an `http://` or `https://` address, without the bracket
+/// that opens it. An address has no spaces, so it runs to the word's end.
+fn without_url(word: &str) -> &str {
+    let lower = word.to_ascii_lowercase();
+    match ["http://", "https://"]
+        .iter()
+        .filter_map(|scheme| lower.find(scheme))
+        .min()
+    {
+        Some(at) => word[..at].trim_end_matches(['[', '<', '(']),
+        None => word,
+    }
 }
 
 fn flags_json(meta: &Meta) -> String {
