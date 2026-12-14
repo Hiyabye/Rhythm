@@ -16,7 +16,7 @@ use super::{
 use crate::settings::{
     cybercampus::{LoginEvent, LoginForm},
     interest_picker::Entering,
-    widgets::{a11y_disabled, disclosure, error_line, footnote, group_title, popover, Hint},
+    widgets::{disclosure, error_line, footnote, group_title, popover, Hint},
 };
 use crate::{
     a11y::{self, Press as _, RevealExt as _},
@@ -29,7 +29,7 @@ use crate::{
     theme::{self, radius, text::Tabular as _, Palette},
 };
 use gpui_kit::{
-    base::Disableable as _,
+    base::{A11yDisabledExt as _, Disableable as _},
     component::{
         button::{Button, ButtonVariants as _},
         input::{Input, InputEvent, InputState},
@@ -405,7 +405,7 @@ impl SourcesPane {
             .flex_grow(1.)
             .flex_basis(px(148.))
             .min_w(px(148.))
-            .child(a11y_disabled(switch, disabled))
+            .child(switch.a11y_disabled(disabled))
             .children(self.info(catalog, index, organization, false, look, cx))
             .into_any_element()
     }
@@ -526,7 +526,7 @@ impl SourcesPane {
                         .on_press(cx.listener(move |this, _: &ClickEvent, _, cx| {
                             this.press_category(&id, cx)
                         }));
-                a11y_disabled(button, locked).into_any_element()
+                button.a11y_disabled(locked).into_any_element()
             }
             ChipKind::Board(source) => {
                 let on = source.selected;
@@ -619,7 +619,7 @@ impl SourcesPane {
                     .when(!supported, |pill| pill.opacity(0.6))
                     // `disabled` while unsupported, `aria-disabled` while a
                     // change saves: both are announced as disabled.
-                    .child(a11y_disabled(toggle, !supported || locked))
+                    .child(toggle.a11y_disabled(!supported || locked))
                     .children(self.info(catalog, index, chip.parent, true, look, cx))
                     .into_any_element()
             }

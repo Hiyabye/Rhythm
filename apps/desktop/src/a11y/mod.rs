@@ -190,6 +190,10 @@ impl LiveRegion for Node {
 /// A div announced as a live region. GPUI has no `aria-live` setter, so this
 /// wraps the div and adds it to the node the div writes.
 ///
+/// gpui-component's `LiveRegion` is not used: it is always one `Status`
+/// text node (no `Alert`, `Label` or banner with children), and the view
+/// tests cannot find it, since it has no `.test_support()` observation.
+///
 /// VoiceOver speaks a live node's value (accesskit_macos announces when a
 /// live node with a value appears or its value changes), Narrator its name;
 /// so a status or alert keeps its label (its name, which a group needs)
