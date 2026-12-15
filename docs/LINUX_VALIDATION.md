@@ -129,12 +129,22 @@ The Arch desktop on 2026-12-14, a debug validation build of `main` at 71bb6c1 (g
 
 An emoji in a subject drew as an empty box: this desktop has no emoji font installed (`fc-list` lists none). Early runs started from `hc exec` ended with exit status 0 a little later; the same build started as a systemd user unit stayed up through 10 GNOME overview cycles and later commands, so those exits came from the remote shell's process cleanup, not the app.
 
+## New-mail notifications and the agent skill (2026-12-15)
+
+The Arch desktop on 2026-12-15, a debug validation build of `main` at fd79970 plus #734 (`a914f71`) on GNOME Wayland, driven remotely with ydotool and portal screenshots. The profile was `write_populated_native_profile` in a scratch folder plus made-up rows written with `sqlite3`: 메일, 알림·백그라운드 and AI 에이전트 연결 on, 알림 and 새 메일 알림 on, 15분마다 메일 받기 and 사이버캠퍼스 off, one Gmail account with an `INBOX` (window stored in full) and a sent folder, four inbox messages of which two unread. The app ran with a fresh `HOME` (holding empty `.claude` and `.codex` folders) and `XDG_*` folders, on the real session bus through `xdg-dbus-proxy` that let it talk only to the notification server, the tray watcher, the portals and the accessibility bus: no secret service was reachable, its log shows no attempt, and no prompt appeared. It made no network request.
+
+| Check | Observed |
+| --- | --- |
+| New-mail notification (#723) | The two unread messages put in the queue while the app ran were reserved within one scheduler wake (one attempt, one token, the queue emptied); `dbus-monitor` showed one `Notify` with the summary 새 메일, the body 읽지 않은 새 메일 2통이 도착했습니다. and a `default` action, and GNOME showed that banner. Clicking it sent `ActivationToken` and `ActionInvoked`, the window went from 오늘 to 메일 and the token was used. In a later round with the window on 오늘 and minimized, the click brought it back on 메일. Going past the shared limit was not tried |
+| 설정 › 메일 | 새 메일 알림 on with 알림·백그라운드에서 알림 활성화도 켜야 합니다. under it, beside 15분마다 메일 받기 off |
+| Agent skill (#732) | The launch with AI 에이전트 연결 on wrote `~/.claude/skills/rhythm-validation/SKILL.md` and `~/.codex/skills/rhythm-validation/SKILL.md` (the same bytes) beside the launcher; the pane listed both paths and the note named `mails, mail 번호` (#734). Through the launcher, `mails --limit 2` and `mail 3` returned the made-up mail with `seen` still false, and `skill` printed the installed file without its marker line. Turning the switch off removed both skill folders and the launcher; `.claude` and `.codex` stayed |
+
 ## Not verified
 
 - The reader and attachment downloads in the production app; a production AppImage update in the Ubuntu VM or from a read-only folder.
 - Other distributions and desktops: KDE (KWallet, its tray and notifications), an Xorg session (as opposed to XWayland).
 - A real eClass login and sync, notification digests and seat alerts, embedding with a real model on Linux (`llama-server` never started in these runs because AI 분류 was off).
 - The startup (refused-open) window's title bar, and always-on-top on X11 (hidden by user decision).
-- The agent CLI in a release build, under X11 and in the Ubuntu VM.
+- The agent CLI and its skill in a release build, under X11 and in the Ubuntu VM.
 - The reader's similar-notice preview card (it needs AI vectors).
 - Mail: any login, check or sync of a real account; the mail code inside a release AppImage (the bundled OpenSSL was tried only through a test binary); the 주소 field's paste.
