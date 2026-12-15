@@ -125,13 +125,14 @@ pub(crate) fn row_description(item: &MailMessageItem, clock: ClockFormat) -> Str
         parts.push("첨부 파일 있음".into());
     }
     if item.too_large {
-        parts.push(LARGE_MARK.into());
+        parts.push(HEADERS_ONLY_MARK.into());
     }
     parts.join(" · ")
 }
 
-/// The row mark of a message whose body was not stored.
-pub(crate) const LARGE_MARK: &str = "큰 메일 · 머리글만 저장";
+/// The row mark of a message whose body was not stored. It names no reason:
+/// a body over the size cap and one that timed out are stored the same way.
+pub(crate) const HEADERS_ONLY_MARK: &str = "머리글만 저장";
 
 /// The account row's state line: when it last synced, or that it has not.
 pub(crate) fn synced_line(account: &MailAccount, clock: ClockFormat) -> String {
