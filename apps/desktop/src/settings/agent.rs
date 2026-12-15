@@ -23,9 +23,9 @@ use gpui_kit::{
 pub(crate) const COPIED: &str = "전체 명령을 복사했습니다.";
 
 const NOTE: &str =
-    "AI 에이전트는 이 명령으로 이 기기의 할 일, 공지, 일정, 관심사를 JSON으로 읽습니다. \
-Rhythm에서 아무것도 바꾸거나 내보내지 않습니다. 쓸 수 있는 명령: today, tasks, \
-calendar --from 날짜 --to 날짜, notices, notice 번호, interests, meals.";
+    "AI 에이전트는 이 명령으로 이 기기의 할 일, 공지, 일정, 관심사, 메일을 JSON으로 \
+읽습니다. Rhythm에서 아무것도 바꾸거나 내보내지 않습니다. 쓸 수 있는 명령: today, tasks, \
+calendar --from 날짜 --to 날짜, notices, notice 번호, interests, meals, mails, mail 번호.";
 
 /// The title of the skill rows' group.
 const SKILLS: &str = "에이전트 스킬";
@@ -166,7 +166,7 @@ impl MainWindow {
 
 #[cfg(test)]
 mod tests {
-    use super::{command_detail, skill_detail, State, Status};
+    use super::{command_detail, skill_detail, State, Status, NOTE};
     use crate::cli::skill::Skill;
     use std::path::PathBuf;
 
@@ -177,6 +177,31 @@ mod tests {
             launcher: Some(PathBuf::from("/home/a/.local/bin/rhythm")),
             direct: Some("'/opt/Rhythm.AppImage' cli".into()),
             skills: Vec::new(),
+        }
+    }
+
+    /// Every command of the CLI's usage text is in the note; `skill` is left
+    /// to the skill rows' note.
+    #[test]
+    fn the_note_lists_every_command_of_the_cli() {
+        let usage = crate::cli::USAGE
+            .strip_prefix("쓸 수 있는 명령: ")
+            .expect("usage prefix");
+        let listed: Vec<&str> = NOTE
+            .split_once("쓸 수 있는 명령: ")
+            .expect("note prefix")
+            .1
+            .trim_end_matches('.')
+            .split(", ")
+            .filter_map(|entry| entry.split(' ').next())
+            .collect();
+        for command in usage
+            .split(", ")
+            .filter_map(|entry| entry.split(' ').next())
+        {
+            if command != "skill" {
+                assert!(listed.contains(&command), "{command} is not in the note");
+            }
         }
     }
 
