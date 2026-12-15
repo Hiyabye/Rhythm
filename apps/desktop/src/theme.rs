@@ -318,13 +318,14 @@ pub(crate) fn refresh(cx: &mut App) {
         theme.primary_foreground = palette.accent_text.into();
         // Buttons paint from their own tokens, which the mode's theme file
         // resolved when it loaded. A filled primary button is `accent-fill`
-        // with `accent-text`; hovering lays the `hover` tint over the fill,
-        // and pressing lays it twice.
+        // with `accent-text`; hovering and pressing lay the `hover` tint over
+        // the fill. Pressing stops there: a second white tint in dark mode
+        // would leave `accent-text` under 4.5:1.
         let primary_hover = over(palette.hover, palette.accent_fill);
         theme.button_primary = palette.accent_fill.into();
         theme.button_primary_foreground = palette.accent_text.into();
         theme.button_primary_hover = primary_hover.into();
-        theme.button_primary_active = over(palette.hover, primary_hover).into();
+        theme.button_primary_active = primary_hover.into();
         // A danger button keeps gpui-component's look, a `danger` tint
         // under `danger` text, that deepens on hover and press.
         let tint = |a: f32| Rgba {
@@ -463,6 +464,22 @@ mod tests {
         );
     }
 
+    /// The WCAG contrast ratio of two opaque colors.
+    fn contrast(a: Rgba, b: Rgba) -> f32 {
+        let luminance = |color: Rgba| {
+            let linear = |c: f32| {
+                if c <= 0.04045 {
+                    c / 12.92
+                } else {
+                    ((c + 0.055) / 1.055).powf(2.4)
+                }
+            };
+            0.2126 * linear(color.r) + 0.7152 * linear(color.g) + 0.0722 * linear(color.b)
+        };
+        let (a, b) = (luminance(a), luminance(b));
+        (a.max(b) + 0.05) / (a.min(b) + 0.05)
+    }
+
     #[gpui_kit::test]
     fn buttons_paint_from_the_palette(cx: &mut gpui_kit::TestAppContext) {
         use gpui_kit::component::ThemeToken;
@@ -474,11 +491,11 @@ mod tests {
         let opaque = |rgb: [u8; 3]| (rgb, 1.);
         cx.update(|cx| {
             crate::init_gpui_kit(cx);
-            // Hover lays `hover` over `accent-fill` once, press twice: light
-            // #0a62d0 under 4.5% black, dark #2368d4 under 6% white.
-            for (setting, palette, hover, active) in [
-                ("light", &LIGHT, [10, 94, 199], [9, 89, 190]),
-                ("dark", &DARK, [48, 113, 215], [61, 122, 217]),
+            // Hover and press lay `hover` over `accent-fill`: light #0a62d0
+            // under 4.5% black, dark #2368d4 under 6% white.
+            for (setting, palette, hover) in [
+                ("light", &LIGHT, [10, 94, 199]),
+                ("dark", &DARK, [48, 113, 215]),
             ] {
                 set(setting.into(), cx);
                 let tokens = Theme::global(cx).tokens;
@@ -499,9 +516,18 @@ mod tests {
                 );
                 assert_eq!(
                     paint(tokens.button_primary_active),
-                    opaque(active),
+                    opaque(hover),
                     "{setting}"
                 );
+                // White `accent-text` stays legible in every state.
+                for token in [
+                    tokens.button_primary,
+                    tokens.button_primary_hover,
+                    tokens.button_primary_active,
+                ] {
+                    let ratio = contrast(palette.accent_text, token.color.to_rgb());
+                    assert!(ratio >= 4.5, "{setting} {ratio:.2}:1");
+                }
 
                 let danger = channels(palette.danger).0;
                 assert_eq!(
