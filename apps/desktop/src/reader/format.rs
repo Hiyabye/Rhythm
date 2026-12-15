@@ -3,6 +3,16 @@
 use crate::clock::{self, ClockFormat};
 use rhythm_core::storage::notice_dates::NoticeDate;
 
+/// What a page shows while backup, restore or update maintenance refuses its
+/// reads or writes: a wait the person started, not a failure.
+pub(crate) const MAINTENANCE_WAIT: &str = "백업·복원 또는 업데이트가 끝나면 다시 시도해 주세요.";
+
+/// Whether `error` is core's maintenance refusal, which [`archive_error`]
+/// passes through unchanged.
+pub(crate) fn is_maintenance(error: &str) -> bool {
+    error == rhythm_core::operation_gate::MAINTENANCE
+}
+
 /// Core's message when it is Korean; storage failures and anything else
 /// become a plain Korean sentence.
 pub(crate) fn archive_error(reason: &str) -> String {

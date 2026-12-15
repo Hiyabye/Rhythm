@@ -120,7 +120,7 @@ impl MainWindow {
                                     )),
                             )
                             .when_some(self.error.clone(), |body, error| {
-                                body.child(error_line("setup-error", error, &palette))
+                                body.child(error_line("setup-error", error.message, &palette))
                             })
                             // Each step slides in from the side the user is
                             // moving towards; reduced motion only fades it in.

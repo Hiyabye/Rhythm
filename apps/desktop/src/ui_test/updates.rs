@@ -268,6 +268,59 @@ mod update_banner {
         harness.finish(cx).await;
     }
 
+    /// The banner fits the page column beside 오늘's week pane and at
+    /// 640 px: its copy wraps instead of running past the column, the icon
+    /// shares the title's row and the actions stay inside the banner.
+    #[gpui_kit::test]
+    async fn update_banner_wraps_within_the_page_column(cx: &mut TestAppContext) {
+        use gpui_kit::{px, size};
+        use rhythm_core::extensions;
+
+        let harness = Harness::open(
+            cx,
+            Start {
+                updater: Some("9.9.9"),
+                extensions: &[extensions::RECOMMENDATIONS, extensions::WEEK],
+                ..Start::default()
+            },
+        )
+        .await;
+        cx.update(|cx| announce("9.9.9", cx));
+        for width in [None, Some(px(640.))] {
+            if let Some(width) = width {
+                cx.simulate_window_resize(harness.window, size(width, px(800.)));
+            }
+            harness.settle_motion(cx);
+            harness.read(cx, |window, _| {
+                let page = window.find("page").bounds();
+                let banner = window.find("update-banner").bounds();
+                // The page column's padding is the same on both sides.
+                let padding = banner.left() - page.left();
+                assert!(
+                    padding >= px(0.) && banner.right() <= page.right() - padding,
+                    "the banner {banner:?} stays inside the page column {page:?} ({width:?})"
+                );
+                let title = window.find("update-banner-title").bounds();
+                assert!(
+                    title.top() - banner.top() < px(20.),
+                    "the title shares the icon's row ({width:?})"
+                );
+                for id in [
+                    "update-banner-detail",
+                    "update-banner-open",
+                    "update-banner-dismiss",
+                ] {
+                    let part = window.find(id).bounds();
+                    assert!(
+                        part.right() <= banner.right() && part.bottom() <= banner.bottom(),
+                        "{id} {part:?} stays inside the banner {banner:?} ({width:?})"
+                    );
+                }
+            });
+        }
+        harness.finish(cx).await;
+    }
+
     #[gpui_kit::test]
     async fn a_dismissed_banner_folds_away_without_answering_clicks(cx: &mut TestAppContext) {
         let harness = Harness::open(
