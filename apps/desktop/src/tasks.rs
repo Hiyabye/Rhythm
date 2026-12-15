@@ -356,7 +356,7 @@ impl TasksPage {
                             .text_size(px(13.))
                             .text_color(palette.accent)
                             .label("캘린더에 추가")
-                            .accessibility_label(format!("{} 캘린더에 할 일로 추가", task.title))
+                            .accessibility_label(format!("{} 캘린더에 추가", task.title))
                             .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
                                 cx.emit(TasksEvent::Calendar(prefill.clone()));
                             })),
@@ -502,25 +502,38 @@ fn empty(palette: &Palette, cx: &Context<TasksPage>) -> Div {
         .px(px(24.))
         .pt(px(60.))
         .pb(px(90.))
-        .child(icon(Name::Check).size(px(30.)).mb(px(16.)).text_color(palette.secondary))
-        .child(a11y::heading("tasks-empty-title", 2, "가져온 과제가 없습니다")
-            .mb(px(8.))
-            .text_size(px(17.))
-            .font_weight(fonts::weight(600)))
-        .child(a11y::text_node(div()
-            .max_w(px(360.))
-            .text_center()
-            .text_size(px(13.))
-            .line_height(relative(1.7))
-            .text_color(palette.secondary),
-            "설정의 게시판에서 사이버캠퍼스 로그인 정보를 저장하고 강의 공지를 구독하세요. 새로고침하면 이번 학기 과제와 마감을 가져옵니다."))
-        .child(div().mt(px(23.)).child(
-            Button::new("tasks-settings")
-                .outline()
-                .label("게시판 설정하기")
-                .child(icon(Name::Arrow).size(px(16.)))
-                .on_click(cx.listener(|_, _: &ClickEvent, _, cx| cx.emit(TasksEvent::Settings))),
+        .child(
+            icon(Name::Check)
+                .size(px(30.))
+                .mb(px(16.))
+                .text_color(palette.secondary),
+        )
+        .child(
+            a11y::heading("tasks-empty-title", 2, "가져온 과제가 없습니다")
+                .mb(px(8.))
+                .text_size(px(17.))
+                .font_weight(fonts::weight(600)),
+        )
+        .child(a11y::text_node(
+            div()
+                .max_w(px(360.))
+                .text_center()
+                .text_size(px(13.))
+                .line_height(relative(1.7))
+                .text_color(palette.secondary),
+            "사이버캠퍼스에 로그인하고 새로고침을 누르면 이번 학기 과제와 마감을 가져옵니다.",
         ))
+        .child(
+            div().mt(px(23.)).child(
+                Button::new("tasks-settings")
+                    .outline()
+                    .label("사이버캠퍼스 설정 열기")
+                    .child(icon(Name::Arrow).size(px(16.)))
+                    .on_click(
+                        cx.listener(|_, _: &ClickEvent, _, cx| cx.emit(TasksEvent::Settings)),
+                    ),
+            ),
+        )
 }
 
 pub(crate) fn split(

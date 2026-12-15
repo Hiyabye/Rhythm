@@ -44,6 +44,12 @@ pub(crate) fn last_offset(total: u64) -> u32 {
     u32::try_from(last).unwrap_or(u32::MAX)
 }
 
+/// `text` with each run of whitespace, line breaks included, as one space
+/// and none at the ends: a search snippet comes with the body's line breaks.
+pub(crate) fn collapse_whitespace(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 /// The byte ranges of `text` that match a search term, case-insensitively.
 /// The leftmost match wins and, at one position,
 /// the longest term, so `컴` never marks only the start of `컴퓨터`.
@@ -235,6 +241,18 @@ pub(crate) fn read_state(is_read: bool, hidden_unread: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_snippets_whitespace_collapses_to_single_spaces() {
+        assert_eq!(
+            collapse_whitespace(
+                "  1. 발표 일정\n예선 발표:\t12월 1일\r\n\n3.  유의 사항 \u{3000}팀 "
+            ),
+            "1. 발표 일정 예선 발표: 12월 1일 3. 유의 사항 팀"
+        );
+        assert_eq!(collapse_whitespace(" \n\t "), "");
+        assert_eq!(collapse_whitespace("장학금 신청"), "장학금 신청");
+    }
 
     #[test]
     fn read_state_names_the_dot_and_hidden_copies() {

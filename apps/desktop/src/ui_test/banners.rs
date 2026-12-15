@@ -1,7 +1,7 @@
 use super::{
-    click, click_in, open_core, open_page, prepare, settle, shown, test_profile, test_runtime,
-    title, with_store, App, Backend, Harness, Page, Profile, Role, Start, Store, TestAppContext,
-    Window, WAIT,
+    click, click_in, focused, open_core, open_page, prepare, settle, shown, test_profile,
+    test_runtime, title, with_store, App, Backend, Harness, Page, Profile, Role, Start, Store,
+    TestAppContext, Window, WAIT,
 };
 use gpui_kit::test::TestWindowExt as _;
 use rhythm_core::{extensions, storage::intelligence::AiModel};
@@ -563,5 +563,76 @@ async fn today_announces_context_and_recommendation_errors_and_retries(cx: &mut 
                 && window.try_find("today-error").is_none()
         })
         .await;
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
+async fn today_retries_failed_picks_from_their_alert(cx: &mut TestAppContext) {
+    use rhythm_core::app::TestCall;
+
+    const PICK_ACTION: &str = "새 장학금 안내 관심 없어요";
+    const FAILURE: &str = "추천을 읽지 못했습니다.";
+    const RETRY: &str = "나를 위한 소식 다시 시도";
+    let start = Start {
+        extensions: &[extensions::NOTICES, extensions::RECOMMENDATIONS],
+        notices: &["새 장학금 안내"],
+        ..Start::default()
+    };
+    let (profile, backend, commands) = test_profile(&start, true);
+    backend
+        .app
+        .fail_for_test(TestCall::Recommendations, Some(FAILURE));
+    let harness = Harness::open_unloaded(cx, Page::Today, profile, backend, commands);
+    harness
+        .until(cx, |window, _| {
+            window.try_find("today-error").is_some_and(|node| {
+                node.role() == Some(Role::Alert) && node.label() == Some(FAILURE)
+            })
+        })
+        .await;
+    harness.read(cx, |window, _| {
+        assert!(window.try_find("today-context-error").is_none());
+        let retry = window.within("today-error").find_by_label(RETRY);
+        assert_eq!(retry.role(), Some(Role::Link));
+    });
+    // A retry that fails again keeps the alert and the focused 다시 시도.
+    let reads = harness.app.calls_for_test(TestCall::Recommendations);
+    harness.settle_motion(cx);
+    harness.read(cx, |window, _| window.activate_window());
+    for _ in 0..40 {
+        if harness.read(cx, |window, _| {
+            focused(window.within("today-error").find_by_label(RETRY))
+        }) {
+            break;
+        }
+        harness.press(cx, "tab");
+    }
+    harness.read(cx, |window, _| {
+        assert!(focused(window.within("today-error").find_by_label(RETRY)))
+    });
+    harness.press(cx, "enter");
+    harness
+        .until(cx, |window, _| {
+            harness.app.calls_for_test(TestCall::Recommendations) > reads
+                && window.try_find("today-error").is_some()
+        })
+        .await;
+    // Let the failed read's result land.
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    cx.run_until_parked();
+    harness.read(cx, |window, _| {
+        assert!(window.try_find("today-error").is_some());
+        assert!(focused(window.within("today-error").find_by_label(RETRY)));
+    });
+    let reads = harness.app.calls_for_test(TestCall::Recommendations);
+    harness.app.fail_for_test(TestCall::Recommendations, None);
+    harness.settle_motion(cx);
+    harness.read(cx, |window, cx| click_in(window, "page", RETRY, cx));
+    harness
+        .until(cx, |window, _| {
+            shown(window, PICK_ACTION) && window.try_find("today-error").is_none()
+        })
+        .await;
+    assert!(harness.app.calls_for_test(TestCall::Recommendations) > reads);
     harness.finish(cx).await;
 }

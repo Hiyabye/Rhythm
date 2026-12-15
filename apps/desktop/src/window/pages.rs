@@ -12,7 +12,7 @@ use crate::{
     reader::{NoticeReader, ReaderEvent},
     sidebar,
     studium::{StudiumEvent, StudiumPage},
-    tasks::{TasksEvent, TasksPage},
+    tasks::{TaskKey, TasksEvent, TasksPage},
     today::{Today, TodayEvent},
 };
 use gpui_kit::*;
@@ -150,17 +150,7 @@ impl MainWindow {
                     TodayEvent::Open(id) => {
                         this.open_row(*id, a11y::Opener::record(window, cx), cx)
                     }
-                    TodayEvent::Tasks(key) => {
-                        if this.reachable(Page::Tasks) {
-                            this.navigate(Page::Tasks, String::new(), String::new(), cx);
-                            this.sync_tasks_page(cx);
-                            if let Some((page, _)) = &this.tasks_page {
-                                page.update(cx, |page, cx| {
-                                    page.reveal_task(key.clone(), this.main_focus.clone(), cx);
-                                });
-                            }
-                        }
-                    }
+                    TodayEvent::Tasks(key) => this.reveal_task(key.clone(), cx),
                     TodayEvent::Inbox => {
                         if nav::shown(Page::Inbox, &this.enabled(), this.trashed()) {
                             this.navigate(Page::Inbox, String::new(), String::new(), cx);
@@ -183,9 +173,9 @@ impl MainWindow {
             .summary
             .as_ref()
             .is_some_and(|summary| summary.documents == 0);
-        let tasks = self
-            .show_tasks(enabled.contains(&extensions::CYBERCAMPUS))
-            .then(|| self.tasks.clone());
+        let show_tasks = self.show_tasks(enabled.contains(&extensions::CYBERCAMPUS));
+        let tasks = show_tasks.then(|| self.tasks.clone());
+        let tasks_failed = show_tasks && self.tasks_failed;
         today.update(cx, |today, cx| {
             today.set_context_error(
                 self.context_error
@@ -194,6 +184,7 @@ impl MainWindow {
                     .cloned(),
                 cx,
             );
+            today.set_tasks_failed(tasks_failed, cx);
             today.update_context(
                 &enabled,
                 archive_empty,
@@ -426,6 +417,21 @@ impl MainWindow {
 
     pub(super) fn trashed(&self) -> u64 {
         self.summary.as_ref().map_or(0, |summary| summary.trashed)
+    }
+
+    /// Opens 과제·마감 with the task's row focused and scrolled into view,
+    /// from a deadline on 오늘 or in the calendar.
+    pub(super) fn reveal_task(&mut self, key: TaskKey, cx: &mut Context<Self>) {
+        if !self.reachable(Page::Tasks) {
+            return;
+        }
+        self.navigate(Page::Tasks, String::new(), String::new(), cx);
+        self.sync_tasks_page(cx);
+        if let Some((page, _)) = &self.tasks_page {
+            page.update(cx, |page, cx| {
+                page.reveal_task(key, self.main_focus.clone(), cx);
+            });
+        }
     }
 
     /// Whether `page` can stay open: its extension is on (or 휴지통 still

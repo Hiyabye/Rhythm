@@ -321,7 +321,8 @@ async fn a_row_source_click_opens_its_board_without_opening_the_reader(cx: &mut 
         let notice = row(window, BOARD_LINK_NOTICE);
         assert_eq!(notice.label(), Some("게시판으로 이동하는 공지 읽지 않음"));
         let published = crate::clock::archive_date(Some("2026-11-20"), None);
-        let description = format!("{source_label} · {published} · 학사 · 본문");
+        // No query, so no snippet.
+        let description = format!("{source_label} · {published} · 학사");
         assert_eq!(notice.description(), Some(description.as_str()));
         let link = window.within("page").find_by_label(&source_label);
         assert_eq!(link.role(), Some(Role::Link));
@@ -448,6 +449,96 @@ async fn a_search_lists_only_its_matches_and_clearing_it_lists_everything(cx: &m
         })
         .await;
     harness.read(cx, |window, _| assert_eq!(row_titles(window), SEARCHED));
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
+async fn the_sort_select_names_the_order_the_search_page_lists_in(cx: &mut TestAppContext) {
+    let harness = Harness::open(
+        cx,
+        Start {
+            page: Page::Search,
+            extensions: &[extensions::NOTICES, extensions::SEARCH],
+            notices: &SEARCHED,
+            ..Start::default()
+        },
+    )
+    .await;
+    harness
+        .until(cx, |window, _| row_titles(window) == SEARCHED)
+        .await;
+    let sort = |window: &mut Window| window.find_by_label("정렬").value().map(str::to_owned);
+    // Relevance needs a query: without one the list is newest first.
+    harness.read(cx, |window, _| {
+        assert_eq!(sort(window).as_deref(), Some("게시일 최신순"))
+    });
+    search(&harness, cx, "안내");
+    harness
+        .until(cx, |window, _| {
+            heading_label(window).as_deref() == Some("검색 결과 2")
+        })
+        .await;
+    harness.read(cx, |window, _| {
+        assert_eq!(sort(window).as_deref(), Some("관련도순"))
+    });
+    search(&harness, cx, "");
+    harness
+        .until(cx, |window, _| {
+            heading_label(window).as_deref() == Some("보관된 공지 3")
+        })
+        .await;
+    harness.read(cx, |window, _| {
+        assert_eq!(sort(window).as_deref(), Some("게시일 최신순"))
+    });
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
+async fn a_search_snippet_needs_a_query_and_collapses_its_whitespace(cx: &mut TestAppContext) {
+    const TITLE: &str = "졸업프로젝트 최종 발표회 안내";
+    let harness = Harness::open(
+        cx,
+        Start {
+            page: Page::Search,
+            extensions: &[extensions::NOTICES, extensions::SEARCH],
+            seed: Some(&|store, board| {
+                let mut item = super::notice(0, TITLE);
+                item.body_html =
+                    "<p>1. 발표 일정</p><p>예선 발표: 12월 1일</p><p>3. 유의 사항</p>".into();
+                item.body_text = "1. 발표 일정\n예선 발표: 12월 1일\n\n3. 유의 사항".into();
+                store.upsert_article(board, &item, false).map(drop)
+            }),
+            ..Start::default()
+        },
+    )
+    .await;
+    let about = |window: &mut Window| {
+        row(window, TITLE)
+            .description()
+            .unwrap_or_default()
+            .to_owned()
+    };
+    harness
+        .until(cx, |window, _| row_titles(window) == [TITLE])
+        .await;
+    // Nothing matched, so there is nothing for a snippet to show.
+    harness.read(cx, |window, _| {
+        let about = about(window);
+        assert!(!about.contains("발표 일정"), "{about}");
+    });
+    search(&harness, cx, "발표");
+    harness
+        .until(cx, |window, _| {
+            heading_label(window).as_deref() == Some("검색 결과 1")
+        })
+        .await;
+    harness.read(cx, |window, _| {
+        let about = about(window);
+        assert!(
+            about.ends_with("1. 발표 일정 예선 발표: 12월 1일 3. 유의 사항"),
+            "{about}"
+        );
+    });
     harness.finish(cx).await;
 }
 

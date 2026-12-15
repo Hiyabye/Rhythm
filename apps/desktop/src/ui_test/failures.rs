@@ -176,6 +176,13 @@ async fn a_failed_first_list_read_is_not_an_empty_archive_and_retries(cx: &mut T
             "not an empty archive"
         );
         assert!(window.try_find("list-loading").is_none());
+        // Nothing was read, so there is no count, not a 0.
+        assert_eq!(heading(window).as_deref(), Some("보관된 공지"));
+        // The failure takes the empty state's place, with its retry.
+        let title = window.find("load-error-title");
+        assert_eq!(title.role(), Some(Role::Heading));
+        assert_eq!(title.label(), Some("공지를 불러오지 못했습니다"));
+        assert_eq!(window.find("list-retry").label(), Some("다시 시도"));
     });
     let failed = harness.app.calls_for_test(TestCall::ArchiveQuery);
     harness.app.fail_for_test(TestCall::ArchiveQuery, None);
@@ -184,9 +191,83 @@ async fn a_failed_first_list_read_is_not_an_empty_archive_and_retries(cx: &mut T
         .until(cx, |window, _| row_titles(window) == NOTICES)
         .await;
     harness.read(cx, |window, _| {
-        assert!(window.try_find("list-error").is_none())
+        assert!(window.try_find("list-error").is_none());
+        assert!(window.try_find("load-error-title").is_none());
+        assert_eq!(heading(window).as_deref(), Some("보관된 공지 3"));
     });
     assert!(harness.app.calls_for_test(TestCall::ArchiveQuery) > failed);
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
+async fn only_a_failed_page_read_takes_the_empty_states_place(cx: &mut TestAppContext) {
+    let refused = "로컬 검색을 완료하지 못했습니다.";
+    let summary = "공지 개수를 확인하지 못했습니다.";
+    let (profile, backend, commands) = test_profile(&inbox(&NOTICES), true);
+    backend
+        .app
+        .fail_for_test(TestCall::ArchiveQuery, Some(refused));
+    let harness = Harness::open_unloaded(cx, Page::Inbox, profile, backend, commands);
+    harness.wait_for_snapshot(cx).await;
+    harness
+        .until(cx, |window, _| {
+            window.try_find("load-error-title").is_some()
+        })
+        .await;
+    // The retry's page read waits at the gate while the filters' context
+    // read fails: that error is no failed page read, and it shows at once.
+    let (open, gate) = tokio::sync::watch::channel(false);
+    cx.update(|cx| cx.set_global(crate::archive::ListReadGate(gate)));
+    harness.app.archive().fail_reads_for_test(true, false);
+    harness.read(cx, |window, cx| click(window, "다시 시도", cx));
+    harness
+        .until(cx, |window, _| {
+            window
+                .try_find("list-error")
+                .is_some_and(|alert| alert.label() == Some(summary))
+        })
+        .await;
+    harness.read(cx, |window, _| {
+        assert!(window.try_find("load-error-title").is_none());
+        assert_eq!(heading(window).as_deref(), Some("보관된 공지"));
+    });
+    // The held page read fails too, and takes the empty state's place.
+    harness.app.archive().fail_reads_for_test(false, false);
+    cx.update(|cx| cx.remove_global::<crate::archive::ListReadGate>());
+    open.send(true).expect("the held read still waits");
+    harness
+        .until(cx, |window, _| {
+            window.try_find("load-error-title").is_some()
+        })
+        .await;
+    harness.read(cx, |window, _| {
+        assert_eq!(window.find("list-error").label(), Some(refused));
+    });
+    harness.app.fail_for_test(TestCall::ArchiveQuery, None);
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
+async fn a_failed_reread_keeps_the_rows_and_their_count(cx: &mut TestAppContext) {
+    let refused = "로컬 검색을 완료하지 못했습니다.";
+    let harness = Harness::open(cx, inbox(&NOTICES)).await;
+    harness
+        .until(cx, |window, _| row_titles(window) == NOTICES)
+        .await;
+    harness
+        .app
+        .fail_for_test(TestCall::ArchiveQuery, Some(refused));
+    harness.read(cx, |window, cx| click(window, "목록 새로고침", cx));
+    harness
+        .until(cx, |window, _| window.try_find("list-error").is_some())
+        .await;
+    harness.read(cx, |window, _| {
+        assert_eq!(window.find("list-error").label(), Some(refused));
+        assert_eq!(row_titles(window), NOTICES);
+        assert_eq!(heading(window).as_deref(), Some("보관된 공지 3"));
+        assert!(window.try_find("load-error-title").is_none());
+    });
+    harness.app.fail_for_test(TestCall::ArchiveQuery, None);
     harness.finish(cx).await;
 }
 

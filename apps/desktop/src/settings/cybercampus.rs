@@ -47,6 +47,21 @@ fn status_detail(status: Option<&Status>) -> Option<(String, bool)> {
     Some((text, false))
 }
 
+/// The synced courses, only while a login is saved: an earlier login's
+/// courses stay stored after it is deleted, and listed under "저장된 로그인
+/// 없음" they read as a contradiction.
+fn course_names(status: Option<&Status>) -> Option<String> {
+    let status = status.filter(|status| saved_id(Some(status)).is_some())?;
+    (!status.courses.is_empty()).then(|| {
+        status
+            .courses
+            .iter()
+            .map(|course| course.name.as_str())
+            .collect::<Vec<_>>()
+            .join(" · ")
+    })
+}
+
 fn save_label(busy: bool, saved: bool) -> &'static str {
     if busy {
         "확인하는 중…"
@@ -196,6 +211,11 @@ impl LoginForm {
         this
     }
 
+    /// Whether a login is saved, as last read; false until the first read.
+    pub(super) fn saved(&self) -> bool {
+        saved_id(self.status.as_ref()).is_some()
+    }
+
     fn locked(&self, cx: &App) -> bool {
         self.sources
             .upgrade()
@@ -323,7 +343,7 @@ impl Render for LoginForm {
             &self.id.read(cx).value(),
             self.password.read(cx).text().chars(),
         );
-        let saved = saved_id(self.status.as_ref()).is_some();
+        let saved = self.saved();
         let fields = div()
             .h_flex()
             .items_center()
@@ -389,20 +409,9 @@ impl Render for LoginForm {
                     ),
                 )
             })
-            .when_some(
-                self.status
-                    .as_ref()
-                    .filter(|status| !status.courses.is_empty()),
-                |row, status| {
-                    let names = status
-                        .courses
-                        .iter()
-                        .map(|course| course.name.as_str())
-                        .collect::<Vec<_>>()
-                        .join(" · ");
-                    row.control(detail(names.into(), false, &palette))
-                },
-            );
+            .when_some(course_names(self.status.as_ref()), |row, names| {
+                row.control(detail(names.into(), false, &palette))
+            });
         div()
             .id("cybercampus-login")
             .role(Role::Group)
@@ -423,7 +432,9 @@ impl Render for LoginForm {
 
 #[cfg(test)]
 mod tests {
-    use super::{contains_hangul, save_label, status_detail, validity, LoginMutation, Status};
+    use super::{
+        contains_hangul, course_names, save_label, status_detail, validity, LoginMutation, Status,
+    };
     use rhythm_core::storage::cybercampus::CybercampusCourse;
 
     #[test]
@@ -482,6 +493,33 @@ mod tests {
                 true,
             ))
         );
+    }
+
+    #[test]
+    fn courses_are_listed_only_while_a_login_is_saved() {
+        let course = |name: &str| CybercampusCourse {
+            course_key: name.into(),
+            name: name.into(),
+            year: 2026,
+            term: "2".into(),
+            unread: 0,
+        };
+        let mut status = Status {
+            id: None,
+            rejected: false,
+            courses: vec![course("자료구조"), course("운영체제")],
+        };
+        assert_eq!(course_names(None), None);
+        assert_eq!(course_names(Some(&status)), None);
+        status.id = Some(String::new());
+        assert_eq!(course_names(Some(&status)), None);
+        status.id = Some("20260001".into());
+        assert_eq!(
+            course_names(Some(&status)).as_deref(),
+            Some("자료구조 · 운영체제")
+        );
+        status.courses.clear();
+        assert_eq!(course_names(Some(&status)), None);
     }
 
     #[test]

@@ -27,7 +27,7 @@ fn has_entry(window: &mut Window, day: Date, label: &str) -> bool {
 
 fn day_names(window: &mut Window) -> Vec<String> {
     window
-        .within("week-pane")
+        .within("page")
         .find_all("day-label")
         .iter()
         .map(|node| {
@@ -175,9 +175,7 @@ async fn the_week_lists_seven_days_and_puts_future_notice_dates_in_later(cx: &mu
         rows[3].label().unwrap().to_owned()
     });
     // An ordinary publication row opens its reader and takes focus back.
-    harness.read(cx, |window, cx| {
-        click_in(window, "week-pane", &ordinary, cx)
-    });
+    harness.read(cx, |window, cx| click_in(window, "page", &ordinary, cx));
     harness
         .until(cx, |window, _| {
             window
@@ -199,7 +197,7 @@ async fn the_week_lists_seven_days_and_puts_future_notice_dates_in_later(cx: &mu
             .within("week-later-dates")
             .find_all_by_role(Role::Button);
         let label = later[0].label().unwrap();
-        click_in(window, "week-pane", label, cx);
+        click_in(window, "page", label, cx);
     });
     harness
         .until(cx, |window, _| {
@@ -391,6 +389,177 @@ async fn the_week_rolls_over_at_local_midnight(cx: &mut TestAppContext) {
         assert!(names[6].contains("31일"));
         assert!(names[1..].iter().all(|name| !name.contains("오늘")));
         assert!(!shown(window, "어제의 공지"));
+    });
+    harness.finish(cx).await;
+}
+
+const WEEK_FAILURE: &str = "일부 일정을 불러오지 못했습니다.";
+const WEEK_RETRY: &str = "앞으로 7일 다시 시도";
+
+/// Opens 오늘 with `call` failing from the first read on.
+async fn open_failing(
+    cx: &mut TestAppContext,
+    extensions: &[&str],
+    seed: Seed<'_>,
+    call: rhythm_core::app::TestCall,
+) -> Harness {
+    let start = Start {
+        extensions,
+        seed: Some(seed),
+        ..Start::default()
+    };
+    let (profile, backend, commands) = test_profile(&start, true);
+    backend.app.fail_for_test(call, Some("읽지 못했습니다."));
+    let harness = Harness::open_unloaded(cx, Page::Today, profile, backend, commands);
+    harness.wait_for_snapshot(cx).await;
+    harness
+}
+
+fn week_alert(window: &mut Window) -> bool {
+    window
+        .try_find("week-error")
+        .is_some_and(|node| node.role() == Some(Role::Alert) && node.label() == Some(WEEK_FAILURE))
+}
+
+/// The days that say 일정 없음, as a linked day's status or a plain day's
+/// name.
+fn free_days(window: &mut Window) -> usize {
+    let page = window.within("page");
+    page.find_all("empty-day").len()
+        + page
+            .find_all("day-label")
+            .iter()
+            .filter(|node| node.value().is_some_and(|name| name.ends_with("일정 없음")))
+            .count()
+}
+
+#[gpui_kit::test]
+async fn a_failed_todo_read_never_reads_as_a_free_day_and_retries(cx: &mut TestAppContext) {
+    use rhythm_core::app::TestCall;
+
+    let held = hold_today();
+    let day = held.date;
+    let seed = |store: &Store, _: &str| {
+        seed_todo(store, "장학금 서류", day + 1.days(), false)?;
+        academic_event(store, day + 3.days(), day + 3.days())
+    };
+    let harness = open_failing(
+        cx,
+        &[extensions::WEEK, extensions::CALENDAR],
+        &seed,
+        TestCall::CalendarTodos,
+    )
+    .await;
+    harness.until(cx, |window, _| week_alert(window)).await;
+    harness.read(cx, |window, _| {
+        assert_eq!(free_days(window), 0, "no day claims to be free");
+        // The layers that loaded stay visible.
+        assert!(has_entry(window, day + 3.days(), "학사 중간시험"));
+        assert!(!has_entry(window, day + 1.days(), OPEN_TODO));
+        let retry = window.find_by_label(WEEK_RETRY);
+        assert_eq!(retry.role(), Some(Role::Link));
+    });
+    harness.app.fail_for_test(TestCall::CalendarTodos, None);
+    harness.settle_motion(cx);
+    harness.read(cx, |window, cx| click_in(window, "page", WEEK_RETRY, cx));
+    harness
+        .until(cx, |window, _| {
+            window.try_find("week-error").is_none() && has_entry(window, day + 1.days(), OPEN_TODO)
+        })
+        .await;
+    harness.read(cx, |window, _| {
+        assert!(window
+            .within(format!("week-day-{day}"))
+            .try_find("empty-day")
+            .is_some());
+    });
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
+async fn a_failed_date_read_never_reads_as_a_free_day_and_retries(cx: &mut TestAppContext) {
+    use rhythm_core::app::TestCall;
+
+    let held = hold_today();
+    let day = held.date;
+    let seed = |store: &Store, board: &str| {
+        dated_notice(
+            store,
+            board,
+            1,
+            "장학 신청",
+            day - 1.days(),
+            &format!("장학금 신청 마감: {}까지", written_day(day + 2.days())),
+            true,
+        )
+        .map(drop)
+    };
+    let harness = open_failing(
+        cx,
+        &[extensions::WEEK, extensions::NOTICES],
+        &seed,
+        TestCall::CalendarNoticeDates,
+    )
+    .await;
+    harness.until(cx, |window, _| week_alert(window)).await;
+    harness.read(cx, |window, _| {
+        assert_eq!(day_names(window).len(), 7);
+        assert_eq!(free_days(window), 0, "no day claims to be free");
+        assert!(!has_entry(window, day + 2.days(), "마감 장학 신청"));
+    });
+    harness
+        .app
+        .fail_for_test(TestCall::CalendarNoticeDates, None);
+    harness.settle_motion(cx);
+    harness.read(cx, |window, cx| click_in(window, "page", WEEK_RETRY, cx));
+    harness
+        .until(cx, |window, _| {
+            window.try_find("week-error").is_none()
+                && has_entry(window, day + 2.days(), "마감 장학 신청")
+        })
+        .await;
+    harness.read(cx, |window, _| assert!(free_days(window) > 0));
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
+async fn without_picks_the_week_fills_the_page_at_any_width(cx: &mut TestAppContext) {
+    let harness = Harness::open(
+        cx,
+        Start {
+            extensions: &[
+                extensions::WEEK,
+                extensions::RECOMMENDATIONS,
+                extensions::NOTICES,
+            ],
+            notices: &["학과 공지"],
+            ..Start::default()
+        },
+    )
+    .await;
+    cx.simulate_window_resize(
+        harness.window,
+        gpui_kit::size(gpui_kit::px(1280.), gpui_kit::px(800.)),
+    );
+    ready(&harness, cx).await;
+    harness.read(cx, |window, _| {
+        // With the picks, the week is its own pane beside the page.
+        assert!(window.try_find("week-pane").is_some());
+        assert!(window.within("page").try_find("week-heading").is_none());
+    });
+    harness.core(async |app| {
+        app.settings()
+            .set_extension(extensions::RECOMMENDATIONS, false)
+            .await
+    });
+    harness.reload(cx);
+    harness
+        .until(cx, |window, _| window.try_find("picks-heading").is_none())
+        .await;
+    ready(&harness, cx).await;
+    harness.read(cx, |window, _| {
+        assert!(window.try_find("week-pane").is_none());
+        assert!(window.within("page").try_find("week-heading").is_some());
     });
     harness.finish(cx).await;
 }

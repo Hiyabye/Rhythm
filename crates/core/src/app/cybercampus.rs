@@ -48,6 +48,17 @@ impl Cybercampus<'_> {
         self.read_status()
     }
 
+    /// Stores a login in the in-memory credential store without asking
+    /// eClass, for the app's view tests; refuses the OS credential store.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn save_login_for_test(&self, id: &str, password: &str) -> Result<(), String> {
+        self.0
+            .archive
+            .cybercampus
+            .vault
+            .save_for_test(&credentials::Credentials::new(id, password)?)
+    }
+
     /// Deletes the stored login and the in-memory session. Archived notices
     /// and deadlines stay, like any other source's archive. Never refused
     /// while the extension is off: removing a credential always works.
@@ -67,6 +78,8 @@ impl Cybercampus<'_> {
     }
 
     pub async fn tasks(&self) -> Result<Vec<CybercampusTask>, String> {
+        #[cfg(any(test, feature = "test-support"))]
+        self.0.test_call(super::TestCall::CybercampusTasks)?;
         self.0
             .with_extension(CYBERCAMPUS, Store::cybercampus_tasks)
             .await

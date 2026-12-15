@@ -21,6 +21,14 @@ pub enum TestCall {
     /// `Archive::start`, a source job.
     ArchiveStart,
     ArchiveLocalImage,
+    /// `Calendar::todos`.
+    CalendarTodos,
+    /// `Calendar::notice_dates`.
+    CalendarNoticeDates,
+    /// `Personalization::recommendations`, 오늘's picks.
+    Recommendations,
+    /// `Cybercampus::tasks`.
+    CybercampusTasks,
     FeedStatus,
     FeedSync,
     AiInstall,

@@ -43,6 +43,9 @@ pub(crate) struct Today {
     enabled: Vec<&'static str>,
     clock: Option<ClockFormat>,
     tasks: Option<Arc<[CybercampusTask]>>,
+    /// Whether the window's last read of `tasks` failed, which leaves them
+    /// empty.
+    tasks_failed: bool,
     week_day: Option<Date>,
     week_generation: u64,
     week_load: Option<WeekLoad>,
@@ -80,6 +83,7 @@ impl Today {
             enabled: Vec::new(),
             clock: None,
             tasks: None,
+            tasks_failed: false,
             week_day: None,
             week_generation: 0,
             week_load: None,
@@ -143,6 +147,14 @@ impl Today {
     ) {
         if self.context_error != error {
             self.context_error = error;
+            cx.notify();
+        }
+    }
+
+    /// Whether the window's last read of the shown tasks failed.
+    pub(crate) fn set_tasks_failed(&mut self, failed: bool, cx: &mut Context<Self>) {
+        if self.tasks_failed != failed {
+            self.tasks_failed = failed;
             cx.notify();
         }
     }
@@ -237,24 +249,30 @@ impl Today {
                 async { app.archive().query(query).await },
                 async {
                     if calendar_on {
-                        calendar.todos(&from, &last).await.unwrap_or_default()
+                        calendar.todos(&from, &last).await
                     } else {
-                        Vec::new()
+                        Ok(Vec::new())
                     }
                 },
                 calendar.notice_dates(&from, &later),
             );
-            // Each supplement can fail independently; keep the others visible.
+            // Each layer can fail on its own; keep the others visible, but
+            // never let a failed one pass for a free day.
+            let failed = notices.is_err() || todos.is_err() || dates.is_err();
             Ok(WeekData {
                 notices: notices.map(|page| page.items).unwrap_or_default(),
-                todos,
+                todos: todos.unwrap_or_default(),
                 dates: dates.ok(),
+                failed,
             })
         });
         cx.spawn(async move |this, cx| {
             let load = WeekLoad {
                 day: today,
-                data: task.await.unwrap_or_default(),
+                data: task.await.unwrap_or_else(|_| WeekData {
+                    failed: true,
+                    ..WeekData::default()
+                }),
             };
             let _ = this.update(cx, |this, cx| {
                 if generation != this.week_generation {
@@ -271,6 +289,16 @@ impl Today {
         .detach();
     }
 
+    /// Rereads the week's failed layers. The tasks come from the window's
+    /// context read, whose refresh reloads the week too.
+    fn retry_week(&mut self, cx: &mut Context<Self>) {
+        if self.tasks_failed {
+            cx.emit(TodayEvent::RetryContext);
+        } else {
+            self.load_week(cx);
+        }
+    }
+
     fn load(&mut self, feedback_id: Option<i64>, cx: &mut Context<Self>) {
         if !self.recommendations {
             if let Some(id) = feedback_id {
@@ -280,7 +308,9 @@ impl Today {
         }
         self.generation += 1;
         let generation = self.generation;
-        self.error = None;
+        // The alert, and a 다시 시도 that may hold focus, stay until the
+        // result arrives; one raised meanwhile (a failed feedback) stays.
+        let shown = self.error.clone();
         let task = cx
             .global::<Backend>()
             .run(|app| async move { app.personalization().recommendations(8).await });
@@ -296,6 +326,9 @@ impl Today {
                 }
                 match result {
                     Ok(picks) => {
+                        if this.error == shown {
+                            this.error = None;
+                        }
                         this.picks = Some(picks);
                         let listed = this.picked();
                         if let Some(after) = Removal::settle(&mut this.removal, generation, &listed)

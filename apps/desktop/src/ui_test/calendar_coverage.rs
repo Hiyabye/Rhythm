@@ -32,8 +32,7 @@ impl Drop for TestTime {
     }
 }
 
-/// For calendar tests: the calendar page reads `ZonedDateTime::now()` itself, which
-/// a held clock (below) does not move.
+/// Today on the app clock, for tests that do not hold it (below).
 fn today() -> Date {
     crate::clock::local_now().date()
 }

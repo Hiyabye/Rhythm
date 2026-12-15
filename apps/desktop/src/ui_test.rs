@@ -92,6 +92,9 @@ pub(crate) struct Start<'a> {
     pub(crate) cache_update: bool,
     /// Day from a reminder click before GPUI subscribes to core events.
     pub(crate) reminder_before_listening: Option<&'a str>,
+    /// An eClass login in core's in-memory credential store (never the OS
+    /// one), saved after the extensions are on.
+    pub(crate) cybercampus_login: bool,
 }
 
 impl Default for Start<'_> {
@@ -105,6 +108,7 @@ impl Default for Start<'_> {
             updater: None,
             cache_update: false,
             reminder_before_listening: None,
+            cybercampus_login: false,
         }
     }
 }
@@ -461,6 +465,10 @@ async fn prepare(app: &Rhythm, start: &Start<'_>, onboarded: bool) -> Result<(),
     }
     for id in start.extensions {
         app.settings().set_extension(id, true).await?;
+    }
+    if start.cybercampus_login {
+        app.cybercampus()
+            .save_login_for_test("20260001", "test-password")?;
     }
     if start.notices.is_empty() && start.seed.is_none() {
         return Ok(());

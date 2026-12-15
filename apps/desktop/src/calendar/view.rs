@@ -4,7 +4,7 @@ use super::{
     format::{
         calendar_event_key, calendar_event_meta, calendar_event_todo, day_label,
         keyed_notice_dates, month_weeks, notice_date_meta, reminder_label, reminder_options,
-        shift_month, task_time, task_todo, timed_mark, WEEKDAYS,
+        shift_month, task_meta, task_time, task_todo, timed_mark, WEEKDAYS,
     },
     notice_date_todo, Calendar, CalendarEvent, Form, Layer, TodoPrefill,
 };
@@ -32,7 +32,7 @@ use gpui_kit::{
     prelude::FluentBuilder as _,
     *,
 };
-use jiff::{civil::Date, ToSpan as _, ZonedDateTime};
+use jiff::{civil::Date, ToSpan as _};
 use rhythm_core::storage::calendar::CalendarTodo;
 
 const CELL_LIMIT: usize = 3;
@@ -75,7 +75,7 @@ impl Calendar {
                             .label("오늘")
                             .accessibility_label("오늘로 이동")
                             .on_click(cx.listener(|this, _, window, cx| {
-                                this.select(ZonedDateTime::now().date(), cx);
+                                this.select(clock::local_now().date(), cx);
                                 this.grid_focus.focus(window, cx);
                             })),
                     )
@@ -239,7 +239,7 @@ impl Calendar {
         let entries = items
             .tasks
             .iter()
-            .map(|task| (EntryKind::Task, &task.title, false))
+            .map(|(task, _)| (EntryKind::Task, &task.title, false))
             .chain(
                 items
                     .todos
@@ -471,7 +471,7 @@ impl Calendar {
         let tasks = items
             .tasks
             .iter()
-            .map(|task| {
+            .map(|&(task, state)| {
                 let id = SharedString::from(format!(
                     "task-{}-{}-{}",
                     task.course_key, task.category, task.item_id
@@ -484,10 +484,10 @@ impl Calendar {
                             kind: EntryKind::Task,
                             mark: Some(timed_mark("마감", task_time(task), self.clock)),
                             title: &task.title,
-                            meta: format!("{} · 과제·마감에서 보기", task.course_name),
+                            meta: task_meta(task, state),
                             unread: false,
                         },
-                        open: Some(CalendarEvent::Tasks),
+                        open: Some(CalendarEvent::Tasks(task.into())),
                         preview: Some(Subject::task(task)),
                         prefill: task_todo(task),
                     },
@@ -799,10 +799,7 @@ fn source_row(
         .entry
         .render("calendar-source", palette, open.as_ref())
         .when_some(row.open, |button, event| {
-            button.on_press(cx.listener(move |_, _, _, cx| match event {
-                CalendarEvent::Open(id) => cx.emit(CalendarEvent::Open(id)),
-                CalendarEvent::Tasks => cx.emit(CalendarEvent::Tasks),
-            }))
+            button.on_press(cx.listener(move |_, _, _, cx| cx.emit(event.clone())))
         });
     let entry = match (row.preview, &open) {
         (Some(subject), Some(focus)) => Preview::new(

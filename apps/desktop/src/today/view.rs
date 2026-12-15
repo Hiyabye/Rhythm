@@ -13,7 +13,7 @@ use crate::{
         entry::{EntryKind, EntryRow},
         format::{
             calendar_event_key, calendar_event_meta, keyed_notice_dates, notice_date_meta,
-            task_time, timed_mark,
+            task_meta, task_time, timed_mark,
         },
     },
     clock::ClockFormat,
@@ -85,7 +85,24 @@ impl Render for Today {
                 this.when_some(self.error.clone(), |this, error| {
                     this.section(
                         "today-error-unit",
-                        a11y::alert("today-error", error).text_color(palette.danger),
+                        a11y::alert("today-error", error)
+                            .h_flex()
+                            .flex_wrap()
+                            .items_center()
+                            .gap_3()
+                            .text_color(palette.danger)
+                            .child(
+                                Button::new("today-retry")
+                                    .link()
+                                    .small()
+                                    .label("다시 시도")
+                                    // Apart from the context alert's 다시 시도.
+                                    .accessibility_label("나를 위한 소식 다시 시도")
+                                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                                        this.load(None, cx);
+                                        cx.notify();
+                                    })),
+                            ),
                     )
                 })
                 .when_some(self.picks.as_ref(), |this, picks| {
@@ -98,9 +115,10 @@ impl Render for Today {
                     }
                 })
             })
-            .when(self.week && week_width(window).is_none(), |page| {
-                page.section("today-week", self.week_pane(cx))
-            })
+            .when(
+                self.week && self.side_week_width(window).is_none(),
+                |page| page.section("today-week", self.week_pane(cx)),
+            )
             .into_any_element()
     }
 }
@@ -111,12 +129,19 @@ fn week_width(window: &Window) -> Option<Pixels> {
 }
 
 impl Today {
+    /// The width of the week pane beside the page, or `None` when the week
+    /// belongs in the page: in a narrow window, and without the picks, which
+    /// would leave the page empty.
+    fn side_week_width(&self, window: &Window) -> Option<Pixels> {
+        week_width(window).filter(|_| self.week && self.recommendations)
+    }
+
     pub(crate) fn wide_week(
         &self,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<a11y::RevealScope> {
-        let width = week_width(window).filter(|_| self.week)?;
+        let width = self.side_week_width(window)?;
         let palette = theme::palette(cx);
         Some(a11y::reveal_scope(
             "week-scope",
@@ -501,6 +526,8 @@ impl Today {
         let clock = self.clock.unwrap_or(ClockFormat::Twelve);
         let tasks = self.tasks.as_deref().unwrap_or_default();
         let mut later_dates = data.later_dates(last).peekable();
+        // A day is free only when every layer loaded.
+        let failed = self.tasks_failed || current.is_some_and(|data| data.failed);
 
         div()
             .v_flex()
@@ -524,6 +551,29 @@ impl Today {
                         format::range_note(today, last),
                     )),
             )
+            .when(failed, |pane| {
+                pane.section(
+                    "week-error-unit",
+                    a11y::alert("week-error", "일부 일정을 불러오지 못했습니다.")
+                        .h_flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap_3()
+                        .mt_2()
+                        .text_color(palette.danger)
+                        .child(
+                            Button::new("week-retry")
+                                .link()
+                                .small()
+                                .label("다시 시도")
+                                // Apart from the page's other 다시 시도.
+                                .accessibility_label("앞으로 7일 다시 시도")
+                                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                                    this.retry_week(cx);
+                                })),
+                        ),
+                )
+            })
             .when(current.is_none(), |pane| {
                 pane.section(
                     "week-loading",
@@ -538,7 +588,7 @@ impl Today {
             })
             .children(days.into_iter().map(|day| {
                 let items = data.items(day, &now, tasks, self.calendar);
-                let empty = current.is_some() && items.is_empty();
+                let empty = current.is_some() && !failed && items.is_empty();
                 let id = SharedString::from(format!("week-day-{day}"));
                 let link = Link::Day(day.to_string());
                 let linked = link_target(&link, &self.enabled, &[]).is_some();
@@ -632,7 +682,7 @@ impl Today {
                     kind: EntryKind::Task,
                     mark: Some(timed_mark("마감", task_time(task), clock)),
                     title: &task.title,
-                    meta: format::task_meta(task, state),
+                    meta: task_meta(task, state),
                     unread: false,
                 },
                 TodayEvent::Tasks(task.into()),

@@ -363,7 +363,7 @@ async fn a_week_pane_notice_previews_it(cx: &mut TestAppContext) {
     // The notice published today, not its deadline's entry (also there).
     let entry = |window: &mut Window| {
         window
-            .within("week-pane")
+            .within("page")
             .find_all_by_role(Role::Button)
             .into_iter()
             .find(|button| button.label() == Some(NOTICE))

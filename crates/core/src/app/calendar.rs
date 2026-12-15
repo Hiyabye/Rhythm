@@ -54,6 +54,8 @@ impl Calendar<'_> {
 
     /// Todos dated `from` through `to`, at most 62 days.
     pub async fn todos(&self, from: &str, to: &str) -> Result<Vec<CalendarTodo>, String> {
+        #[cfg(any(test, feature = "test-support"))]
+        self.0.test_call(super::TestCall::CalendarTodos)?;
         let _lease = self.0.operation_gate.shared().await?;
         with_store(&self.0.store, |s| {
             s.calendar_on()?;
@@ -66,6 +68,8 @@ impl Calendar<'_> {
     /// calendar while it is shown. The week pane reads them too, so either
     /// extension opens this.
     pub async fn notice_dates(&self, from: &str, to: &str) -> Result<CalendarNoticeDates, String> {
+        #[cfg(any(test, feature = "test-support"))]
+        self.0.test_call(super::TestCall::CalendarNoticeDates)?;
         let _lease = self.0.operation_gate.shared().await?;
         with_store(&self.0.store, |s| {
             if !s.enabled(CALENDAR)? && !s.enabled(WEEK)? {

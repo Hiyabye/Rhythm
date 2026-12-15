@@ -737,6 +737,8 @@ struct School {
     board_config: Arc<OnceLock<u64>>,
     body_gate: Option<Arc<Notify>>,
     image_gate: Option<Arc<Notify>>,
+    /// Holds every PDF request after the first, which is a retry's.
+    retry_gate: Option<Arc<Notify>>,
     fail_first_body: bool,
     revised: bool,
     files: bool,
@@ -755,6 +757,11 @@ impl School {
                     requests.push(url.to_owned());
                     requests.iter().filter(|seen| seen.as_str() == url).count()
                 };
+                if url == PDF && attempt > 1 {
+                    if let Some(gate) = &school.retry_gate {
+                        wait_for_reply(gate).await?;
+                    }
+                }
                 assert_eq!(
                     request.access,
                     if url == IMAGE {
@@ -1086,6 +1093,63 @@ async fn a_double_clicked_retry_starts_one_download(cx: &mut TestAppContext) {
     std::thread::sleep(Duration::from_millis(300));
     harness.read(cx, |window, _| {
         assert!(window.try_find("reader-error").is_none());
+    });
+    school.assert_requests(&[ROBOTS, BODY, PDF, IMAGE, ROBOTS, PDF]);
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
+async fn a_retry_shows_its_progress_on_its_own_row_only(cx: &mut TestAppContext) {
+    const PDF_RETRYING: &str = "reader-test.pdf 자료 다운로드 중…";
+    const IMAGE_RETRYING: &str = "reader-test.png 자료 다운로드 중…";
+    let gate = Arc::new(Notify::new());
+    let school = School {
+        files: true,
+        fail_files: true,
+        retry_gate: Some(gate.clone()),
+        ..School::default()
+    };
+    let harness = open_feed_notice(cx, &school).await;
+    expect_full_body(&harness, cx).await;
+    harness
+        .until(cx, |window, _| {
+            resource_has_status(window, "reader-test.pdf", "다운로드 실패")
+                && enabled(window, PDF_RETRY)
+                && enabled(window, IMAGE_RETRY)
+        })
+        .await;
+    harness.read(cx, |window, cx| {
+        let retry = window.find_by_label(PDF_RETRY);
+        click_on(window, &retry, cx);
+    });
+    harness
+        .until(cx, |window, _| {
+            school.requests.lock().unwrap().len() >= 6 && shown(window, PDF_RETRYING)
+        })
+        .await;
+    harness.read(cx, |window, _| {
+        // One job runs at a time, so the other row waits without claiming it.
+        assert_eq!(window.find_by_label(PDF_RETRYING).disabled(), Some(true));
+        assert_eq!(window.find_by_label(IMAGE_RETRY).disabled(), Some(true));
+        assert!(!shown(window, IMAGE_RETRYING));
+        assert!(!shown(window, PDF_RETRY));
+    });
+    school.assert_requests(&[ROBOTS, BODY, PDF, IMAGE, ROBOTS, PDF]);
+    // The retry fails too, and its row goes back to 다시 내려받기.
+    gate.notify_one();
+    harness
+        .until(cx, |window, _| {
+            enabled(window, PDF_RETRY) && enabled(window, IMAGE_RETRY)
+        })
+        .await;
+    harness.read(cx, |window, _| {
+        assert!(!shown(window, PDF_RETRYING));
+        assert!(!shown(window, IMAGE_RETRYING));
+        assert!(resource_has_status(
+            window,
+            "reader-test.pdf",
+            "다운로드 실패"
+        ));
     });
     school.assert_requests(&[ROBOTS, BODY, PDF, IMAGE, ROBOTS, PDF]);
     harness.finish(cx).await;

@@ -13,10 +13,11 @@ use crate::{
     clock::{self, ClockFormat},
     dialog, motion,
     reader::archive_error,
+    tasks::TaskKey,
 };
 use format::{
     calendar_event_on, exported, month_weeks, notice_date_on, open_deadlines, reminder_options,
-    task_day, DayItems,
+    task_day, DayItems, DeadlineState,
 };
 use gpui_kit::{
     component::{
@@ -28,7 +29,7 @@ use gpui_kit::{
     App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable as _, ScrollAnchor,
     ScrollHandle, SharedString, Subscription, Window,
 };
-use jiff::{civil, Timestamp, ZonedDateTime};
+use jiff::civil;
 use rhythm_core::{
     app::App as Rhythm,
     storage::{
@@ -42,9 +43,11 @@ use time_field::{Choice, Filter, TimeChanged, TimeField};
 
 const CALENDAR_NAME: &str = "Rhythm-calendar.ics";
 
+#[derive(Clone)]
 pub(crate) enum CalendarEvent {
     Open(i64),
-    Tasks,
+    /// A deadline in the day panel: 과제·마감 reveals its row.
+    Tasks(TaskKey),
 }
 
 impl EventEmitter<CalendarEvent> for Calendar {}
@@ -90,7 +93,7 @@ pub(crate) struct Calendar {
     todos: Vec<CalendarTodo>,
     dates: CalendarNoticeDates,
     tasks: Arc<[CybercampusTask]>,
-    open_tasks: Vec<usize>,
+    open_tasks: Vec<(usize, DeadlineState)>,
     tasks_error: Option<SharedString>,
     generation: u64,
     form_generation: u64,
@@ -126,7 +129,7 @@ pub(crate) struct Calendar {
 
 impl Calendar {
     pub(crate) fn new(scroll: ScrollHandle, cx: &mut Context<Self>) -> Self {
-        let today = ZonedDateTime::now().date();
+        let today = clock::local_now().date();
         Self {
             active: false,
             selected: today,
@@ -252,7 +255,7 @@ impl Calendar {
     }
 
     fn update_open_tasks(&mut self) -> bool {
-        let open = open_deadlines(&self.tasks, Timestamp::now());
+        let open = open_deadlines(&self.tasks, clock::utc_now());
         if open == self.open_tasks {
             return false;
         }
@@ -261,7 +264,7 @@ impl Calendar {
     }
 
     pub(crate) fn tick(&mut self, cx: &mut Context<Self>) {
-        let today = ZonedDateTime::now().date();
+        let today = clock::local_now().date();
         let deadlines_changed = self.update_open_tasks();
         if self.today != today || deadlines_changed {
             self.today = today;
@@ -385,8 +388,8 @@ impl Calendar {
             tasks: self
                 .open_tasks
                 .iter()
-                .map(|&index| &self.tasks[index])
-                .filter(|task| task_day(task) == Some(&day))
+                .map(|&(index, state)| (&self.tasks[index], state))
+                .filter(|(task, _)| task_day(task) == Some(&day))
                 .collect(),
             todos: self.todos.iter().filter(|todo| todo.day == day).collect(),
             events: self
