@@ -44,7 +44,7 @@ pub(super) fn day_label(day: Date) -> String {
 
 #[derive(Default)]
 pub(super) struct DayItems<'a> {
-    pub(super) tasks: Vec<&'a CybercampusTask>,
+    pub(super) tasks: Vec<(&'a CybercampusTask, DeadlineState)>,
     pub(super) todos: Vec<&'a CalendarTodo>,
     pub(super) events: Vec<&'a CalendarEvent>,
     pub(super) dates: Vec<&'a NoticeDate>,
@@ -258,10 +258,6 @@ pub(crate) fn deadline_state(task: &CybercampusTask, now: Timestamp) -> Option<D
     })
 }
 
-pub(super) fn open_deadline(task: &CybercampusTask, now: Timestamp) -> bool {
-    deadline_state(task, now).is_some()
-}
-
 /// A task's real end time, the order deadlines are listed in: a day-only
 /// deadline ends at 23:59:59 KST, after any time that day, so the raw
 /// `due_at` text would list it too early.
@@ -269,13 +265,28 @@ pub(crate) fn due_instant(task: &CybercampusTask) -> Option<Timestamp> {
     task.due_at.as_deref().and_then(kst_instant)
 }
 
-/// The indices of the tasks whose deadline is open at `now`, soonest first.
-pub(super) fn open_deadlines(tasks: &[CybercampusTask], now: Timestamp) -> Vec<usize> {
-    let mut open: Vec<_> = (0..tasks.len())
-        .filter(|&index| open_deadline(&tasks[index], now))
+/// The indices of the tasks whose deadline is open at `now`, with whether
+/// only the late window is left, soonest first.
+pub(super) fn open_deadlines(
+    tasks: &[CybercampusTask],
+    now: Timestamp,
+) -> Vec<(usize, DeadlineState)> {
+    let mut open: Vec<_> = tasks
+        .iter()
+        .enumerate()
+        .filter_map(|(index, task)| deadline_state(task, now).map(|state| (index, state)))
         .collect();
-    open.sort_by_key(|&index| due_instant(&tasks[index]));
+    open.sort_by_key(|&(index, _)| due_instant(&tasks[index]));
     open
+}
+
+/// A deadline's meta line on 오늘 and in the calendar: the course, and
+/// whether only the late window is left.
+pub(crate) fn task_meta(task: &CybercampusTask, state: DeadlineState) -> String {
+    match state {
+        DeadlineState::OnTime => task.course_name.clone(),
+        DeadlineState::Late => format!("{} · 지각 제출 가능", task.course_name),
+    }
 }
 
 pub(crate) fn task_todo(task: &CybercampusTask) -> Option<TodoPrefill> {
@@ -557,24 +568,21 @@ mod tests {
     }
 
     #[test]
-    fn open_deadlines_use_the_late_window_and_end_of_day_kst() {
+    fn deadlines_use_the_late_window_and_end_of_day_kst() {
         let now = "2026-11-28T14:59:59Z".parse::<Timestamp>().unwrap();
         let mut assignment = task("2026-11-28");
-        assert!(open_deadline(&assignment, now));
-        assert!(!open_deadline(
-            &assignment,
-            now + jiff::SignedDuration::from_secs(1)
-        ));
+        assert!(deadline_state(&assignment, now).is_some());
+        assert!(deadline_state(&assignment, now + jiff::SignedDuration::from_secs(1)).is_none());
         assignment.due_at = Some("2026-11-28T19:00".into());
-        assert!(!open_deadline(&assignment, now));
+        assert!(deadline_state(&assignment, now).is_none());
         assignment.late_due_at = Some("2026-11-29T01:00".into());
-        assert!(open_deadline(&assignment, now));
+        assert!(deadline_state(&assignment, now).is_some());
         assert_eq!(task_day(&assignment), Some("2026-11-28"));
         assignment.submitted_at = Some("2026-11-28T12:00".into());
-        assert!(!open_deadline(&assignment, now));
+        assert!(deadline_state(&assignment, now).is_none());
         assignment.submitted_at = None;
         assignment.due_at = None;
-        assert!(!open_deadline(&assignment, now));
+        assert!(deadline_state(&assignment, now).is_none());
     }
 
     #[test]
@@ -589,7 +597,14 @@ mod tests {
             task("2026-11-29T23:00"),
             task("2026-11-27"),
         ];
-        assert_eq!(open_deadlines(&tasks, now), [3, 1, 0]);
+        assert_eq!(
+            open_deadlines(&tasks, now),
+            [
+                (3, DeadlineState::OnTime),
+                (1, DeadlineState::OnTime),
+                (0, DeadlineState::OnTime)
+            ]
+        );
     }
 
     #[test]
@@ -610,7 +625,7 @@ mod tests {
         let event = event("2026-11-28");
         let notice = notice();
         let items = DayItems {
-            tasks: vec![&task],
+            tasks: vec![(&task, DeadlineState::OnTime)],
             todos: todos.iter().collect(),
             events: vec![&event],
             dates: vec![&notice],

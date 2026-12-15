@@ -232,13 +232,6 @@ pub(super) fn week_deadlines(
         .collect()
 }
 
-pub(super) fn task_meta(task: &CybercampusTask, state: DeadlineState) -> String {
-    match state {
-        DeadlineState::OnTime => task.course_name.clone(),
-        DeadlineState::Late => format!("{} · 지각 제출 가능", task.course_name),
-    }
-}
-
 fn week_footnote(show_tasks: bool, calendar: bool, events: bool, all_deadlines: bool) -> String {
     let mut text = String::from("오늘 게시된 공지");
     if show_tasks {
@@ -267,6 +260,7 @@ fn week_footnote(show_tasks: bool, calendar: bool, events: bool, all_deadlines: 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::calendar::format::task_meta;
     use jiff::tz::{Offset, TimeZone};
 
     fn seoul() -> TimeZone {

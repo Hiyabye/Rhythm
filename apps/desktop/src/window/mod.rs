@@ -261,9 +261,7 @@ impl MainWindow {
             window,
             |this, _, event, window, cx| match event {
                 CalendarEvent::Open(id) => this.open_row(*id, a11y::Opener::record(window, cx), cx),
-                CalendarEvent::Tasks => {
-                    this.navigate(Page::Tasks, String::new(), String::new(), cx)
-                }
+                CalendarEvent::Tasks(key) => this.reveal_task(key.clone(), cx),
             },
         );
         let mut this = Self {
