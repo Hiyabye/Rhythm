@@ -2,7 +2,10 @@
 //! dates and badges, its preview link and its own actions.
 
 use super::{
-    format::{deadline_closed, deadline_label, fold_rows, highlight_ranges, one_line, read_state},
+    format::{
+        collapse_whitespace, deadline_closed, deadline_label, fold_rows, highlight_ranges,
+        read_state,
+    },
     ArchiveList, ListEvent,
 };
 use crate::theme::text::Tabular as _;
@@ -237,10 +240,11 @@ impl ArchiveList {
             }
             format!("같은 공지 {}건 · {}", copies.len(), boards.join(", "))
         });
-        // The snippet shows where a search matched, so it needs a query; on
-        // one line, since the body's line breaks would stretch the row.
+        // The snippet shows where a search matched, so it needs a query. The
+        // body's line breaks would stretch the row, so whitespace runs become
+        // single spaces and it is clamped to two lines.
         let snippet = (self.page == Page::Search && !self.query.is_empty())
-            .then(|| one_line(&item.snippet))
+            .then(|| collapse_whitespace(&item.snippet))
             .filter(|snippet| !snippet.is_empty());
         let missing =
             (item.content_status == "missing_resources").then_some("일부 첨부 자료 미저장");

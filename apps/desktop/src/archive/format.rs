@@ -45,8 +45,8 @@ pub(crate) fn last_offset(total: u64) -> u32 {
 }
 
 /// `text` with each run of whitespace, line breaks included, as one space
-/// and none at the ends: a search snippet keeps the body's line breaks.
-pub(crate) fn one_line(text: &str) -> String {
+/// and none at the ends: a search snippet comes with the body's line breaks.
+pub(crate) fn collapse_whitespace(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
@@ -243,13 +243,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_snippet_is_one_line_with_single_spaces() {
+    fn a_snippets_whitespace_collapses_to_single_spaces() {
         assert_eq!(
-            one_line("  1. 발표 일정\n예선 발표:\t12월 1일\r\n\n3.  유의 사항 \u{3000}팀 "),
+            collapse_whitespace(
+                "  1. 발표 일정\n예선 발표:\t12월 1일\r\n\n3.  유의 사항 \u{3000}팀 "
+            ),
             "1. 발표 일정 예선 발표: 12월 1일 3. 유의 사항 팀"
         );
-        assert_eq!(one_line(" \n\t "), "");
-        assert_eq!(one_line("장학금 신청"), "장학금 신청");
+        assert_eq!(collapse_whitespace(" \n\t "), "");
+        assert_eq!(collapse_whitespace("장학금 신청"), "장학금 신청");
     }
 
     #[test]

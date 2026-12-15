@@ -494,7 +494,7 @@ async fn the_sort_select_names_the_order_the_search_page_lists_in(cx: &mut TestA
 }
 
 #[gpui_kit::test]
-async fn a_search_snippet_needs_a_query_and_keeps_to_one_line(cx: &mut TestAppContext) {
+async fn a_search_snippet_needs_a_query_and_collapses_its_whitespace(cx: &mut TestAppContext) {
     const TITLE: &str = "졸업프로젝트 최종 발표회 안내";
     let harness = Harness::open(
         cx,

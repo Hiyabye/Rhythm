@@ -720,10 +720,11 @@ impl Render for ArchiveList {
             })
             .map(|counts| counts.unclassified);
         let has_rows = !self.result.items.is_empty();
-        // A failure before any read succeeded shows in the empty state's
-        // place; a later one is a line above the rows it leaves in place.
-        let first_error = self.error.clone().filter(|_| !self.loaded);
-        let later_error = self.error.clone().filter(|_| self.loaded);
+        // A failed page read before any read succeeded shows in the empty
+        // state's place; any other error is a line above the rows, if any.
+        let first_failure = self.read_failed && !self.loaded;
+        let first_error = self.error.clone().filter(|_| first_failure);
+        let later_error = self.error.clone().filter(|_| !first_failure);
         // Reveal reads focus containment from the previous frame. Keep the
         // unit keys stable when feedback, loading, or the bulk bar comes
         // and goes, so a focused row's unit cannot turn into pagination.
