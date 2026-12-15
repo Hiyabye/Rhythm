@@ -102,6 +102,9 @@ pub(super) struct WeekData {
     pub(super) notices: Vec<DocumentItem>,
     pub(super) todos: Vec<CalendarTodo>,
     pub(super) dates: Option<CalendarNoticeDates>,
+    /// Whether a layer (or the whole read) failed, so a day without
+    /// entries may not be free.
+    pub(super) failed: bool,
 }
 
 pub(super) enum DayEntry<'a> {
@@ -490,6 +493,7 @@ mod tests {
                     end_day: "2026-11-30".into(),
                 }],
             }),
+            failed: false,
         };
         let entries = |calendar| {
             data.items(today, &now, &tasks, calendar)

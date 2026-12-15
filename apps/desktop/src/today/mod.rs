@@ -237,24 +237,30 @@ impl Today {
                 async { app.archive().query(query).await },
                 async {
                     if calendar_on {
-                        calendar.todos(&from, &last).await.unwrap_or_default()
+                        calendar.todos(&from, &last).await
                     } else {
-                        Vec::new()
+                        Ok(Vec::new())
                     }
                 },
                 calendar.notice_dates(&from, &later),
             );
-            // Each supplement can fail independently; keep the others visible.
+            // Each layer can fail on its own; keep the others visible, but
+            // never let a failed one pass for a free day.
+            let failed = notices.is_err() || todos.is_err() || dates.is_err();
             Ok(WeekData {
                 notices: notices.map(|page| page.items).unwrap_or_default(),
-                todos,
+                todos: todos.unwrap_or_default(),
                 dates: dates.ok(),
+                failed,
             })
         });
         cx.spawn(async move |this, cx| {
             let load = WeekLoad {
                 day: today,
-                data: task.await.unwrap_or_default(),
+                data: task.await.unwrap_or_else(|_| WeekData {
+                    failed: true,
+                    ..WeekData::default()
+                }),
             };
             let _ = this.update(cx, |this, cx| {
                 if generation != this.week_generation {

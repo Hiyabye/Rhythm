@@ -565,3 +565,45 @@ async fn today_announces_context_and_recommendation_errors_and_retries(cx: &mut 
         .await;
     harness.finish(cx).await;
 }
+
+#[gpui_kit::test]
+async fn today_retries_failed_picks_from_their_alert(cx: &mut TestAppContext) {
+    use rhythm_core::app::TestCall;
+
+    const PICK_ACTION: &str = "새 장학금 안내 관심 없어요";
+    const FAILURE: &str = "추천을 읽지 못했습니다.";
+    const RETRY: &str = "나를 위한 소식 다시 시도";
+    let start = Start {
+        extensions: &[extensions::NOTICES, extensions::RECOMMENDATIONS],
+        notices: &["새 장학금 안내"],
+        ..Start::default()
+    };
+    let (profile, backend, commands) = test_profile(&start, true);
+    backend
+        .app
+        .fail_for_test(TestCall::Recommendations, Some(FAILURE));
+    let harness = Harness::open_unloaded(cx, Page::Today, profile, backend, commands);
+    harness
+        .until(cx, |window, _| {
+            window.try_find("today-error").is_some_and(|node| {
+                node.role() == Some(Role::Alert) && node.label() == Some(FAILURE)
+            })
+        })
+        .await;
+    harness.read(cx, |window, _| {
+        assert!(window.try_find("today-context-error").is_none());
+        let retry = window.within("today-error").find_by_label(RETRY);
+        assert_eq!(retry.role(), Some(Role::Link));
+    });
+    let reads = harness.app.calls_for_test(TestCall::Recommendations);
+    harness.app.fail_for_test(TestCall::Recommendations, None);
+    harness.settle_motion(cx);
+    harness.read(cx, |window, cx| click_in(window, "page", RETRY, cx));
+    harness
+        .until(cx, |window, _| {
+            shown(window, PICK_ACTION) && window.try_find("today-error").is_none()
+        })
+        .await;
+    assert!(harness.app.calls_for_test(TestCall::Recommendations) > reads);
+    harness.finish(cx).await;
+}

@@ -63,6 +63,8 @@ impl Personalization<'_> {
         &self,
         limit: u32,
     ) -> Result<PersonalizationRecommendations, String> {
+        #[cfg(any(test, feature = "test-support"))]
+        self.0.test_call(super::TestCall::Recommendations)?;
         self.pane(move |s| s.personalization_recommendations(limit))
             .await
     }

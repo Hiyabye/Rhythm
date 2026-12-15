@@ -421,7 +421,7 @@ const WEEK_TASK: &str = "주간 실습 과제";
 
 fn week_link(window: &mut Window, label: &str) -> Option<ElementSnapshot> {
     window
-        .within("week-pane")
+        .within("page")
         .find_all_by_role(Role::Link)
         .into_iter()
         .find(|item| item.label() == Some(label))
@@ -457,7 +457,7 @@ async fn week_overflow_opens_inbox_only_when_the_unfiltered_page_is_shown(cx: &m
         .until(cx, |window, _| week_link(window, OVERFLOW).is_some())
         .await;
     harness.settle_motion(cx);
-    harness.read(cx, |window, cx| click_in(window, "week-pane", OVERFLOW, cx));
+    harness.read(cx, |window, cx| click_in(window, "page", OVERFLOW, cx));
     harness
         .until(cx, |window, _| {
             title(window).as_deref() == Some("받은 소식")
@@ -475,9 +475,9 @@ async fn week_overflow_opens_inbox_only_when_the_unfiltered_page_is_shown(cx: &m
     harness.reload(cx);
     harness
         .until(cx, |window, _| {
-            window.try_find("week-pane").is_some()
+            window.try_find("week-heading").is_some()
                 && window
-                    .within("week-pane")
+                    .within("page")
                     .find_all_by_role(Role::Label)
                     .iter()
                     .any(|note| note.value() == Some(OVERFLOW))
@@ -541,7 +541,7 @@ async fn week_days_open_the_named_calendar_day_by_keyboard_and_mouse(cx: &mut Te
     harness.settle_motion(cx);
     harness.read(cx, |window, cx| {
         assert!(week_link(window, &second_label).is_some());
-        click_in(window, "week-pane", &second_label, cx);
+        click_in(window, "page", &second_label, cx);
     });
     harness
         .until(cx, |window, _| {
@@ -560,7 +560,7 @@ async fn week_days_open_the_named_calendar_day_by_keyboard_and_mouse(cx: &mut Te
     harness.reload(cx);
     harness
         .until(cx, |window, _| {
-            window.try_find("week-pane").is_some()
+            window.try_find("week-heading").is_some()
                 && window
                     .within(format!("week-day-{second}"))
                     .try_find("day-label")
@@ -706,7 +706,7 @@ async fn week_task_opens_its_history_row_with_focus_and_scroll(cx: &mut TestAppC
     harness.read(cx, |window, cx| {
         let row = window.find(week_id);
         assert_eq!(row.role(), Some(Role::Button));
-        click_in(window, "week-pane", row.label().unwrap(), cx);
+        click_in(window, "page", row.label().unwrap(), cx);
     });
     harness
         .until(cx, |window, _| {
