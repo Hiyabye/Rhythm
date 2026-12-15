@@ -221,7 +221,7 @@ async fn background_switches_are_named_by_their_visible_labels(cx: &mut TestAppC
                 "일시 중지",
                 "일시 중지 (새 공지 자동 확인)",
             ),
-            ("notifications-enabled", "알림", "알림"),
+            ("notifications-enabled", "알림", "알림 활성화"),
             ("quiet-hours", "방해 금지 시간", "방해 금지 시간"),
         ] {
             let switch = window.find(id);

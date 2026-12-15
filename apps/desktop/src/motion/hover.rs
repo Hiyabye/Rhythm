@@ -350,13 +350,46 @@ mod tests {
         let instant: Vec<_> = files
             .iter()
             .flat_map(|(path, text)| {
-                text.lines().enumerate().filter_map(move |(index, line)| {
-                    let line = line.trim_start();
-                    (line.starts_with(".hover(|") || line.starts_with(".group_hover("))
-                        .then(|| format!("{path}:{}", index + 1))
-                })
+                text.lines()
+                    .enumerate()
+                    .filter(|(_, line)| instant_hover(line))
+                    .map(move |(index, _)| format!("{path}:{}", index + 1))
             })
             .collect();
         assert!(instant.is_empty(), "instant hover styles: {instant:?}");
+    }
+
+    /// A chained `.group_hover(..)`, or a `.hover(..)` taking a style
+    /// closure (`|s|`, `move |s|`, or one rustfmt moved to the next line).
+    /// `ButtonCustomVariant::hover(color)` sets a color the vendored Button
+    /// eases, so it passes.
+    fn instant_hover(line: &str) -> bool {
+        let line = line.trim();
+        if line.starts_with(".group_hover(") {
+            return true;
+        }
+        line.strip_prefix(".hover(").is_some_and(|rest| {
+            let rest = rest.strip_prefix("move ").unwrap_or(rest).trim_start();
+            rest.is_empty() || rest.starts_with('|')
+        })
+    }
+
+    #[test]
+    fn the_hover_scan_catches_every_closure_spelling() {
+        for line in [
+            "        .hover(|s| s.text_color(color))",
+            "        .hover(move |s| s.bg(color))",
+            "        .hover(",
+            "        .group_hover(group, |s| s.opacity(1.))",
+        ] {
+            assert!(instant_hover(line), "{line}");
+        }
+        for line in [
+            "        .hover(palette.surface.into())",
+            "    !button.contains(\".hover(|this| {\"),",
+            "/// place of an instant `.hover(|s| s.bg(..))`.",
+        ] {
+            assert!(!instant_hover(line), "{line}");
+        }
     }
 }

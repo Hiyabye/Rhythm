@@ -398,7 +398,7 @@ impl ProactivePane {
                                 status,
                             ),
                         )
-                        .accessibility_label("알림")
+                        .accessibility_label("알림 활성화")
                         .on_click(cx.listener(|this, checked: &bool, _, cx| {
                             let enabled = *checked;
                             this.save(move |settings| settings.notifications_enabled = enabled, cx)

@@ -473,7 +473,7 @@ async fn unavailable_notification_permission_cannot_be_requested(cx: &mut TestAp
         ));
         assert_eq!(window.find_by_label(REQUEST).disabled(), Some(true));
         // macOS leaves the switch to the person.
-        assert_ne!(window.find_by_label("알림").disabled(), Some(true));
+        assert_ne!(window.find_by_label("알림 활성화").disabled(), Some(true));
         click_in(window, "page", REQUEST, cx);
     });
     assert!(
@@ -510,7 +510,7 @@ async fn linux_permission_row(cx: &mut TestAppContext, status: Authorization, av
         ));
         assert_eq!(has_label_text(window, UNREACHABLE), !available);
         assert_eq!(
-            window.find_by_label("알림").disabled() == Some(true),
+            window.find_by_label("알림 활성화").disabled() == Some(true),
             !available
         );
     });
