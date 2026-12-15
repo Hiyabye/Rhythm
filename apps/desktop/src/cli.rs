@@ -38,7 +38,8 @@ const IN_OTHER_SESSION: &str =
     "Rhythm이 다른 Windows 세션에서 실행 중이라 이 세션에서는 읽을 수 없습니다. \
 그 세션에서 명령을 실행하거나 Rhythm을 종료한 뒤 다시 시도해 주세요.";
 
-const USAGE: &str = "쓸 수 있는 명령: today, tasks, calendar --from YYYY-MM-DD --to YYYY-MM-DD, \
+pub(crate) const USAGE: &str =
+    "쓸 수 있는 명령: today, tasks, calendar --from YYYY-MM-DD --to YYYY-MM-DD, \
 notices [--since YYYY-MM-DD] [--limit N], notice <번호>, interests, meals, mails [--limit N], \
 mail <번호>, skill";
 
