@@ -390,7 +390,7 @@ impl MainWindow {
                                         .primary()
                                         .small()
                                         .label(label)
-                                        .accessibility_label(format!("{name} 다운로드 및 설치"))
+                                        .accessibility_label(format!("{name} {label}"))
                                         .disabled(busy)
                                         // The only way the setup flow starts a download.
                                         .on_click(cx.listener(

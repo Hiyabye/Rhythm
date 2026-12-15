@@ -8,7 +8,7 @@ use crate::{
     a11y::{self, Press as _},
     fonts,
     icon::{icon, Name},
-    motion::{self, GlideTargetExt as _},
+    motion::{self, GlideTargetExt as _, HoverTextColorExt as _},
     theme::{self, radius, Palette},
 };
 use gpui_kit::{
@@ -288,8 +288,9 @@ pub(crate) fn switch_row(
 }
 
 /// A `<details>` summary (`.manual-update-steps>summary`): a fit-content
-/// toggle with the disclosure marker, `secondary` until hovered. A caller
-/// may restyle it, as 고급 does for `.advanced>summary`.
+/// toggle with the disclosure marker, `secondary` until hovered (an eased
+/// `motion` hover). A caller may restyle it, as 고급 does for
+/// `.advanced>summary`.
 pub(crate) fn disclosure(
     id: &'static str,
     label: impl Into<SharedString>,
@@ -299,28 +300,37 @@ pub(crate) fn disclosure(
 ) -> Stateful<Div> {
     let palette = theme::palette(cx);
     let label = label.into();
+    let group = SharedString::from(format!("disclosure-{id}"));
     div()
         .id(id)
         .tab_index(0)
         .role(Role::Button)
         .aria_label(label.clone())
         .aria_expanded(open)
+        .relative()
         .h_flex()
         .items_center()
-        .gap(px(4.))
         .py(px(2.))
         .rounded(px(4.))
         .cursor_pointer()
         .text_size(px(12.))
         .text_color(palette.secondary)
-        .hover(|summary| summary.text_color(palette.text))
         .focus_visible(|summary| a11y::focus_ring(summary, palette.accent).text_color(palette.text))
-        .child(motion::turning(
-            "disclosure-marker",
-            icon(Name::DisclosureClosed).size(px(10.)),
-            open,
-        ))
-        .child(label)
+        // No fill: the layer only tracks the pointer for the eased text color.
+        .child(motion::hover_layer("hover", transparent_black(), px(4.)).group(group.clone()))
+        .child(
+            div()
+                .h_flex()
+                .items_center()
+                .gap(px(4.))
+                .child(motion::turning(
+                    "disclosure-marker",
+                    icon(Name::DisclosureClosed).size(px(10.)),
+                    open,
+                ))
+                .child(label)
+                .hover_text_color(group, palette.text),
+        )
         .on_press(on_toggle)
 }
 

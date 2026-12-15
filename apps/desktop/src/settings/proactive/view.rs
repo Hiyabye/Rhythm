@@ -210,7 +210,7 @@ impl ProactivePane {
                     Switch::new("close-to-background")
                         .checked(stored.close_to_background)
                         .disabled(busy || !tray)
-                        .accessibility_label("창을 닫아도 백그라운드에서 실행")
+                        .accessibility_label("창을 닫아도 계속 실행")
                         .on_click(cx.listener(|this, checked: &bool, _, cx| {
                             this.set_lifecycle(LifecycleChange::CloseToBackground(*checked), cx)
                         })),
@@ -245,7 +245,7 @@ impl ProactivePane {
                 Switch::new("scheduler-enabled")
                     .checked(scheduler_enabled)
                     .disabled(busy)
-                    .accessibility_label("자동 동기화")
+                    .accessibility_label("새 공지 자동 확인")
                     .on_click(cx.listener(|this, checked: &bool, _, cx| {
                         let enabled = *checked;
                         this.save(
@@ -264,7 +264,7 @@ impl ProactivePane {
                     Switch::new("scheduler-paused")
                         .checked(settings.scheduler_paused)
                         .disabled(busy || !scheduler_enabled)
-                        .accessibility_label("자동 동기화 일시 중지")
+                        .accessibility_label("일시 중지 (새 공지 자동 확인)")
                         .on_click(cx.listener(|this, checked: &bool, _, cx| {
                             let paused = *checked;
                             this.save(move |settings| settings.scheduler_paused = paused, cx)
@@ -398,7 +398,7 @@ impl ProactivePane {
                                 status,
                             ),
                         )
-                        .accessibility_label("알림 활성화")
+                        .accessibility_label("알림")
                         .on_click(cx.listener(|this, checked: &bool, _, cx| {
                             let enabled = *checked;
                             this.save(move |settings| settings.notifications_enabled = enabled, cx)

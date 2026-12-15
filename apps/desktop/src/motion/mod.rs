@@ -25,7 +25,7 @@ pub(crate) use {
     enter::{Enter, EnterExt},
     flip::{flip_list, FlipExt},
     glide::{glide, GlideTarget, GlideTargetExt},
-    hover::{hover_layer, hover_outline, HoverOpacityExt},
+    hover::{hover_layer, hover_outline, HoverOpacityExt, HoverTextColorExt},
     morph::{morph, Morph},
     presence::{presence, Presence},
     settling::settling,

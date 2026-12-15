@@ -1,5 +1,7 @@
-//! Hover highlights and reveals: [`hover_layer`], [`hover_outline`] and
-//! [`HoverOpacityExt::hover_opacity`], each fading in fast and out softly.
+//! Hover highlights and reveals: [`hover_layer`], [`hover_outline`],
+//! [`HoverOpacityExt::hover_opacity`] and
+//! [`HoverTextColorExt::hover_text_color`], each fading in fast and out
+//! softly.
 
 use super::Highlight;
 use gpui_kit::{
@@ -204,26 +206,51 @@ pub(crate) trait HoverOpacityExt: Styled + IntoElement + Sized + 'static {
         group: impl Into<SharedString>,
         rest: f32,
         hover: f32,
-    ) -> HoverOpacity<Self> {
-        HoverOpacity {
+    ) -> HoverEase<Self> {
+        HoverEase {
             group: group.into(),
             element: Some(self),
-            rest,
-            hover,
+            ease: Ease::Opacity { rest, hover },
         }
     }
 }
 
 impl<E: Styled + IntoElement + 'static> HoverOpacityExt for E {}
 
-pub(crate) struct HoverOpacity<E> {
-    group: SharedString,
-    element: Option<E>,
-    rest: f32,
-    hover: f32,
+/// Eases an element's text color with its row's hover layer, in place of an
+/// instant `.hover(|s| s.text_color(..))`.
+pub(crate) trait HoverTextColorExt: Styled + IntoElement + Sized + 'static {
+    /// The inherited text color while the row is not hovered and `hover`
+    /// while it is, easing with the highlight of the [`HoverLayer`] in
+    /// `group`. Starting from the inherited color keeps a parent's own
+    /// state colors, such as its focus color, at rest.
+    fn hover_text_color(
+        self,
+        group: impl Into<SharedString>,
+        hover: impl Into<Hsla>,
+    ) -> HoverEase<Self> {
+        HoverEase {
+            group: group.into(),
+            element: Some(self),
+            ease: Ease::TextColor(hover.into()),
+        }
+    }
 }
 
-impl<E: Styled + IntoElement + 'static> Element for HoverOpacity<E> {
+impl<E: Styled + IntoElement + 'static> HoverTextColorExt for E {}
+
+enum Ease {
+    Opacity { rest: f32, hover: f32 },
+    TextColor(Hsla),
+}
+
+pub(crate) struct HoverEase<E> {
+    group: SharedString,
+    element: Option<E>,
+    ease: Ease,
+}
+
+impl<E: Styled + IntoElement + 'static> Element for HoverEase<E> {
     type RequestLayoutState = AnyElement;
     type PrepaintState = ();
 
@@ -255,13 +282,15 @@ impl<E: Styled + IntoElement + 'static> Element for HoverOpacity<E> {
         if moving {
             window.request_animation_frame();
         }
-        let opacity = self.rest + (self.hover - self.rest) * level;
-        let mut element = self
-            .element
-            .take()
-            .expect("laid out once")
-            .opacity(opacity)
-            .into_any_element();
+        let element = self.element.take().expect("laid out once");
+        let mut element = match self.ease {
+            Ease::Opacity { rest, hover } => element
+                .opacity(rest + (hover - rest) * level)
+                .into_any_element(),
+            Ease::TextColor(hover) => element
+                .text_color(window.text_style().color.blend(hover.opacity(level)))
+                .into_any_element(),
+        };
         (element.request_layout(window, cx), element)
     }
 
@@ -288,5 +317,46 @@ impl<E: Styled + IntoElement + 'static> Element for HoverOpacity<E> {
         cx: &mut App,
     ) {
         element.paint(window, cx);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    /// Every `.rs` file under `dir`, with its path.
+    fn sources(dir: &Path, found: &mut Vec<(String, String)>) {
+        for entry in std::fs::read_dir(dir).expect("reads the source folder") {
+            let path = entry.expect("reads a source entry").path();
+            if path.is_dir() {
+                sources(&path, found);
+            } else if path.extension().is_some_and(|extension| extension == "rs") {
+                let text = std::fs::read_to_string(&path).expect("reads a source file");
+                found.push((path.display().to_string(), text));
+            }
+        }
+    }
+
+    /// AGENTS.md: a hover highlight or reveal eases through `motion`, never
+    /// an instant `.hover()` or `.group_hover()` style (#742).
+    #[test]
+    fn no_view_switches_a_hover_style_instantly() {
+        let mut files = Vec::new();
+        sources(
+            &Path::new(env!("CARGO_MANIFEST_DIR")).join("src"),
+            &mut files,
+        );
+        assert!(files.len() > 50, "found the app's sources");
+        let instant: Vec<_> = files
+            .iter()
+            .flat_map(|(path, text)| {
+                text.lines().enumerate().filter_map(move |(index, line)| {
+                    let line = line.trim_start();
+                    (line.starts_with(".hover(|") || line.starts_with(".group_hover("))
+                        .then(|| format!("{path}:{}", index + 1))
+                })
+            })
+            .collect();
+        assert!(instant.is_empty(), "instant hover styles: {instant:?}");
     }
 }

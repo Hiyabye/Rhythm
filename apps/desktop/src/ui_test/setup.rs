@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::nav::Pane;
+use rhythm_core::storage::intelligence::AiModel;
 
 const WELCOME: &str = "Rhythm에 오신 것을 환영합니다";
 const FEATURES: &str = "사용할 기능 고르기";
@@ -117,6 +118,58 @@ async fn skipping_setup_keeps_the_default_preferences(cx: &mut TestAppContext) {
         after.settings.energy_profile
     );
     assert!(after.extensions.iter().all(|extension| !extension.enabled));
+    harness.finish(cx).await;
+}
+
+/// The install button's name ends with the label it shows (WCAG 2.5.3), so
+/// a failed download is named by its 이어받기.
+#[gpui_kit::test]
+async fn the_model_tile_names_its_install_button_by_its_label(cx: &mut TestAppContext) {
+    let entry = rhythm_core::intelligence::models::catalog()
+        .into_iter()
+        .find(|entry| entry.kind == "embedding")
+        .expect("the catalog offers a classification model");
+    let harness = Harness::open_first_run(cx).await;
+    with_store(harness.app.store_for_test(), |store| {
+        store.ai_upsert_model(&AiModel {
+            id: entry.id.clone(),
+            catalog_id: Some(entry.id.clone()),
+            name: entry.name.clone(),
+            ownership: "managed".into(),
+            kind: entry.kind.clone(),
+            path: format!("models/{}.gguf", entry.sha256),
+            storage_directory: None,
+            sha256: None,
+            expected_sha256: Some(entry.sha256.clone()),
+            expected_bytes: Some(entry.bytes),
+            bytes: 0,
+            source_revision: None,
+            source_filename: None,
+            status: "failed".into(),
+            downloaded_bytes: 0,
+            resume_etag: None,
+            error: None,
+            created_at: String::new(),
+            updated_at: String::new(),
+        })
+    })
+    .expect("seeds the failed download");
+    go(&harness, cx, "다음", FEATURES).await;
+    harness.read(cx, |window, cx| {
+        click_in(window, "setup-flow", "AI 분류 사용 설정", cx)
+    });
+    harness
+        .until(cx, |window, _| {
+            window.find_by_label("AI 분류 사용 설정").checked() == Some(true)
+        })
+        .await;
+    go(&harness, cx, "다음", "공지 분류").await;
+    let resume = format!("{} 이어받기", entry.name);
+    harness.until(cx, |window, _| shown(window, &resume)).await;
+    harness.read(cx, |window, _| {
+        assert_eq!(window.find_by_label(&resume).role(), Some(Role::Button));
+        assert!(!shown(window, &format!("{} 다운로드 및 설치", entry.name)));
+    });
     harness.finish(cx).await;
 }
 

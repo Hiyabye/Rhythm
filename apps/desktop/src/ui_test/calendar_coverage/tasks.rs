@@ -55,7 +55,7 @@ async fn tasks_show_soonest_first_and_keep_history_collapsed(cx: &mut TestAppCon
         assert!(rows[1].label().unwrap().starts_with("과제 나중 과제"));
         assert!(rows[1].description().unwrap().contains("9주차"));
         assert!(!shown(window, HISTORY));
-        assert!(!shown(window, "먼저 할 과제 캘린더에 할 일로 추가"));
+        assert!(!shown(window, "먼저 할 과제 캘린더에 추가"));
     });
     press_button(&harness, cx, &disclosure).await;
     harness.until(cx, |window, _| shown(window, HISTORY)).await;
@@ -125,7 +125,7 @@ async fn an_eclass_deadline_prefills_an_unlinked_todo_with_time_and_course(
         },
     )
     .await;
-    press_button(&harness, cx, "실습 과제 2 캘린더에 할 일로 추가").await;
+    press_button(&harness, cx, "실습 과제 2 캘린더에 추가").await;
     harness
         .until(cx, |window, _| {
             day_selected(window, day) && shown(window, "제목")

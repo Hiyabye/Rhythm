@@ -356,7 +356,7 @@ impl TasksPage {
                             .text_size(px(13.))
                             .text_color(palette.accent)
                             .label("캘린더에 추가")
-                            .accessibility_label(format!("{} 캘린더에 할 일로 추가", task.title))
+                            .accessibility_label(format!("{} 캘린더에 추가", task.title))
                             .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
                                 cx.emit(TasksEvent::Calendar(prefill.clone()));
                             })),

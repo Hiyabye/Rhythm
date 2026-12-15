@@ -59,7 +59,7 @@ impl AiPane {
             (Variant::Installed, Some(model)) => {
                 row = row.detail(installed_line(model, entry)).control(
                     Row::new("새 공지 자동 분류")
-                        .hint(Hint::new("자동 분류", AUTO_HINT))
+                        .hint(Hint::new("새 공지 자동 분류", AUTO_HINT))
                         .control(
                             Switch::new("ai-classification-enabled")
                                 .checked(enabled)

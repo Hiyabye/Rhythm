@@ -187,6 +187,58 @@ async fn quiet_hours_can_be_enabled_and_disabled_without_enabling_notifications(
     harness.finish(cx).await;
 }
 
+/// Voice control users say what they see (WCAG 2.5.3, label in name), so
+/// each switch's name starts with its row's visible label.
+#[gpui_kit::test]
+async fn background_switches_are_named_by_their_visible_labels(cx: &mut TestAppContext) {
+    let harness = settings(cx, Pane::Notifications, &[extensions::PROACTIVE]).await;
+    harness
+        .until(cx, |window, _| {
+            window.try_find("scheduler-paused").is_some()
+                && window.try_find("notifications-enabled").is_some()
+        })
+        .await;
+    harness.read(cx, |window, _| {
+        for (id, visible, name) in [
+            (
+                "close-to-background",
+                "창을 닫아도 계속 실행",
+                "창을 닫아도 계속 실행",
+            ),
+            (
+                "launch-at-login",
+                "로그인 시 자동 시작",
+                "로그인 시 자동 시작",
+            ),
+            ("start-hidden", "로그인 후 창 숨기기", "로그인 후 창 숨기기"),
+            (
+                "scheduler-enabled",
+                "새 공지 자동 확인",
+                "새 공지 자동 확인",
+            ),
+            (
+                "scheduler-paused",
+                "일시 중지",
+                "일시 중지 (새 공지 자동 확인)",
+            ),
+            ("notifications-enabled", "알림", "알림"),
+            ("quiet-hours", "방해 금지 시간", "방해 금지 시간"),
+        ] {
+            let switch = window.find(id);
+            assert_eq!(switch.role(), Some(Role::Switch), "{id}");
+            assert_eq!(switch.label(), Some(name), "{id}");
+            assert!(
+                window
+                    .find_all_by_role(Role::Label)
+                    .iter()
+                    .any(|label| label.value() == Some(visible)),
+                "the row label {visible} is shown"
+            );
+        }
+    });
+    harness.finish(cx).await;
+}
+
 #[cfg(target_os = "macos")]
 #[gpui_kit::test]
 async fn notification_permission_controls_stay_together_at_640_px(cx: &mut TestAppContext) {
