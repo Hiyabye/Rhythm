@@ -409,9 +409,6 @@ impl MainWindow {
         self.summary.as_ref().map_or(0, |summary| summary.trashed)
     }
 
-    /// Whether `page` can stay open: its extension is on (or 휴지통 still
-    /// holds notices), or 받은 소식 is scoped to a subscribed board, which
-    /// keeps it for Cybercampus alone.
     /// Opens 과제·마감 with the task's row focused and scrolled into view,
     /// from a deadline on 오늘 or in the calendar.
     pub(super) fn reveal_task(&mut self, key: TaskKey, cx: &mut Context<Self>) {
@@ -427,6 +424,9 @@ impl MainWindow {
         }
     }
 
+    /// Whether `page` can stay open: its extension is on (or 휴지통 still
+    /// holds notices), or 받은 소식 is scoped to a subscribed board, which
+    /// keeps it for Cybercampus alone.
     pub(super) fn reachable(&self, page: Page) -> bool {
         nav::shown(page, &self.enabled(), self.trashed())
             || (page == Page::Inbox && sidebar::keeps_inbox(&self.scope, &self.sources))
