@@ -153,8 +153,9 @@ pub(crate) struct NoticeReader {
     files: Fetch,
     /// The school's text differed from the feed's when the body came.
     revised: bool,
-    /// A 다시 내려받기 job is running.
-    retrying: bool,
+    /// The resource whose 다시 내려받기 job is running. One job runs at a
+    /// time, so every row's button waits, but only this row says so.
+    retrying: Option<i64>,
     /// A write of the header's controls is running; they wait for it.
     busy: bool,
     /// 관심 있어요 (`interested`) or 관심 없어요 (`not_interested`).
@@ -236,7 +237,7 @@ impl NoticeReader {
             body: Fetch::default(),
             files: Fetch::default(),
             revised: false,
-            retrying: false,
+            retrying: None,
             busy: false,
             interest: None,
             interest_writes: 0,

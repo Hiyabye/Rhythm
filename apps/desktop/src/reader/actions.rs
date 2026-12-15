@@ -314,12 +314,12 @@ impl NoticeReader {
 
     /// 다시 내려받기: a resource job, polled once a second until it ends.
     pub(super) fn retry(&mut self, resource: i64, cx: &mut Context<Self>) {
-        if !self.source_on() || self.retrying || self.files.busy {
+        if !self.source_on() || self.retrying.is_some() || self.files.busy {
             return;
         }
         self.error = None;
         // Set now, so a second click before the reply starts no second job.
-        self.retrying = true;
+        self.retrying = Some(resource);
         cx.notify();
         let task = cx
             .global::<Backend>()
@@ -334,7 +334,7 @@ impl NoticeReader {
                     Ok(status) => this.feedback = Some(archive_error(&status.message)),
                     Err(error) => this.error = Some(archive_error(&error)),
                 }
-                this.retrying = running;
+                this.retrying = running.then_some(resource);
                 if !running {
                     this.load(this.revision(), false, false, cx);
                 }
@@ -360,7 +360,7 @@ impl NoticeReader {
                 }
                 let finished = status.is_ok();
                 let _ = this.update(cx, |this, cx| {
-                    this.retrying = false;
+                    this.retrying = None;
                     match status {
                         Ok(status) => {
                             this.feedback = Some(archive_error(&status.message));
