@@ -56,22 +56,6 @@ enum Read {
     Again,
 }
 
-/// What tells that a sync ended: each account's last good sync and error.
-type SyncStamps = Vec<(i64, Option<String>, Option<String>)>;
-
-fn stamps(accounts: &[MailAccount]) -> SyncStamps {
-    accounts
-        .iter()
-        .map(|account| {
-            (
-                account.id,
-                account.synced_at.clone(),
-                account.last_error.clone(),
-            )
-        })
-        .collect()
-}
-
 /// The listed messages: a folder's, newest first, or a search's.
 #[derive(Default)]
 struct List {
@@ -79,6 +63,9 @@ struct List {
     loading: bool,
     /// The last page came back full, so 더 보기 may find more.
     more: bool,
+    /// A [`Read::Again`] is on its way: 더 보기 waits for it, since its
+    /// cursor would be the last row of the rows it replaces.
+    reloading: bool,
     /// A search came back with its limit: older matches are not shown.
     capped: bool,
 }
@@ -119,11 +106,16 @@ pub(crate) struct MailPage {
     /// The last 새로고침's result, shown for [`NOTICE_FOR`], and each
     /// account that failed with its error.
     sync_notice: Option<SharedString>,
-    sync_errors: Vec<String>,
+    /// Each failed account's id with its line; `None` for a sync that
+    /// failed as a whole.
+    sync_errors: Vec<(Option<i64>, String)>,
     /// Folds `sync_notice` away; replaced by the next one.
     notice_timer: Option<Task<()>>,
     /// An accounts read is on its way, so a tick starts none.
     reading_accounts: bool,
+    /// The error a failed accounts read showed, cleared by the next read
+    /// that succeeds.
+    accounts_failed: Option<String>,
     /// A failed local read.
     error: Option<String>,
     /// Drops the answers of accounts, list and reader reads a newer one
@@ -172,6 +164,7 @@ impl MailPage {
             sync_errors: Vec::new(),
             notice_timer: None,
             reading_accounts: false,
+            accounts_failed: None,
             error: None,
             accounts_generation: 0,
             list_generation: 0,
@@ -245,9 +238,9 @@ impl MailPage {
 
     /// Reads the accounts with their folders and counts; the page opens
     /// on the first account's inbox, and keeps the open folder while it is
-    /// still there. When an account's sync state changed since the last
-    /// read (a sync ended), or with `reload`, the list reads again in
-    /// place.
+    /// still there. When anything about the accounts changed since the
+    /// last read (a sync ended, or stored mail and moved a folder's
+    /// counts), or with `reload`, the list reads again in place.
     fn load_accounts(&mut self, reload: bool, cx: &mut Context<Self>) {
         self.accounts_generation += 1;
         let generation = self.accounts_generation;
@@ -266,6 +259,7 @@ impl MailPage {
                     Ok(accounts) => accounts,
                     // A later read failed: the page keeps what it shows.
                     Err(error) if matches!(this.accounts, Some(Ok(_))) => {
+                        this.accounts_failed = Some(error.clone());
                         this.error = Some(error);
                         cx.notify();
                         return;
@@ -276,8 +270,36 @@ impl MailPage {
                         return;
                     }
                 };
+                if let Some(failed) = this.accounts_failed.take() {
+                    if this.error.as_ref() == Some(&failed) {
+                        this.error = None;
+                        cx.notify();
+                    }
+                }
                 let synced = match &this.accounts {
-                    Some(Ok(shown)) => stamps(shown) != stamps(&accounts),
+                    Some(Ok(shown)) => {
+                        // An account that has synced since (or is gone)
+                        // no longer fails: its line from the last
+                        // 새로고침 goes.
+                        let before = this.sync_errors.len();
+                        this.sync_errors.retain(|(id, _)| {
+                            let Some(id) = id else { return true };
+                            let synced_at = |accounts: &[MailAccount]| {
+                                accounts
+                                    .iter()
+                                    .find(|account| account.id == *id)
+                                    .map(|account| account.synced_at.clone())
+                            };
+                            match synced_at(&accounts) {
+                                Some(now) => synced_at(shown) == Some(now),
+                                None => false,
+                            }
+                        });
+                        if this.sync_errors.len() != before {
+                            cx.notify();
+                        }
+                        *shown != accounts
+                    }
                     _ => false,
                 };
                 let kept = this.folder.filter(|id| {
@@ -312,6 +334,9 @@ impl MailPage {
     /// Reads the folder's newest messages, or the search's
     /// ([`Read`] says how).
     fn load_list(&mut self, read: Read, cx: &mut Context<Self>) {
+        if read == Read::More && self.list.reloading {
+            return;
+        }
         if read != Read::More {
             self.list_generation += 1;
         }
@@ -320,10 +345,14 @@ impl MailPage {
             .then(|| self.list.items.last().map(MailMessageItem::cursor))
             .flatten();
         let search_limit = self.search_limit;
-        // Read again, the folder's rows come back as many as were shown.
-        let page = match read {
-            Read::Again => (self.list.items.len() as u32).clamp(PAGE, MAIL_MAX_PAGE),
-            Read::Fresh | Read::More => PAGE,
+        // Read again, the folder's rows come back as many as were shown,
+        // and one more that says whether 더 보기 still finds any.
+        let (page, ask) = match read {
+            Read::Again => {
+                let shown = (self.list.items.len() as u32).clamp(PAGE, MAIL_MAX_PAGE);
+                (shown, (shown + 1).min(MAIL_MAX_PAGE))
+            }
+            Read::Fresh | Read::More => (PAGE, PAGE),
         };
         let (query, folder) = (self.query.clone(), self.folder);
         if query.is_none() && folder.is_none() {
@@ -334,11 +363,13 @@ impl MailPage {
         let task = cx.global::<Backend>().run(move |app| async move {
             match (query, folder) {
                 (Some(query), _) => app.mail().search(&query, search_limit).await,
-                (None, Some(folder)) => app.mail().messages(folder, before, page).await,
+                (None, Some(folder)) => app.mail().messages(folder, before, ask).await,
                 (None, None) => Ok(Vec::new()),
             }
         });
-        if read != Read::Again {
+        if read == Read::Again {
+            self.list.reloading = true;
+        } else {
             self.list.loading = true;
         }
         if read == Read::Fresh {
@@ -355,11 +386,20 @@ impl MailPage {
                     return;
                 }
                 this.list.loading = false;
+                if read != Read::More {
+                    this.list.reloading = false;
+                }
                 match result {
-                    Ok(items) => {
+                    Ok(mut items) => {
                         // A search reads one page: there is no cursor for
-                        // its order.
-                        this.list.more = !search && items.len() == page as usize;
+                        // its order. At the page cap a reread cannot ask
+                        // for one more, so a full answer may find more.
+                        this.list.more = !search
+                            && items.len() >= page as usize
+                            && (items.len() > page as usize || ask == page);
+                        if !search {
+                            items.truncate(page as usize);
+                        }
                         this.list.capped = search && items.len() == search_limit as usize;
                         if read == Read::Again {
                             this.list.items.clear();
@@ -474,14 +514,17 @@ impl MailPage {
                     Ok(outcome) => {
                         let (notice, errors) = format::sync_result(&outcome);
                         this.show_notice(notice.into(), cx);
-                        this.sync_errors = errors;
+                        this.sync_errors = errors
+                            .into_iter()
+                            .map(|(id, line)| (Some(id), line))
+                            .collect();
                         // The list under an open reader reads again too, so
                         // closing the reader shows the new rows.
                         if matches!(outcome, SyncOutcome::Done { .. }) {
                             this.load_accounts(true, cx);
                         }
                     }
-                    Err(error) => this.sync_errors = vec![archive_error(&error)],
+                    Err(error) => this.sync_errors = vec![(None, archive_error(&error))],
                 }
                 cx.notify();
             });

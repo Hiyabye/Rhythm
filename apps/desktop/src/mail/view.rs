@@ -371,7 +371,7 @@ impl MailPage {
                                 .outline()
                                 .label("더 보기")
                                 .loading(self.list.loading)
-                                .disabled(self.list.loading)
+                                .disabled(self.list.loading || self.list.reloading)
                                 .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                                     this.load_list(Read::More, cx)
                                 })),
@@ -823,7 +823,12 @@ impl MailPage {
         }
         self.folder_focus.prune(window);
         // The sync's result grows in and folds away with the rows below it.
-        let result = (self.sync_notice.clone(), self.sync_errors.clone());
+        let errors: Vec<String> = self
+            .sync_errors
+            .iter()
+            .map(|(_, line)| line.clone())
+            .collect();
+        let result = (self.sync_notice.clone(), errors);
         let shown = (result.0.is_some() || !result.1.is_empty()).then_some(result);
         let sync = motion::presence("mail-sync-presence", shown, window, cx).map(|shown| {
             let (notice, errors) = shown.value.clone();

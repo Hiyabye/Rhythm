@@ -202,17 +202,17 @@ pub(crate) fn synced_line(account: &MailAccount, clock: ClockFormat) -> String {
     }
 }
 
-/// What a finished 새로고침 says, and the accounts that failed with their
-/// Korean errors.
-pub(crate) fn sync_result(outcome: &SyncOutcome) -> (String, Vec<String>) {
+/// What a finished 새로고침 says, and the accounts that failed, by id,
+/// with their Korean errors.
+pub(crate) fn sync_result(outcome: &SyncOutcome) -> (String, Vec<(i64, String)>) {
     match outcome {
         SyncOutcome::AlreadyRunning => (ALREADY_RUNNING.into(), Vec::new()),
         SyncOutcome::Done { accounts } => {
-            let errors: Vec<String> = accounts
+            let errors: Vec<(i64, String)> = accounts
                 .iter()
                 .filter_map(|account| {
                     let error = account.error.as_ref()?;
-                    Some(format!("{}: {error}", account.address))
+                    Some((account.account_id, format!("{}: {error}", account.address)))
                 })
                 .collect();
             let new: usize = accounts.iter().map(|account| account.new_messages).sum();
@@ -416,7 +416,13 @@ mod tests {
             account_sync("b@gmail.com", 0, Some("Gmail 서버에 연결하지 못했습니다.")),
         ]));
         assert_eq!(notice, "새 메일 2통");
-        assert_eq!(errors, ["b@gmail.com: Gmail 서버에 연결하지 못했습니다."]);
+        assert_eq!(
+            errors,
+            [(
+                1,
+                "b@gmail.com: Gmail 서버에 연결하지 못했습니다.".to_owned()
+            )]
+        );
         let (notice, errors) =
             sync_result(&done(vec![account_sync("b@gmail.com", 0, Some("실패"))]));
         assert_eq!(notice, "메일을 받지 못했습니다.");
