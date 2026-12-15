@@ -91,7 +91,7 @@ fn seed_restore(store: &Store, board: &str, root: &std::path::Path) -> Result<()
     })
 }
 
-fn restored_profile(
+pub(super) fn restored_profile(
     populated: bool,
     onboarded: bool,
     extensions: &[&str],

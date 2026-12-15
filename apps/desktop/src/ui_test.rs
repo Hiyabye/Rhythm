@@ -40,6 +40,8 @@ use std::{
 use tokio::runtime::Runtime;
 
 #[cfg(target_os = "macos")]
+mod audit_screenshots;
+#[cfg(target_os = "macos")]
 mod screenshots;
 
 /// How long a test waits for core's answers and the frames they bring; it

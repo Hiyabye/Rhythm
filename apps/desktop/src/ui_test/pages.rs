@@ -5,7 +5,7 @@ use crate::nav::Pane;
 use jiff::{civil::Date, Timestamp, ToSpan as _};
 use rhythm_core::storage::meals::{Meal, MealCell, MealDay, MealStatus, MealWeek};
 
-fn seed_week(store: &Store, _: &str) -> Result<(), String> {
+pub(super) fn seed_week(store: &Store, _: &str) -> Result<(), String> {
     let today = crate::clock::KST.to_datetime(Timestamp::now()).date();
     let monday = today - i64::from(today.weekday().to_monday_zero_offset()).days();
     let meal = |name: &str| Meal {

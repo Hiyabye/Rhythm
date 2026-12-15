@@ -13,10 +13,10 @@ use rhythm_core::{
 };
 use std::sync::atomic::AtomicUsize;
 
-const ADDRESS: &str = "me@naver.com";
+pub(super) const ADDRESS: &str = "me@naver.com";
 const SCHOLARSHIP: &str = "장학금 신청 안내";
 const MEETING: &str = "학생회 회의록";
-const REPORT: &str = "과제 보고서 제출";
+pub(super) const REPORT: &str = "과제 보고서 제출";
 const LARGE: &str = "대용량 자료 공유";
 const SENT: &str = "교수님께 드리는 질문";
 const ADDED: &str = "메일 계정을 추가했습니다. 메일 페이지에서 새로고침하면 메일을 받아 옵니다.";
@@ -73,7 +73,7 @@ fn base64(text: &str) -> String {
 
 /// Naver's folders with the inbox holding four messages (one with an
 /// attachment, one over the 10 MiB cap) and 보낸편지함 one.
-fn naver(login: Login) -> Script {
+pub(super) fn naver(login: Login) -> Script {
     let mut script = Script::accepting(vec![
         entry("", "INBOX"),
         entry("\\Sent", "Sent Messages"),
