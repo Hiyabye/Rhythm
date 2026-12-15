@@ -67,6 +67,8 @@ impl Cybercampus<'_> {
     }
 
     pub async fn tasks(&self) -> Result<Vec<CybercampusTask>, String> {
+        #[cfg(any(test, feature = "test-support"))]
+        self.0.test_call(super::TestCall::CybercampusTasks)?;
         self.0
             .with_extension(CYBERCAMPUS, Store::cybercampus_tasks)
             .await

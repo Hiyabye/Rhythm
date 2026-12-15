@@ -113,6 +113,7 @@ impl MainWindow {
                     Err(error) => (Vec::new(), Some(error)),
                 };
                 this.tasks = tasks.into();
+                this.tasks_failed = error.is_some();
                 let calendar_tasks = this.show_tasks(cybercampus);
                 this.calendar.update(cx, |calendar, cx| {
                     if calendar_tasks {

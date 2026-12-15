@@ -87,6 +87,8 @@ pub(crate) struct MainWindow {
     groups: Vec<SourceGroup>,
     courses: Vec<CybercampusCourse>,
     tasks: Arc<[CybercampusTask]>,
+    /// Whether the last context read failed to read the tasks.
+    tasks_failed: bool,
     /// The last poll of the Cybercampus job and the notice feed.
     sync: Option<SyncStatus>,
     feed: Option<FeedStatus>,
@@ -272,6 +274,7 @@ impl MainWindow {
             groups: Vec::new(),
             courses: Vec::new(),
             tasks: Arc::default(),
+            tasks_failed: false,
             sync: None,
             feed: None,
             scope: String::new(),

@@ -183,9 +183,9 @@ impl MainWindow {
             .summary
             .as_ref()
             .is_some_and(|summary| summary.documents == 0);
-        let tasks = self
-            .show_tasks(enabled.contains(&extensions::CYBERCAMPUS))
-            .then(|| self.tasks.clone());
+        let show_tasks = self.show_tasks(enabled.contains(&extensions::CYBERCAMPUS));
+        let tasks = show_tasks.then(|| self.tasks.clone());
+        let tasks_failed = show_tasks && self.tasks_failed;
         today.update(cx, |today, cx| {
             today.set_context_error(
                 self.context_error
@@ -194,6 +194,7 @@ impl MainWindow {
                     .cloned(),
                 cx,
             );
+            today.set_tasks_failed(tasks_failed, cx);
             today.update_context(
                 &enabled,
                 archive_empty,
