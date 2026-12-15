@@ -1,7 +1,7 @@
 //! Drawing the 메일 page: the toolbar (search and 새로고침), the folder
 //! column, the message list and the reader.
 
-use super::{format, step, Focus, MailEvent, MailPage};
+use super::{format, step, Focus, MailEvent, MailPage, Read};
 use crate::{
     a11y::{self, Press as _},
     clock, dialog, fonts,
@@ -57,9 +57,10 @@ impl MailPage {
         enter
     }
 
-    fn toolbar(&self, cx: &mut Context<Self>) -> Div {
+    fn toolbar(&self, accounts: &[MailAccount], cx: &mut Context<Self>) -> Div {
         let palette = theme::palette(cx);
         let searching = self.query.is_some();
+        let fetched = format::fetched_line(accounts, self.clock);
         div()
             .h_flex()
             .flex_wrap()
@@ -110,6 +111,12 @@ impl MailPage {
                         )
                     }),
             )
+            .children(fetched.map(|line| {
+                a11y::label("mail-fetched", line)
+                    .text_size(px(12.))
+                    .text_color(palette.secondary)
+                    .tabular()
+            }))
             .child(
                 Button::new("mail-refresh")
                     .outline()
@@ -366,7 +373,7 @@ impl MailPage {
                                 .loading(self.list.loading)
                                 .disabled(self.list.loading)
                                 .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                                    this.load_list(true, cx)
+                                    this.load_list(Read::More, cx)
                                 })),
                         ),
                     )
@@ -585,7 +592,8 @@ impl MailPage {
                 )
                 .child(div().flex_1().min_w_0().child(value))
         };
-        let date = item.sent_at.as_deref().unwrap_or(&item.received_at);
+        // The time the list shows and sorts by (#742).
+        let date = item.received_at.as_str();
         div()
             .id("mail-reader")
             .v_flex()
@@ -806,6 +814,10 @@ impl Render for MailPage {
 impl MailPage {
     fn render_page(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let palette = *theme::palette(cx);
+        if std::mem::take(&mut self.clear_field) {
+            self.search
+                .update(cx, |field, cx| field.set_value("", window, cx));
+        }
         if self.open.is_none() {
             self.row_focus.prune(window);
         }
@@ -899,7 +911,10 @@ impl MailPage {
                     }
                 }))
             })
-            .child(a11y::reveal("mail-toolbar-unit", self.toolbar(cx)))
+            .child(a11y::reveal(
+                "mail-toolbar-unit",
+                self.toolbar(&accounts, cx),
+            ))
             .children(sync.map(|sync| a11y::reveal("mail-sync-unit", sync)))
             .children(error.map(|error| a11y::reveal("mail-error-unit", error)))
             .child(

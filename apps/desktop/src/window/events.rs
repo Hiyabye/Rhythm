@@ -142,6 +142,11 @@ impl MainWindow {
                 self.scroll.set_offset(Point::default());
             } else if matches!(&route, Route::Mail) {
                 self.navigate(page, String::new(), String::new(), cx);
+                // A kept page shows the inbox with the new mail; a new one
+                // opens on it anyway.
+                if let Some((mail, _)) = &self.mail {
+                    mail.update(cx, |mail, cx| mail.show_inbox(cx));
+                }
             } else if matches!(&route, Route::Room(_)) {
                 if self.page == Page::Studium && self.reader.is_none() {
                     if let Some((studium, _)) = &self.studium {
