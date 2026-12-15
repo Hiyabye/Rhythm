@@ -240,10 +240,12 @@ async fn cybercampus_pane(cx: &mut TestAppContext, login: bool) -> Harness {
     };
     harness
         .until(cx, |window, _| {
-            window
-                .within("cybercampus-login")
-                .try_find(("row-detail", 0_usize))
-                .is_some_and(|detail| detail.value() == Some(expected))
+            // `within` panics while the pane still shows its loading line.
+            window.try_find("cybercampus-save").is_some()
+                && window
+                    .within("cybercampus-login")
+                    .try_find(("row-detail", 0_usize))
+                    .is_some_and(|detail| detail.value() == Some(expected))
         })
         .await;
     harness
