@@ -486,9 +486,20 @@ async fn shell_error_retries_a_failed_first_snapshot(cx: &mut TestAppContext) {
         // Maintenance is a wait the person started: a status, not an alert.
         let banner = window.find("shell-error");
         assert_eq!(banner.role(), Some(Role::Status));
-        assert_eq!(banner.label(), Some(MAINTENANCE_WAIT));
+        assert_eq!(
+            banner.label(),
+            Some(format!("설정을 불러오지 못했습니다. {MAINTENANCE_WAIT}").as_str())
+        );
         assert!(harness.view.upgrade().unwrap().read(cx).snapshot.is_none());
-        assert!(window.try_find("shell-error-title").is_none());
+        assert_eq!(
+            window.find("shell-error-title").label(),
+            Some("설정을 불러오지 못했습니다"),
+            "the wait still says what to try again"
+        );
+        assert_eq!(
+            window.find("shell-error-detail").value(),
+            Some(MAINTENANCE_WAIT)
+        );
         assert_eq!(window.find("shell-error-retry").label(), Some("다시 시도"));
         // Before anything loads, 다시 시도 is the only way on.
         assert!(window.try_find("shell-error-dismiss").is_none());

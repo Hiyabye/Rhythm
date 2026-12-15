@@ -111,7 +111,7 @@ fn banner(
     id: &'static str,
     tone: Tone,
     label: String,
-    title: Option<(&'static str, SharedString)>,
+    (title_id, title): (&'static str, SharedString),
     [detail_id, detail]: [SharedString; 2],
     actions: Vec<AnyElement>,
     palette: &Palette,
@@ -123,17 +123,11 @@ fn banner(
     };
     let detail_color = if failure {
         palette.danger
-    } else if title.is_some() {
+    } else {
         palette.secondary
-    } else {
-        palette.text
     };
-    // The icon's box is as tall as the first line, so it centres on it.
-    let first_line = if title.is_some() {
-        text::HEADLINE.size * text::HEADLINE.line_height
-    } else {
-        text::BODY.size * text::BODY.line_height
-    };
+    // The icon's box is as tall as the title's line, so it centres on it.
+    let first_line = text::HEADLINE.size * text::HEADLINE.line_height;
     let copy = div()
         .v_flex()
         // Reserves room for the copy when choosing whether the actions fit
@@ -143,9 +137,7 @@ fn banner(
         .flex_basis(px(240.))
         .min_w_0()
         .max_w_full()
-        .when_some(title, |copy, (title_id, title)| {
-            copy.child(text::HEADLINE.apply(a11y::heading(title_id, 2, title)))
-        })
+        .child(text::HEADLINE.apply(a11y::heading(title_id, 2, title)))
         .child(text::BODY.apply(a11y::label(detail_id, detail).text_color(detail_color)));
     div()
         .id(id)
@@ -234,13 +226,14 @@ impl MainWindow {
                     .into_any_element(),
             );
         }
-        // Maintenance the person started is a wait, not a failure.
+        // Maintenance the person started is a wait, not a failure; the
+        // title still says what to try again.
         if reader::is_maintenance(&error.message) {
             return banner(
                 "shell-error",
                 Tone::Status,
-                reader::MAINTENANCE_WAIT.into(),
-                None,
+                format!("{}. {}", error.title, reader::MAINTENANCE_WAIT),
+                ("shell-error-title", error.title.into()),
                 ["shell-error-detail".into(), reader::MAINTENANCE_WAIT.into()],
                 actions,
                 palette,
@@ -251,7 +244,7 @@ impl MainWindow {
             "shell-error",
             Tone::Failure,
             format!("{}. {}", error.title, error.message),
-            Some(("shell-error-title", error.title.into())),
+            ("shell-error-title", error.title.into()),
             ["shell-error-detail".into(), error.message.clone()],
             actions,
             palette,
@@ -295,7 +288,7 @@ impl MainWindow {
             "restore-banner",
             Tone::Status,
             format!("{title}. {detail}"),
-            Some(("restore-banner-title", title.into())),
+            ("restore-banner-title", title.into()),
             ["restore-banner-detail".into(), detail.into()],
             vec![Button::new("restore-banner-dismiss")
                 .link()
@@ -342,7 +335,7 @@ impl MainWindow {
             "update-banner",
             Tone::Status,
             format!("{title}. {detail}"),
-            Some(("update-banner-title", title.into())),
+            ("update-banner-title", title.into()),
             ["update-banner-detail".into(), detail.into()],
             vec![
                 Button::new("update-banner-open")
