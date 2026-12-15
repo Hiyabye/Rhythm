@@ -513,7 +513,9 @@ async fn folders_list_their_messages_and_the_reader_shows_one(cx: &mut TestAppCo
             .description()
             .unwrap_or_default()
             .to_owned();
-        assert!(large.contains("큰 메일"), "{large}");
+        assert!(large.contains("머리글만 저장"), "{large}");
+        // The mark names no reason: a timed-out body is stored the same way (#738).
+        assert!(!large.contains("큰"), "{large}");
     });
     harness.read(cx, |window, cx| click(window, "보낸편지함", cx));
     harness

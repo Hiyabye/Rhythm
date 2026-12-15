@@ -32,8 +32,8 @@ const STACKED_WIDTH: Pixels = px(720.);
 const LOADING: &str = "메일을 불러오는 중입니다…";
 const ATTACHMENT_NOTE: &str =
     "첨부 파일은 메일 서비스에서 내려받을 수 있습니다. Rhythm은 첨부 파일을 받거나 열지 않습니다.";
-const LARGE_NOTE: &str =
-    "메일이 커서 머리글만 저장했습니다. 본문과 첨부 파일은 메일 서비스에서 확인해 주세요.";
+const HEADERS_ONLY_NOTE: &str =
+    "이 메일은 머리글만 저장했습니다. 본문과 첨부 파일은 메일 서비스에서 확인해 주세요.";
 const BODY_LABEL: &str = "메일 본문";
 
 impl MailPage {
@@ -512,7 +512,7 @@ impl MailPage {
                             div()
                                 .text_size(px(11.))
                                 .text_color(palette.secondary)
-                                .child(format::LARGE_MARK),
+                                .child(format::HEADERS_ONLY_MARK),
                         )
                     })
                     .when(!item.snippet.is_empty(), |row| {
@@ -623,7 +623,7 @@ impl MailPage {
                     )),
             )
             .when(item.too_large, |reader| {
-                reader.child(note("mail-large-note", LARGE_NOTE, &palette))
+                reader.child(note("mail-large-note", HEADERS_ONLY_NOTE, &palette))
             })
             .when(!item.too_large, |reader| {
                 reader.child(
