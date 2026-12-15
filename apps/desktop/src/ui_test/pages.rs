@@ -215,6 +215,105 @@ async fn cybercampus_drops_line_breaks_from_a_pasted_password(cx: &mut TestAppCo
     harness.finish(cx).await;
 }
 
+fn subscribe_cybercampus(store: &Store, _: &str) -> Result<(), String> {
+    store.subscribe(rhythm_core::archive::cybercampus::SOURCE_ID, true)
+}
+
+/// The 사이버캠퍼스 pane with its board subscribed, once the login form has
+/// read whether a login is saved (its first detail line).
+async fn cybercampus_pane(cx: &mut TestAppContext, login: bool) -> Harness {
+    let harness = Harness::open(
+        cx,
+        Start {
+            page: Page::Settings(Pane::Cybercampus),
+            extensions: &[extensions::CYBERCAMPUS],
+            seed: Some(&subscribe_cybercampus),
+            cybercampus_login: login,
+            ..Start::default()
+        },
+    )
+    .await;
+    let expected = if login {
+        "20260001 계정 저장됨"
+    } else {
+        "저장된 로그인 없음"
+    };
+    harness
+        .until(cx, |window, _| {
+            // `within` panics while the pane still shows its loading line.
+            window.try_find("cybercampus-save").is_some()
+                && window
+                    .within("cybercampus-login")
+                    .try_find(("row-detail", 0_usize))
+                    .is_some_and(|detail| detail.value() == Some(expected))
+        })
+        .await;
+    harness
+}
+
+#[gpui_kit::test]
+async fn cybercampus_jobs_wait_for_a_saved_login(cx: &mut TestAppContext) {
+    let harness = cybercampus_pane(cx, false).await;
+    harness.read(cx, |window, _| {
+        // Subscribed and idle, as in the next test: only the missing login
+        // holds them back.
+        assert_eq!(window.find("collect-refresh").disabled(), Some(true));
+        assert_eq!(window.find("collect-resources").disabled(), Some(true));
+    });
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
+async fn cybercampus_jobs_start_with_a_saved_login(cx: &mut TestAppContext) {
+    let harness = cybercampus_pane(cx, true).await;
+    harness
+        .until(cx, |window, _| enabled(window, "새로고침"))
+        .await;
+    harness.read(cx, |window, _| {
+        assert_ne!(window.find("collect-refresh").disabled(), Some(true));
+        assert_ne!(window.find("collect-resources").disabled(), Some(true));
+    });
+    // Never press them: a job would reach for eClass.
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
+async fn the_empty_tasks_page_opens_the_cybercampus_pane(cx: &mut TestAppContext) {
+    let harness = Harness::open(
+        cx,
+        Start {
+            page: Page::Tasks,
+            extensions: &[extensions::CYBERCAMPUS],
+            ..Start::default()
+        },
+    )
+    .await;
+    harness
+        .until(cx, |window, _| {
+            window.try_find("tasks-empty-title").is_some()
+        })
+        .await;
+    harness.settle_motion(cx);
+    harness.read(cx, |window, cx| {
+        let button = window.find("tasks-settings");
+        assert_eq!(button.role(), Some(Role::Button));
+        assert_eq!(button.label(), Some("사이버캠퍼스 설정 열기"));
+        click(window, "사이버캠퍼스 설정 열기", cx);
+    });
+    harness
+        .until(cx, |window, _| {
+            window.try_find("cybercampus-save").is_some()
+        })
+        .await;
+    harness.read(cx, |window, _| {
+        assert!(window.try_find("tasks-settings").is_none());
+        let title = window.find("settings-pane-title");
+        assert!(focused(title.clone()));
+        assert_eq!(title.label(), Some("사이버캠퍼스"));
+    });
+    harness.finish(cx).await;
+}
+
 #[gpui_kit::test]
 async fn studium_opens_with_targets_and_automatic_checks_off(cx: &mut TestAppContext) {
     let harness = studium(cx).await;
