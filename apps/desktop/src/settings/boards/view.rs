@@ -139,7 +139,8 @@ impl SourcesPane {
     fn collect_bar(&self, sources: &[&SourceInfo], look: Look, cx: &mut Context<Self>) -> Div {
         let palette = look.palette;
         let count = subscribed(sources).len();
-        let none = count == 0;
+        // Both jobs sign in to eClass with the saved login.
+        let blocked = look.locked || count == 0 || !self.login_saved;
         let running = self.status.as_ref().filter(|status| status.running);
         let line = match running {
             Some(status) => Some(running_label(status, sources)),
@@ -157,7 +158,7 @@ impl SourcesPane {
                     .primary()
                     .small()
                     .label("새로고침")
-                    .disabled(look.locked || none)
+                    .disabled(blocked)
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                         this.start_subscribed(SyncMode::Refresh, cx)
                     })),
@@ -167,7 +168,7 @@ impl SourcesPane {
                     .outline()
                     .small()
                     .label("자료 모두 내려받기")
-                    .disabled(look.locked || none)
+                    .disabled(blocked)
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                         this.start_subscribed(SyncMode::Resources, cx)
                     })),
@@ -1080,6 +1081,17 @@ impl Render for SourcesPane {
                             let login = cx.new(|cx| LoginForm::new(&sources, window, cx));
                             cx.subscribe(&login, |_, _, event: &LoginEvent, cx| {
                                 cx.emit(BoardsEvent::Notice(event.0.clone()));
+                            })
+                            .detach();
+                            // Redraws only on a change: the form observes
+                            // this pane, so an unconditional notify would
+                            // bounce between the two for ever.
+                            cx.observe(&login, |this, login, cx| {
+                                let saved = login.read(cx).saved();
+                                if this.login_saved != saved {
+                                    this.login_saved = saved;
+                                    cx.notify();
+                                }
                             })
                             .detach();
                             login
