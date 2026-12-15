@@ -19,7 +19,7 @@ use std::path::Path;
 pub(super) const DAY: Date = jiff::civil::date(2026, 10, 1);
 pub(super) const SCHOLARSHIP: &str = "2026학년도 2학기 교내 장학금 신청 안내";
 const HACKATHON: &str = "교내 AI 해커톤 참가팀 모집";
-pub(super) const TASK: &str = "연결 리스트 구현 과제";
+const TASK: &str = "연결 리스트 구현 과제";
 const SUBMITTED: &str = "이진 트리 실습";
 
 // Source, title, board category, body, and feed classification.

@@ -12,7 +12,7 @@ use super::{
     banners::restored_profile,
     mail::{naver, ADDRESS, REPORT},
     pages::seed_week,
-    screenshots::{headless, seed_with, try_wait, ResetScreenshotTime, DAY, SCHOLARSHIP, TASK},
+    screenshots::{headless, seed_with, try_wait, ResetScreenshotTime, DAY, SCHOLARSHIP},
     studium::{common, detail, script, source_clock, COMMON, LOYOLA},
     *,
 };
@@ -127,6 +127,13 @@ const LONG: &str = "2026학년도 2학기 졸업프로젝트 최종 발표회 �
 const GUIDE: &str = "졸업프로젝트_발표회_안내.pdf";
 const FORM: &str = "결과물_제출_양식.hwp";
 const ACADEMIC_BOARD: &str = "sogang-academic";
+/// The day of the saved scholarship notice's deadline (`seed_with` writes it
+/// five days after `DAY`), which also holds the todo. The calendar shows
+/// Cybercampus deadlines only while they are open by the system clock, so
+/// the seeded tasks, due in October 2026, never appear there; a saved
+/// notice's dates always do.
+const DEADLINE_DAY: jiff::civil::Date = jiff::civil::date(2026, 10, 6);
+const TODO: &str = "졸업프로젝트 팀 회의";
 
 const PANES: [(Pane, &str); 10] = [
     (Pane::Extensions, "extensions"),
@@ -612,8 +619,8 @@ fn seed_populated(store: &Store, data: &Path) -> Result<(), String> {
     store.trash_documents(&[trashed_one, trashed_two])?;
     store
         .calendar_create_todo(&TodoInput {
-            title: "졸업프로젝트 팀 회의".into(),
-            day: (DAY + 1.days()).to_string(),
+            title: TODO.into(),
+            day: DEADLINE_DAY.to_string(),
             time: Some("19:00".into()),
             memo: "발표 자료 초안 검토".into(),
             ..TodoInput::default()
@@ -735,11 +742,11 @@ fn calendar(
     };
     if let Some(selected) = selected {
         if shown_month {
-            let next = (DAY + 1.days()).to_string();
-            session.act(calendar, |window, cx| window.click(next, cx));
+            let day = DEADLINE_DAY.to_string();
+            session.act(calendar, |window, cx| window.click(day, cx));
             session.park_pointer(calendar);
             if session.shot(shots, calendar, selected, |window| {
-                task_row(window).is_some()
+                deadline_row(window).is_some() && todo_shown(window)
             }) {
                 hover_preview(session, shots, calendar);
             } else {
@@ -798,9 +805,18 @@ fn show_fixed_month(session: &mut Session, handle: AnyWindowHandle) -> bool {
     false
 }
 
-/// The day panel's row of [`TASK`], labelled with its deadline mark.
-fn task_row(window: &mut Window) -> Option<ElementSnapshot> {
-    let suffix = format!(" {TASK}");
+/// The todo's row in the day panel, named with its time first.
+fn todo_shown(window: &mut Window) -> bool {
+    window
+        .find_all_by_role(Role::ListItem)
+        .iter()
+        .any(|row| row.label().is_some_and(|label| label.ends_with(TODO)))
+}
+
+/// The day panel's row of the saved scholarship notice's deadline,
+/// labelled with its mark.
+fn deadline_row(window: &mut Window) -> Option<ElementSnapshot> {
+    let suffix = format!(" {SCHOLARSHIP}");
     window
         .within("page")
         .find_all_by_role(Role::Button)
@@ -810,7 +826,7 @@ fn task_row(window: &mut Window) -> Option<ElementSnapshot> {
 
 fn hover_preview(session: &mut Session, shots: &mut Shots, handle: AnyWindowHandle) {
     session.act(handle, |window, cx| {
-        if let Some(row) = task_row(window) {
+        if let Some(row) = deadline_row(window) {
             window.pointer_move(row.bounds().center(), None, cx);
         }
     });
