@@ -526,6 +526,8 @@ impl Today {
         let clock = self.clock.unwrap_or(ClockFormat::Twelve);
         let tasks = self.tasks.as_deref().unwrap_or_default();
         let mut later_dates = data.later_dates(last).peekable();
+        // A day is free only when every layer loaded.
+        let failed = self.tasks_failed || current.is_some_and(|data| data.failed);
 
         div()
             .v_flex()
@@ -549,7 +551,7 @@ impl Today {
                         format::range_note(today, last),
                     )),
             )
-            .when(current.is_some_and(|data| data.failed), |pane| {
+            .when(failed, |pane| {
                 pane.section(
                     "week-error-unit",
                     a11y::alert("week-error", "일부 일정을 불러오지 못했습니다.")
@@ -567,7 +569,7 @@ impl Today {
                                 // Apart from the page's other 다시 시도.
                                 .accessibility_label("앞으로 7일 다시 시도")
                                 .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                                    this.load_week(cx);
+                                    this.retry_week(cx);
                                 })),
                         ),
                 )
@@ -586,8 +588,7 @@ impl Today {
             })
             .children(days.into_iter().map(|day| {
                 let items = data.items(day, &now, tasks, self.calendar);
-                // A day is free only when every layer loaded.
-                let empty = current.is_some_and(|data| !data.failed) && items.is_empty();
+                let empty = current.is_some() && !failed && items.is_empty();
                 let id = SharedString::from(format!("week-day-{day}"));
                 let link = Link::Day(day.to_string());
                 let linked = link_target(&link, &self.enabled, &[]).is_some();

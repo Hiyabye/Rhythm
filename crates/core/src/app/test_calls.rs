@@ -27,6 +27,8 @@ pub enum TestCall {
     CalendarNoticeDates,
     /// `Personalization::recommendations`, 오늘's picks.
     Recommendations,
+    /// `Cybercampus::tasks`.
+    CybercampusTasks,
     FeedStatus,
     FeedSync,
     AiInstall,

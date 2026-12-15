@@ -1,7 +1,7 @@
 use super::{
-    click, click_in, open_core, open_page, prepare, settle, shown, test_profile, test_runtime,
-    title, with_store, App, Backend, Harness, Page, Profile, Role, Start, Store, TestAppContext,
-    Window, WAIT,
+    click, click_in, focused, open_core, open_page, prepare, settle, shown, test_profile,
+    test_runtime, title, with_store, App, Backend, Harness, Page, Profile, Role, Start, Store,
+    TestAppContext, Window, WAIT,
 };
 use gpui_kit::test::TestWindowExt as _;
 use rhythm_core::{extensions, storage::intelligence::AiModel};
@@ -594,6 +594,35 @@ async fn today_retries_failed_picks_from_their_alert(cx: &mut TestAppContext) {
         assert!(window.try_find("today-context-error").is_none());
         let retry = window.within("today-error").find_by_label(RETRY);
         assert_eq!(retry.role(), Some(Role::Link));
+    });
+    // A retry that fails again keeps the alert and the focused 다시 시도.
+    let reads = harness.app.calls_for_test(TestCall::Recommendations);
+    harness.settle_motion(cx);
+    harness.read(cx, |window, _| window.activate_window());
+    for _ in 0..40 {
+        if harness.read(cx, |window, _| {
+            focused(window.within("today-error").find_by_label(RETRY))
+        }) {
+            break;
+        }
+        harness.press(cx, "tab");
+    }
+    harness.read(cx, |window, _| {
+        assert!(focused(window.within("today-error").find_by_label(RETRY)))
+    });
+    harness.press(cx, "enter");
+    harness
+        .until(cx, |window, _| {
+            harness.app.calls_for_test(TestCall::Recommendations) > reads
+                && window.try_find("today-error").is_some()
+        })
+        .await;
+    // Let the failed read's result land.
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    cx.run_until_parked();
+    harness.read(cx, |window, _| {
+        assert!(window.try_find("today-error").is_some());
+        assert!(focused(window.within("today-error").find_by_label(RETRY)));
     });
     let reads = harness.app.calls_for_test(TestCall::Recommendations);
     harness.app.fail_for_test(TestCall::Recommendations, None);

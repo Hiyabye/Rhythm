@@ -750,3 +750,57 @@ async fn week_task_opens_its_history_row_with_focus_and_scroll(cx: &mut TestAppC
     });
     harness.finish(cx).await;
 }
+
+#[gpui_kit::test]
+async fn a_failed_task_read_never_reads_as_a_free_week_and_retries_the_context(
+    cx: &mut TestAppContext,
+) {
+    use rhythm_core::app::TestCall;
+
+    const RETRY: &str = "앞으로 7일 다시 시도";
+    let day = today() + 2.days();
+    let seed = |store: &Store, _: &str| seed_week_task(store, day);
+    let start = Start {
+        extensions: &[extensions::WEEK, extensions::CYBERCAMPUS],
+        seed: Some(&seed),
+        ..Start::default()
+    };
+    let (profile, backend, commands) = test_profile(&start, true);
+    backend
+        .app
+        .fail_for_test(TestCall::CybercampusTasks, Some("과제를 읽지 못했습니다."));
+    let harness = Harness::open_unloaded(cx, Page::Today, profile, backend, commands);
+    harness.wait_for_snapshot(cx).await;
+    let week_id = "week-task-course-report-target";
+    harness
+        .until(cx, |window, _| {
+            window.try_find("week-loading").is_none()
+                && window.try_find("week-error").is_some_and(|node| {
+                    node.role() == Some(Role::Alert)
+                        && node.label() == Some("일부 일정을 불러오지 못했습니다.")
+                })
+        })
+        .await;
+    harness.read(cx, |window, _| {
+        let page = window.within("page");
+        assert!(page.find_all("empty-day").is_empty());
+        let names = page.find_all("day-label");
+        assert_eq!(names.len(), 7);
+        assert!(names
+            .iter()
+            .all(|name| !name.value().unwrap().ends_with("일정 없음")));
+        assert!(window.try_find(week_id).is_none());
+        assert!(window.try_find("today-context-error").is_none());
+    });
+    let reads = harness.app.calls_for_test(TestCall::CybercampusTasks);
+    harness.app.fail_for_test(TestCall::CybercampusTasks, None);
+    harness.settle_motion(cx);
+    harness.read(cx, |window, cx| click_in(window, "page", RETRY, cx));
+    harness
+        .until(cx, |window, _| {
+            window.try_find("week-error").is_none() && window.try_find(week_id).is_some()
+        })
+        .await;
+    assert!(harness.app.calls_for_test(TestCall::CybercampusTasks) > reads);
+    harness.finish(cx).await;
+}
