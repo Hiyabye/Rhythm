@@ -146,13 +146,19 @@ impl MainWindow {
 
     /// Every two seconds: the Cybercampus job and the notice feed. The sync
     /// line follows them, and a finished job or sync rereads the sidebar and
-    /// the list.
+    /// the list. The 메일 page, while it shows, checks for a finished mail
+    /// sync.
     pub(super) async fn poll(this: WeakEntity<Self>, cx: &mut AsyncApp) {
         loop {
             cx.background_executor().timer(Duration::from_secs(2)).await;
             let Ok(request) = this.update(cx, |this, cx| {
                 if this.page == Page::Calendar {
                     this.calendar.update(cx, |calendar, cx| calendar.tick(cx));
+                }
+                // A sync the page did not start (the automatic one) shows
+                // once it ends.
+                if let (Page::Mail, None, Some((mail, _))) = (this.page, &this.reader, &this.mail) {
+                    mail.update(cx, |mail, cx| mail.tick(cx));
                 }
                 if this.reader.is_none() {
                     if let Some((today, _)) = &this.today {

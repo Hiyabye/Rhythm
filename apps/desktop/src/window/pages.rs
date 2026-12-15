@@ -291,9 +291,15 @@ impl MainWindow {
         page.update(cx, |page, cx| page.set_context(notices, clock, cx));
     }
 
+    /// The 메일 page stays while `email` is on, so leaving and coming back
+    /// keeps its folder, search and open message; it is made when first
+    /// shown.
     pub(super) fn sync_mail(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.page != Page::Mail || self.snapshot.is_none() || self.reader.is_some() {
+        if self.snapshot.is_some() && !self.enabled().contains(&extensions::EMAIL) {
             self.mail = None;
+            return;
+        }
+        if self.page != Page::Mail || self.snapshot.is_none() || self.reader.is_some() {
             return;
         }
         let clock = self.clock();
@@ -325,8 +331,11 @@ impl MainWindow {
         if page != Page::Meals {
             self.meals = None;
         }
-        if page != Page::Mail {
-            self.mail = None;
+        if page == Page::Mail && self.page != Page::Mail {
+            // Back on a kept page: whatever synced meanwhile shows.
+            if let Some((mail, _)) = &self.mail {
+                mail.update(cx, |mail, cx| mail.tick(cx));
+            }
         }
         self.page = page;
         self.notice = None;

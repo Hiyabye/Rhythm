@@ -590,7 +590,7 @@ async fn refresh_syncs_and_says_when_a_sync_already_runs(cx: &mut TestAppContext
     harness
         .until(cx, |window, _| {
             // The inbox's four and 보낸편지함's one.
-            label_of(window, "mail-sync-result").as_deref() == Some("새 메일 5통을 받았습니다.")
+            label_of(window, "mail-sync-result").as_deref() == Some("새 메일 5통")
                 && subjects(window).len() == 4
         })
         .await;
@@ -767,7 +767,7 @@ async fn a_sync_under_the_reader_shows_its_rows_after_escape(cx: &mut TestAppCon
     harness.read(cx, |window, cx| click_in(window, "page", "새로고침", cx));
     harness
         .until(cx, |window, _| {
-            label_of(window, "mail-sync-result").as_deref() == Some("새 메일 1통을 받았습니다.")
+            label_of(window, "mail-sync-result").as_deref() == Some("새 메일 1통")
         })
         .await;
     // Focus is on 새로고침, outside the reader: Escape still leaves it.
@@ -815,5 +815,322 @@ async fn a_search_at_its_limit_says_older_matches_are_left_out(cx: &mut TestAppC
             Some("최근 2통만 보여 줍니다. 검색어를 더 자세히 입력해 주세요.")
         );
     });
+    harness.finish(cx).await;
+}
+
+/// Puts one more message into the scripted inbox.
+fn arrives(script: &Script, uid: u32, subject: &str) {
+    script.mailboxes.change("INBOX", |inbox| {
+        inbox.messages.push(Message::new(
+            uid,
+            today(),
+            plain(subject, "n@naver.com", "새 메일"),
+        ));
+    });
+}
+
+#[gpui_kit::test]
+async fn a_sync_the_page_did_not_start_shows_on_the_open_page(cx: &mut TestAppContext) {
+    let script = naver(Login::Accept);
+    let (harness, _) = open(cx, script.clone()).await;
+    seed(&harness, true);
+    go(&harness, cx, Page::Mail);
+    harness
+        .until(cx, |window, _| subjects(window).len() == 4)
+        .await;
+    const NEW: &str = "자동으로 받은 메일";
+    arrives(&script, 8, NEW);
+    // As the automatic sync does: through core, not the page.
+    harness.core(async |app| app.mail().sync(None).await);
+    harness
+        .until(cx, |window, _| {
+            subjects(window).first().map(String::as_str) == Some(NEW)
+        })
+        .await;
+    harness.read(cx, |window, _| {
+        assert_eq!(subjects(window).len(), 5);
+        assert_eq!(
+            window
+                .within("mail-folders")
+                .find_by_label("받은편지함")
+                .selected(),
+            Some(true)
+        );
+    });
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
+async fn a_new_mail_click_on_the_open_page_shows_the_inbox_again(cx: &mut TestAppContext) {
+    let script = naver(Login::Accept);
+    let (harness, _) = open(cx, script.clone()).await;
+    seed(&harness, true);
+    go(&harness, cx, Page::Mail);
+    harness
+        .until(cx, |window, _| subjects(window).len() == 4)
+        .await;
+    harness.read(cx, |window, cx| click(window, "보낸편지함", cx));
+    harness
+        .until(cx, |window, _| subjects(window) == [SENT])
+        .await;
+    const NEW: &str = "알림으로 온 메일";
+    arrives(&script, 8, NEW);
+    harness.core(async |app| app.mail().sync(None).await);
+    harness.app.mail().click_notification_for_test();
+    harness
+        .until(cx, |window, _| {
+            window
+                .within("mail-folders")
+                .find_by_label("받은편지함")
+                .selected()
+                == Some(true)
+                && subjects(window).len() == 5
+                && subjects(window).iter().any(|subject| subject == NEW)
+        })
+        .await;
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
+async fn leaving_and_returning_keeps_the_folder_and_the_open_message(cx: &mut TestAppContext) {
+    let (harness, _) = open(cx, naver(Login::Accept)).await;
+    seed(&harness, true);
+    go(&harness, cx, Page::Mail);
+    harness
+        .until(cx, |window, _| subjects(window).len() == 4)
+        .await;
+    harness.read(cx, |window, cx| click(window, "보낸편지함", cx));
+    harness
+        .until(cx, |window, _| subjects(window) == [SENT])
+        .await;
+    harness.read(cx, |window, cx| {
+        let sent = row(window, SENT);
+        click_on(window, &sent, cx);
+    });
+    harness
+        .until(cx, |window, _| {
+            label_of(window, "mail-subject").as_deref() == Some(SENT)
+        })
+        .await;
+    go(&harness, cx, Page::Today);
+    harness
+        .until(cx, |window, _| title(window).as_deref() == Some("오늘"))
+        .await;
+    go(&harness, cx, Page::Mail);
+    harness
+        .until(cx, |window, _| {
+            label_of(window, "mail-subject").as_deref() == Some(SENT)
+        })
+        .await;
+    harness.read(cx, |window, _| {
+        assert_eq!(
+            window
+                .within("mail-folders")
+                .find_by_label("보낸편지함")
+                .selected(),
+            Some(true)
+        );
+    });
+    harness.read(cx, |window, cx| click(window, "목록으로 돌아가기", cx));
+    harness
+        .until(cx, |window, _| subjects(window) == [SENT])
+        .await;
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
+async fn the_toolbar_says_when_mail_was_fetched_and_a_result_folds_away(cx: &mut TestAppContext) {
+    let (harness, _) = open(cx, naver(Login::Accept)).await;
+    seed(&harness, false);
+    go(&harness, cx, Page::Mail);
+    harness
+        .until(cx, |window, _| {
+            label_of(window, "mail-empty-title").as_deref()
+                == Some("이 메일함에 받은 메일이 없습니다")
+        })
+        .await;
+    harness.read(cx, |window, _| {
+        // Nothing fetched yet.
+        assert!(window.try_find("mail-fetched").is_none());
+    });
+    harness.read(cx, |window, cx| click_in(window, "page", "새로고침", cx));
+    harness
+        .until(cx, |window, _| {
+            label_of(window, "mail-sync-result").as_deref() == Some("새 메일 5통")
+        })
+        .await;
+    harness.read(cx, |window, _| {
+        // Today's sync: the time alone, as `HH:MM` or 오전/오후 h:mm.
+        let fetched = label_of(window, "mail-fetched").expect("the last-fetched line");
+        assert!(fetched.ends_with("에 받음"), "{fetched}");
+        assert!(!fetched.contains('월'), "{fetched}");
+        assert!(fetched.contains(':'), "{fetched}");
+    });
+    cx.executor().advance_clock(Duration::from_secs(6));
+    harness.settle_motion(cx);
+    harness
+        .until(cx, |window, _| {
+            window.try_find("mail-sync-result").is_none()
+        })
+        .await;
+    harness.read(cx, |window, _| {
+        assert!(window.try_find("mail-fetched").is_some());
+    });
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
+async fn the_list_and_the_reader_show_the_same_time(cx: &mut TestAppContext) {
+    let (harness, _) = open(cx, naver(Login::Accept)).await;
+    seed(&harness, true);
+    go(&harness, cx, Page::Mail);
+    harness
+        .until(cx, |window, _| subjects(window).len() == 4)
+        .await;
+    // The report was sent the day before at 10:00 and received today at
+    // 09:30 (the fake server's INTERNALDATE).
+    let listed = harness.read(cx, |window, cx| {
+        let report = row(window, REPORT);
+        let description = report.description().unwrap_or_default().to_owned();
+        click_on(window, &report, cx);
+        description
+            .split(" · ")
+            .nth(1)
+            .expect("the row's time")
+            .to_owned()
+    });
+    harness
+        .until(cx, |window, _| window.try_find("mail-date").is_some())
+        .await;
+    harness.read(cx, |window, _| {
+        let date = label_of(window, "mail-date").unwrap();
+        assert!(date.ends_with(&listed), "{date} vs {listed}");
+    });
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
+async fn an_account_that_syncs_again_loses_its_error(cx: &mut TestAppContext) {
+    // Logins are refused while `refuse` is set.
+    let refuse = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let connector = {
+        let refuse = refuse.clone();
+        Connector::scripted(move |_| {
+            let script = naver(if refuse.load(Ordering::SeqCst) {
+                Login::No("[AUTHENTICATIONFAILED] Invalid credentials".into())
+            } else {
+                Login::Accept
+            });
+            Box::pin(async move { Ok(script.spawn(Commands::default())) })
+        })
+    };
+    let harness = Harness::open(
+        cx,
+        Start {
+            extensions: &[extensions::EMAIL],
+            network: Some(network(connector)),
+            ..Start::default()
+        },
+    )
+    .await;
+    seed(&harness, true);
+    go(&harness, cx, Page::Mail);
+    harness
+        .until(cx, |window, _| subjects(window).len() == 4)
+        .await;
+    refuse.store(true, Ordering::SeqCst);
+    harness.read(cx, |window, cx| click_in(window, "page", "새로고침", cx));
+    harness
+        .until(cx, |window, _| {
+            window
+                .try_find(("mail-sync-error", 0usize))
+                .and_then(|node| node.label().map(str::to_owned))
+                .is_some_and(|error| error.starts_with(&format!("{ADDRESS}: ")))
+        })
+        .await;
+    // The automatic sync, say, gets through.
+    refuse.store(false, Ordering::SeqCst);
+    harness.core(async |app| app.mail().sync(None).await);
+    harness
+        .until(cx, |window, _| {
+            window.try_find(("mail-sync-error", 0usize)).is_none()
+        })
+        .await;
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
+async fn a_reread_of_a_folder_shown_in_full_keeps_more_hidden(cx: &mut TestAppContext) {
+    let script = naver(Login::Accept);
+    let day = today();
+    script.mailboxes.set(
+        "INBOX",
+        Mailbox {
+            uid_validity: 1,
+            messages: (1..=53)
+                .map(|uid| {
+                    Message::new(
+                        uid,
+                        day,
+                        plain(&format!("메일 {uid}"), "a@naver.com", "본문"),
+                    )
+                })
+                .collect(),
+        },
+    );
+    let (harness, _) = open(cx, script).await;
+    seed(&harness, true);
+    go(&harness, cx, Page::Mail);
+    harness
+        .until(cx, |window, _| subjects(window).len() == 50)
+        .await;
+    harness.read(cx, |window, cx| click_in(window, "page", "더 보기", cx));
+    harness
+        .until(cx, |window, _| {
+            subjects(window).len() == 53 && window.try_find("mail-more").is_none()
+        })
+        .await;
+    // A sync with nothing new still ends, and the window's poll reads the
+    // rows again: for four seconds of polls, 더 보기 stays away.
+    harness.core(async |app| app.mail().sync(None).await);
+    for _ in 0..400 {
+        cx.run_until_parked();
+        harness.read(cx, |window, _| {
+            assert_eq!(subjects(window).len(), 53);
+            assert!(window.try_find("mail-more").is_none());
+        });
+        cx.executor().advance_clock(Duration::from_millis(10));
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
+async fn rows_a_sync_stores_show_before_it_ends(cx: &mut TestAppContext) {
+    let script = naver(Login::Accept);
+    let (harness, _) = open(cx, script.clone()).await;
+    seed(&harness, true);
+    go(&harness, cx, Page::Mail);
+    harness
+        .until(cx, |window, _| subjects(window).len() == 4)
+        .await;
+    // The inbox's new mail is stored, then the sync sticks in 보낸편지함,
+    // so no account records its end.
+    const NEW: &str = "먼저 저장된 메일";
+    arrives(&script, 8, NEW);
+    script.mailboxes.change("Sent Messages", |sent| {
+        let mut stuck = Message::new(9, today(), plain("멈춘 메일", ADDRESS, "..."));
+        stuck.stall = true;
+        sent.messages.push(stuck);
+    });
+    let app = harness.app.clone();
+    let _running = harness
+        .runtime
+        .spawn(async move { app.mail().sync(None).await });
+    harness
+        .until(cx, |window, _| {
+            subjects(window).iter().any(|subject| subject == NEW)
+        })
+        .await;
     harness.finish(cx).await;
 }
