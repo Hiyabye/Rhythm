@@ -13,7 +13,7 @@ use crate::{
         entry::{EntryKind, EntryRow},
         format::{
             calendar_event_key, calendar_event_meta, keyed_notice_dates, notice_date_meta,
-            task_time, timed_mark,
+            task_meta, task_time, timed_mark,
         },
     },
     clock::ClockFormat,
@@ -632,7 +632,7 @@ impl Today {
                     kind: EntryKind::Task,
                     mark: Some(timed_mark("마감", task_time(task), clock)),
                     title: &task.title,
-                    meta: format::task_meta(task, state),
+                    meta: task_meta(task, state),
                     unread: false,
                 },
                 TodayEvent::Tasks(task.into()),
