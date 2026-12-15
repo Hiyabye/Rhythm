@@ -770,6 +770,11 @@ impl NoticeReader {
                 "첨부 파일".into()
             };
             let local_error = self.file_errors.get(&id);
+            let retry_label = if self.retrying == Some(id) {
+                "자료 다운로드 중…"
+            } else {
+                "다시 내려받기"
+            };
             let state = if local_error.is_some() {
                 "로컬 자료 확인 필요"
             } else {
@@ -864,13 +869,9 @@ impl NoticeReader {
                             Button::new(("reader-retry", id as usize))
                                 .link()
                                 .role(Role::Button)
-                                .label(if self.retrying {
-                                    "자료 다운로드 중…"
-                                } else {
-                                    "다시 내려받기"
-                                })
-                                .accessibility_label(format!("{name} 다시 내려받기"))
-                                .disabled(!enabled || self.retrying || self.files.busy)
+                                .label(retry_label)
+                                .accessibility_label(format!("{name} {retry_label}"))
+                                .disabled(!enabled || self.retrying.is_some() || self.files.busy)
                                 .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                                     this.retry(id, cx)
                                 })),
