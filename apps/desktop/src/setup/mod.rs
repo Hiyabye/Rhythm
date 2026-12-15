@@ -159,7 +159,10 @@ impl MainWindow {
                         if let Some(setup) = this.setup.as_mut() {
                             setup.finishing = false;
                         }
-                        this.error = Some(archive_error(&error).into());
+                        this.error = Some(crate::window::ShellError {
+                            title: "초기 설정을 마치지 못했습니다",
+                            message: archive_error(&error).into(),
+                        });
                     }
                 }
                 cx.notify();

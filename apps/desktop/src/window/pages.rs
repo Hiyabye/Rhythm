@@ -340,6 +340,11 @@ impl MainWindow {
         }
         self.page = page;
         self.notice = None;
+        // The error belongs to the page it happened on. Before anything has
+        // loaded it stays: its 다시 시도 is the only way to load.
+        if self.snapshot.is_some() {
+            self.error = None;
+        }
         self.scope = scope;
         self.scope_category = category;
         self.route = None;

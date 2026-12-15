@@ -10,7 +10,7 @@ use crate::{
     calendar::format::DeadlineState,
     clock::ClockFormat,
     nav::{Link, Pane},
-    reader::archive_error,
+    reader::{archive_error, is_maintenance},
     tasks::TaskKey,
 };
 use format::{WeekData, WeekLoad};
@@ -151,6 +151,30 @@ impl Today {
         }
     }
 
+    /// Whether backup, restore or update maintenance refused one of the
+    /// page's reads. 오늘 then shows one neutral status in place of its
+    /// failure alerts, which would only fail again on retry.
+    fn maintenance(&self) -> bool {
+        let week = self
+            .week_load
+            .as_ref()
+            .is_some_and(|load| load.data.maintenance);
+        week || self.context_error.as_deref().is_some_and(is_maintenance)
+            || self.error.as_deref().is_some_and(is_maintenance)
+    }
+
+    /// Whether maintenance refused the context, the picks and the week
+    /// alike, so each would otherwise show its own alert.
+    #[cfg(test)]
+    pub(crate) fn maintenance_everywhere_for_test(&self) -> bool {
+        self.context_error.as_deref().is_some_and(is_maintenance)
+            && self.error.as_deref().is_some_and(is_maintenance)
+            && self
+                .week_load
+                .as_ref()
+                .is_some_and(|load| load.data.maintenance && load.data.failed)
+    }
+
     /// Whether the window's last read of the shown tasks failed.
     pub(crate) fn set_tasks_failed(&mut self, failed: bool, cx: &mut Context<Self>) {
         if self.tasks_failed != failed {
@@ -259,11 +283,20 @@ impl Today {
             // Each layer can fail on its own; keep the others visible, but
             // never let a failed one pass for a free day.
             let failed = notices.is_err() || todos.is_err() || dates.is_err();
+            let maintenance = [
+                notices.as_ref().err(),
+                todos.as_ref().err(),
+                dates.as_ref().err(),
+            ]
+            .into_iter()
+            .flatten()
+            .any(|error| is_maintenance(error));
             Ok(WeekData {
                 notices: notices.map(|page| page.items).unwrap_or_default(),
                 todos: todos.unwrap_or_default(),
                 dates: dates.ok(),
                 failed,
+                maintenance,
             })
         });
         cx.spawn(async move |this, cx| {

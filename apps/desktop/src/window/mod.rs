@@ -61,17 +61,17 @@ pub(crate) use context::TestArchiveContextRead;
 pub(crate) use open::open_for_screenshot;
 #[cfg(test)]
 pub(crate) use open::{main_window, open_on};
-pub(crate) use {
-    banners::set_update_announcement,
-    events::{apply_event, refresh_studium, studium_updates_closed},
-    open::{activate, close, reveal_main, show_main, show_main_activated},
-    panes::{BoardPanes, ProactivePanes},
-};
 use {
     banners::{
         read_update_announcement, updater_configured, RestoreAnnouncement, UpdateAnnouncement,
     },
     events::{ActivationsRead, PendingRoute},
+};
+pub(crate) use {
+    banners::{set_update_announcement, ShellError},
+    events::{apply_event, refresh_studium, studium_updates_closed},
+    open::{activate, close, reveal_main, show_main, show_main_activated},
+    panes::{BoardPanes, ProactivePanes},
 };
 
 pub(crate) struct MainWindow {
@@ -103,7 +103,8 @@ pub(crate) struct MainWindow {
     /// A successful status read clears this without losing an error from
     /// the other archive reads.
     status_error: Option<SharedString>,
-    pub(crate) error: Option<SharedString>,
+    /// The failed settings read or change the window's banner reports.
+    pub(crate) error: Option<ShellError>,
     /// The save notice of the last settings change, and a key that changes
     /// with each notice so it animates again.
     pub(crate) notice: Option<SharedString>,
@@ -205,6 +206,12 @@ impl MainWindow {
     #[cfg(test)]
     pub(crate) fn reader_for_test(&self) -> Option<Entity<NoticeReader>> {
         self.reader.as_ref().map(|(reader, _)| reader.clone())
+    }
+
+    /// 오늘 while it is the page.
+    #[cfg(test)]
+    pub(crate) fn today_for_test(&self) -> Option<Entity<Today>> {
+        self.today.as_ref().map(|(today, _)| today.clone())
     }
 
     /// The 메일 page while it shows.
@@ -432,6 +439,11 @@ impl MainWindow {
             Some(Change::Extension(..)) => Some(settings::EXTENSIONS_SAVED),
             _ => None,
         };
+        let failed = match &change {
+            None => "설정을 불러오지 못했습니다",
+            Some(Change::Save(_)) => "설정을 저장하지 못했습니다",
+            Some(Change::Extension(..)) => "확장 기능을 바꾸지 못했습니다",
+        };
         if change.is_some() {
             self.notice = None;
             self.error = None;
@@ -480,7 +492,12 @@ impl MainWindow {
                             this.follow(route, cx);
                         }
                     }
-                    Err(error) => this.error = Some(reader::archive_error(&error).into()),
+                    Err(error) => {
+                        this.error = Some(ShellError {
+                            title: failed,
+                            message: reader::archive_error(&error).into(),
+                        })
+                    }
                 }
                 cx.notify();
             });

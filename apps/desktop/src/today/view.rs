@@ -21,7 +21,7 @@ use crate::{
     motion::{self, Enter, EnterExt as _, FlipExt as _, HoverOpacityExt as _},
     nav::{self, Link, Page, Pane},
     preview::{Preview, Subject},
-    reader::notice_date_mark,
+    reader::{self, notice_date_mark},
     sidebar::link_target,
     theme::{self, radius, spacing, text, Palette},
 };
@@ -53,6 +53,7 @@ impl Render for Today {
         if !self.recommendations && !self.week {
             return self.blank(cx).into_any_element();
         }
+        let maintenance = self.maintenance();
         // Every part is scrolled into view as keyboard focus reaches it.
         div()
             .v_flex()
@@ -61,50 +62,80 @@ impl Render for Today {
             .when(self.archive_empty, |this| {
                 this.section("today-first-run", first_run(palette, cx))
             })
-            .when_some(self.context_error.clone(), |this, error| {
+            // Maintenance refuses every read: one neutral status stands in
+            // for the page's failure alerts, whose retries would fail again.
+            .when(maintenance, |this| {
                 this.section(
-                    "today-context-error-unit",
-                    a11y::alert("today-context-error", error)
+                    "today-maintenance-unit",
+                    a11y::live_status("today-maintenance", reader::MAINTENANCE_WAIT)
                         .h_flex()
                         .flex_wrap()
                         .items_center()
                         .gap_3()
-                        .text_color(palette.danger)
+                        .text_color(palette.secondary)
                         .child(
-                            Button::new("today-context-retry")
+                            Button::new("today-maintenance-retry")
                                 .link()
                                 .small()
                                 .label("다시 시도")
                                 .on_click(cx.listener(|_, _: &ClickEvent, _, cx| {
+                                    // Rereads the context, then the picks and
+                                    // the week with it.
                                     cx.emit(TodayEvent::RetryContext);
                                 })),
                         ),
                 )
             })
-            .when(self.recommendations, |this| {
-                this.when_some(self.error.clone(), |this, error| {
+            .when_some(
+                self.context_error.clone().filter(|_| !maintenance),
+                |this, error| {
                     this.section(
-                        "today-error-unit",
-                        a11y::alert("today-error", error)
+                        "today-context-error-unit",
+                        a11y::alert("today-context-error", error)
                             .h_flex()
                             .flex_wrap()
                             .items_center()
                             .gap_3()
                             .text_color(palette.danger)
                             .child(
-                                Button::new("today-retry")
+                                Button::new("today-context-retry")
                                     .link()
                                     .small()
                                     .label("다시 시도")
-                                    // Apart from the context alert's 다시 시도.
-                                    .accessibility_label("나를 위한 소식 다시 시도")
-                                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                                        this.load(None, cx);
-                                        cx.notify();
+                                    .on_click(cx.listener(|_, _: &ClickEvent, _, cx| {
+                                        cx.emit(TodayEvent::RetryContext);
                                     })),
                             ),
                     )
-                })
+                },
+            )
+            .when(self.recommendations, |this| {
+                this.when_some(
+                    self.error.clone().filter(|_| !maintenance),
+                    |this, error| {
+                        this.section(
+                            "today-error-unit",
+                            a11y::alert("today-error", error)
+                                .h_flex()
+                                .flex_wrap()
+                                .items_center()
+                                .gap_3()
+                                .text_color(palette.danger)
+                                .child(
+                                    Button::new("today-retry")
+                                        .link()
+                                        .small()
+                                        .label("다시 시도")
+                                        // Apart from the context alert's 다시 시도.
+                                        .accessibility_label("나를 위한 소식 다시 시도")
+                                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                                            this.load(None, cx);
+                                            cx.notify();
+                                        })),
+                                ),
+                        )
+                    },
+                )
                 .when_some(self.picks.as_ref(), |this, picks| {
                     if picks.items.is_empty() {
                         this.when(self.error.is_none(), |this| {
@@ -528,6 +559,7 @@ impl Today {
         let mut later_dates = data.later_dates(last).peekable();
         // A day is free only when every layer loaded.
         let failed = self.tasks_failed || current.is_some_and(|data| data.failed);
+        let maintenance = self.maintenance();
 
         div()
             .v_flex()
@@ -551,7 +583,8 @@ impl Today {
                         format::range_note(today, last),
                     )),
             )
-            .when(failed, |pane| {
+            // 오늘 shows maintenance once, as a status, above the picks.
+            .when(failed && !maintenance, |pane| {
                 pane.section(
                     "week-error-unit",
                     a11y::alert("week-error", "일부 일정을 불러오지 못했습니다.")

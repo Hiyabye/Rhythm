@@ -19,8 +19,8 @@ use crate::{
     a11y, calendar::TodoPrefill, clock::ClockFormat, nav::Link, sidebar, window::MainWindow,
 };
 pub(crate) use format::{
-    archive_error, archive_size, notice_date_kind, notice_date_mark, notice_date_span,
-    notice_date_time, tenths,
+    archive_error, archive_size, is_maintenance, notice_date_kind, notice_date_mark,
+    notice_date_span, notice_date_time, tenths, MAINTENANCE_WAIT,
 };
 use gpui_kit::{
     component::{searchable_list::SearchableListItem, select::SelectState},

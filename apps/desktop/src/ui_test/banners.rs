@@ -7,7 +7,7 @@ use gpui_kit::test::TestWindowExt as _;
 use rhythm_core::{extensions, storage::intelligence::AiModel};
 use std::{path::PathBuf, process::Command, sync::Arc};
 
-const MAINTENANCE: &str = "백업, 복원 또는 업데이트를 진행 중입니다. 완료 후 다시 시도해 주세요.";
+const MAINTENANCE_WAIT: &str = "백업·복원 또는 업데이트가 끝나면 다시 시도해 주세요.";
 const RESTORED: &str = "백업 복원을 마쳤습니다";
 const SUMMARY_FAILURE: &str = "공지 개수를 확인하지 못했습니다.";
 const STATUS_FAILURE: &str = "공지 동기화 상태를 확인하지 못했습니다.";
@@ -16,7 +16,7 @@ const RESTORE_EXTENSIONS: &str = "RHYTHM_VIEW_TEST_RESTORE_EXTENSIONS";
 const RESTORE_POPULATED: &str = "RHYTHM_VIEW_TEST_RESTORE_POPULATED";
 const RESTORE_ONBOARDED: &str = "RHYTHM_VIEW_TEST_RESTORE_ONBOARDED";
 const SIMPLE_RESTORE: &str = concat!(
-    "공지 1건과 첨부 자료 0개를 복원하고 무결성을 확인했습니다.",
+    "공지 1건을 복원하고 무결성을 확인했습니다.",
     " 이전 데이터는 복구용으로 데이터 폴더에 남아 있습니다.",
 );
 
@@ -385,8 +385,17 @@ async fn review_context_sync_completion_reloads_today_picks_and_week(cx: &mut Te
     harness.finish(cx).await;
 }
 
+/// 오늘's one maintenance status, in place of every failure alert.
+fn maintenance_status(window: &mut Window) -> bool {
+    window.try_find("today-maintenance").is_some_and(|node| {
+        node.role() == Some(Role::Status) && node.label() == Some(MAINTENANCE_WAIT)
+    }) && ["today-context-error", "today-error", "week-error"]
+        .into_iter()
+        .all(|id| window.try_find(id).is_none())
+}
+
 #[gpui_kit::test]
-async fn review_status_poll_announces_failure_and_clears_it_on_success(cx: &mut TestAppContext) {
+async fn review_status_poll_shows_maintenance_as_a_status_until_it_ends(cx: &mut TestAppContext) {
     let harness = Harness::open(
         cx,
         Start {
@@ -401,14 +410,15 @@ async fn review_status_poll_announces_failure_and_clears_it_on_success(cx: &mut 
     let maintenance = harness.core(async |app| app.exclusive_maintenance().await);
     settle(
         cx,
-        "a rejected archive status poll shows the context alert",
-        |cx| harness.read(cx, |window, _| context_alert(window, MAINTENANCE)),
+        "a status poll refused by maintenance shows the maintenance status",
+        |cx| harness.read(cx, |window, _| maintenance_status(window)),
     )
     .await;
     drop(maintenance);
     harness
         .until(cx, |window, _| {
-            window.try_find("today-context-error").is_none()
+            window.try_find("today-maintenance").is_none()
+                && window.try_find("today-context-error").is_none()
         })
         .await;
     harness.finish(cx).await;
@@ -473,22 +483,15 @@ async fn shell_error_retries_a_failed_first_snapshot(cx: &mut TestAppContext) {
         .until(cx, |window, _| window.try_find("shell-error").is_some())
         .await;
     harness.read(cx, |window, cx: &mut App| {
-        assert_eq!(window.find("shell-error").role(), Some(Role::Alert));
+        // Maintenance is a wait the person started: a status, not an alert.
+        let banner = window.find("shell-error");
+        assert_eq!(banner.role(), Some(Role::Status));
+        assert_eq!(banner.label(), Some(MAINTENANCE_WAIT));
         assert!(harness.view.upgrade().unwrap().read(cx).snapshot.is_none());
-        assert_eq!(
-            window
-                .try_find("shell-error-title")
-                .and_then(|node| node.label().map(str::to_owned))
-                .as_deref(),
-            Some("작업을 완료하지 못했습니다"),
-            "a failed first snapshot exposes the shell error heading",
-        );
-        assert!(window
-            .find("shell-error")
-            .label()
-            .unwrap()
-            .contains(MAINTENANCE));
+        assert!(window.try_find("shell-error-title").is_none());
         assert_eq!(window.find("shell-error-retry").label(), Some("다시 시도"));
+        // Before anything loads, 다시 시도 is the only way on.
+        assert!(window.try_find("shell-error-dismiss").is_none());
     });
     drop(maintenance);
     harness.settle_motion(cx);
@@ -505,19 +508,74 @@ async fn shell_error_retries_a_failed_first_snapshot(cx: &mut TestAppContext) {
         .until(cx, |window, _| window.try_find("shell-error").is_some())
         .await;
     harness.read(cx, |window, _| {
-        assert!(window.try_find("shell-error-retry").is_none())
+        assert_eq!(window.find("shell-error").role(), Some(Role::Status));
+        assert!(window.try_find("shell-error-retry").is_none());
+        assert_eq!(window.find("shell-error-dismiss").label(), Some("닫기"));
     });
     drop(maintenance);
     harness.finish(cx).await;
 }
 
 #[gpui_kit::test]
-async fn today_announces_context_and_recommendation_errors_and_retries(cx: &mut TestAppContext) {
+async fn shell_error_names_the_failed_read_and_closes_or_stays_on_its_page(
+    cx: &mut TestAppContext,
+) {
+    use rhythm_core::app::TestCall;
+
+    const REFUSED: &str = "설정을 읽지 못했습니다.";
+    const TITLE: &str = "설정을 불러오지 못했습니다";
+    let harness = Harness::open(cx, Start::default()).await;
+    let fail = |cx: &mut TestAppContext| {
+        harness
+            .app
+            .fail_for_test(TestCall::SettingsSnapshot, Some(REFUSED));
+        harness.reload(cx);
+    };
+    fail(cx);
+    harness
+        .until(cx, |window, _| window.try_find("shell-error").is_some())
+        .await;
+    harness.settle_motion(cx);
+    harness.read(cx, |window, cx| {
+        let banner = window.find("shell-error");
+        assert_eq!(banner.role(), Some(Role::Alert));
+        assert_eq!(banner.label(), Some(format!("{TITLE}. {REFUSED}").as_str()));
+        assert_eq!(window.find("shell-error-title").label(), Some(TITLE));
+        assert!(window.try_find("shell-error-retry").is_none());
+        click_in(window, "shell-error", "닫기", cx);
+    });
+    harness.settle_motion(cx);
+    harness.read(cx, |window, _| {
+        assert!(window.try_find("shell-error").is_none())
+    });
+
+    // An error left open stays behind when the person moves on.
+    fail(cx);
+    harness
+        .until(cx, |window, _| window.try_find("shell-error").is_some())
+        .await;
+    harness.settle_motion(cx);
+    harness.read(cx, |window, cx| open_page(window, "설정", cx));
+    harness.settle_motion(cx);
+    harness.read(cx, |window, _| {
+        assert_eq!(title(window).as_deref(), Some("설정"));
+        assert!(window.try_find("shell-error").is_none());
+    });
+    harness.app.fail_for_test(TestCall::SettingsSnapshot, None);
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
+async fn today_shows_maintenance_as_one_status_and_retries(cx: &mut TestAppContext) {
     const PICK_ACTION: &str = "새 장학금 안내 관심 없어요";
     let harness = Harness::open(
         cx,
         Start {
-            extensions: &[extensions::NOTICES, extensions::RECOMMENDATIONS],
+            extensions: &[
+                extensions::NOTICES,
+                extensions::RECOMMENDATIONS,
+                extensions::WEEK,
+            ],
             seed: Some(&|store, board| {
                 let mut item = super::notice(0, "새 장학금 안내");
                 item.published_at = jiff::ZonedDateTime::now().date().to_string();
@@ -538,29 +596,35 @@ async fn today_announces_context_and_recommendation_errors_and_retries(cx: &mut 
             .unwrap()
             .update(cx, |view, cx| view.refresh_after_reader_write(cx))
     });
+    // The context, picks and week reads all fail; once each has, 오늘
+    // still shows only the one status.
     settle(
         cx,
-        "오늘 did not expose separate archive context and recommendation alerts",
+        "오늘 shows maintenance as one status, without its failure alerts",
         |cx| {
-            harness.read(cx, |window, _| {
-                ["today-context-error", "today-error"]
-                    .into_iter()
-                    .all(|id| {
-                        window.try_find(id).is_some_and(|node| {
-                            node.role() == Some(Role::Alert) && node.label() == Some(MAINTENANCE)
-                        })
-                    })
+            harness.read(cx, |window, cx| {
+                let today = harness.view.upgrade().unwrap().read(cx).today_for_test();
+                maintenance_status(window)
+                    && today.is_some_and(|today| today.read(cx).maintenance_everywhere_for_test())
             })
         },
     )
     .await;
+    harness.settle_motion(cx);
+    harness.read(cx, |window, _| assert!(maintenance_status(window)));
     drop(maintenance);
     harness.read(cx, |window, cx| click_in(window, "page", "다시 시도", cx));
     harness
         .until(cx, |window, _| {
             shown(window, PICK_ACTION)
-                && window.try_find("today-context-error").is_none()
-                && window.try_find("today-error").is_none()
+                && [
+                    "today-maintenance",
+                    "today-context-error",
+                    "today-error",
+                    "week-error",
+                ]
+                .into_iter()
+                .all(|id| window.try_find(id).is_none())
         })
         .await;
     harness.finish(cx).await;

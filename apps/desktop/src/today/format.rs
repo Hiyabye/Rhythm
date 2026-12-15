@@ -105,6 +105,8 @@ pub(super) struct WeekData {
     /// Whether a layer (or the whole read) failed, so a day without
     /// entries may not be free.
     pub(super) failed: bool,
+    /// Whether maintenance refused a layer: a wait, not a failure.
+    pub(super) maintenance: bool,
 }
 
 pub(super) enum DayEntry<'a> {
@@ -494,6 +496,7 @@ mod tests {
                 }],
             }),
             failed: false,
+            maintenance: false,
         };
         let entries = |calendar| {
             data.items(today, &now, &tasks, calendar)

@@ -5,7 +5,11 @@ use std::sync::{
 };
 use tokio::sync::{OwnedRwLockReadGuard, OwnedRwLockWriteGuard, RwLock};
 
-const CLOSED: &str = "백업, 복원 또는 업데이트를 진행 중입니다. 완료 후 다시 시도해 주세요.";
+/// The refusal of work while backup, restore or update maintenance holds the
+/// app. The desktop app compares errors with it exactly to show the wait as a
+/// status rather than a failure, so every refusal returns it unchanged.
+pub const MAINTENANCE: &str =
+    "백업, 복원 또는 업데이트를 진행 중입니다. 완료 후 다시 시도해 주세요.";
 /// The refusal of work that arrives after exit began (`App::shutdown`).
 pub const EXITING: &str = "앱을 종료하고 있습니다.";
 
@@ -31,12 +35,12 @@ impl AdmissionGate {
     /// acquiring the lock.
     pub async fn shared(self: &Arc<Self>) -> Result<AdmissionLease, String> {
         if !self.accepting.load(Ordering::Acquire) {
-            return Err(CLOSED.into());
+            return Err(MAINTENANCE.into());
         }
         let guard = self.lock.clone().read_owned().await;
         if !self.accepting.load(Ordering::Acquire) {
             drop(guard);
-            return Err(CLOSED.into());
+            return Err(MAINTENANCE.into());
         }
         Ok(AdmissionLease { _guard: guard })
     }
@@ -45,7 +49,7 @@ impl AdmissionGate {
         if self.accepting.load(Ordering::Acquire) {
             Ok(())
         } else {
-            Err(CLOSED.into())
+            Err(MAINTENANCE.into())
         }
     }
 

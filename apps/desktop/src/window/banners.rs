@@ -9,7 +9,7 @@ use crate::{
     icon::{icon, Name},
     motion,
     nav::{Page, Pane},
-    settings,
+    reader, settings,
     theme::{self, radius, text, Palette},
 };
 use gpui_kit::{
@@ -89,74 +89,127 @@ pub(super) fn read_update_announcement(cx: &mut App) {
     .detach();
 }
 
-fn banner_frame(id: &'static str, role: Role, label: String, palette: &Palette) -> a11y::Node {
-    let error = role == Role::Alert;
-    let color = if error {
-        palette.danger
-    } else {
-        palette.accent
+/// A failed settings read or change, and what failed (the banner's title).
+#[derive(Clone, PartialEq)]
+pub(crate) struct ShellError {
+    pub(crate) title: &'static str,
+    pub(crate) message: SharedString,
+}
+
+/// How a banner reads: a failure (danger, the warning icon, an alert) or a
+/// status.
+#[derive(Clone, Copy, PartialEq)]
+enum Tone {
+    Failure,
+    Status,
+}
+
+/// The banners' one layout: the icon on the left, copy that wraps in the
+/// middle and the actions on the right, which move under the copy when the
+/// column is too narrow for both.
+fn banner(
+    id: &'static str,
+    tone: Tone,
+    label: String,
+    title: Option<(&'static str, SharedString)>,
+    [detail_id, detail]: [SharedString; 2],
+    actions: Vec<AnyElement>,
+    palette: &Palette,
+) -> a11y::Node {
+    let failure = tone == Tone::Failure;
+    let (name, color) = match tone {
+        Tone::Failure => (Name::Warning, palette.danger),
+        Tone::Status => (Name::Info, palette.accent),
     };
+    let detail_color = if failure {
+        palette.danger
+    } else if title.is_some() {
+        palette.secondary
+    } else {
+        palette.text
+    };
+    // The icon's box is as tall as the first line, so it centres on it.
+    let first_line = if title.is_some() {
+        text::HEADLINE.size * text::HEADLINE.line_height
+    } else {
+        text::BODY.size * text::BODY.line_height
+    };
+    let copy = div()
+        .v_flex()
+        // Reserves room for the copy when choosing whether the actions fit
+        // beside it; it grows into the rest and wraps within it.
+        .flex_grow(1.)
+        .flex_shrink(1.)
+        .flex_basis(px(240.))
+        .min_w_0()
+        .max_w_full()
+        .when_some(title, |copy, (title_id, title)| {
+            copy.child(text::HEADLINE.apply(a11y::heading(title_id, 2, title)))
+        })
+        .child(text::BODY.apply(a11y::label(detail_id, detail).text_color(detail_color)));
     div()
         .id(id)
         .test_support()
-        .role(role)
+        .role(if failure { Role::Alert } else { Role::Status })
         .aria_label(label)
+        .w_full()
         .h_flex()
-        .flex_wrap()
-        .items_center()
+        .items_start()
         .gap_3()
         .p_3()
         .rounded(radius::PANEL)
         .border_1()
-        .when(error, |banner| {
+        .when(failure, |banner| {
             banner
                 .text_color(palette.danger)
                 .border_color(palette.danger)
         })
-        .when(!error, |banner| {
+        .when(!failure, |banner| {
             banner.bg(palette.pane).border_color(palette.line)
         })
-        .child(icon(Name::Info).size(px(16.)).text_color(color))
-}
-
-fn banner_copy(
-    [title_id, detail_id]: [&'static str; 2],
-    title: impl Into<SharedString>,
-    detail: impl Into<SharedString>,
-    color: Rgba,
-) -> Div {
-    div()
-        .v_flex()
-        .flex_1()
-        .min_w(px(180.))
-        .child(text::HEADLINE.apply(a11y::heading(title_id, 2, title)))
-        .child(text::BODY.apply(a11y::label(detail_id, detail).text_color(color)))
+        .child(
+            div()
+                .flex_shrink_0()
+                .h(first_line)
+                .flex()
+                .items_center()
+                .child(icon(name).size(px(16.)).text_color(color)),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .h_flex()
+                .flex_wrap()
+                .items_center()
+                .gap_x_3()
+                .gap_y_2()
+                .child(copy)
+                .when(!actions.is_empty(), |row| {
+                    row.child(
+                        div()
+                            .flex_shrink_0()
+                            .h_flex()
+                            .items_center()
+                            .gap_2()
+                            .children(actions),
+                    )
+                }),
+        )
 }
 
 impl MainWindow {
     /// The window's error and whether it offers 다시 시도 (nothing has
-    /// loaded yet).
+    /// loaded yet). Once something has, 닫기 takes it away instead.
     pub(super) fn error_banner(
         &self,
-        (error, retry): &(SharedString, bool),
+        (error, retry): &(ShellError, bool),
         cx: &Context<Self>,
     ) -> a11y::Live {
-        let title = "작업을 완료하지 못했습니다";
         let palette = theme::palette(cx);
-        let mut banner = banner_frame(
-            "shell-error",
-            Role::Alert,
-            format!("{title}. {error}"),
-            palette,
-        )
-        .child(banner_copy(
-            ["shell-error-title", "shell-error-detail"],
-            title,
-            error.clone(),
-            palette.danger,
-        ));
+        let mut actions = Vec::new();
         if *retry {
-            banner = banner.child(
+            actions.push(
                 Button::new("shell-error-retry")
                     .link()
                     .small()
@@ -165,21 +218,60 @@ impl MainWindow {
                         this.error = None;
                         this.load(None, cx);
                         cx.notify();
-                    })),
+                    }))
+                    .into_any_element(),
+            );
+        } else {
+            actions.push(
+                Button::new("shell-error-dismiss")
+                    .link()
+                    .small()
+                    .label("닫기")
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                        this.error = None;
+                        cx.notify();
+                    }))
+                    .into_any_element(),
             );
         }
-        banner.live(accesskit::Live::Assertive)
+        // Maintenance the person started is a wait, not a failure.
+        if reader::is_maintenance(&error.message) {
+            return banner(
+                "shell-error",
+                Tone::Status,
+                reader::MAINTENANCE_WAIT.into(),
+                None,
+                ["shell-error-detail".into(), reader::MAINTENANCE_WAIT.into()],
+                actions,
+                palette,
+            )
+            .live(accesskit::Live::Polite);
+        }
+        banner(
+            "shell-error",
+            Tone::Failure,
+            format!("{}. {}", error.title, error.message),
+            Some(("shell-error-title", error.title.into())),
+            ["shell-error-detail".into(), error.message.clone()],
+            actions,
+            palette,
+        )
+        .live(accesskit::Live::Assertive)
     }
 
     /// What the restore banner says after its title, while a finished
-    /// restore is announced.
+    /// restore is announced. Counts of zero are left out.
     pub(super) fn restore_detail(cx: &App) -> Option<String> {
         let outcome = cx.try_global::<RestoreAnnouncement>()?.0.as_ref()?;
-        let mut detail = format!(
-            "공지 {}건과 첨부 자료 {}개를 복원하고 무결성을 확인했습니다.",
-            count(outcome.documents()),
-            count(outcome.resources()),
-        );
+        let documents = format!("공지 {}건", count(outcome.documents()));
+        let resources = format!("첨부 자료 {}개", count(outcome.resources()));
+        let restored = match (outcome.documents() > 0, outcome.resources() > 0) {
+            (true, true) => format!("{documents}과 {resources}를"),
+            (true, false) => format!("{documents}을"),
+            (false, true) => format!("{resources}를"),
+            (false, false) => "데이터를".into(),
+        };
+        let mut detail = format!("{restored} 복원하고 무결성을 확인했습니다.");
         if outcome.unavailable_resources() > 0 {
             detail.push_str(&format!(
                 " 백업 당시 내려받지 못한 첨부 자료 {}개는 포함되지 않았습니다.",
@@ -199,27 +291,22 @@ impl MainWindow {
     pub(super) fn restore_banner(detail: String, cx: &Context<Self>) -> a11y::Live {
         let title = "백업 복원을 마쳤습니다";
         let palette = theme::palette(cx);
-        banner_frame(
+        banner(
             "restore-banner",
-            Role::Status,
+            Tone::Status,
             format!("{title}. {detail}"),
-            palette,
-        )
-        .child(banner_copy(
-            ["restore-banner-title", "restore-banner-detail"],
-            title,
-            detail,
-            palette.secondary,
-        ))
-        .child(
-            Button::new("restore-banner-dismiss")
+            Some(("restore-banner-title", title.into())),
+            ["restore-banner-detail".into(), detail.into()],
+            vec![Button::new("restore-banner-dismiss")
                 .link()
                 .small()
                 .label("닫기")
                 .on_click(cx.listener(|_, _: &ClickEvent, _, cx| {
                     cx.global_mut::<RestoreAnnouncement>().0 = None;
                     cx.notify();
-                })),
+                }))
+                .into_any_element()],
+            palette,
         )
         .live(accesskit::Live::Polite)
     }
@@ -251,42 +338,33 @@ impl MainWindow {
         let title = format!("Rhythm {version} 버전을 설치할 수 있습니다");
         let detail = "설정 → 데이터 및 정보에서 내려받으면 서명을 확인하고 설치 여부를 묻습니다. 그 전에는 아무것도 바뀌지 않습니다.";
         let palette = theme::palette(cx);
-        banner_frame(
+        banner(
             "update-banner",
-            Role::Status,
+            Tone::Status,
             format!("{title}. {detail}"),
+            Some(("update-banner-title", title.into())),
+            ["update-banner-detail".into(), detail.into()],
+            vec![
+                Button::new("update-banner-open")
+                    .link()
+                    .small()
+                    .label("업데이트 보기")
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                        this.open_settings(Pane::Data, cx);
+                        this.focus_to = Some(PageFocus::About);
+                    }))
+                    .into_any_element(),
+                Button::new("update-banner-dismiss")
+                    .link()
+                    .small()
+                    .label("나중에")
+                    .on_click(move |_, _, cx| {
+                        cx.global_mut::<UpdateAnnouncement>().dismissed_version =
+                            Some(version.clone());
+                    })
+                    .into_any_element(),
+            ],
             palette,
-        )
-        .child(banner_copy(
-            ["update-banner-title", "update-banner-detail"],
-            title,
-            detail,
-            palette.secondary,
-        ))
-        .child(
-            div()
-                .h_flex()
-                .gap_2()
-                .child(
-                    Button::new("update-banner-open")
-                        .link()
-                        .small()
-                        .label("업데이트 보기")
-                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                            this.open_settings(Pane::Data, cx);
-                            this.focus_to = Some(PageFocus::About);
-                        })),
-                )
-                .child(
-                    Button::new("update-banner-dismiss")
-                        .link()
-                        .small()
-                        .label("나중에")
-                        .on_click(move |_, _, cx| {
-                            cx.global_mut::<UpdateAnnouncement>().dismissed_version =
-                                Some(version.clone());
-                        }),
-                ),
         )
         .live(accesskit::Live::Polite)
     }
