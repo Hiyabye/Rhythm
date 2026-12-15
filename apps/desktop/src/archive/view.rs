@@ -31,7 +31,7 @@ use rhythm_core::{archive::model::SourceInfo, extensions};
 impl ArchiveList {
     fn search_form(&self, cx: &mut Context<Self>) -> Div {
         let palette = theme::palette(cx);
-        let semantic = self.result.semantic && self.sort == Sort::Relevance;
+        let semantic = self.result.semantic && self.effective_sort() == Sort::Relevance;
         div()
             .v_flex()
             .child(
@@ -362,6 +362,10 @@ impl ArchiveList {
         let palette = theme::palette(cx);
         let has_rows = !self.result.items.is_empty();
         let can_empty = self.page == Page::Trash && (self.trashed > 0 || self.result.total > 0);
+        let heading = format::heading(self.page, &self.query);
+        // Until a read succeeds there is no count to show, only a placeholder
+        // page's 0.
+        let total = self.loaded.then(|| count(self.result.total));
         // `.collection-heading.archive-list-heading`
         div()
             .h_flex()
@@ -385,20 +389,21 @@ impl ArchiveList {
                             .track_focus(&self.heading_focus)
                             .role(Role::Heading)
                             .aria_level(2)
-                            .aria_label(format!(
-                                "{} {}",
-                                format::heading(self.page, &self.query),
-                                count(self.result.total)
-                            ))
-                            .child(format::heading(self.page, &self.query)),
+                            .aria_label(match &total {
+                                Some(total) => format!("{heading} {total}"),
+                                None => heading.to_owned(),
+                            })
+                            .child(heading),
                     )
-                    .child(
-                        div()
-                            .text_size(px(12.5))
-                            .text_color(palette.secondary)
-                            .tabular()
-                            .child(count(self.result.total)),
-                    ),
+                    .when_some(total, |this, total| {
+                        this.child(
+                            div()
+                                .text_size(px(12.5))
+                                .text_color(palette.secondary)
+                                .tabular()
+                                .child(total),
+                        )
+                    }),
             )
             .child(
                 div()
@@ -591,35 +596,9 @@ impl ArchiveList {
         } else {
             Pane::Extensions
         };
-        // `.empty-state.archive-empty`
-        div()
-            .v_flex()
-            .items_center()
-            .justify_center()
-            .min_h(px(430.))
-            .px(px(24.))
-            .py(px(60.))
-            .child(
-                icon(glyph)
-                    .size(px(30.))
-                    .mb(px(16.))
-                    .text_color(palette.secondary),
-            )
-            .child(
-                a11y::heading("empty-title", 3, title)
-                    .mb(px(8.))
-                    .text_size(px(17.))
-                    .font_weight(crate::fonts::weight(600)),
-            )
-            .child(a11y::text_node(
-                div()
-                    .max_w(px(360.))
-                    .text_center()
-                    .text_size(px(13.))
-                    .line_height(relative(1.7))
-                    .text_color(palette.secondary),
-                detail,
-            ))
+        empty_state(glyph, palette)
+            .child(empty_title(a11y::heading("empty-title", 3, title)))
+            .child(a11y::text_node(empty_detail(palette), detail))
             .when(settings, |this| {
                 this.child(
                     div().mt(px(23.)).child(
@@ -634,6 +613,70 @@ impl ArchiveList {
                 )
             })
     }
+
+    /// The first read failed, so there is no list to keep showing: the
+    /// error takes the empty state's place rather than an empty archive.
+    fn load_error(&self, error: String, cx: &mut Context<Self>) -> Div {
+        let palette = theme::palette(cx);
+        empty_state(Name::Warning, palette)
+            .child(empty_title(a11y::heading(
+                "load-error-title",
+                3,
+                "공지를 불러오지 못했습니다",
+            )))
+            .child(
+                // `.archive-error` (`role="alert"`)
+                empty_detail(palette)
+                    .id("list-error")
+                    .role(Role::Alert)
+                    .aria_label(error.clone())
+                    .test_support()
+                    .live(accesskit::Live::Assertive)
+                    .child(error),
+            )
+            .child(
+                div().mt(px(23.)).child(
+                    Button::new("list-retry")
+                        .outline()
+                        .label("다시 시도")
+                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.refresh(cx))),
+                ),
+            )
+    }
+}
+
+/// `.empty-state.archive-empty`: the page's glyph above a centred title and
+/// detail.
+fn empty_state(glyph: Name, palette: &Palette) -> Div {
+    div()
+        .v_flex()
+        .items_center()
+        .justify_center()
+        .min_h(px(430.))
+        .px(px(24.))
+        .py(px(60.))
+        .child(
+            icon(glyph)
+                .size(px(30.))
+                .mb(px(16.))
+                .text_color(palette.secondary),
+        )
+}
+
+fn empty_title(heading: a11y::Node) -> a11y::Node {
+    heading
+        .mb(px(8.))
+        .text_size(px(17.))
+        .font_weight(crate::fonts::weight(600))
+}
+
+fn empty_detail(palette: &Palette) -> Div {
+    div()
+        .max_w(px(360.))
+        .text_center()
+        .text_size(px(13.))
+        .line_height(relative(1.7))
+        .text_color(palette.secondary)
 }
 
 impl Render for ArchiveList {
@@ -677,6 +720,10 @@ impl Render for ArchiveList {
             })
             .map(|counts| counts.unclassified);
         let has_rows = !self.result.items.is_empty();
+        // A failure before any read succeeded shows in the empty state's
+        // place; a later one is a line above the rows it leaves in place.
+        let first_error = self.error.clone().filter(|_| !self.loaded);
+        let later_error = self.error.clone().filter(|_| self.loaded);
         // Reveal reads focus containment from the previous frame. Keep the
         // unit keys stable when feedback, loading, or the bulk bar comes
         // and goes, so a focused row's unit cannot turn into pagination.
@@ -710,7 +757,7 @@ impl Render for ArchiveList {
             .when(self.selecting && has_rows, |this| {
                 this.child(a11y::reveal("bulk-unit", self.bulk_bar(cx)))
             })
-            .when_some(self.error.clone(), |this, error| {
+            .when_some(later_error, |this, error| {
                 // `.archive-error` (`role="alert"`)
                 this.child(a11y::reveal(
                     "error-unit",
@@ -780,6 +827,8 @@ impl Render for ArchiveList {
                                     .flip("pagination-flip"),
                             ),
                     ))
+                } else if let Some(error) = first_error.filter(|_| !self.loading) {
+                    this.child(a11y::reveal("empty-unit", self.load_error(error, cx)))
                 } else if !self.loading && self.error.is_none() {
                     this.child(a11y::reveal("empty-unit", self.empty(cx)))
                 } else {
@@ -787,6 +836,13 @@ impl Render for ArchiveList {
                 }
             })
     }
+}
+
+/// DESIGN.md's `chip-pressed`: the background and text of a pressed chip,
+/// the soft fill with accent text in both themes (the ghost button's own
+/// selected tint barely shows in dark).
+fn chip_pressed(palette: &Palette) -> (Rgba, Rgba) {
+    (palette.soft, palette.accent)
 }
 
 /// A board or AI-category chip (`.chip` with `aria-pressed`).
@@ -798,11 +854,13 @@ fn chip(
     cx: &mut Context<ArchiveList>,
     choose: impl Fn(&mut ArchiveList, String, &mut Context<ArchiveList>) + 'static,
 ) -> Button {
+    let (fill, text) = chip_pressed(theme::palette(cx));
     Button::new(id)
         .small()
         .ghost()
         .label(label)
         .selected(pressed)
+        .when(pressed, |this| this.bg(fill).text_color(text))
         .toggled(pressed)
         .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| choose(this, value.clone(), cx)))
 }
@@ -821,9 +879,10 @@ fn footnote(palette: &Palette, text: String) -> a11y::Node {
 #[cfg(test)]
 mod tests {
     // Not `super::*`, which brings GPUI's `test` attribute.
-    use super::Sort;
+    use super::{chip_pressed, Sort};
     use crate::{
         nav::Page,
+        theme,
         ui_test::{Harness, Start},
     };
     use gpui_kit::{test::TestQueryExt as _, Role};
@@ -866,6 +925,8 @@ mod tests {
         harness.read(cx, |window, cx| {
             assert!(!footnote(window));
             list.update(cx, |list, cx| {
+                // Relevance applies to a submitted query only.
+                list.query = "장학".into();
                 let meaning = list
                     .result
                     .items
@@ -903,5 +964,35 @@ mod tests {
         harness.read(cx, |window, _| assert!(!footnote(window)));
         drop((list, view));
         harness.finish(cx).await;
+    }
+
+    /// WCAG contrast of two opaque colors.
+    fn contrast(a: gpui_kit::Rgba, b: gpui_kit::Rgba) -> f32 {
+        let luminance = |color: gpui_kit::Rgba| {
+            let linear = |c: f32| {
+                if c <= 0.04045 {
+                    c / 12.92
+                } else {
+                    ((c + 0.055) / 1.055).powf(2.4)
+                }
+            };
+            0.2126 * linear(color.r) + 0.7152 * linear(color.g) + 0.0722 * linear(color.b)
+        };
+        let (light, dark) = {
+            let (a, b) = (luminance(a), luminance(b));
+            (a.max(b), a.min(b))
+        };
+        (light + 0.05) / (dark + 0.05)
+    }
+
+    /// A pressed chip is DESIGN.md's `chip-pressed` in both themes: the soft
+    /// fill and accent text, legible as the design requires.
+    #[test]
+    fn a_pressed_chip_takes_the_chip_pressed_colors_in_both_themes() {
+        for palette in [&theme::LIGHT, &theme::DARK] {
+            let (fill, text) = chip_pressed(palette);
+            assert!(fill == palette.soft && text == palette.accent);
+            assert!(contrast(text, fill) >= 4.5, "{}", contrast(text, fill));
+        }
     }
 }

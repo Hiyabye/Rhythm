@@ -2,7 +2,7 @@
 //! dates and badges, its preview link and its own actions.
 
 use super::{
-    format::{deadline_closed, deadline_label, fold_rows, highlight_ranges, read_state},
+    format::{deadline_closed, deadline_label, fold_rows, highlight_ranges, one_line, read_state},
     ArchiveList, ListEvent,
 };
 use crate::theme::text::Tabular as _;
@@ -237,8 +237,11 @@ impl ArchiveList {
             }
             format!("같은 공지 {}건 · {}", copies.len(), boards.join(", "))
         });
-        let snippet = (self.page == Page::Search && !item.snippet.is_empty())
-            .then_some(item.snippet.as_str());
+        // The snippet shows where a search matched, so it needs a query; on
+        // one line, since the body's line breaks would stretch the row.
+        let snippet = (self.page == Page::Search && !self.query.is_empty())
+            .then(|| one_line(&item.snippet))
+            .filter(|snippet| !snippet.is_empty());
         let missing =
             (item.content_status == "missing_resources").then_some("일부 첨부 자료 미저장");
         // The accessible name includes the title and read state. The
@@ -249,7 +252,7 @@ impl ArchiveList {
         about.extend(label.clone());
         about.extend(meaning_only.map(str::to_owned));
         about.extend(copies.clone());
-        about.extend(snippet.map(str::to_owned));
+        about.extend(snippet.clone());
         about.extend(missing.map(str::to_owned));
         div()
             .id(("notice-open", id as u64))
@@ -343,7 +346,9 @@ impl ArchiveList {
                         .text_size(px(12.))
                         .line_height(relative(1.85))
                         .text_color(palette.secondary)
-                        .child(highlighted(snippet, &self.query, palette)),
+                        .line_clamp(2)
+                        .text_ellipsis()
+                        .child(highlighted(&snippet, &self.query, palette)),
                 )
             })
             .when_some(missing, |this, note| this.child(small_note(note.into())))
