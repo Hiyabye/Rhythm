@@ -391,7 +391,7 @@ impl PersonalizationPane {
                         Switch::new("personalization-learning")
                             .checked(data.learning_enabled)
                             .disabled(self.busy)
-                            .accessibility_label("관심사 학습")
+                            .accessibility_label("행동으로 배우기")
                             .on_click(cx.listener(|this, checked: &bool, window, cx| {
                                 this.write(Write::Learning(*checked), window, cx, |_, _, _, _| {});
                             })),

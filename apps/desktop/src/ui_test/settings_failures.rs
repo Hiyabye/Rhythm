@@ -6,7 +6,10 @@ use crate::nav::Pane;
 use rhythm_core::{
     app::TestCall,
     notification::permission::Authorization,
-    storage::proactive::{ProactiveClaim, ProactiveEventKey, ProactiveEventKind},
+    storage::{
+        intelligence::AiModel,
+        proactive::{ProactiveClaim, ProactiveEventKey, ProactiveEventKind},
+    },
 };
 
 const SAVED: &str = "개인화 설정을 저장했습니다.";
@@ -288,7 +291,7 @@ async fn a_learned_interest_is_removed_only_after_confirmation(cx: &mut TestAppC
 #[gpui_kit::test]
 async fn the_learning_switch_turns_learning_off_and_on(cx: &mut TestAppContext) {
     let harness = personalization(cx, None).await;
-    let switch = "관심사 학습";
+    let switch = "행동으로 배우기";
     harness.read(cx, |window, _| {
         let node = window.find_by_label(switch);
         assert_eq!(node.role(), Some(Role::Switch));
@@ -425,7 +428,7 @@ pub(super) async fn notifications(
     harness
 }
 
-/// 자동 동기화's switch; its group title has the same name.
+/// 새 공지 자동 확인's switch, found by its ID.
 const SYNC: &str = "scheduler-enabled";
 
 #[cfg(target_os = "macos")]
@@ -947,6 +950,60 @@ async fn a_failed_model_installation_leaves_retry_and_the_archive(cx: &mut TestA
     harness
         .until(cx, |window, _| row_titles(window) == ["보관된 공지"])
         .await;
+    harness.finish(cx).await;
+}
+
+/// A classification model recorded as installed; nothing loads it, since a
+/// view test never starts the classifier.
+fn seed_installed_model(store: &Store, _: &str) -> Result<(), String> {
+    store.ai_upsert_model(&AiModel {
+        id: "test-embedding".into(),
+        catalog_id: None,
+        name: "시험용 분류 모델".into(),
+        ownership: "managed".into(),
+        kind: "embedding".into(),
+        path: "models/test-embedding.gguf".into(),
+        storage_directory: None,
+        sha256: Some("0".repeat(64)),
+        expected_sha256: None,
+        expected_bytes: None,
+        bytes: 1,
+        source_revision: None,
+        source_filename: None,
+        status: "installed".into(),
+        downloaded_bytes: 0,
+        resume_etag: None,
+        error: None,
+        created_at: String::new(),
+        updated_at: String::new(),
+    })
+}
+
+#[gpui_kit::test]
+async fn the_auto_classification_hint_is_named_after_its_row(cx: &mut TestAppContext) {
+    let auto = "새 공지 자동 분류";
+    let harness = Harness::open(
+        cx,
+        Start {
+            page: Page::Settings(Pane::Ai),
+            extensions: &[extensions::NOTICES, extensions::AI],
+            seed: Some(&seed_installed_model),
+            ..Start::default()
+        },
+    )
+    .await;
+    harness
+        .until(cx, |window, _| shown(window, "새 공지 자동 분류 설명"))
+        .await;
+    harness.read(cx, |window, _| {
+        assert_eq!(
+            window.find_by_label("새 공지 자동 분류 설명").role(),
+            Some(Role::Button)
+        );
+        assert!(!shown(window, "자동 분류 설명"));
+        assert_eq!(window.find_by_label(auto).role(), Some(Role::Switch));
+        assert!(has_label_text(window, auto));
+    });
     harness.finish(cx).await;
 }
 
