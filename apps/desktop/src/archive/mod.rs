@@ -144,6 +144,9 @@ pub(crate) struct ArchiveList {
     sort: Sort,
     offset: u32,
     result: ArchivePage,
+    /// Whether a page read has succeeded: until then `result` is a
+    /// placeholder, whose 0 must not be shown as a count.
+    loaded: bool,
     /// The side 이전 or 다음 asked the next rows to enter from, until they
     /// arrive; any other fetch drops it.
     page_turn: Option<f32>,
@@ -161,6 +164,9 @@ pub(crate) struct ArchiveList {
     feed: Option<FeedStatus>,
     loading: bool,
     error: Option<String>,
+    /// Whether `error` is the page read's: only that one, before any read
+    /// succeeded, takes the empty state's place.
+    read_failed: bool,
     feedback: Option<String>,
     saving: HashSet<i64>,
     /// Bulk selection covers the rows on the current page only.
@@ -259,6 +265,7 @@ impl ArchiveList {
             },
             offset: 0,
             result: empty_page(),
+            loaded: false,
             page_turn: None,
             rows_entrance: (0, Enter::fade(motion::ENTRY_FADE)),
             trashed: 0,
@@ -271,6 +278,7 @@ impl ArchiveList {
             feed: None,
             loading: true,
             error: None,
+            read_failed: false,
             feedback: None,
             saving: HashSet::new(),
             selecting: false,
@@ -399,6 +407,16 @@ impl ArchiveList {
             || self.unread
     }
 
+    /// The order the list is read in: relevance needs a query, so without
+    /// one 검색 lists newest first, and its select says so.
+    fn effective_sort(&self) -> Sort {
+        if self.sort == Sort::Relevance && self.query.is_empty() {
+            Sort::Newest
+        } else {
+            self.sort
+        }
+    }
+
     fn archive_query(&self) -> (ArchiveQuery, bool) {
         let group = scope_group(&self.source).map(str::to_owned);
         let some = |value: &str| (!value.is_empty()).then(|| value.to_owned());
@@ -420,14 +438,13 @@ impl ArchiveList {
             unread_only: self.unread,
             subscribed_only: self.feed_page(),
             trashed: self.page == Page::Trash,
-            ascending: self.sort == Sort::Oldest,
+            ascending: self.effective_sort() == Sort::Oldest,
             opportunities: self.page == Page::Opportunities,
             include_closed: self.page == Page::Opportunities && self.include_closed,
             offset: self.offset,
             limit: Some(PAGE_SIZE),
         };
-        let ranked =
-            self.page == Page::Search && self.sort == Sort::Relevance && !self.query.is_empty();
+        let ranked = self.page == Page::Search && self.effective_sort() == Sort::Relevance;
         (query, ranked)
     }
 
@@ -437,6 +454,7 @@ impl ArchiveList {
         let generation = self.generation;
         self.loading = true;
         self.error = None;
+        self.read_failed = false;
         self.page_turn = None;
         let (query, ranked) = self.archive_query();
         let requested = query.offset;
@@ -491,6 +509,7 @@ impl ArchiveList {
                             return;
                         }
                         this.loading = false;
+                        this.loaded = true;
                         let visible: HashSet<i64> = page.items.iter().map(|item| item.id).collect();
                         this.chosen.retain(|id| visible.contains(id));
                         // A course scope keeps its category while the course
@@ -531,6 +550,7 @@ impl ArchiveList {
                     Err(error) => {
                         this.loading = false;
                         this.error = Some(archive_error(&error));
+                        this.read_failed = true;
                         // The rows stay as they were.
                         this.drop_removal();
                     }
@@ -569,12 +589,18 @@ impl ArchiveList {
                         this.groups = groups;
                         this.trashed = trashed;
                     }
-                    Err(error) => this.error = Some(archive_error(&error)),
+                    Err(error) => this.fail(error),
                 }
                 cx.notify();
             });
         })
         .detach();
+    }
+
+    /// Shows the error of anything but the page read.
+    fn fail(&mut self, error: String) {
+        self.error = Some(archive_error(&error));
+        self.read_failed = false;
     }
 
     /// The feed's status from the window's poll, which decides 받은 소식's
@@ -657,7 +683,7 @@ impl ArchiveList {
                         this.refresh(cx);
                         cx.emit(ListEvent::Changed);
                     }
-                    Err(error) => this.error = Some(archive_error(&error)),
+                    Err(error) => this.fail(error),
                 }
                 cx.notify();
             });
@@ -805,7 +831,7 @@ impl ArchiveList {
                     }
                     Err(error) => {
                         this.drop_removal();
-                        this.error = Some(archive_error(&error));
+                        this.fail(error);
                     }
                 }
                 cx.notify();
@@ -885,7 +911,8 @@ impl ArchiveList {
 
     fn sort_options(&self) -> Vec<Choice> {
         let mut options = Vec::new();
-        if self.page == Page::Search {
+        // Offered only with a query, the only time it applies.
+        if self.page == Page::Search && !self.query.is_empty() {
             options.push(Choice::new("relevance", "관련도순"));
         }
         options.push(Choice::new("newest", "게시일 최신순"));
@@ -928,7 +955,7 @@ impl ArchiveList {
                 .update(cx, |state, cx| state.set_items(items, window, cx));
             self.sort_filter.shown = sorts;
         }
-        let sort = match self.sort {
+        let sort = match self.effective_sort() {
             Sort::Relevance => "relevance",
             Sort::Newest => "newest",
             Sort::Oldest => "oldest",
