@@ -436,10 +436,6 @@ fn open_row(window: &mut Window, heading: &str, cx: &mut App) {
     window.pointer_move(point(px(0.), px(0.)), None, cx);
 }
 
-fn task_entry() -> String {
-    format!("마감 오후 11:59 {TASK}")
-}
-
 // --- The populated profile -------------------------------------------------
 
 fn populated(shots: &mut Shots) {
@@ -723,19 +719,29 @@ fn calendar(
     month: &str,
     selected: Option<&str>,
 ) {
-    let today = DAY.to_string();
     let (calendar, _) = session.open(Page::Calendar, at);
-    let shown_month = session.shot(shots, calendar, month, |window| {
-        page_ready(window) && window.try_find(today.clone()).is_some()
-    });
+    let shown_month = if show_fixed_month(session, calendar) {
+        let day = DAY.to_string();
+        session.act(calendar, |window, cx| window.click(day.clone(), cx));
+        session.park_pointer(calendar);
+        session.shot(shots, calendar, month, |window| {
+            window
+                .try_find(day.clone())
+                .is_some_and(|cell| cell.selected() == Some(true))
+        })
+    } else {
+        shots.skip(month, "the calendar did not reach October 2026");
+        false
+    };
     if let Some(selected) = selected {
         if shown_month {
             let next = (DAY + 1.days()).to_string();
             session.act(calendar, |window, cx| window.click(next, cx));
             session.park_pointer(calendar);
-            let entry = task_entry();
-            if session.shot(shots, calendar, selected, |window| shown(window, &entry)) {
-                hover_preview(session, shots, calendar, &entry);
+            if session.shot(shots, calendar, selected, |window| {
+                task_row(window).is_some()
+            }) {
+                hover_preview(session, shots, calendar);
             } else {
                 shots.skip("state-hover-preview", "the selected day did not show");
             }
@@ -747,10 +753,66 @@ fn calendar(
     session.close(calendar);
 }
 
-fn hover_preview(session: &mut Session, shots: &mut Shots, handle: AnyWindowHandle, entry: &str) {
+/// The calendar opens on the real current month (it reads the system
+/// clock, not the screenshot clock), so it is paged to the fixture's month
+/// with its 이전 달 and 다음 달 buttons.
+fn show_fixed_month(session: &mut Session, handle: AnyWindowHandle) -> bool {
+    let wanted = format!("{}년 {}월", DAY.year(), DAY.month());
+    let heading = |window: &mut Window| {
+        window
+            .try_find("calendar-month-heading")
+            .and_then(|node| node.label().map(str::to_owned))
+    };
+    for _ in 0..36 {
+        let mut shown = None;
+        if !session.until(handle, |window| {
+            shown = heading(window);
+            shown.is_some()
+        }) {
+            return false;
+        }
+        let shown = shown.expect("the month heading");
+        if shown == wanted {
+            return true;
+        }
+        let month = |label: &str| {
+            let (year, month) = label.strip_suffix('월')?.split_once("년 ")?;
+            Some((year.parse::<i16>().ok()?, month.parse::<i8>().ok()?))
+        };
+        let Some(current) = month(&shown) else {
+            return false;
+        };
+        let button = if current > (DAY.year(), DAY.month()) {
+            "이전 달"
+        } else {
+            "다음 달"
+        };
+        session.act(handle, |window, cx| click(window, button, cx));
+        session.park_pointer(handle);
+        if !session.until(handle, |window| {
+            heading(window).is_some_and(|label| label != shown)
+        }) {
+            return false;
+        }
+    }
+    false
+}
+
+/// The day panel's row of [`TASK`], labelled with its deadline mark.
+fn task_row(window: &mut Window) -> Option<ElementSnapshot> {
+    let suffix = format!(" {TASK}");
+    window
+        .within("page")
+        .find_all_by_role(Role::Button)
+        .into_iter()
+        .find(|row| row.label().is_some_and(|label| label.ends_with(&suffix)))
+}
+
+fn hover_preview(session: &mut Session, shots: &mut Shots, handle: AnyWindowHandle) {
     session.act(handle, |window, cx| {
-        let at = window.find_by_label(entry).bounds().center();
-        window.pointer_move(at, None, cx);
+        if let Some(row) = task_row(window) {
+            window.pointer_move(row.bounds().center(), None, cx);
+        }
     });
     session.capture(shots, handle, "state-hover-preview", |window| {
         window
