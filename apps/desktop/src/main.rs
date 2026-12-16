@@ -40,6 +40,7 @@ mod setup;
 mod shell;
 mod sidebar;
 mod startup;
+mod states;
 mod studium;
 mod tasks;
 mod theme;

@@ -15,10 +15,9 @@
 use super::{
     enter_guard::{EnterGuard, Step},
     password_paste,
-    widgets::{
-        error_line, footnote, group_heading, group_title, segmented, Group, Hint, Row, Segment,
-    },
+    widgets::{group_heading, group_title, segmented, Group, Hint, Row, Segment},
 };
+use crate::states::{error_line, footnote};
 use crate::{
     a11y::{self, RevealExt as _},
     backend::Backend,
@@ -643,7 +642,7 @@ impl Render for MailPane {
                             ),
                     ),
             )
-            .child(footnote(PRIVACY, cx))
+            .child(footnote(PRIVACY, crate::theme::palette(cx)))
     }
 }
 
@@ -676,9 +675,12 @@ fn motion_error(
     let palette = *theme::palette(cx);
     crate::motion::presence("mail-pane-error-presence", error, window, cx).map(|shown| {
         shown.reveal(
-            div()
-                .pt(px(8.))
-                .child(error_line("mail-pane-error", shown.value.clone(), &palette)),
+            div().pt(px(8.)).child(error_line(
+                "mail-pane-error",
+                shown.value.clone(),
+                None,
+                &palette,
+            )),
             px(0.),
         )
     })

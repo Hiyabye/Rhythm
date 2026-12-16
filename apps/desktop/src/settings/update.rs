@@ -6,7 +6,7 @@ use super::{
 use crate::{
     a11y,
     backend::Backend,
-    dialog, progress, theme,
+    dialog, progress, states, theme,
     updater::{self, Pending},
     window::set_update_announcement,
 };
@@ -118,30 +118,17 @@ fn error_box(
     busy: bool,
     on_retry: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     cx: &App,
-) -> Div {
-    let palette = theme::palette(cx);
-    div()
-        .mt(px(8.))
-        .p(px(10.))
-        .border_1()
-        .border_color(palette.danger)
-        .rounded(px(6.))
-        .child(
-            a11y::alert(
-                "update-error",
-                format!("업데이트를 완료하지 못했습니다\n{message}"),
-            )
-            .text_size(px(12.))
-            .text_color(palette.danger),
-        )
-        .child(
-            Button::new("update-retry")
-                .ghost()
-                .small()
-                .label("다시 시도")
+) -> a11y::Live {
+    states::error_line(
+        "update-error",
+        format!("업데이트를 완료하지 못했습니다\n{message}"),
+        Some(
+            states::retry("update-retry")
                 .disabled(busy)
                 .on_click(on_retry),
-        )
+        ),
+        theme::palette(cx),
+    )
 }
 
 /// The setup row saves through the same preference as Settings. Errors keep

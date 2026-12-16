@@ -6,6 +6,7 @@ use super::model::{
     AI_LOADING, IMPORT_HINT,
 };
 use crate::a11y::RevealExt as _;
+use crate::states::{error_line, footnote};
 use crate::theme::text::Tabular as _;
 use crate::{
     a11y, fonts,
@@ -13,7 +14,7 @@ use crate::{
     motion::{self, Enter, EnterExt as _},
     progress::Progress,
     reader::archive_size,
-    settings::widgets::{error_line, footnote, Group, Hint, Row},
+    settings::widgets::{Group, Hint, Row},
     theme::{self, text, Palette},
     window::MainWindow,
 };
@@ -120,7 +121,7 @@ impl MainWindow {
                                     )),
                             )
                             .when_some(self.error.clone(), |body, error| {
-                                body.child(error_line("setup-error", error.message, &palette))
+                                body.child(error_line("setup-error", error.message, None, &palette))
                             })
                             // Each step slides in from the side the user is
                             // moving towards; reduced motion only fades it in.
@@ -246,7 +247,7 @@ impl MainWindow {
             .when_some(setup.ai_error.clone(), |step, error| {
                 step.section(
                     "setup-ai-error",
-                    error_line("setup-ai-error", error, &palette),
+                    error_line("setup-ai-error", error, None, &palette),
                 )
             })
             .map(|step| match tile_view {
@@ -255,7 +256,10 @@ impl MainWindow {
                         "setup-model",
                         self.model_tile(entry, model, ai.busy, &palette, cx),
                     )
-                    .section("setup-ai-note", footnote(AI_FOOTNOTE, cx).mx(px(4.))),
+                    .section(
+                        "setup-ai-note",
+                        footnote(AI_FOOTNOTE, crate::theme::palette(cx)).mx(px(4.)),
+                    ),
                 None if setup.ai_error.is_none() => step.section(
                     "setup-ai-loading",
                     a11y::live_status("setup-ai-loading", AI_LOADING)
@@ -448,7 +452,7 @@ impl MainWindow {
         div()
             .v_flex()
             .when_some(setup.summary_error.clone(), |summary, error| {
-                summary.child(error_line("setup-summary-error", error, &palette))
+                summary.child(error_line("setup-summary-error", error, None, &palette))
             })
             .child(
                 div()

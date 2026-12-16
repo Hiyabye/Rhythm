@@ -15,6 +15,7 @@ use crate::{
     icon::{icon, Name},
     nav::Link,
     preview::{Preview, Subject},
+    states::{self, error_line, footnote, loading_status, section_heading},
     theme::{self, text::Tabular as _, Palette},
 };
 use gpui_kit::{
@@ -151,12 +152,10 @@ impl NoticeReader {
             .border_color(palette.line)
             .child(source)
             .child(
-                a11y::heading("reader-title", 1, detail.item.title.clone())
+                states::READER_TITLE
+                    .apply(a11y::heading("reader-title", 1, detail.item.title.clone()))
                     .track_focus(&self.title_focus)
-                    .my(px(12.))
-                    .text_size(px(25.))
-                    .font_weight(crate::fonts::weight(600))
-                    .line_height(relative(1.6)),
+                    .my(px(12.)),
             )
             .when(trashed, |this| {
                 this.child(
@@ -357,26 +356,8 @@ impl NoticeReader {
             .pt(px(25.))
             .border_t_1()
             .border_color(palette.line)
-            .child(
-                div()
-                    .id(title)
-                    .test_support()
-                    .role(Role::Heading)
-                    .aria_level(2)
-                    .aria_label(format!("{title} {count}"))
-                    .h_flex()
-                    .gap_2()
-                    .text_size(px(15.))
-                    .font_weight(crate::fonts::weight(600))
-                    .child(title)
-                    .child(
-                        div()
-                            .text_color(palette.muted)
-                            .tabular()
-                            .child(count.to_string()),
-                    ),
-            )
-            .child(footnote(palette, note))
+            .child(section_heading(title, title).count(count.to_string()))
+            .child(footnote(note, palette))
     }
 
     /// 공지 속 날짜 and the calendar's editable todo suggestion.
@@ -530,48 +511,42 @@ impl NoticeReader {
         let palette = theme::palette(cx);
         if detail.summary_only {
             let enabled = self.source_on();
-            let state: AnyElement = if self.body.busy {
-                status(
-                    "reader-body-loading",
-                    palette,
-                    "학교 사이트에서 본문을 가져오는 중입니다…",
-                )
-                .into_any_element()
-            } else if let Some(error) = &self.body.error {
-                div()
-                    .v_flex()
-                    .items_start()
-                    .gap_2()
-                    .child(danger(
-                        "reader-body-error",
+            let state: AnyElement =
+                if self.body.busy {
+                    loading_status(
+                        "reader-body-loading",
+                        "학교 사이트에서 본문을 가져오는 중입니다…",
                         palette,
+                    )
+                    .pb(px(25.))
+                    .into_any_element()
+                } else if let Some(error) = &self.body.error {
+                    error_line(
+                        "reader-body-error",
                         format!("본문을 가져오지 못했습니다. {error}"),
-                    ))
-                    .child(
-                        Button::new("reader-body-retry")
-                            .label("다시 시도")
-                            .on_click(
-                                cx.listener(|this, _: &ClickEvent, _, cx| this.fetch_body(cx)),
-                            ),
+                        Some(states::retry("reader-body-retry").on_click(
+                            cx.listener(|this, _: &ClickEvent, _, cx| this.fetch_body(cx)),
+                        )),
+                        palette,
                     )
                     .into_any_element()
-            } else if !self.latest() {
-                footnote(palette, "이 버전은 공지 요약만 보관되어 있습니다.").into_any_element()
-            } else if detail.removed {
-                footnote(
-                    palette,
-                    "학교 사이트에서 삭제되어 본문을 가져올 수 없습니다.",
-                )
-                .into_any_element()
-            } else if !enabled {
-                footnote(
-                    palette,
-                    "본문을 받으려면 설정 → 확장 기능에서 이 공지의 정보원을 켜 주세요.",
-                )
-                .into_any_element()
-            } else {
-                div().into_any_element()
-            };
+                } else if !self.latest() {
+                    footnote("이 버전은 공지 요약만 보관되어 있습니다.", palette).into_any_element()
+                } else if detail.removed {
+                    footnote(
+                        "학교 사이트에서 삭제되어 본문을 가져올 수 없습니다.",
+                        palette,
+                    )
+                    .into_any_element()
+                } else if !enabled {
+                    footnote(
+                        "본문을 받으려면 설정 → 확장 기능에서 이 공지의 정보원을 켜 주세요.",
+                        palette,
+                    )
+                    .into_any_element()
+                } else {
+                    div().into_any_element()
+                };
             return div()
                 .id("reader-summary")
                 .test_support()
@@ -885,27 +860,31 @@ impl NoticeReader {
             "저장된 파일은 폴더에서 직접 확인할 수 있습니다. 파일은 자동으로 실행되지 않습니다.",
         )
         .when(self.files.busy, |this| {
-            this.child(status(
-                "reader-files-loading",
-                palette,
-                "학교 사이트에서 이미지와 첨부 파일을 내려받는 중입니다…",
-            ))
+            this.child(
+                loading_status(
+                    "reader-files-loading",
+                    "학교 사이트에서 이미지와 첨부 파일을 내려받는 중입니다…",
+                    palette,
+                )
+                .pb(px(25.)),
+            )
         })
         .when_some(
             self.files.error.clone().filter(|_| !self.files.busy),
             |this, error| {
-                this.child(danger(
+                this.child(error_line(
                     "reader-files-error",
-                    palette,
                     format!("자료를 내려받지 못했습니다. {error}"),
+                    None,
+                    palette,
                 ))
             },
         )
         .children(rows)
         .when(!enabled, |this| {
             this.child(footnote(
-                palette,
                 "자료를 추가로 받으려면 설정 → 확장 기능에서 이 공지의 정보원을 켜 주세요.",
+                palette,
             ))
         })
     }
@@ -1051,34 +1030,6 @@ pub(super) fn mark(palette: &Palette, text: String) -> Div {
         .child(text)
 }
 
-/// A loading line, announced when it appears.
-pub(super) fn status(id: &'static str, palette: &Palette, text: &'static str) -> a11y::Live {
-    a11y::live_status(id, text)
-        .pb(px(25.))
-        .text_size(px(12.))
-        .text_color(palette.secondary)
-}
-
-/// An error, announced at once.
-fn danger(id: &'static str, palette: &Palette, text: String) -> a11y::Live {
-    a11y::alert(id, text)
-        .py(px(10.))
-        .text_size(px(12.))
-        .line_height(relative(1.8))
-        .text_color(palette.danger)
-}
-
-fn footnote(palette: &Palette, text: impl Into<SharedString>) -> a11y::Node {
-    a11y::text_node(
-        div()
-            .mt(px(12.))
-            .text_size(px(11.5))
-            .line_height(relative(1.7))
-            .text_color(palette.muted),
-        text,
-    )
-}
-
 impl Render for NoticeReader {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if !self.focused {
@@ -1114,28 +1065,18 @@ impl Render for NoticeReader {
             .w_full()
             .child(a11y::reveal(
                 "reader-back-unit",
-                div()
-                    .h_flex()
-                    .mb(px(10.))
-                    .child(
-                        Button::new("reader-back")
-                            .link()
-                            .role(Role::Button)
-                            .label("← 목록으로 돌아가기")
-                            .on_click(
-                                cx.listener(|_, _: &ClickEvent, _, cx| cx.emit(ReaderEvent::Close)),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .ml(px(15.))
-                            .text_size(px(11.))
-                            .text_color(palette.muted)
-                            .child("Esc"),
-                    ),
+                states::reader_back(
+                    Button::new("reader-back"),
+                    cx.listener(|_, _: &ClickEvent, _, cx| cx.emit(ReaderEvent::Close)),
+                    palette,
+                )
+                .mb(px(10.)),
             ))
             .when_some(self.error.clone(), |this, error| {
-                this.section("reader-error", danger("reader-error", palette, error))
+                this.section(
+                    "reader-error",
+                    error_line("reader-error", error, None, palette),
+                )
             })
             .when_some(self.feedback.clone(), |this, feedback| {
                 this.section(
@@ -1149,7 +1090,8 @@ impl Render for NoticeReader {
             .when(self.loading, |this| {
                 this.section(
                     "reader-loading",
-                    status("reader-loading", palette, "로컬 공지를 불러오는 중입니다…"),
+                    loading_status("reader-loading", "공지를 불러오는 중입니다…", palette)
+                        .pb(px(25.)),
                 )
             })
             .when_some(detail, |this, detail| {

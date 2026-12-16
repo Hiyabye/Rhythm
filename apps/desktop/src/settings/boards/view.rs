@@ -16,8 +16,9 @@ use super::{
 use crate::settings::{
     cybercampus::{LoginEvent, LoginForm},
     interest_picker::Entering,
-    widgets::{disclosure, error_line, footnote, group_title, popover, Hint},
+    widgets::{disclosure, group_title, popover, Hint},
 };
+use crate::states::{error_line, footnote};
 use crate::{
     a11y::{self, Press as _, RevealExt as _},
     archive::organization_label,
@@ -957,17 +958,7 @@ fn skipped(body: Div, source: &SourceInfo, look: Look, pane: &WeakEntity<Sources
             })),
     )
     .when(source.skipped_count > shown as u64, |body| {
-        body.child(
-            // `.footnote`
-            a11y::text_node(
-                div()
-                    .mt(px(12.))
-                    .text_size(px(11.5))
-                    .line_height(relative(1.7))
-                    .text_color(palette.muted),
-                format!("최근 {shown}건만 표시합니다."),
-            ),
-        )
+        body.child(footnote(format!("최근 {shown}건만 표시합니다."), &palette))
     })
 }
 
@@ -1132,7 +1123,11 @@ impl Render for SourcesPane {
                 div()
                     .w_full()
                     .v_flex()
-                    .child(footnote(UNSUPPORTED_NOTE, cx).mt(px(8.)).mx(px(4.)))
+                    .child(
+                        footnote(UNSUPPORTED_NOTE, crate::theme::palette(cx))
+                            .mt(px(8.))
+                            .mx(px(4.)),
+                    )
                     .children(body),
                 px(0.),
             )
@@ -1149,7 +1144,10 @@ impl Render for SourcesPane {
             .v_flex()
             .when_some(collect_bar, |pane, bar| pane.section("source-collect", bar))
             .when_some(self.error.clone(), |pane, error| {
-                pane.section("source-error", error_line("source-error", error, &palette))
+                pane.section(
+                    "source-error",
+                    error_line("source-error", error, None, &palette),
+                )
             })
             .when_some(filter, |pane, state| {
                 pane.section(

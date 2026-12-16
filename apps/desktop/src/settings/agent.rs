@@ -4,7 +4,8 @@
 //! agent (`cli::skill`). Whether the PATH command's folder is on the
 //! terminal's PATH is not claimed (`cli::path_command`).
 
-use super::widgets::{footnote, group_title, Group, Row};
+use super::widgets::{group_title, Group, Row};
+use crate::states::footnote;
 use crate::{
     a11y,
     cli::{
@@ -154,13 +155,13 @@ impl MainWindow {
                 "agent-command",
                 Group::new("agent-command").row(command).row(full),
             ))
-            .child(footnote(NOTE, cx))
+            .child(footnote(NOTE, crate::theme::palette(cx)))
             .child(group_title(SKILLS, None))
             .child(a11y::reveal(
                 "agent-skill",
                 Group::new("agent-skill").rows(skills),
             ))
-            .child(footnote(skill_note(name), cx))
+            .child(footnote(skill_note(name), crate::theme::palette(cx)))
     }
 }
 

@@ -17,6 +17,7 @@ use crate::{
     motion::{self, Enter, EnterExt as _, GlideTargetExt as _},
     preview::{Preview, Subject},
     reader::notice_date_mark,
+    states::{error_line, footnote_style},
     theme::{self, radius, Palette},
 };
 use gpui_kit::{
@@ -352,7 +353,7 @@ impl Calendar {
                     }))
                     .when(items.len() > CELL_LIMIT, |content| {
                         content.child(
-                            footnote(palette, format!("+{}", items.len() - CELL_LIMIT))
+                            small(palette, format!("+{}", items.len() - CELL_LIMIT))
                                 .px_1()
                                 .tabular(),
                         )
@@ -436,7 +437,7 @@ impl Calendar {
             .when_some(self.feedback.clone(), |panel, message| {
                 panel.section(
                     "day-feedback",
-                    footnote(palette, message.clone())
+                    small(palette, message.clone())
                         .id("calendar-feedback")
                         .role(Role::Status)
                         .aria_label(message)
@@ -452,12 +453,7 @@ impl Calendar {
                 |panel, error| {
                     panel.section(
                         "day-error",
-                        a11y::alert("calendar-error", error)
-                            .min_w_0()
-                            .max_w_full()
-                            .whitespace_normal()
-                            .text_size(px(12.))
-                            .text_color(palette.danger),
+                        error_line("calendar-error", error, None, palette).py_0(),
                     )
                 },
             );
@@ -578,7 +574,7 @@ impl Calendar {
                 .children(notices)
                 .when(items.len() == 0 && !adding && !self.loading, |list| {
                     list.child(
-                        a11y::text_node(footnote_style(palette), "일정 없음")
+                        a11y::text_node(small_style(palette), "일정 없음")
                             .px(px(6.))
                             .py_2(),
                     )
@@ -713,14 +709,14 @@ impl Calendar {
                                     .text_color(palette.secondary)
                                     .child(icon(Name::Bell).size(px(12.)))
                                     .child(
-                                        footnote(palette, format!("알림 {label}"))
+                                        small(palette, format!("알림 {label}"))
                                             .flex_1()
                                             .text_size(px(11.)),
                                     ),
                             )
                         })
                         .when(!todo.memo.is_empty(), |body| {
-                            body.child(footnote(palette, todo.memo.clone()))
+                            body.child(small(palette, todo.memo.clone()))
                         }),
                 )
                 .child(buttons),
@@ -893,7 +889,7 @@ fn field(label: &'static str, control: impl IntoElement, palette: &Palette) -> D
     div()
         .v_flex()
         .gap_1()
-        .child(footnote(palette, label))
+        .child(small(palette, label))
         .child(control)
 }
 
@@ -906,11 +902,13 @@ fn text_button(label: &'static str, accessible: String) -> Button {
         .accessibility_label(accessible)
 }
 
-fn footnote(palette: &Palette, message: impl Into<SharedString>) -> Div {
-    footnote_style(palette).child(message.into())
+/// Small secondary text: field labels, a cell's overflow count, a todo's
+/// reminder and memo, the day's feedback.
+fn small(palette: &Palette, message: impl Into<SharedString>) -> Div {
+    small_style(palette).child(message.into())
 }
 
-fn footnote_style(palette: &Palette) -> Div {
+fn small_style(palette: &Palette) -> Div {
     div()
         .min_w_0()
         .max_w_full()

@@ -1096,7 +1096,7 @@ async fn an_unavailable_restore_keeps_backup_creation(cx: &mut TestAppContext) {
         Harness::open_unloaded(cx, Page::Settings(Pane::Data), profile, backend, commands);
     harness.wait_for_snapshot(cx).await;
     harness
-        .until(cx, |window, _| shown(window, "다시 확인"))
+        .until(cx, |window, _| shown(window, crate::states::RETRY))
         .await;
     harness.read(cx, |window, cx| {
         assert!(has_label_text(
@@ -1115,8 +1115,10 @@ async fn an_unavailable_restore_keeps_backup_creation(cx: &mut TestAppContext) {
         !cx.did_prompt_for_paths(),
         "no backup is chosen or inspected"
     );
-    // 다시 확인 asks core again.
-    harness.read(cx, |window, cx| click_in(window, "page", "다시 확인", cx));
+    // 다시 시도 asks core again.
+    harness.read(cx, |window, cx| {
+        click_in(window, "page", crate::states::RETRY, cx)
+    });
     harness
         .until(cx, |_, _| {
             harness.app.calls_for_test(TestCall::RestoreSupport) == 2

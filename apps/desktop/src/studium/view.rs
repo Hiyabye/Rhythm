@@ -1,11 +1,12 @@
 use super::{model::*, seat_map::MapInput, Action, Field, StudiumEvent, StudiumPage};
 use crate::a11y::RevealExt as _;
+use crate::states::{self, error_line, loading_status, section_heading};
 use crate::theme::text::Tabular as _;
 use crate::{
     a11y::{self, LiveRegion as _},
     archive::count,
     clock, fonts,
-    settings::widgets::{error_line, sync_select, trailing_select, Choice, Hint},
+    settings::widgets::{sync_select, trailing_select, Choice, Hint},
     theme::{self, radius, Palette},
 };
 use gpui_kit::{
@@ -31,17 +32,28 @@ impl Render for StudiumPage {
             .v_flex()
             .gap(px(28.))
             .text_size(px(13.));
-        if let Some(error) = self
+        let error = self
             .error
             .as_ref()
             .or(self.poll_error.as_ref())
-            .or(self.event_error.as_ref())
-        {
+            .or(self.event_error.as_ref());
+        // Nothing loaded: the error line carries the retry.
+        let reload = !self.loading && self.snapshot.is_none();
+        if let Some(error) = error {
             page = page.section(
                 "studium-error",
-                error_line("studium-error", error.clone(), &palette),
+                error_line(
+                    "studium-error",
+                    error.clone(),
+                    reload.then(|| {
+                        states::retry("studium-retry")
+                            .on_click(cx.listener(|this, _, _, cx| this.load(false, cx)))
+                    }),
+                    &palette,
+                ),
             );
         }
+        let failed = error.is_some();
         page = page.section(
             "studium-mini-actions",
             actions()
@@ -60,24 +72,26 @@ impl Render for StudiumPage {
         if let Some(error) = &self.mini_error {
             page = page.section(
                 "studium-mini-error",
-                error_line("studium-mini-error", error.clone(), &palette),
+                error_line("studium-mini-error", error.clone(), None, &palette),
             );
         }
         if self.loading {
             return page.section(
                 "studium-loading",
-                status(
+                loading_status(
                     "studium-loading",
                     "열람실 설정을 불러오는 중입니다…",
                     &palette,
-                )
-                .live(accesskit::Live::Polite),
+                ),
             );
         }
         if self.snapshot.is_none() {
+            if failed {
+                return page;
+            }
             return page.section(
                 "studium-empty",
-                button("studium-retry", "다시 불러오기")
+                button("studium-retry", states::RETRY)
                     .on_click(cx.listener(|this, _, _, cx| this.load(false, cx))),
             );
         }
@@ -261,7 +275,7 @@ impl StudiumPage {
                 }))))
             .section("studium-auto-status", status("studium-automatic-status", automatic_status(value, self.clock), palette))
             .when_some(value.automatic.error.as_ref(), |section, error| {
-                section.section("studium-automatic-error", error_line("studium-automatic-error", error.clone(), palette))
+                section.section("studium-automatic-error", error_line("studium-automatic-error", error.clone(), None, palette))
             })
             .section("studium-auto-note", help("앱 실행 중에만 동작하며, 앱을 다시 실행하면 자동 확인은 꺼집니다. 간격만 저장됩니다.", palette))
     }
@@ -481,7 +495,7 @@ impl StudiumPage {
                 .when(search != Search::Empty && data.seat_numbers.is_none(), |detail| detail.section("studium-search-unavailable", help("좌석 번호를 확인하지 못해 검색할 수 없습니다.", palette)))
                 .child(a11y::reveal("studium-map-unit", self.map.clone()))
                 .when_some(error, |detail, error| {
-                    detail.section("studium-result-error", error_line("studium-result-error", error.clone(), palette))
+                    detail.section("studium-result-error", error_line("studium-result-error", error.clone(), None, palette))
                 })
                 .section("studium-result-ages", div().v_flex().gap(px(7.))
                     .child(help(format!("원본 기준 시각 · 한국시간  {}", seoul_time(Some(&data.source_time), self.clock)), palette).tabular())
@@ -503,7 +517,7 @@ impl StudiumPage {
                     |detail, error| {
                         detail.section(
                             "studium-result-error",
-                            error_line("studium-result-error", error.clone(), palette),
+                            error_line("studium-result-error", error.clone(), None, palette),
                         )
                     },
                 )
@@ -592,8 +606,8 @@ impl StudiumPage {
                 .child(button("studium-notification-refresh", "알림 상태 새로 확인")
                     .disabled(context.loading)
                     .on_click(cx.listener(|this, _, _, cx| this.load_notification_context(cx)))))
-            .children(context.error.as_ref().map(|error| error_line("studium-notification-error", error.clone(), palette)))
-            .children(value.alert_error.as_ref().map(|error| error_line("studium-alert-error", format!("좌석 알림 전달 상태: {error}"), palette)))
+            .children(context.error.as_ref().map(|error| error_line("studium-notification-error", error.clone(), None, palette)))
+            .children(value.alert_error.as_ref().map(|error| error_line("studium-alert-error", format!("좌석 알림 전달 상태: {error}"), None, palette)))
     }
 
     fn input(&self, field: Field, label: &'static str) -> Input {
@@ -673,7 +687,7 @@ pub(super) fn button(id: &'static str, label: &'static str) -> Button {
 
 fn header(id: &'static str, label: &'static str, hint: Option<&'static str>) -> Div {
     actions()
-        .child(heading(id, label, 15.))
+        .child(section_heading(id, label))
         .children(hint.map(|hint| Hint::new(label, hint)))
 }
 
@@ -690,7 +704,7 @@ pub(super) fn heading(id: &'static str, label: &'static str, size: f32) -> a11y:
 
 /// An explanation line, read as a label.
 pub(super) fn help(line: impl Into<SharedString>, palette: &Palette) -> a11y::Node {
-    a11y::text_node(help_style(palette), line)
+    states::footnote(line, palette).mt_0()
 }
 
 pub(super) fn help_style(palette: &Palette) -> Div {

@@ -3,6 +3,7 @@
 //! the restore and quits. The next launch finishes the restore.
 
 use crate::a11y::RevealExt as _;
+use crate::states::error_line;
 use crate::{
     a11y::LiveRegion as _,
     archive::count,
@@ -10,7 +11,7 @@ use crate::{
     clock::{self, ClockFormat},
     dialog,
     reader::archive_size,
-    settings::widgets::{error_line, group_title, Group, Hint, Row},
+    settings::widgets::{group_title, Group, Hint, Row},
     theme,
 };
 use gpui_kit::{
@@ -338,7 +339,7 @@ impl Render for BackupPane {
                         Button::new("backup-recheck")
                             .ghost()
                             .small()
-                            .label("다시 확인")
+                            .label(crate::states::RETRY)
                             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                                 this.check_restore_support(cx)
                             })),
@@ -465,7 +466,10 @@ impl Render for BackupPane {
             )
             // `.archive-error` and `.archive-feedback`
             .when_some(self.error.clone(), |pane, error| {
-                pane.section("backup-error", error_line("backup-error", error, palette))
+                pane.section(
+                    "backup-error",
+                    error_line("backup-error", error, None, palette),
+                )
             })
             .when_some(self.notice.clone(), |pane, notice| {
                 pane.section(
