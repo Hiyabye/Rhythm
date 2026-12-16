@@ -53,6 +53,7 @@ mod open;
 mod pages;
 mod panes;
 mod render;
+mod shortcuts;
 mod sidebar_view;
 
 #[cfg(test)]
@@ -72,8 +73,9 @@ use {
 pub(crate) use {
     banners::{set_update_announcement, ShellError},
     events::{apply_event, refresh_studium, studium_updates_closed},
-    open::{activate, close, reveal_main, show_main, show_main_activated},
+    open::{activate, activate_with, close, reveal_main, show_main, show_main_activated},
     panes::{BoardPanes, ProactivePanes},
+    shortcuts::{go, Go},
 };
 
 pub(crate) struct MainWindow {
@@ -143,6 +145,9 @@ pub(crate) struct MainWindow {
     /// Clicks that arrived before the snapshot, routed once it loads, and
     /// those kept while the setup flow shows, routed when it ends.
     pending: Deferred,
+    /// A menu or keyboard move made before the snapshot loaded, or the one
+    /// that opened this window from the tray, made once it loads.
+    pending_go: Option<Go>,
     /// The first-run setup flow, shown in place of the shell while set.
     pub(crate) setup: Option<Setup>,
     /// The notice, day or room of the click that opened this page, for the
@@ -316,6 +321,7 @@ impl MainWindow {
                 }
                 pending
             },
+            pending_go: shortcuts::take_pending(cx),
             setup: None,
             route: None,
             backup: cx.new(BackupPane::new),
@@ -496,6 +502,9 @@ impl MainWindow {
                         for route in this.pending.take() {
                             this.follow(route, cx);
                         }
+                        if let Some(target) = this.pending_go.take() {
+                            this.go(target, cx);
+                        }
                     }
                     Err(error) => {
                         let maintenance = read && reader::is_maintenance(&error);
@@ -529,6 +538,8 @@ enum PageFocus {
     PaneTitle,
     /// The 정보 heading, after 업데이트 보기 opens 데이터 및 정보.
     About,
+    /// 검색's query field, after ⌘F.
+    SearchField,
     /// After the reader closed: the element that opened it, else notice
     /// `notice`'s row, else the page's heading.
     Return { opener: a11y::Opener, notice: i64 },

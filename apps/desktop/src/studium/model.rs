@@ -279,6 +279,47 @@ pub(super) fn stale(source: &str, now: Timestamp) -> bool {
     })
 }
 
+/// The one freshness line for a source time: how long ago the seat server
+/// stamped it (`방금 전 기준`, `2분 전 기준`, `3시간 전 기준`), marked
+/// 오래된 정보 once it is `stale`; a time over a minute ahead says the PC
+/// clock disagrees. The absolute time goes in the tooltip and the name
+/// ([`seoul_clock`]).
+pub(super) fn freshness(source: &str, now: Timestamp) -> String {
+    let Ok(at) = source.parse::<Timestamp>() else {
+        return "오래된 정보 · 기준 시각 확인 불가".into();
+    };
+    let age = now.as_millisecond() - at.as_millisecond();
+    if age < -60_000 {
+        return "PC 시계와 맞지 않는 정보".into();
+    }
+    let seconds = age.max(0) / 1000;
+    let line = match seconds {
+        ..60 => "방금 전 기준".into(),
+        60..3_600 => format!("{}분 전 기준", seconds / 60),
+        3_600..86_400 => format!("{}시간 전 기준", seconds / 3_600),
+        _ => format!("{}일 전 기준", seconds / 86_400),
+    };
+    if stale(source, now) {
+        format!("오래된 정보 · {line}")
+    } else {
+        line
+    }
+}
+
+/// The freshness line's tooltip and the end of its name: the source time in
+/// Korean time, `12. 15. 오후 3:55:37 한국시간`, or 확인 불가.
+pub(super) fn seoul_clock(value: Option<&str>, format: ClockFormat) -> String {
+    let Some(at) = value.and_then(|at| at.parse::<Timestamp>().ok()) else {
+        return "확인 불가".into();
+    };
+    let seoul = clock::KST.to_datetime(at);
+    format!(
+        "{} {} 한국시간",
+        seoul.strftime("%-m. %-d."),
+        clock::time(seoul.time(), true, format)
+    )
+}
+
 pub(super) fn seoul_time(value: Option<&str>, format: ClockFormat) -> String {
     let Some(at) = value.and_then(|at| at.parse::<Timestamp>().ok()) else {
         return "확인 불가".into();

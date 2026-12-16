@@ -62,6 +62,13 @@ pub(crate) fn activate(window: &mut Window, cx: &mut App) {
         .then(|| cx.remove_global::<ActivationToken>())
         .filter(|ActivationToken(_, at)| at.elapsed() < TOKEN_WAIT)
         .map(|ActivationToken(token, _)| token);
+    activate_with(window, token);
+}
+
+/// Brings `window` forward with focus, with `token`: the activation token of
+/// the click that asked for this very window (the tray's 미니 창 열기), never
+/// the one a click left for the main window.
+pub(crate) fn activate_with(window: &mut Window, token: Option<String>) {
     #[cfg(target_os = "linux")]
     if let Some(token) = token {
         if crate::wayland_activation::activate(window, token) {
@@ -188,6 +195,15 @@ fn open_main(focus: bool, cx: &mut App) -> Task<()> {
             }
         })
     })
+}
+
+/// Opens the closed main window on `page`: a menu item chosen while the
+/// window was closed to the tray. One that is opening already keeps its page.
+pub(super) fn show_main_on(page: Page, cx: &mut App) {
+    if !cx.has_global::<MainOpening>() {
+        cx.set_global(LastPage(page));
+    }
+    show_main(cx);
 }
 
 /// Opens the main window on `page`, for the view tests (`ui_test.rs`); it is

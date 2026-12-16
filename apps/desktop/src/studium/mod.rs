@@ -217,9 +217,8 @@ pub(crate) struct StudiumPage {
     poll_error: Option<String>,
     event_error: Option<String>,
     notice: &'static str,
-    /// 미니 창 열기: running, its notice and its error.
+    /// 미니 창 열기: running and its error.
     mini_busy: bool,
-    mini_notice: &'static str,
     mini_error: Option<String>,
     notification: NotificationContext,
     clock: ClockFormat,
@@ -324,7 +323,6 @@ impl StudiumPage {
             event_error: None,
             notice: "",
             mini_busy: false,
-            mini_notice: "",
             mini_error: None,
             notification: NotificationContext::default(),
             clock,
@@ -429,15 +427,14 @@ impl StudiumPage {
         }
         self.mini_busy = true;
         self.mini_error = None;
-        self.mini_notice = "";
-        let open = mini::open(cx);
+        let open = mini::open(None, cx);
         cx.spawn(async move |this, cx| {
             let result = open.await;
             let _ = this.update(cx, |this, cx| {
                 this.mini_busy = false;
-                match result {
-                    Ok(()) => this.mini_notice = "미니 창을 열었습니다.",
-                    Err(error) => this.mini_error = Some(archive_error(&error)),
+                // The window itself shows that it opened.
+                if let Err(error) = result {
+                    this.mini_error = Some(archive_error(&error));
                 }
                 cx.notify();
             });

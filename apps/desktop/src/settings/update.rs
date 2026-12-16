@@ -228,6 +228,9 @@ pub(super) struct UpdatePane {
     pending: Option<Arc<Pending>>,
     phase: Phase,
     error: Option<UpdateError>,
+    /// 업데이트 확인… in the app menu asked for a check, which starts once
+    /// the pane has read the updater's state.
+    check_requested: bool,
 }
 
 // The window can close to the tray while a package is staged. Keep its view
@@ -253,6 +256,19 @@ pub(super) fn pane(opened: bool, cx: &mut App) -> Option<Entity<UpdatePane>> {
     Some(view)
 }
 
+/// 업데이트 확인… in the app menu: the same check as the pane's 업데이트
+/// 확인 button, as soon as the pane knows the updater's state. Nothing
+/// starts while another update action runs or a package waits to install;
+/// the pane shows that state instead.
+pub(crate) fn request_check(cx: &mut App) {
+    if let Some(view) = pane(false, cx) {
+        view.update(cx, |this, cx| {
+            this.check_requested = true;
+            this.run_requested_check(cx);
+        });
+    }
+}
+
 pub(crate) fn available(info: UpdateInfo, cx: &mut App) {
     if let Some(view) = cx
         .try_global::<UpdateSettings>()
@@ -272,6 +288,21 @@ pub(crate) fn available(info: UpdateInfo, cx: &mut App) {
 }
 
 impl UpdatePane {
+    fn run_requested_check(&mut self, cx: &mut Context<Self>) {
+        if !self.check_requested {
+            return;
+        }
+        match self.phase {
+            Phase::Idle if self.enabled.is_some() => {
+                self.check_requested = false;
+                self.check(cx);
+            }
+            // Waits for the first read, which opening the pane starts.
+            Phase::Idle | Phase::Refreshing => {}
+            _ => self.check_requested = false,
+        }
+    }
+
     fn fail(&mut self, action: UpdateAction, message: String) {
         self.error = Some(UpdateError { action, message });
     }
@@ -314,9 +345,13 @@ impl UpdatePane {
                             this.available = state.available;
                         }
                     }
-                    Err(error) => this.fail(UpdateAction::Load, error),
+                    Err(error) => {
+                        this.check_requested = false;
+                        this.fail(UpdateAction::Load, error);
+                    }
                 }
                 this.phase = Phase::Idle;
+                this.run_requested_check(cx);
                 cx.notify();
             });
         })

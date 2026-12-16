@@ -154,9 +154,10 @@ impl Studium<'_> {
 }
 
 /// What the Studium mini window may call: the two snapshots it draws from and
-/// the seat-check controls it shows. It is a separate, narrower type so that a
-/// shell hands the mini window no backup, extension, credential or settings
-/// method. Its window controls stay with the shell that owns the window.
+/// the seat-check controls it shows (manual start and cancel, the 자동 확인
+/// switch). It is a separate, narrower type so that a shell hands the mini
+/// window no backup, extension, credential or settings method. Its window
+/// controls stay with the shell that owns the window.
 pub struct StudiumMini<'a>(pub(super) &'a App);
 
 impl StudiumMini<'_> {
@@ -180,5 +181,16 @@ impl StudiumMini<'_> {
 
     pub async fn cancel(&self, job_id: u64) -> Result<Snapshot, String> {
         self.0.studium().cancel(job_id).await
+    }
+
+    /// The 자동 확인 switch, the same session as the page's: on starts it
+    /// like [`Studium::automatic_start`] (refused while Studium is off), off
+    /// pauses it like [`Studium::automatic_pause`] (never refused).
+    pub async fn set_automatic(&self, on: bool) -> Result<Snapshot, String> {
+        if on {
+            self.0.studium().automatic_start().await
+        } else {
+            self.0.studium().automatic_pause().await
+        }
     }
 }

@@ -260,6 +260,11 @@ pub(crate) mod spacing {
     pub(crate) const SETTINGS_NAV: Pixels = px(176.);
     pub(crate) const SETTINGS_NAV_COMPACT: Pixels = px(150.);
     pub(crate) const SETTINGS_PANE: Pixels = px(680.);
+    /// The widest a single-column page's content grows (the lists, the
+    /// reader, 과제·마감, 식단, 열람실), so its right edge stays put from
+    /// page to page. It is Settings' visual width: the pane list, its 24 px
+    /// gap and the pane column (176 + 24 + 680).
+    pub(crate) const CONTENT_MAX: Pixels = px(880.);
 }
 
 /// The palette of the current mode.
@@ -411,6 +416,14 @@ mod tests {
     fn channels(color: Rgba) -> ([u8; 3], f32) {
         let byte = |channel: f32| (channel * 255.).round() as u8;
         ([byte(color.r), byte(color.g), byte(color.b)], color.a)
+    }
+
+    #[test]
+    fn content_width_matches_the_settings_layout() {
+        assert_eq!(
+            spacing::CONTENT_MAX,
+            spacing::SETTINGS_NAV + gpui_kit::px(24.) + spacing::SETTINGS_PANE
+        );
     }
 
     #[test]

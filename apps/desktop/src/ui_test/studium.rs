@@ -600,10 +600,9 @@ async fn mini_keyboard_uses_the_shared_job_and_closing_leaves_it_running(cx: &mu
     let job = harness
         .core(async |app| app.studium().snapshot().await)
         .job_id;
-    read_mini(cx, mini, |window, cx| {
-        tab_to(window, "미니 창 닫기", cx);
-        window.press("enter", cx);
-    });
+    // The window's own close button is the only way to close it.
+    cx.update_window(mini, |_, window, cx| crate::window::close(window, cx))
+        .unwrap();
     settle(cx, "the mini window closed", |cx| {
         cx.update(|cx| !cx.windows().contains(&mini))
     })
@@ -887,7 +886,7 @@ async fn mini_offers_no_always_on_top_without_a_window_level(cx: &mut TestAppCon
     .await;
     read_mini(cx, mini, |window, _| {
         assert!(window.try_find_by_label("항상 위에 표시").is_none());
-        assert!(window.try_find_by_label("미니 창 닫기").is_some());
+        assert!(window.try_find("mini-automatic-switch").is_some());
     });
     assert!(requests.lock().unwrap().is_empty());
     cx.update(mini::close_current);
@@ -924,7 +923,7 @@ async fn mini_keeps_a_clock_event_that_arrives_during_its_first_read(cx: &mut Te
             .unwrap(),
     );
     let label = format!(
-        "로욜라 인벤툼 II · 빈 좌석 1석 · 기준 {} · 한국시간",
+        "방금 전 기준 · 기준 시각 {} 한국시간",
         observed.strftime("%-m. %-d. %H:%M:%S")
     );
     let (mini, _) = open_mini_view_with(cx, |view, cx| {
@@ -939,8 +938,8 @@ async fn mini_keeps_a_clock_event_that_arrives_during_its_first_read(cx: &mut Te
     })
     .await;
     read_mini(cx, mini, |window, _| {
-        let displayed = window.find(("mini-summary", 0_usize));
-        assert_eq!(displayed.role(), Some(Role::ListItem));
+        let displayed = window.find("mini-freshness");
+        assert_eq!(displayed.role(), Some(Role::Status));
         assert_eq!(displayed.label(), Some(label.as_str()));
     });
     assert_eq!(*requests.lock().unwrap(), ["/robots.txt", COMMON, LOYOLA]);
@@ -1161,6 +1160,13 @@ async fn source_time_turns_stale_on_the_page_clock_without_a_lookup(cx: &mut Tes
             window.try_find("studium-stale").is_none(),
             "a source time within five minutes is fresh"
         );
+        // One relative freshness line, the absolute time in its name.
+        let freshness = window.find("studium-freshness");
+        assert_eq!(freshness.role(), Some(Role::Status));
+        assert!(freshness
+            .label()
+            .is_some_and(|label| label.starts_with("4분 전 기준 · 기준 시각 ")
+                && label.ends_with(" 한국시간")));
     });
     let job = harness
         .core(async |app| app.studium().snapshot().await)
@@ -1187,6 +1193,10 @@ async fn source_time_turns_stale_on_the_page_clock_without_a_lookup(cx: &mut Tes
             Some("빈 좌석 번호: 84번"),
             "the stale result keeps its numbers"
         );
+        assert!(window
+            .find("studium-freshness")
+            .label()
+            .is_some_and(|label| label.starts_with("오래된 정보 · 5분 전 기준 · ")));
     });
     let after = harness.core(async |app| app.studium().snapshot().await);
     assert!(!after.running);
@@ -1260,5 +1270,329 @@ async fn clicking_map_seats_edits_the_favorite_draft_until_it_is_saved(cx: &mut 
     assert_eq!(saved.favorites.get("5").map(Vec::as_slice), Some(&[2][..]));
     // Picking seats asks the school for nothing.
     assert_eq!(*requests.lock().unwrap(), ["/robots.txt", COMMON, LOYOLA]);
+    harness.finish(cx).await;
+}
+
+/// Runs one check of rooms 5, 6 and 11 through core: a full result, a
+/// count-only one and a failure. The server then answers one more check of
+/// all three in full (an automatic session's first).
+async fn check_three_rooms(cx: &mut TestAppContext) -> (Harness, Arc<Mutex<Vec<String>>>) {
+    let time = source_clock();
+    let (network, requests) = script([
+        (COMMON, Ok(common(&time)), None),
+        (LOYOLA, Ok(detail("5", &[84], &time)), None),
+        (K, Err("좌석 번호 확인 실패".into()), None),
+        (PA, Err(FetchError::http(403, "접근 거절".into())), None),
+        (COMMON, Ok(common(&time)), None),
+        (LOYOLA, Ok(detail("5", &[84], &time)), None),
+        (K, Ok(detail("6", &[1, 2], &time)), None),
+        (PA, Ok(detail("11", &[5, 6], &time)), None),
+    ]);
+    let harness = open(cx, &["5", "6", "11"], network).await;
+    harness.core(async |app| app.studium().start().await);
+    settle(cx, "the seed check completed", |_| {
+        !harness
+            .core(async |app| app.studium().snapshot().await)
+            .running
+    })
+    .await;
+    (harness, requests)
+}
+
+#[gpui_kit::test]
+async fn mini_puts_the_count_then_the_check_then_the_other_rooms_within_its_default_size(
+    cx: &mut TestAppContext,
+) {
+    let (harness, requests) = check_three_rooms(cx).await;
+    display_views(&harness, cx);
+    let mini = open_owned_mini(&harness, cx).await;
+    settle(cx, "mini showed the checked rooms", |cx| {
+        read_mini(cx, mini, |window, _| {
+            enabled(window, START) && window.try_find("mini-remaining").is_some()
+        })
+    })
+    .await;
+    read_mini(cx, mini, |window, _| {
+        let height = window.viewport_size().height;
+        let count = window.find("mini-remaining");
+        let freshness = window.find("mini-freshness");
+        let start = window.find_by_label(START);
+        let rows = [
+            window.find("mini-room-row-6"),
+            window.find("mini-room-row-11"),
+        ];
+        let automatic = window.find("mini-automatic-switch");
+        assert_eq!(count.value(), Some("빈 좌석 1석 / 전체 102석"));
+        assert_eq!(freshness.role(), Some(Role::Status));
+        assert!(freshness
+            .label()
+            .is_some_and(|label| label.starts_with("방금 전 기준 · 기준 시각 ")));
+        // The count first, then 지금 확인, then the other rooms, then the
+        // footer, all inside the default 380×480 window.
+        let top = |node: &ElementSnapshot| node.bounds().origin.y;
+        assert!(top(&count) < top(&freshness) && top(&freshness) < top(&start));
+        assert!(top(&start) < top(&rows[0]) && top(&rows[0]) < top(&rows[1]));
+        assert!(top(&rows[1]) < top(&automatic));
+        assert!(automatic.bounds().bottom() <= height, "the footer fits");
+        // The selected room is not repeated; the others say what is known.
+        assert_eq!(rows[0].role(), Some(Role::Button));
+        assert!(rows[0].label().is_some_and(|label| label
+            .starts_with("K관 열람실 · 빈 좌석 2석 · 번호 확인 불가 · 방금 전 기준 · 기준 시각 ")));
+        assert_eq!(rows[1].label(), Some("PA관 열람실 · 확인 실패"));
+        assert!(window.try_find("mini-room-row-5").is_none());
+        // Automatic checks are off: the footer has no status yet.
+        assert!(window.try_find("mini-automatic").is_none());
+        assert_ne!(rows[0].disabled(), Some(true));
+        // No heading, room select, close button or duplicate status line.
+        for gone in ["Studium 미니 창", "표시할 열람실", "미니 창 닫기"] {
+            assert!(
+                window
+                    .try_find_by_label(gone)
+                    .is_none_or(|node| node.role() == Some(Role::Main)),
+                "{gone} is gone"
+            );
+        }
+        assert!(window.try_find("mini-current-state").is_none());
+    });
+
+    // Choosing a row by keyboard shows that room above, starting no check,
+    // and focus goes to the card instead of the row that takes its place.
+    read_mini(cx, mini, |window, cx| {
+        window.activate_window();
+        for _ in 0..20 {
+            window.render_frame(cx);
+            if focused(window.find("mini-room-row-6")) {
+                break;
+            }
+            window.press("tab", cx);
+        }
+        assert!(focused(window.find("mini-room-row-6")));
+        window.press("enter", cx);
+    });
+    settle(cx, "mini shows the count-only room", |cx| {
+        read_mini(cx, mini, |window, _| {
+            window
+                .try_find("mini-room")
+                .is_some_and(|node| node.value() == Some("K관 열람실"))
+        })
+    })
+    .await;
+    read_mini(cx, mini, |window, _| {
+        assert!(focused(window.find("mini-detail")));
+        assert!(!focused(window.find("mini-room-row-5")));
+        assert_eq!(
+            window.find("mini-remaining").value(),
+            Some("빈 좌석 2석 / 전체 311석")
+        );
+        assert!(status(window, "mini-current-state", "번호 확인 불가"));
+        assert!(window
+            .find("mini-room-row-5")
+            .label()
+            .is_some_and(|label| label.starts_with("로욜라 인벤툼 II · 빈 좌석 1석 · ")));
+    });
+    read_mini(cx, mini, |window, cx| {
+        click_on(window, &window.find("mini-room-row-11"), cx)
+    });
+    settle(cx, "mini shows the failed room without a count", |cx| {
+        read_mini(cx, mini, |window, _| {
+            status(window, "mini-current-state", "확인 실패")
+                && window.try_find("mini-remaining").is_none()
+                && window.try_find("mini-freshness").is_none()
+        })
+    })
+    .await;
+    assert_eq!(
+        harness
+            .core(async |app| app.studium().snapshot().await)
+            .preferences
+            .view_room,
+        "11"
+    );
+    assert_eq!(
+        *requests.lock().unwrap(),
+        ["/robots.txt", COMMON, LOYOLA, K, PA]
+    );
+
+    // With the automatic session on, its status sits in the footer row,
+    // still inside the window.
+    read_mini(cx, mini, |window, cx| {
+        click_on(window, &window.find("mini-automatic-switch"), cx);
+        // While the switch's call runs, the rows say they cannot be used.
+        window.render_frame(cx);
+        assert_eq!(window.find("mini-room-row-6").disabled(), Some(true));
+    });
+    settle(cx, "the session's first check completed", |_| {
+        harness
+            .core(async |app| app.studium().snapshot().await)
+            .automatic
+            .next_check_at
+            .is_some()
+    })
+    .await;
+    // The display worker's change signal, which this test does not run.
+    cx.update(mini::refresh);
+    settle(cx, "the footer shows the next automatic check", |cx| {
+        read_mini(cx, mini, |window, _| {
+            window
+                .try_find("mini-automatic")
+                .and_then(|node| node.label().map(str::to_owned))
+                .is_some_and(|label| label.starts_with("다음 자동 확인 "))
+        })
+    })
+    .await;
+    read_mini(cx, mini, |window, _| {
+        let height = window.viewport_size().height;
+        let footer = window.find("mini-footer");
+        let status = window.within("mini-footer").find("mini-automatic");
+        assert_eq!(status.role(), Some(Role::Status));
+        assert!(footer.bounds().origin.y > window.find("mini-room-row-6").bounds().origin.y);
+        assert!(status.bounds().bottom() <= footer.bounds().bottom());
+        assert!(footer.bounds().bottom() <= height, "the active footer fits");
+    });
+    read_mini(cx, mini, |window, cx| {
+        click_on(window, &window.find("mini-automatic-switch"), cx)
+    });
+    settle(cx, "the automatic session paused", |cx| {
+        read_mini(cx, mini, |window, _| {
+            window.try_find("mini-automatic").is_none()
+        })
+    })
+    .await;
+    assert_eq!(
+        *requests.lock().unwrap(),
+        [
+            "/robots.txt",
+            COMMON,
+            LOYOLA,
+            K,
+            PA,
+            "/robots.txt",
+            COMMON,
+            LOYOLA,
+            K,
+            PA
+        ]
+    );
+    cx.update(mini::close_current);
+    settle(cx, "the mini was closed", |cx| {
+        cx.update(|cx| !cx.windows().contains(&mini))
+    })
+    .await;
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
+async fn mini_automatic_switch_runs_the_pages_session_and_reads_off_after_studium_was_off(
+    cx: &mut TestAppContext,
+) {
+    let time = source_clock();
+    // Each start of the session checks at once.
+    let (network, requests) = script([
+        (COMMON, Ok(common(&time)), None),
+        (LOYOLA, Ok(detail("5", &[84], &time)), None),
+        (COMMON, Ok(common(&time)), None),
+        (LOYOLA, Ok(detail("5", &[84], &time)), None),
+    ]);
+    let harness = open(cx, &["5"], network).await;
+    let (mini, view) = open_mini_view(cx);
+    let switch = |window: &Window| window.find("mini-automatic-switch");
+    settle(cx, "mini shows the automatic switch", |cx| {
+        read_mini(cx, mini, |window, _| {
+            window.try_find("mini-automatic-switch").is_some()
+        })
+    })
+    .await;
+    read_mini(cx, mini, |window, cx| {
+        assert_eq!(switch(window).role(), Some(Role::Switch));
+        assert_eq!(switch(window).label(), Some("자동 확인"));
+        assert_eq!(switch(window).checked(), Some(false));
+        click_on(window, &switch(window), cx);
+    });
+    settle(cx, "the switch started the automatic session", |cx| {
+        read_mini(cx, mini, |window, _| {
+            switch(window).checked() == Some(true) && switch(window).disabled() != Some(true)
+        })
+    })
+    .await;
+    assert!(
+        harness
+            .core(async |app| app.studium().snapshot().await)
+            .automatic
+            .active
+    );
+    // The page's control follows the same session.
+    cx.update(window::refresh_studium);
+    harness.until(cx, |window, _| enabled(window, PAUSE)).await;
+    // Turning it on checks at once, as 자동 확인 시작 does.
+    settle(cx, "the session's first check completed", |_| {
+        requests.lock().unwrap().len() == 3
+            && !harness
+                .core(async |app| app.studium().snapshot().await)
+                .running
+    })
+    .await;
+
+    read_mini(cx, mini, |window, cx| click_on(window, &switch(window), cx));
+    settle(cx, "the switch paused the session", |cx| {
+        read_mini(cx, mini, |window, _| {
+            switch(window).checked() == Some(false) && switch(window).disabled() != Some(true)
+        })
+    })
+    .await;
+    assert!(
+        !harness
+            .core(async |app| app.studium().snapshot().await)
+            .automatic
+            .active
+    );
+    cx.update(window::refresh_studium);
+    harness
+        .until(cx, |window, _| enabled(window, AUTOMATIC))
+        .await;
+
+    // On again, then Studium off and on: the session ended and the switch
+    // reads off, with no request since.
+    read_mini(cx, mini, |window, cx| click_on(window, &switch(window), cx));
+    settle(cx, "the switch started the session again", |cx| {
+        read_mini(cx, mini, |window, _| switch(window).checked() == Some(true))
+    })
+    .await;
+    settle(cx, "the second session's first check completed", |_| {
+        requests.lock().unwrap().len() == 6
+            && !harness
+                .core(async |app| app.studium().snapshot().await)
+                .running
+    })
+    .await;
+    harness.core(async |app| {
+        app.settings()
+            .set_extension(extensions::STUDIUM, false)
+            .await
+    });
+    harness.core(async |app| {
+        app.settings()
+            .set_extension(extensions::STUDIUM, true)
+            .await
+    });
+    cx.update(|cx| view.update(cx, |view, cx| view.request_refresh(cx)));
+    settle(cx, "the switch reads off after Studium was off", |cx| {
+        read_mini(cx, mini, |window, _| {
+            switch(window).checked() == Some(false)
+        })
+    })
+    .await;
+    assert!(
+        !harness
+            .core(async |app| app.studium().snapshot().await)
+            .automatic
+            .active
+    );
+    // Only the two explicit starts sent requests.
+    assert_eq!(
+        *requests.lock().unwrap(),
+        ["/robots.txt", COMMON, LOYOLA, "/robots.txt", COMMON, LOYOLA]
+    );
+    cx.update_window(mini, |_, window, _| window.remove_window())
+        .unwrap();
     harness.finish(cx).await;
 }

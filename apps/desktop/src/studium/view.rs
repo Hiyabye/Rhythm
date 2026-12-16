@@ -5,7 +5,8 @@ use crate::theme::text::Tabular as _;
 use crate::{
     a11y::{self, LiveRegion as _},
     archive::count,
-    clock, fonts,
+    clock::{self, ClockFormat},
+    fonts,
     settings::widgets::{sync_select, trailing_select, Choice, Hint},
     theme::{self, radius, Palette},
 };
@@ -15,23 +16,20 @@ use gpui_kit::{
         button::{Button, ButtonVariants as _},
         checkbox::Checkbox,
         input::Input,
+        tooltip::Tooltip,
         Sizable as _, StyledExt as _,
     },
     prelude::FluentBuilder as _,
     *,
 };
+use jiff::Timestamp;
 use rhythm_core::studium::model::{Room, SeatData, Snapshot};
 
 impl Render for StudiumPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = *theme::palette(cx);
         // Every part is scrolled into view as keyboard focus reaches it.
-        let mut page = div()
-            .w_full()
-            .max_w(px(860.))
-            .v_flex()
-            .gap(px(28.))
-            .text_size(px(13.));
+        let mut page = div().w_full().v_flex().gap(px(28.)).text_size(px(13.));
         let error = self
             .error
             .as_ref()
@@ -64,10 +62,7 @@ impl Render for StudiumPage {
                     button("studium-open-mini", "미니 창 열기")
                         .disabled(self.mini_busy)
                         .on_click(cx.listener(|this, _, _, cx| this.open_mini(cx))),
-                )
-                .when(!self.mini_notice.is_empty(), |row| {
-                    row.child(a11y::live_status("studium-mini-notice", self.mini_notice))
-                }),
+                ),
         );
         if let Some(error) = &self.mini_error {
             page = page.section(
@@ -214,7 +209,10 @@ impl StudiumPage {
                     .child(
                         Checkbox::new(("studium-target", index))
                             .label(room.label)
-                            .accessibility_label(format!("{} {}석", room.label, room.capacity))
+                            .accessibility_label(format!(
+                                "{}, 전체 {}석",
+                                room.label, room.capacity
+                            ))
                             .checked(self.drafts.targets.iter().any(|target| target == id))
                             .disabled(disabled)
                             .on_click(cx.listener(move |this, checked, _, cx| {
@@ -225,11 +223,13 @@ impl StudiumPage {
                                 cx.notify();
                             })),
                     )
+                    // The capacity, muted so it does not read as free seats.
                     .child(
                         div()
-                            .text_color(palette.secondary)
+                            .text_size(px(12.))
+                            .text_color(palette.muted)
                             .tabular()
-                            .child(format!("{}석", room.capacity)),
+                            .child(format!("전체 {}석", room.capacity)),
                     )
             }));
         section()
@@ -416,7 +416,6 @@ impl StudiumPage {
                         _ => None,
                     },
                     now: self.now,
-                    clock: self.clock,
                 },
                 window,
                 cx,
@@ -497,9 +496,7 @@ impl StudiumPage {
                 .when_some(error, |detail, error| {
                     detail.section("studium-result-error", error_line("studium-result-error", error.clone(), None, palette))
                 })
-                .section("studium-result-ages", div().v_flex().gap(px(7.))
-                    .child(help(format!("원본 기준 시각 · 한국시간  {}", seoul_time(Some(&data.source_time), self.clock)), palette).tabular())
-                    .child(help(format!("조회 시각 · 한국시간  {}", seoul_time(checked, self.clock)), palette).tabular()))
+                .section("studium-freshness", freshness_line("studium-freshness", &data.source_time, checked, self.now, self.clock, palette))
         } else {
             detail
                 .section(
@@ -728,6 +725,43 @@ pub(super) fn status(
         .role(Role::Status)
         .aria_label(line.clone())
         .child(line)
+}
+
+/// The one freshness line of a seat result (`2분 전 기준`, in the danger
+/// color once stale), with the source time in Korean time in its tooltip and
+/// name and the time Rhythm received it in its description. Silent, as the
+/// clock changes it.
+pub(super) fn freshness_line(
+    id: &'static str,
+    source: &str,
+    checked: Option<&str>,
+    now: Timestamp,
+    format: ClockFormat,
+    palette: &Palette,
+) -> a11y::Node {
+    let line = freshness(source, now);
+    let node = status(id, line.clone(), palette)
+        .aria_label(format!("{line} · {}", source_time(source, format)))
+        .aria_description(format!("확인 시각 {}", seoul_clock(checked, format)))
+        .when(stale(source, now), |line| line.text_color(palette.danger))
+        .tabular();
+    source_tooltip(node, source, format)
+}
+
+/// The source time a freshness text stands for: `기준 시각 12. 15. 오후
+/// 3:55:37 한국시간`.
+fn source_time(source: &str, format: ClockFormat) -> SharedString {
+    format!("기준 시각 {}", seoul_clock(Some(source), format)).into()
+}
+
+/// Shows the source time behind a relative freshness text as its tooltip.
+pub(super) fn source_tooltip<E: StatefulInteractiveElement>(
+    element: E,
+    source: &str,
+    format: ClockFormat,
+) -> E {
+    let text = source_time(source, format);
+    element.tooltip(move |window, cx| Tooltip::new(text.clone()).build(window, cx))
 }
 
 /// A warning in the danger color that the clock brings (old seat data),

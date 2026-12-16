@@ -509,7 +509,6 @@ impl Render for MealsPage {
         // Every part is scrolled into view as keyboard focus reaches it.
         let mut page = div()
             .v_flex()
-            .max_w(px(820.))
             .gap(px(14.))
             .when(!self.notices, |page| {
                 page.section("meals-notice-note", self.note(palette, cx))
