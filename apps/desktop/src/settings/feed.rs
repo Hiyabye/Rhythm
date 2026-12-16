@@ -7,8 +7,9 @@
 //! lives and the `sogang_notices` extension is on (core refuses the status
 //! while it is off). Only 지금 받기 syncs, on its click.
 
-use super::widgets::{error_line, Hint};
+use super::widgets::Hint;
 use crate::a11y::RevealExt as _;
+use crate::states::error_line;
 use crate::theme::text::Tabular as _;
 use crate::{
     a11y,
@@ -261,7 +262,12 @@ impl FeedPane {
             div()
                 .v_flex()
                 .when_some(notes.error, |body, error| {
-                    body.child(error_line("feed-result-error", error.to_owned(), palette))
+                    body.child(error_line(
+                        "feed-result-error",
+                        error.to_owned(),
+                        None,
+                        palette,
+                    ))
                 })
                 .when(notes.offline, |body| body.child(footnote_line(OFFLINE, cx)))
                 .when(notes.stale, |body| {
@@ -342,7 +348,7 @@ impl FeedPane {
 
 /// `.footnote`, without the top margin of a pane's closing note.
 fn footnote_line(text: impl Into<SharedString>, cx: &App) -> a11y::Node {
-    super::widgets::footnote(text, cx).mt(px(4.))
+    crate::states::footnote(text, crate::theme::palette(cx)).mt(px(4.))
 }
 
 impl Render for FeedPane {
@@ -415,7 +421,10 @@ impl Render for FeedPane {
                     ),
             )
             .when_some(error, |pane, error| {
-                pane.section("feed-error", error_line("feed-error", error, &palette))
+                pane.section(
+                    "feed-error",
+                    error_line("feed-error", error, None, &palette),
+                )
             })
             .when_some(notes, |pane, notes| pane.section("feed-notes", notes))
     }

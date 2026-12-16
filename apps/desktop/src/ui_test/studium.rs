@@ -728,7 +728,7 @@ async fn mini_retries_a_failed_local_read_without_starting_a_check(cx: &mut Test
     settle(
         cx,
         "mini offers a retry after core refused the read",
-        |cx| read_mini(cx, mini, |window, _| enabled(window, "다시 불러오기")),
+        |cx| read_mini(cx, mini, |window, _| enabled(window, crate::states::RETRY)),
     )
     .await;
     read_mini(cx, mini, |window, _| {
@@ -745,7 +745,9 @@ async fn mini_retries_a_failed_local_read_without_starting_a_check(cx: &mut Test
             .set_extension(extensions::STUDIUM, true)
             .await
     });
-    read_mini(cx, mini, |window, cx| click(window, "다시 불러오기", cx));
+    read_mini(cx, mini, |window, cx| {
+        click(window, crate::states::RETRY, cx)
+    });
     settle(cx, "the retry loaded the current room", |cx| {
         read_mini(cx, mini, |window, _| {
             enabled(window, START)
@@ -754,7 +756,7 @@ async fn mini_retries_a_failed_local_read_without_starting_a_check(cx: &mut Test
     })
     .await;
     read_mini(cx, mini, |window, _| {
-        assert!(!shown(window, "다시 불러오기"))
+        assert!(!shown(window, crate::states::RETRY))
     });
     assert!(requests.lock().unwrap().is_empty());
     cx.update_window(mini, |_, window, _| window.remove_window())

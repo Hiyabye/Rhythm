@@ -14,7 +14,8 @@ pub(super) const LOADING: &str = "개인화 정보를 불러오는 중입니다�
 pub(super) const INTERESTS_HINT: &str = "추천 순서에만 쓰이고 이 기기에만 저장됩니다. 주제를 눌러 별칭과 우선순위를 바꿀 수 있습니다. 학습된 관심사는 저장하거나 관심 표시한 공지가 쌓이면 생깁니다.";
 pub(super) const LEARNING_HINT: &str =
     "관심 표시와 저장만 학습합니다. 읽기와 검색은 학습하지 않습니다.";
-pub(super) const RESET_WARNING: &str = "개인화 프로필, 관심사, 학습된 기억, 공지별 피드백을 모두 지울까요? 되돌릴 수 없습니다.\n\n보관한 공지, 읽음·저장 상태, 공지 분류는 남습니다.";
+pub(super) const RESET_QUESTION: &str = "개인화 데이터를 초기화할까요?";
+pub(super) const RESET_DETAIL: &str = "프로필, 관심사, 학습된 기억, 공지별 관심 표시를 모두 지웁니다. 되돌릴 수 없습니다.\n\n받은 공지, 읽음·저장 상태, 공지 분류는 남습니다.";
 pub(super) const ALIASES_INVALID: &str = "별칭은 12개까지, 각 80자 이내로 입력해 주세요.";
 pub(super) const ALIAS_PLACEHOLDER: &str = "한국어·영어 표현을 쉼표로 구분";
 
@@ -102,17 +103,17 @@ pub(super) fn within(text: &str, max: usize) -> bool {
     text.encode_utf16().count() <= max
 }
 
-/// The question before an interest is deleted.
-pub(super) fn delete_warning(interest: &PersonalInterest) -> String {
+/// The question before an interest is deleted, and its detail.
+pub(super) fn delete_warning(interest: &PersonalInterest) -> (String, &'static str) {
     if interest.origin == LEARNED {
-        format!(
-            "학습된 관심사 '{}'을(를) 삭제할까요?\n\n지난 기록만으로는 다시 생기지 않습니다. 보관한 공지와 피드백은 남습니다.",
-            interest.name
+        (
+            format!("학습된 관심사 '{}'을(를) 삭제할까요?", interest.name),
+            "지난 기록만으로는 다시 생기지 않습니다. 받은 공지와 관심 표시는 남습니다.",
         )
     } else {
-        format!(
-            "관심사 '{}'을(를) 삭제할까요? 추천에 더 이상 쓰지 않습니다. 보관한 공지는 남습니다.",
-            interest.name
+        (
+            format!("관심사 '{}'을(를) 삭제할까요?", interest.name),
+            "추천에 더 이상 쓰지 않습니다. 받은 공지는 남습니다.",
         )
     }
 }

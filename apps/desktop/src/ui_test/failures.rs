@@ -887,14 +887,16 @@ async fn emptying_a_filtered_trash_names_everything_it_removes(cx: &mut TestAppC
         .until(cx, |window, _| window.try_find("cancel").is_some())
         .await;
     harness.read(cx, |window, cx| {
-        let message = window
-            .find("confirm-message")
-            .value()
-            .unwrap_or_default()
-            .to_owned();
-        assert!(
-            message.starts_with("휴지통의 공지 2개를 영구 삭제할까요?"),
-            "{message}"
+        assert_eq!(
+            window.find("confirm-title").label(),
+            Some("휴지통의 공지 2개를 영구 삭제할까요?")
+        );
+        // One announcement says the question, then what is lost.
+        assert_eq!(
+            window.find("confirm-announcement").value(),
+            Some(
+                "휴지통의 공지 2개를 영구 삭제할까요? 본문, 첨부 자료, AI 결과가 이 기기에서 지워집니다. 학교 사이트에 남아 있어도 다시 가져오지 않습니다."
+            )
         );
         window.click("cancel", cx);
     });

@@ -20,8 +20,8 @@ use gpui_kit::{
 use model::{
     aliases_invalid, clears_quick_add, closes_editor, confirm_failed, delete_warning,
     interest_input, parse_aliases, same_profile, within, ALIAS_PLACEHOLDER, DEFAULT_PRIORITY,
-    DIRECTIONS, MAX_ALIAS_FIELD, MAX_TERM, NEGATIVE, POSITIVE, PROFILE_FIELDS, RESET_WARNING,
-    SAVED,
+    DIRECTIONS, MAX_ALIAS_FIELD, MAX_TERM, NEGATIVE, POSITIVE, PROFILE_FIELDS, RESET_DETAIL,
+    RESET_QUESTION, SAVED,
 };
 use rhythm_core::storage::personalization::{
     PersonalInterest, PersonalInterestInput, PersonalizationProfile, PersonalizationSnapshot,
@@ -458,7 +458,15 @@ impl PersonalizationPane {
         let Some(interest) = self.interest(id) else {
             return;
         };
-        let answer = dialog::confirm_with_error(&delete_warning(interest), "삭제", window, cx);
+        let (question, detail) = delete_warning(interest);
+        let answer = dialog::confirm_with_error(
+            &question,
+            detail,
+            "삭제",
+            dialog::Kind::Destructive,
+            window,
+            cx,
+        );
         self.confirming = true;
         cx.notify();
         cx.spawn_in(window, async move |this, cx| {
@@ -502,7 +510,14 @@ impl PersonalizationPane {
     /// After the confirmation, the reset; then the
     /// drafts clear, the editor closes and the profile fields refill.
     fn reset(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let answer = dialog::confirm_with_error(RESET_WARNING, "초기화", window, cx);
+        let answer = dialog::confirm_with_error(
+            RESET_QUESTION,
+            RESET_DETAIL,
+            "초기화",
+            dialog::Kind::Destructive,
+            window,
+            cx,
+        );
         cx.spawn_in(window, async move |this, cx| {
             let answer = answer.await;
             let _ = this.update_in(cx, |this, window, cx| {

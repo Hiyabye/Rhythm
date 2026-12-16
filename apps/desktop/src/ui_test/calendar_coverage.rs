@@ -514,9 +514,9 @@ async fn timed_reminder_choices_clear_with_the_time_and_persist_on_save(cx: &mut
     harness.read(cx, |window, _| {
         assert_eq!(window.find_by_label("알림").value(), Some("당일 오전 9:00"));
     });
-    choose(&harness, cx, "시", "down", 1).await;
+    choose(&harness, cx, "시", "down", 2).await;
     harness.read(cx, |window, _| {
-        assert_eq!(window.find_by_label("시").value(), Some("1시"));
+        assert_eq!(window.find_by_label("시").value(), Some("오전 1시"));
         assert_eq!(window.find_by_label("알림").value(), Some("제시간"));
     });
     choose(&harness, cx, "알림", "down", 1).await;
@@ -527,7 +527,7 @@ async fn timed_reminder_choices_clear_with_the_time_and_persist_on_save(cx: &mut
             "알림·백그라운드에서 알림을 켜 두고"
         ));
     });
-    choose(&harness, cx, "시", "up", 1).await;
+    choose(&harness, cx, "시", "up", 2).await;
     harness.read(cx, |window, _| {
         assert_eq!(window.find_by_label("알림").value(), Some("알림 없음"));
         assert!(!value_containing(
@@ -535,7 +535,7 @@ async fn timed_reminder_choices_clear_with_the_time_and_persist_on_save(cx: &mut
             "알림·백그라운드에서 알림을 켜 두고"
         ));
     });
-    choose(&harness, cx, "시", "down", 1).await;
+    choose(&harness, cx, "시", "down", 2).await;
     choose(&harness, cx, "알림", "down", 2).await;
     press_button(&harness, cx, "추가").await;
     harness
@@ -593,7 +593,7 @@ async fn notice_prefills_from_calendar_and_reader_keep_the_link_after_editing(
     harness.read(cx, |window, _| {
         let field = window.find_by_label("제목");
         assert!(field.value().unwrap().ends_with(" · 장학금 공지"));
-        assert_eq!(window.find_by_label("시").value(), Some("6시"));
+        assert_eq!(window.find_by_label("시").value(), Some("오후 6시"));
         assert!(value_containing(
             window,
             "원문에서 날짜와 시간을 확인한 뒤 저장하세요"

@@ -26,6 +26,8 @@ pub(crate) enum Name {
     Attachment,
     /// A move inside the app (→).
     Arrow,
+    /// Back to where the user came from (←), the readers' way to their list.
+    Back,
     /// A control that leaves the app for the browser or the file manager (↗).
     External,
     Bell,
@@ -62,6 +64,7 @@ impl Name {
             Self::Mail => "M3 5h18v14H3V5Zm0 1 9 7 9-7",
             Self::Attachment => "m20 11-8.5 8.5a5 5 0 0 1-7-7L13 4a3.3 3.3 0 0 1 4.7 4.7l-8.5 8.5a1.7 1.7 0 0 1-2.4-2.4L14.5 7",
             Self::Arrow => "M4 12h16m-6-6 6 6-6 6",
+            Self::Back => "M20 12H4m6-6-6 6 6 6",
             Self::External => "M7 17 17 7M9 7h8v8",
             Self::Bell => "M6 16v-5a6 6 0 0 1 12 0v5l2 2H4l2-2Zm4 4h4",
             Self::Plus => "M12 5v14M5 12h14",

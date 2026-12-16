@@ -506,11 +506,19 @@
       },
       "label": {
         "displayName": "Label",
-        "purpose": "Sidebar group headings, weekday names; 400 for event meta and footnotes."
+        "purpose": "Sidebar group headings, weekday names; 400 for event meta."
       },
       "pane-title": {
         "displayName": "Pane title",
-        "purpose": "One heading per settings pane."
+        "purpose": "One heading per settings pane; the notice and mail reader titles."
+      },
+      "empty-title": {
+        "displayName": "Empty title",
+        "purpose": "An empty state's heading."
+      },
+      "footnote": {
+        "displayName": "Footnote",
+        "purpose": "Footnotes and page notes, in the muted color."
       }
     },
     "shadows": [

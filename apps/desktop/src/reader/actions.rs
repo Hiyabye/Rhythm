@@ -23,7 +23,8 @@ use std::{
     time::Duration,
 };
 
-const PURGE_WARNING: &str = "이 공지를 영구 삭제할까요? 본문, 첨부 자료, AI 결과가 이 기기에서 지워집니다. 학교 사이트에 남아 있어도 다시 가져오지 않습니다.";
+const PURGE_QUESTION: &str = "이 공지를 영구 삭제할까요?";
+const PURGE_DETAIL: &str = "본문, 첨부 자료, AI 결과가 이 기기에서 지워집니다. 학교 사이트에 남아 있어도 다시 가져오지 않습니다.";
 
 impl NoticeReader {
     /// Reads a revision (`None` is the latest) with its images. `refresh`
@@ -595,7 +596,14 @@ impl NoticeReader {
         if self.busy || self.detail.is_none() {
             return;
         }
-        let confirmed = dialog::confirm(PURGE_WARNING, "영구 삭제", window, cx);
+        let confirmed = dialog::confirm(
+            PURGE_QUESTION,
+            PURGE_DETAIL,
+            "영구 삭제",
+            dialog::Kind::Destructive,
+            window,
+            cx,
+        );
         cx.spawn(async move |this, cx| {
             // Only 영구 삭제 answers yes.
             if !confirmed.await {

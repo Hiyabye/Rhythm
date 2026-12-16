@@ -73,20 +73,24 @@ async fn a_todo_is_added_on_the_selected_day_with_its_time(cx: &mut TestAppConte
         window.input(TODO, cx);
         click_in(window, "page", "메모 (선택)", cx);
         window.input(MEMO, cx);
+        // One select names the hour with its 오전/오후; minutes wait for it.
+        assert!(!shown(window, "오전"));
+        assert!(!shown(window, "오후"));
+        assert_eq!(window.find_by_label("시").role(), Some(Role::ComboBox));
+        assert_eq!(window.find_by_label("분").role(), Some(Role::ComboBox));
+        assert_eq!(window.find_by_label("시").value(), Some("시간 없음"));
+        assert!(!enabled(window, "분"));
         click_in(window, "page", "시", cx);
     });
-    harness.press(cx, "down");
+    // 시간 없음, then 오전 12시 to 오전 11시: 오후 1시 is 14 places down.
+    for _ in 0..14 {
+        harness.press(cx, "down");
+    }
     harness.press(cx, "enter");
-    harness.read(cx, |window, _| {
-        assert_eq!(window.find_by_label("시").value(), Some("1시"));
-    });
-    harness.read(cx, |window, cx| click_in(window, "page", "오후", cx));
-    harness
-        .until(cx, |window, _| {
-            window.find_by_label("오후").checked() == Some(true)
-        })
-        .await;
     harness.read(cx, |window, cx| {
+        assert_eq!(window.find_by_label("시").value(), Some("오후 1시"));
+        assert_eq!(window.find_by_label("분").value(), Some("00분"));
+        assert!(enabled(window, "분"));
         assert_eq!(window.find_by_label("제목").value(), Some(TODO));
         assert!(enabled(window, "추가"));
         click_in(window, "page", "추가", cx);
@@ -142,15 +146,42 @@ async fn deleting_a_todo_requires_confirmation(cx: &mut TestAppContext) {
         .await;
     harness.read(cx, |window, cx| click_in(window, "page", &delete, cx));
     harness
-        .until(cx, |window, _| window.try_find("confirm-message").is_some())
+        .until(cx, |window, _| window.try_find("cancel").is_some())
         .await;
-    harness.read(cx, |window, cx| {
+    // The question is the dialog's heading, with no detail under it, and
+    // keyboard focus starts on 취소.
+    harness.read(cx, |window, _| {
+        let title = window.find("confirm-title");
+        assert_eq!(title.role(), Some(Role::Heading));
+        assert_eq!(title.label(), Some("'실험실 예약' 할 일을 삭제할까요?"));
+        assert!(window.try_find("confirm-message").is_none());
         assert_eq!(
-            window.find("confirm-message").value(),
+            window.find("confirm-announcement").value(),
             Some("'실험실 예약' 할 일을 삭제할까요?")
         );
-        window.click("cancel", cx);
+        assert!(focused(window.find("cancel")));
     });
+    // Return never confirms: on 취소 it answers no.
+    harness.press(cx, "enter");
+    harness.until_dialog_closed(cx).await;
+    assert_eq!(
+        harness
+            .core(async |app| app
+                .calendar()
+                .todos(&today().to_string(), &today().to_string())
+                .await)
+            .len(),
+        1,
+        "Return confirmed the deletion"
+    );
+    harness
+        .until(cx, |window, _| enabled(window, &delete))
+        .await;
+    harness.read(cx, |window, cx| click_in(window, "page", &delete, cx));
+    harness
+        .until(cx, |window, _| window.try_find("cancel").is_some())
+        .await;
+    harness.read(cx, |window, cx| window.click("cancel", cx));
     harness
         .until(cx, |window, _| {
             window.try_find("cancel").is_none() && enabled(window, &delete)

@@ -27,6 +27,7 @@ pub(crate) mod proactive;
 pub(crate) mod widgets;
 
 use crate::a11y::RevealExt as _;
+use crate::states::footnote;
 use crate::{
     a11y::{self, LiveRegion as _, Press as _},
     clock::ClockFormat,
@@ -44,9 +45,7 @@ use gpui_kit::{
     *,
 };
 use rhythm_core::{extensions, extensions::ExtensionInfo, storage::Settings};
-use widgets::{
-    footnote, group_title, pane_title, segmented, switch_row, Group, Hint, Row, Segment,
-};
+use widgets::{group_title, pane_title, segmented, switch_row, Group, Hint, Row, Segment};
 
 pub(crate) use data::TrashSelect;
 
@@ -348,7 +347,7 @@ impl MainWindow {
             .when(!compact, |pane| {
                 pane.section("extensions-note", footnote(
                     "켠 기능만 메뉴, 오늘 화면, 설정에 나타납니다. 꺼도 공지와 설정은 지워지지 않습니다.",
-                    cx,
+                    crate::theme::palette(cx),
                 ))
             })
             .children(
