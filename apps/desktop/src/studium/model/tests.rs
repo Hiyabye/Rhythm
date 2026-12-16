@@ -453,3 +453,50 @@ fn seoul_times_show_the_korean_date_and_seconds() {
     }
     assert_eq!(seoul_time(Some("어제"), ClockFormat::Twelve), "확인 불가");
 }
+
+#[test]
+fn freshness_reads_the_source_age_and_marks_old_or_ahead_times() {
+    use jiff::SignedDuration;
+    let after = |millis: i64| freshness(SOURCE, now() + SignedDuration::from_millis(millis));
+    assert_eq!(after(0), "방금 전 기준");
+    assert_eq!(after(59_999), "방금 전 기준");
+    // Up to a minute ahead is the server's clock drift, read as now.
+    assert_eq!(after(-60_000), "방금 전 기준");
+    assert_eq!(after(-60_001), "PC 시계와 맞지 않는 정보");
+    assert_eq!(after(60_000), "1분 전 기준");
+    assert_eq!(after(120_000), "2분 전 기준");
+    // Stale past five minutes, as `stale` says.
+    assert_eq!(after(300_000), "5분 전 기준");
+    assert_eq!(after(300_001), "오래된 정보 · 5분 전 기준");
+    assert_eq!(after(14 * 60_000), "오래된 정보 · 14분 전 기준");
+    assert_eq!(after(3 * 3_600_000 + 1), "오래된 정보 · 3시간 전 기준");
+    assert_eq!(after(2 * 86_400_000), "오래된 정보 · 2일 전 기준");
+    assert_eq!(
+        freshness("어제", now()),
+        "오래된 정보 · 기준 시각 확인 불가"
+    );
+}
+
+#[test]
+fn the_absolute_source_time_is_korean_time_in_the_clock_setting() {
+    for (value, twelve, twenty_four) in [
+        (
+            "2026-11-09T15:00:00Z",
+            "11. 10. 오전 12:00:00 한국시간",
+            "11. 10. 00:00:00 한국시간",
+        ),
+        (
+            "2026-01-02T12:05:03Z",
+            "1. 2. 오후 9:05:03 한국시간",
+            "1. 2. 21:05:03 한국시간",
+        ),
+    ] {
+        assert_eq!(seoul_clock(Some(value), ClockFormat::Twelve), twelve);
+        assert_eq!(
+            seoul_clock(Some(value), ClockFormat::TwentyFour),
+            twenty_four
+        );
+    }
+    assert_eq!(seoul_clock(None, ClockFormat::Twelve), "확인 불가");
+    assert_eq!(seoul_clock(Some("어제"), ClockFormat::Twelve), "확인 불가");
+}

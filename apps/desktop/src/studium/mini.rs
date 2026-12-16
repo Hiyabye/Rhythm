@@ -445,7 +445,7 @@ pub(crate) fn before_remove(window: &Window, cx: &mut App) {
 }
 
 /// Closes the window of `ticket`, if no newer window has replaced it: for
-/// 미니 창 닫기 and for core when Studium turns off.
+/// core when Studium turns off.
 pub(crate) fn close(ticket: Ticket, cx: &mut App) {
     let Some(views) = owner(cx) else {
         return;
@@ -469,7 +469,9 @@ pub(crate) fn close(ticket: Ticket, cx: &mut App) {
     views.refresh_display();
 }
 
-/// 미니 창 닫기: closes the current window.
+/// Closes the current window as core's close does, for the view tests (the
+/// window has no close button of its own: the OS one closes it).
+#[cfg(test)]
 pub(crate) fn close_current(cx: &mut App) {
     if let Some(ticket) =
         owner(cx).and_then(|views| views.windows().ok().map(|state| state.ticket()))
