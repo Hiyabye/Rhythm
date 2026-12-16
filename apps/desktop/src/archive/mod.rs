@@ -19,7 +19,7 @@ use crate::{
     reader::archive_error,
 };
 pub(crate) use format::PAGE_SIZE;
-pub(crate) use format::{count, group_scope, organization_label, scope_group};
+pub(crate) use format::{count, group_scope, organization_label, page_hint, scope_group};
 use gpui_kit::{
     component::{
         input::{InputEvent, InputState},
@@ -208,18 +208,28 @@ impl ArchiveList {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let search = cx.new(|cx| InputState::new(window, cx).placeholder("제목과 본문에서 검색"));
+        let search =
+            cx.new(|cx| InputState::new(window, cx).placeholder(format::SEARCH_PLACEHOLDER));
         let scope = cx.new(|cx| {
             SelectState::new(SearchableVec::new(Vec::new()), None, window, cx).searchable(true)
         });
         let categories = cx.new(|cx| SelectState::new(Vec::new(), None, window, cx));
         let sorts = cx.new(|cx| SelectState::new(Vec::new(), None, window, cx));
         let subscriptions = vec![
-            cx.subscribe(&search, |this, _, event: &InputEvent, cx| {
-                if matches!(event, InputEvent::PressEnter { .. }) {
-                    this.submit(cx);
-                }
-            }),
+            cx.subscribe(
+                &search,
+                |this, search, event: &InputEvent, cx| match event {
+                    InputEvent::PressEnter { .. } => this.submit(cx),
+                    // Clearing the field (its ✕ or by deleting the text) brings
+                    // back the whole list.
+                    InputEvent::Change
+                        if !this.query.is_empty() && search.read(cx).value().trim().is_empty() =>
+                    {
+                        this.submit(cx)
+                    }
+                    _ => {}
+                },
+            ),
             cx.subscribe(&scope, |this, _, event: &SelectEvent<Grouped>, cx| {
                 let SelectEvent::Confirm(value) = event;
                 this.choose_scope(value.clone().unwrap_or_default(), cx);
@@ -405,8 +415,12 @@ impl ArchiveList {
 
     /// Whether a search term or filter narrows the list.
     fn filtered(&self) -> bool {
-        !self.query.is_empty()
-            || !self.source.is_empty()
+        !self.query.is_empty() || self.narrowed()
+    }
+
+    /// Whether anything besides the query narrows the list.
+    fn narrowed(&self) -> bool {
+        !self.source.is_empty()
             || !self.category.is_empty()
             || (self.ai_on() && !self.ai_category.is_empty())
             || self.unread

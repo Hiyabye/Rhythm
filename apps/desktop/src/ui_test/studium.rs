@@ -1369,13 +1369,22 @@ async fn mini_puts_the_count_then_the_check_then_the_other_rooms_within_its_defa
         assert!(focused(window.find("mini-room-row-6")));
         window.press("enter", cx);
     });
-    settle(cx, "mini shows the count-only room", |cx| {
-        read_mini(cx, mini, |window, _| {
-            window
-                .try_find("mini-room")
-                .is_some_and(|node| node.value() == Some("K관 열람실"))
-        })
-    })
+    // The room shows at once, but the rows refuse presses until the room
+    // change's core call has answered.
+    settle(
+        cx,
+        "mini shows the count-only room and takes presses",
+        |cx| {
+            read_mini(cx, mini, |window, _| {
+                window
+                    .try_find("mini-room")
+                    .is_some_and(|node| node.value() == Some("K관 열람실"))
+                    && window
+                        .try_find("mini-room-row-11")
+                        .is_some_and(|row| row.disabled() != Some(true))
+            })
+        },
+    )
     .await;
     read_mini(cx, mini, |window, _| {
         assert!(focused(window.find("mini-detail")));
@@ -1393,24 +1402,26 @@ async fn mini_puts_the_count_then_the_check_then_the_other_rooms_within_its_defa
     read_mini(cx, mini, |window, cx| {
         click_on(window, &window.find("mini-room-row-11"), cx)
     });
+    // The switch takes presses again only once the room change's core call
+    // has answered; a click before that would be refused.
     settle(cx, "mini shows the failed room without a count", |cx| {
         read_mini(cx, mini, |window, _| {
             status(window, "mini-current-state", "확인 실패")
                 && window.try_find("mini-remaining").is_none()
                 && window.try_find("mini-freshness").is_none()
+                && window
+                    .try_find("mini-automatic-switch")
+                    .is_some_and(|switch| switch.disabled() != Some(true))
         })
     })
     .await;
-    // The room is stored by a core call the click starts; on a slow
-    // runner it can land after the mini window has redrawn.
-    settle(cx, "core stores the failed room as the shown one", |_| {
+    assert_eq!(
         harness
             .core(async |app| app.studium().snapshot().await)
             .preferences
-            .view_room
-            == "11"
-    })
-    .await;
+            .view_room,
+        "11"
+    );
     assert_eq!(
         *requests.lock().unwrap(),
         ["/robots.txt", COMMON, LOYOLA, K, PA]

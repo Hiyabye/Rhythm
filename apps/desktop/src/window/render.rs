@@ -8,6 +8,7 @@ use crate::{
     motion::{self, Enter, EnterExt as _},
     nav::{self, Page, Pane},
     reader::{self, CloseReader, ReaderEvent},
+    settings::widgets::Hint,
     sidebar::{self, Scoped},
     theme::{self, spacing, text, text::Tabular as _, Palette},
 };
@@ -85,12 +86,13 @@ impl MainWindow {
         format!("{page} — {}", crate::PRODUCT_NAME)
     }
 
-    /// The page title, and below it the scope of 받은 소식 or 오늘's date
-    /// (`.page-header`).
+    /// The page title with the page's ⓘ explanation, and below it the scope
+    /// of 받은 소식 or 오늘's date (`.page-header`).
     pub(super) fn header(&self, cx: &mut Context<Self>) -> Div {
         let palette = theme::palette(cx);
         let scoped = self.scoped();
         let title = self.page_title();
+        let hint = page_hint(self.page).map(|text| Hint::new(nav::heading(self.page), text));
         let subtitle = if scoped.group.is_some() {
             // The source the group belongs to, by its extension's name.
             let source = self
@@ -106,14 +108,28 @@ impl MainWindow {
                 organization_label(&board.definition.organization)
             ))
         } else if self.page == Page::Today {
-            // Only the date: the sidebar badges already carry the unread and new counts (#588).
+            // Only the date (#588).
             Some(sidebar::header_date(crate::clock::local_now().date()))
         } else {
             None
         };
         div()
             .v_flex()
-            .child(text::DISPLAY.apply(a11y::heading("page-title", 1, title)))
+            .map(|header| {
+                let title = text::DISPLAY.apply(a11y::heading("page-title", 1, title));
+                match hint {
+                    // The ⓘ sits right after the title's words.
+                    Some(hint) => header.child(
+                        div()
+                            .h_flex()
+                            .items_center()
+                            .gap(px(4.))
+                            .child(title)
+                            .child(hint),
+                    ),
+                    None => header.child(title),
+                }
+            })
             .when_some(subtitle, |this, subtitle| {
                 this.child(
                     div()
@@ -128,6 +144,17 @@ impl MainWindow {
                         .child(subtitle),
                 )
             })
+    }
+}
+
+/// The explanation behind a page title's ⓘ (DESIGN.md's Title-Only Rule),
+/// for the pages that have one; each page module owns its words.
+fn page_hint(page: Page) -> Option<&'static str> {
+    match page {
+        Page::Search | Page::Opportunities | Page::Trash => crate::archive::page_hint(page),
+        Page::Tasks => Some(crate::tasks::HINT),
+        Page::Meals => Some(crate::meals::HINT),
+        _ => None,
     }
 }
 

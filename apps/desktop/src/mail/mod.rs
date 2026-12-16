@@ -142,8 +142,10 @@ pub(crate) struct MailPage {
 
 impl MailPage {
     pub(crate) fn new(clock: ClockFormat, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let search =
-            cx.new(|cx| InputState::new(window, cx).placeholder("제목, 보낸 사람, 본문에서 검색"));
+        let search = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder("제목, 보낸 사람, 본문에서 검색 · 이 기기 안에서만 찾습니다")
+        });
         let subscription = cx.subscribe(&search, |this, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::PressEnter { .. }) {
                 this.submit_search(cx);

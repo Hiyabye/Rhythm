@@ -558,6 +558,15 @@ async fn folders_list_their_messages_and_the_reader_shows_one(cx: &mut TestAppCo
         assert!(label_of(window, "mail-to").unwrap().contains(ADDRESS));
         assert!(label_of(window, "mail-date").unwrap().starts_with("날짜 "));
         assert!(shown(window, "report.pdf · 9 B"));
+        // Where to get the files stays in view; that Rhythm never fetches
+        // them is the heading's ⓘ.
+        assert!(window
+            .try_find("첨부 파일은 메일 서비스에서 내려받을 수 있습니다.")
+            .is_some());
+        assert_eq!(
+            window.find_by_label("첨부 파일 설명").role(),
+            Some(Role::Button)
+        );
         assert!(window.try_find("mail-body").is_some());
         assert!(window.try_find("mail-large-note").is_none());
     });
@@ -647,6 +656,10 @@ async fn search_finds_a_korean_subject_and_clearing_returns_to_the_folder(cx: &m
         .until(cx, |window, _| subjects(window).len() == 4)
         .await;
     harness.read(cx, |window, cx| {
+        assert_eq!(
+            window.find_by_label("메일 검색").placeholder(),
+            Some("제목, 보낸 사람, 본문에서 검색 · 이 기기 안에서만 찾습니다")
+        );
         click_in(window, "page", "메일 검색", cx);
         window.input("장학금", cx);
     });
@@ -667,6 +680,26 @@ async fn search_finds_a_korean_subject_and_clearing_returns_to_the_folder(cx: &m
     harness
         .until(cx, |window, _| {
             label_of(window, "mail-empty-title").as_deref() == Some("검색 결과가 없습니다")
+        })
+        .await;
+    // Several words that found nothing: every word must occur.
+    harness.read(cx, |window, _| {
+        assert_eq!(
+            label_of(window, "mail-empty-text").as_deref(),
+            Some("띄어 쓴 검색어는 모두 들어 있는 메일을 찾습니다.")
+        );
+    });
+    // One word: nothing more to say than the title.
+    harness.read(cx, |window, cx| {
+        click_in(window, "page", "메일 검색", cx);
+        window.press("secondary-a", cx);
+        window.input("없는말", cx);
+    });
+    harness.press(cx, "enter");
+    harness
+        .until(cx, |window, _| {
+            label_of(window, "mail-empty-title").as_deref() == Some("검색 결과가 없습니다")
+                && window.try_find("mail-empty-text").is_none()
         })
         .await;
     harness.read(cx, |window, cx| click(window, "검색 지우기", cx));

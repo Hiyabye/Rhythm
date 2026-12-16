@@ -217,6 +217,16 @@ async fn a_single_reader_date_links_to_its_calendar_day(cx: &mut TestAppContext)
             };
             assert!(date_row(window, range));
             assert!(!shown(window, range));
+            // How dates are found is the section's ⓘ; that they can be wrong
+            // stays in view.
+            assert_eq!(
+                window.find_by_label("공지 속 날짜 설명").role(),
+                Some(Role::Button)
+            );
+            assert!(window.find_all_by_role(Role::Label).iter().any(|node| {
+                node.value()
+                    == Some("찾은 날짜는 틀릴 수 있으니 원문에서 날짜와 의미를 확인하세요.")
+            }));
             assert_eq!(shown(window, "신청 마감 할 일로 추가"), calendar_on);
             if calendar_on {
                 assert_eq!(window.find_by_label(when).role(), Some(Role::Link));
@@ -609,9 +619,7 @@ async fn a_notice_moved_to_the_trash_in_the_reader_leaves_the_list(cx: &mut Test
         .await;
     harness.read(cx, |window, _| {
         assert!(window
-            .try_find_by_label(
-                "휴지통에 있는 공지입니다. 목록, 검색, 추천과 알림에 나타나지 않습니다."
-            )
+            .try_find_by_label("휴지통에 있는 공지입니다.")
             .is_some());
     });
     // Its row is gone, so focus falls back to the list's heading.
@@ -1019,6 +1027,10 @@ async fn a_feed_notice_stores_its_image_and_attachment_after_its_body(cx: &mut T
         assert!(resource_has_status(window, "reader-test.png", "내려받음"));
         assert!(resource_has_status(window, "reader-test.pdf", "내려받음"));
         assert!(window.try_find("reader-files-loading").is_none());
+        assert_eq!(
+            window.find_by_label("첨부 자료 및 이미지 설명").role(),
+            Some(Role::Button)
+        );
         assert!(focused(window.find("reader-title")));
     });
     school.assert_requests(&[ROBOTS, BODY, PDF, IMAGE]);

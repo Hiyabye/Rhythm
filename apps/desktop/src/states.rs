@@ -6,6 +6,7 @@
 use crate::{
     a11y,
     icon::{icon, Name},
+    settings::widgets::Hint,
     theme::{
         text::{self, Tabular as _},
         Palette,
@@ -211,7 +212,8 @@ pub(crate) fn footnote_style(palette: &Palette) -> Div {
 }
 
 /// A section's heading (`h2` unless set) in the headline type, with its
-/// count beside it in tabular meta numerals and no unit. The heading is
+/// count beside it in tabular meta numerals and no unit, and the section's
+/// ⓘ explanation after it (DESIGN.md's Title-Only Rule). The heading is
 /// named with the count (`<title> <count>`), as it shows.
 pub(crate) fn section_heading(
     id: impl Into<ElementId>,
@@ -224,6 +226,7 @@ pub(crate) fn section_heading(
         level: 2,
         label: None,
         focus: None,
+        hint: None,
     }
 }
 
@@ -235,6 +238,7 @@ pub(crate) struct SectionHeading {
     level: usize,
     label: Option<SharedString>,
     focus: Option<FocusHandle>,
+    hint: Option<Hint>,
 }
 
 impl SectionHeading {
@@ -258,6 +262,12 @@ impl SectionHeading {
     /// Lets the heading take focus (never a tab stop).
     pub(crate) fn focus(mut self, focus: &FocusHandle) -> Self {
         self.focus = Some(focus.clone());
+        self
+    }
+
+    /// The section's explanation, an ⓘ named `<title> 설명` after the count.
+    pub(crate) fn hint(mut self, text: impl Into<SharedString>) -> Self {
+        self.hint = Some(Hint::new(self.title.clone(), text));
         self
     }
 }
@@ -298,6 +308,9 @@ impl RenderOnce for SectionHeading {
                     .tabular()
                     .child(count)
             }))
+            // The ⓘ button is taller than the title's line: centred on it,
+            // not on the baseline.
+            .children(self.hint.map(|hint| div().self_center().child(hint)))
     }
 }
 

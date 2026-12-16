@@ -54,6 +54,7 @@ impl ArchiveList {
                         div().flex_1().min_w_0().child(
                             Input::new(&self.search)
                                 .appearance(false)
+                                .cleanable(true)
                                 .aria_label("받은 공지 검색"),
                         ),
                     )
@@ -66,17 +67,14 @@ impl ArchiveList {
                             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.submit(cx))),
                     ),
             )
-            .child(footnote(
-                format!(
-                    "한국어 일부 단어, 영문, 숫자를 검색할 수 있습니다. 띄어 쓴 검색어는 모두 포함된 공지를 찾습니다. 검색어는 외부로 보내지 않습니다.{}",
-                    if semantic {
-                        " 관련도순에서는 이 기기의 분류 모델로 뜻이 비슷한 공지도 함께 찾습니다."
-                    } else {
-                        ""
-                    }
-                ),
-                palette,
-            ))
+            // How search works is the page title's ⓘ; only meaning matches
+            // that took part in this list are said here.
+            .when(semantic, |form| {
+                form.child(footnote(
+                    "관련도순에서는 이 기기의 분류 모델로 뜻이 비슷한 공지도 함께 찾습니다.",
+                    palette,
+                ))
+            })
     }
 
     fn toolbar(&self, cx: &mut Context<Self>) -> Div {
@@ -556,7 +554,11 @@ impl ArchiveList {
 
     fn empty(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let filtered = self.filtered();
-        let (title, detail) = format::empty_text(self.page, filtered, self.include_closed);
+        // That every word must occur explains an empty result only when the
+        // query alone narrowed the list.
+        let all_terms = !self.narrowed() && self.query.split_whitespace().nth(1).is_some();
+        let (title, detail) =
+            format::empty_text(self.page, filtered, all_terms, self.include_closed);
         let glyph = match self.page {
             Page::Trash => Name::Trash,
             Page::Bookmark => Name::Bookmark,
@@ -665,21 +667,16 @@ impl Render for ArchiveList {
             .child(a11y::reveal("heading-unit", self.list_heading(cx)))
             .when_some(unclassified, |this, unclassified| {
                 this.child(footnote(
-                    format!("아직 분류되지 않은 공지 {}개는 이 목록에 없습니다.", count(unclassified)),
+                    format!(
+                        "아직 분류되지 않은 공지 {}개는 이 목록에 없습니다.",
+                        count(unclassified)
+                    ),
                     palette,
                 ))
             })
+            // The rest of the page's explanation is the page title's ⓘ.
             .when(self.page == Page::Opportunities, |this| {
-                this.child(footnote(
-                    "AI가 공모전·대회, 인턴·채용, 교육·프로그램, 행사·활동으로 분류한 공지를 마감이 가까운 순서로 보여 줍니다. 마감을 찾지 못한 공지는 그 뒤에 최신순으로 표시합니다. 마감은 본문에서 찾은 날짜라 틀릴 수 있으니 원문에서 확인하세요.",
-                    palette,
-                ))
-            })
-            .when(self.page == Page::Trash, |this| {
-                this.child(footnote(
-                    "휴지통의 공지는 직접 비우기 전까지 이 기기에 남습니다. 목록, 검색, 추천, 알림에는 나타나지 않습니다. 영구 삭제한 공지는 학교 사이트에 남아 있어도 다시 받지 않습니다.",
-                    palette,
-                ))
+                this.child(footnote(format::OPPORTUNITIES_CAVEAT, palette))
             })
             .when(self.selecting && has_rows, |this| {
                 this.child(a11y::reveal("bulk-unit", self.bulk_bar(cx)))
@@ -692,8 +689,9 @@ impl Render for ArchiveList {
                         "list-error",
                         error,
                         Some(
-                            states::retry("list-retry")
-                                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.refresh(cx))),
+                            states::retry("list-retry").on_click(
+                                cx.listener(|this, _: &ClickEvent, _, cx| this.refresh(cx)),
+                            ),
                         ),
                         palette,
                     ),
@@ -786,7 +784,10 @@ mod tests {
         theme,
         ui_test::{Harness, Start},
     };
-    use gpui_kit::{test::TestQueryExt as _, Role};
+    use gpui_kit::{
+        test::{TestQueryExt as _, TestWindowExt as _},
+        Role,
+    };
     use rhythm_core::extensions;
 
     const NOTE: &str = "검색어는 없지만 뜻이 비슷한 공지";
@@ -863,6 +864,74 @@ mod tests {
             })
         });
         harness.read(cx, |window, _| assert!(!footnote(window)));
+        drop((list, view));
+        harness.finish(cx).await;
+    }
+
+    /// A query of several words that found nothing says every word must
+    /// occur only when nothing else narrowed the list; with a filter too,
+    /// the line points at both.
+    #[gpui_kit::test]
+    async fn the_all_terms_line_shows_only_when_the_query_alone_narrows(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        let harness = Harness::open(
+            cx,
+            Start {
+                page: Page::Search,
+                extensions: &[extensions::NOTICES, extensions::SEARCH],
+                notices: &["장학금 신청 안내"],
+                ..Start::default()
+            },
+        )
+        .await;
+        harness
+            .until(cx, |window, _| {
+                window
+                    .try_find_by_label("장학금 신청 안내 읽지 않음")
+                    .is_some()
+            })
+            .await;
+        let view = harness.view.upgrade().expect("the main window is open");
+        let list = harness.read(cx, |_, cx| view.read(cx).archive_list().unwrap().clone());
+        let line = |window: &mut gpui_kit::Window| {
+            window
+                .try_find("empty-text")
+                .and_then(|line| line.label().or(line.value()).map(str::to_owned))
+        };
+        // The seeded notice's board, as the 게시판 select would set it.
+        let board = harness.core(async |app| {
+            app.archive()
+                .sources()
+                .await?
+                .into_iter()
+                .find(|source| source.subscribed)
+                .map(|source| source.definition.id)
+                .ok_or_else(|| "the seeded board is subscribed".to_owned())
+        });
+        let search = |source: &str, cx: &mut gpui_kit::TestAppContext| {
+            let source = source.to_owned();
+            harness.read(cx, |_, cx| {
+                list.update(cx, |list, cx| {
+                    list.query = "장학금 등록금".into();
+                    list.source = source;
+                    list.offset = 0;
+                    list.fetch(cx);
+                })
+            });
+        };
+        search(&board, cx);
+        harness
+            .until(cx, |window, _| {
+                line(window).as_deref() == Some("검색어나 필터를 바꿔 보세요.")
+            })
+            .await;
+        search("", cx);
+        harness
+            .until(cx, |window, _| {
+                line(window).as_deref() == Some("띄어 쓴 검색어는 모두 포함된 공지만 찾습니다.")
+            })
+            .await;
         drop((list, view));
         harness.finish(cx).await;
     }
