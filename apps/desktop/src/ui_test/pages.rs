@@ -325,6 +325,8 @@ async fn studium_opens_with_targets_and_automatic_checks_off(cx: &mut TestAppCon
             .within("studium-targets")
             .find_all_by_role(Role::CheckBox);
         assert_eq!(targets.len(), stored.rooms.len());
+        // The capacity is named as a capacity, not a count of free seats.
+        assert_eq!(targets[0].label(), Some("로욜라 인벤툼 I, 전체 113석"));
         assert_eq!(
             targets
                 .iter()

@@ -1,8 +1,7 @@
 use super::{
-    layout_issue, legend, mark, seat_at, source_clock, summary, valid_layout, SeatMark,
-    SeatPositions, ViewState, Zoom, MAX_EXTENT, MAX_SEATS,
+    layout_issue, legend, mark, seat_at, summary, valid_layout, SeatMark, SeatPositions, ViewState,
+    Zoom, MAX_EXTENT, MAX_SEATS,
 };
-use crate::clock::ClockFormat;
 use gpui_kit::{point, px, size};
 use rhythm_core::studium::model::{SeatData, SeatLayout, SeatPoint};
 use std::collections::HashSet;
@@ -346,23 +345,6 @@ fn canvas_and_anchors_scale_with_zoom() {
     }
 }
 
-#[test]
-fn source_clock_uses_korean_month_day_and_seoul_time_with_seconds() {
-    let data = observation();
-    assert_eq!(
-        source_clock(&data.source_time, ClockFormat::Twelve),
-        "11. 29. 오전 1:02:03"
-    );
-    assert_eq!(
-        source_clock(&data.source_time, ClockFormat::TwentyFour),
-        "11. 29. 01:02:03"
-    );
-    assert_eq!(
-        source_clock("invalid", ClockFormat::TwentyFour),
-        "확인 불가"
-    );
-}
-
 #[gpui_kit::test]
 fn arrow_keys_pan_the_viewport_and_repeat_reset_keeps_keyboard_focus(
     cx: &mut gpui_kit::TestAppContext,
@@ -419,7 +401,6 @@ fn arrow_keys_pan_the_viewport_and_repeat_reset_keeps_keyboard_focus(
                     favorites: &[],
                     search: None,
                     now: jiff::Timestamp::now(),
-                    clock: ClockFormat::Twelve,
                 },
                 window,
                 cx,

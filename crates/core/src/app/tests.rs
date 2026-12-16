@@ -772,6 +772,88 @@ async fn studium_opens_only_while_its_extension_is_on_and_keeps_its_settings() {
     app.shutdown().await;
 }
 
+/// The mini window's 자동 확인 switch runs the page's session: on is an
+/// explicit start (refused while Studium is off), off pauses it, and turning
+/// Studium off and on again never resumes it.
+#[tokio::test]
+async fn the_mini_automatic_switch_runs_the_pages_session_while_studium_is_on() {
+    use crate::archive::network::Access;
+    let requests = Arc::new(AtomicUsize::new(0));
+    // Fails each request at once, which leaves the session waiting for its
+    // next interval (only refusals and rate limits stop it).
+    let network = TestNetwork::new({
+        let requests = requests.clone();
+        move |request| {
+            assert_eq!(request.access, Access::Studium);
+            requests.fetch_add(1, Ordering::AcqRel);
+            Box::pin(async {
+                Err("테스트에서는 네트워크를 쓰지 않습니다.".into())
+            })
+        }
+    });
+    let directory = tempfile::tempdir().unwrap();
+    let app = App::open_in_dir_with_network(
+        directory.path().join("data"),
+        &directory.path().join("resources"),
+        config(),
+        network,
+    )
+    .unwrap();
+    app.feed.postpone();
+    let off = |error: String| assert_eq!(error, "열람실 확장 기능이 꺼져 있습니다.");
+    async fn active(app: &App) -> bool {
+        app.studium().snapshot().await.unwrap().automatic.active
+    }
+
+    // Off: switching on is refused and sends nothing; switching off is not.
+    off(app.studium_mini().set_automatic(true).await.unwrap_err());
+    app.studium_mini().set_automatic(false).await.unwrap();
+    assert_eq!(requests.load(Ordering::Acquire), 0);
+
+    app.settings().set_extension(STUDIUM, true).await.unwrap();
+    assert!(!active(&app).await);
+    let on = app.studium_mini().set_automatic(true).await.unwrap();
+    assert!(on.automatic.active);
+    assert!(active(&app).await, "the page reads the same session");
+    // Switching on checks at once, as the page's 자동 확인 시작 does.
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while requests.load(Ordering::Acquire) == 0 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the session's first check sent a request");
+    let paused = app.studium_mini().set_automatic(false).await.unwrap();
+    assert!(!paused.automatic.active);
+    assert!(!active(&app).await);
+
+    // Turning Studium off ends a running session; on again does not resume it.
+    assert!(
+        app.studium_mini()
+            .set_automatic(true)
+            .await
+            .unwrap()
+            .automatic
+            .active
+    );
+    app.settings().set_extension(STUDIUM, false).await.unwrap();
+    off(app.studium_mini().snapshot().await.unwrap_err());
+    off(app.studium_mini().set_automatic(true).await.unwrap_err());
+    app.settings().set_extension(STUDIUM, true).await.unwrap();
+    let sent = requests.load(Ordering::Acquire);
+    assert!(
+        !app.studium_mini()
+            .snapshot()
+            .await
+            .unwrap()
+            .automatic
+            .active
+    );
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(requests.load(Ordering::Acquire), sent);
+    app.shutdown().await;
+}
+
 #[tokio::test]
 async fn a_running_seat_check_refuses_new_targets_and_is_cancelled_by_its_id() {
     use crate::studium::{
