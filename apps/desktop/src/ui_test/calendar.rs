@@ -339,8 +339,8 @@ async fn twenty_four_hour_setting_changes_todo_rows_and_the_time_editor(cx: &mut
     harness
         .until(cx, |window, _| todo(window, "오후 3:30 실험실 예약"))
         .await;
+    // 설정 opens on 일반 the first time in a run.
     harness.read(cx, |window, cx| open_page(window, "설정", cx));
-    harness.read(cx, |window, cx| click(window, "일반", cx));
     harness.read(cx, |window, cx| click(window, "24시간", cx));
     harness
         .until(cx, |window, _| {
@@ -421,6 +421,7 @@ async fn disabling_calendar_removes_its_page_and_the_reader_todo_action(cx: &mut
     harness.until(cx, |window, _| action(window)).await;
     harness.press(cx, "escape");
     harness.read(cx, |window, cx| open_page(window, "설정", cx));
+    harness.read(cx, |window, cx| click(window, "확장 기능", cx));
     harness.read(cx, |window, cx| {
         click_in(window, "page", "캘린더 사용 설정", cx)
     });

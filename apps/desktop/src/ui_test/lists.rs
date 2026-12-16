@@ -741,7 +741,8 @@ async fn empty_list_opens_settings(
         })
         .await;
     harness.read(cx, |window, _| {
-        assert_eq!(title(window).as_deref(), Some("설정"));
+        // The pane's title is the page's heading.
+        assert_eq!(title(window), None);
     });
     harness.finish(cx).await;
 }

@@ -311,7 +311,7 @@ impl MainWindow {
                         None,
                         settings,
                         (
-                            super::shortcuts::settings_entry(),
+                            super::shortcuts::settings_entry(&enabled, cx),
                             String::new(),
                             String::new(),
                         ),

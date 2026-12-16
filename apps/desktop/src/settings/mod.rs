@@ -41,12 +41,16 @@ use crate::{
 };
 use gpui_kit::{
     base::Disableable as _,
-    component::{button::Button, switch::Switch, Sizable as _, StyledExt as _},
+    component::{
+        button::{Button, ButtonVariants as _},
+        switch::Switch,
+        Sizable as _, StyledExt as _,
+    },
     prelude::FluentBuilder as _,
     *,
 };
 use rhythm_core::{extensions, extensions::ExtensionInfo, storage::Settings};
-use widgets::{group_title, pane_title, segmented, switch_row, Group, Hint, Row, Segment};
+use widgets::{group_title, pane_title, segmented, Group, Hint, Row, Segment};
 
 pub(crate) use data::TrashSelect;
 
@@ -116,35 +120,116 @@ fn clock_sample(format: ClockFormat) -> &'static str {
     }
 }
 
-/// 확장 기능's two groups: 정보원 (the source extensions, and 메일, which
-/// reads the user's own accounts like 사이버캠퍼스) and 기능, each in core's
-/// order.
-fn extension_groups(extensions: &[ExtensionInfo]) -> [(&'static str, Vec<&ExtensionInfo>); 2] {
-    let source = |extension: &&ExtensionInfo| {
-        extension.id == extensions::EMAIL
-            || sidebar::SOURCE_EXTENSIONS
-                .iter()
-                .any(|(id, _)| *id == extension.id)
-    };
-    [
-        ("받아 볼 소식", extensions.iter().filter(source).collect()),
-        (
-            "기능",
-            extensions
-                .iter()
-                .filter(|extension| !source(extension))
-                .collect(),
-        ),
-    ]
+/// 확장 기능's groups in order (#742 D7), also the setup flow's 기능 step.
+const EXTENSION_GROUPS: [&str; 4] = ["받아 볼 소식", "오늘 화면", "페이지", "연결과 자동화"];
+
+/// The extensions that show what a source brings in, dimmed with
+/// [`NEEDS_SOURCE`] while no source extension is on. They still switch:
+/// what a source left behind stays searchable.
+const SOURCE_DEPENDENT: [&str; 5] = [
+    extensions::SEARCH,
+    extensions::SAVED,
+    extensions::RECOMMENDATIONS,
+    extensions::WEEK,
+    extensions::AI,
+];
+
+/// A source-dependent row's line while no source extension is on.
+pub(crate) const NEEDS_SOURCE: &str = "서강대학교 공지나 사이버캠퍼스를 켜면 쓸 수 있습니다";
+
+/// 식단's line while it is on and 서강대학교 공지 is off (#742 D12-11).
+pub(crate) const MEALS_NEED_NOTICES: &str = "식단은 서강대학교 공지와 함께 받아 옵니다.";
+
+/// Whether `id` is a source extension (`sidebar::SOURCE_EXTENSIONS`).
+fn is_source(id: &str) -> bool {
+    sidebar::SOURCE_EXTENSIONS
+        .iter()
+        .any(|(source, _)| *source == id)
 }
 
-/// A 확장 기능 row's detail line.
-fn extension_detail(extension: &ExtensionInfo) -> String {
-    if extension.available {
-        extension.description.to_owned()
-    } else {
-        format!("{} 지금은 사용할 수 없습니다.", extension.description)
+/// The group of [`EXTENSION_GROUPS`] an extension sits in: 받아 볼 소식
+/// holds the sources and 메일, which reads the user's own accounts like
+/// 사이버캠퍼스; a new extension lands in 페이지 until it is placed.
+fn extension_group(id: &str) -> usize {
+    match id {
+        extensions::EMAIL => 0,
+        id if is_source(id) => 0,
+        extensions::RECOMMENDATIONS | extensions::WEEK => 1,
+        extensions::AI | extensions::PROACTIVE | extensions::CLI => 3,
+        _ => 2,
     }
+}
+
+/// 확장 기능's groups, each in core's order.
+fn extension_groups(extensions: &[ExtensionInfo]) -> [(&'static str, Vec<&ExtensionInfo>); 4] {
+    std::array::from_fn(|group| {
+        let members = extensions
+            .iter()
+            .filter(|extension| extension_group(extension.id) == group)
+            .collect();
+        (EXTENSION_GROUPS[group], members)
+    })
+}
+
+/// What a 확장 기능 row shows beside its switch, for the extensions on now.
+#[derive(Debug, PartialEq, Eq)]
+struct ExtensionRow {
+    /// Its line under the name, if any.
+    line: Option<String>,
+    /// Dimmed: it needs a source and none is on.
+    dimmed: bool,
+    /// 식단 without 서강대학교 공지: offer to turn that on.
+    enable_notices: bool,
+}
+
+fn extension_row(extension: &ExtensionInfo, enabled: &[&str]) -> ExtensionRow {
+    let sources_on = enabled.iter().any(|id| is_source(id));
+    let dimmed = !sources_on && SOURCE_DEPENDENT.contains(&extension.id);
+    let enable_notices = extension.id == extensions::MEALS
+        && extension.enabled
+        && !enabled.contains(&extensions::NOTICES);
+    let line = if !extension.available {
+        Some(
+            [extension.description, "지금은 사용할 수 없습니다."]
+                .iter()
+                .filter(|part| !part.is_empty())
+                .copied()
+                .collect::<Vec<_>>()
+                .join(" "),
+        )
+    } else if enable_notices {
+        Some(MEALS_NEED_NOTICES.to_owned())
+    } else if dimmed {
+        Some(NEEDS_SOURCE.to_owned())
+    } else {
+        Some(extension.description.to_owned()).filter(|line| !line.is_empty())
+    };
+    ExtensionRow {
+        line,
+        dimmed,
+        enable_notices,
+    }
+}
+
+/// The ⓘ of the extensions whose row promises something: what they read
+/// and that they change nothing.
+fn extension_hint(id: &str) -> Option<&'static str> {
+    match id {
+        extensions::EMAIL => Some(
+            "네이버, 다음, Gmail, 서강대학교 메일을 이 기기에서 읽습니다. 메일함은 읽기만 하고 바꾸지 않습니다.",
+        ),
+        extensions::CLI => Some(
+            "Claude Code 같은 AI 에이전트가 이 기기에서 할 일, 공지, 일정, 관심사, 메일을 읽을 수 있게 합니다. 아무것도 바꾸거나 내보내지 않습니다.",
+        ),
+        _ => None,
+    }
+}
+
+/// The settings pane an extension owns, for its row's `설정 →`.
+fn extension_pane(id: &str) -> Option<&'static nav::Item<Pane>> {
+    nav::SETTINGS_PANES
+        .iter()
+        .find(|item| item.extension == Some(id))
 }
 
 /// Whether a switch change must first remove the OS login item: turning
@@ -337,46 +422,108 @@ impl MainWindow {
         cx.notify();
     }
 
-    /// 확장 기능; `compact` (the setup flow's) leaves out the footnote.
+    /// 확장 기능; `compact` (the setup flow's) leaves out the footnote and
+    /// the `설정 →` links.
     pub(crate) fn extensions(&self, compact: bool, cx: &mut Context<Self>) -> impl IntoElement {
         let Some(snapshot) = &self.snapshot else {
             return div();
         };
         let busy = self.busy;
+        let enabled = self.enabled();
         div()
             .v_flex()
             .when(!compact, |pane| {
-                pane.section("extensions-note", footnote(
-                    "켠 기능만 메뉴, 오늘 화면, 설정에 나타납니다. 꺼도 공지와 설정은 지워지지 않습니다.",
-                    crate::theme::palette(cx),
-                ))
+                pane.section(
+                    "extensions-note",
+                    footnote(
+                        "꺼도 공지와 설정은 지워지지 않습니다.",
+                        crate::theme::palette(cx),
+                    ),
+                )
             })
             .children(
                 extension_groups(&snapshot.extensions)
                     .map(|(title, members)| {
                         let rows = members.into_iter().map(|extension| {
                             let id = extension.id;
-                            switch_row(
-                                extension.display_name,
-                                extension_detail(extension),
+                            let name = extension.display_name;
+                            let shown = extension_row(extension, &enabled);
+                            let mut row = Row::new(name);
+                            if let Some(hint) = extension_hint(id) {
+                                row = row.hint(Hint::new(name, hint));
+                            }
+                            if let Some(line) = shown.line {
+                                row = row.detail(line);
+                            }
+                            if shown.dimmed {
+                                row = row.dimmed();
+                            }
+                            let link = extension_pane(id).filter(|_| !compact && extension.enabled);
+                            if let Some(item) = link {
+                                let pane = item.id;
+                                row = row.control(
+                                    Button::new(SharedString::from(format!(
+                                        "extension-settings-{id}"
+                                    )))
+                                    .link()
+                                    .small()
+                                    .label("설정")
+                                    .child(icon(Name::Arrow).size(px(14.)))
+                                    .accessibility_label(format!("{} 설정 열기", item.label))
+                                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                                        this.open_settings(pane, cx);
+                                        cx.notify();
+                                    })),
+                                );
+                            }
+                            if shown.enable_notices {
+                                row = row.control(
+                                    Button::new("meals-enable-notices")
+                                        .outline()
+                                        .small()
+                                        .label("서강대학교 공지 켜기")
+                                        .disabled(busy)
+                                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                                            if !this.busy {
+                                                this.load(
+                                                    Some(Change::Extension(
+                                                        extensions::NOTICES,
+                                                        true,
+                                                    )),
+                                                    cx,
+                                                );
+                                                cx.notify();
+                                            }
+                                        })),
+                                );
+                            }
+                            let row = row.control(
                                 Switch::new(id)
                                     .checked(extension.enabled)
                                     .disabled(busy || !extension.available)
-                                    .accessibility_label(format!(
-                                        "{} 사용 설정",
-                                        extension.display_name
-                                    ))
+                                    .accessibility_label(format!("{name} 사용 설정"))
                                     .on_click(cx.listener(move |this, checked: &bool, _, cx| {
                                         if !this.busy {
                                             this.load(Some(Change::Extension(id, *checked)), cx);
                                             cx.notify();
                                         }
                                     })),
-                            )
+                            );
+                            // Named for the view tests, which look inside a row.
+                            div()
+                                .id(SharedString::from(format!("extension-{id}")))
+                                .test_support()
+                                .child(row)
                         });
                         [
-                            a11y::reveal(format!("extension-title-{title}"), group_title(title, None)),
-                            a11y::reveal(format!("extension-group-{title}"), Group::new(title).rows(rows)),
+                            a11y::reveal(
+                                format!("extension-title-{title}"),
+                                group_title(title, None),
+                            ),
+                            a11y::reveal(
+                                format!("extension-group-{title}"),
+                                Group::new(title).rows(rows),
+                            ),
                         ]
                     })
                     .into_iter()
@@ -530,47 +677,153 @@ pub(crate) fn save_notice(
 #[cfg(test)]
 mod tests {
     use super::{
-        clears_login_item, clock_sample, extension_detail, extension_groups, pane_icon, pane_label,
-        ClockFormat, ExtensionInfo, Name, Pane, Segment, CLOCK_FORMATS, ENERGY_PROFILES, THEMES,
+        clears_login_item, clock_sample, extension_group, extension_groups, extension_hint,
+        extension_pane, extension_row, pane_icon, pane_label, ClockFormat, ExtensionInfo,
+        ExtensionRow, Name, Pane, Segment, CLOCK_FORMATS, ENERGY_PROFILES, MEALS_NEED_NOTICES,
+        NEEDS_SOURCE, THEMES,
     };
+    use rhythm_core::extensions::{self, BUILT_IN};
 
     fn extension(id: &'static str, available: bool) -> ExtensionInfo {
         ExtensionInfo {
             id,
             display_name: id,
-            description: "설명입니다.",
+            description: "설명",
             available,
             enabled: false,
         }
     }
 
+    /// The four groups in order, each keeping core's order (#742 D7).
     #[test]
-    fn extensions_split_into_sources_and_features_in_core_order() {
-        let list = [
-            extension("sogang_notices", true),
-            extension("search", true),
-            extension("cybercampus", true),
-            extension("email", true),
-            extension("ai", true),
-            extension("proactive", true),
-        ];
-        let [(sources_title, sources), (features_title, features)] = extension_groups(&list);
-        let ids = |members: Vec<&ExtensionInfo>| -> Vec<&str> {
-            members.into_iter().map(|extension| extension.id).collect()
+    fn extensions_split_into_four_groups_in_core_order() {
+        let list: Vec<_> = BUILT_IN
+            .iter()
+            .map(|built_in| extension(built_in.id, true))
+            .collect();
+        let groups: Vec<(&str, Vec<&str>)> = extension_groups(&list)
+            .into_iter()
+            .map(|(title, members)| (title, members.iter().map(|e| e.id).collect()))
+            .collect();
+        assert_eq!(
+            groups,
+            [
+                (
+                    "받아 볼 소식",
+                    vec!["sogang_notices", "cybercampus", "email"]
+                ),
+                ("오늘 화면", vec!["recommendations", "week"]),
+                (
+                    "페이지",
+                    vec!["search", "saved", "calendar", "studium", "meals"]
+                ),
+                ("연결과 자동화", vec!["ai", "proactive", "cli"]),
+            ]
+        );
+        // An extension nobody placed yet still shows, under 페이지.
+        assert_eq!(extension_group("future"), 2);
+    }
+
+    fn row(id: &'static str, on: bool, enabled: &[&str]) -> ExtensionRow {
+        extension_row(
+            &ExtensionInfo {
+                enabled: on,
+                ..extension(id, true)
+            },
+            enabled,
+        )
+    }
+
+    #[test]
+    fn source_dependent_rows_dim_while_no_source_is_on() {
+        for id in ["search", "saved", "recommendations", "week", "ai"] {
+            assert_eq!(
+                row(id, false, &["email", "calendar"]),
+                ExtensionRow {
+                    line: Some(NEEDS_SOURCE.into()),
+                    dimmed: true,
+                    enable_notices: false,
+                },
+                "{id}"
+            );
+            for source in ["sogang_notices", "cybercampus"] {
+                assert_eq!(
+                    row(id, false, &[source]),
+                    ExtensionRow {
+                        line: Some("설명".into()),
+                        dimmed: false,
+                        enable_notices: false,
+                    },
+                    "{id} with {source}"
+                );
+            }
+        }
+        for id in ["calendar", "studium", "meals", "proactive", "cli", "email"] {
+            assert!(!row(id, false, &[]).dimmed, "{id}");
+        }
+    }
+
+    #[test]
+    fn meals_on_without_notices_offers_to_turn_them_on() {
+        assert_eq!(
+            row("meals", true, &["meals"]),
+            ExtensionRow {
+                line: Some(MEALS_NEED_NOTICES.into()),
+                dimmed: false,
+                enable_notices: true,
+            }
+        );
+        assert!(!row("meals", true, &["meals", "sogang_notices"]).enable_notices);
+        assert!(!row("meals", false, &[]).enable_notices);
+    }
+
+    #[test]
+    fn an_empty_description_shows_no_line() {
+        let empty = ExtensionInfo {
+            description: "",
+            ..extension("search", true)
         };
-        assert_eq!(sources_title, "받아 볼 소식");
-        assert_eq!(ids(sources), ["sogang_notices", "cybercampus", "email"]);
-        assert_eq!(features_title, "기능");
-        assert_eq!(ids(features), ["search", "ai", "proactive"]);
+        assert_eq!(extension_row(&empty, &["sogang_notices"]).line, None);
     }
 
     #[test]
     fn an_unavailable_extension_says_so_after_its_description() {
-        assert_eq!(extension_detail(&extension("ai", true)), "설명입니다.");
+        let line = |extension: &ExtensionInfo| extension_row(extension, &["sogang_notices"]).line;
         assert_eq!(
-            extension_detail(&extension("ai", false)),
-            "설명입니다. 지금은 사용할 수 없습니다."
+            line(&extension("ai", false)).as_deref(),
+            Some("설명 지금은 사용할 수 없습니다.")
         );
+        let empty = ExtensionInfo {
+            description: "",
+            ..extension("search", false)
+        };
+        assert_eq!(line(&empty).as_deref(), Some("지금은 사용할 수 없습니다."));
+    }
+
+    #[test]
+    fn mail_and_the_agent_carry_their_promises_in_the_hint() {
+        assert!(extension_hint(extensions::EMAIL)
+            .is_some_and(|hint| hint.contains("읽기만 하고 바꾸지 않습니다")));
+        assert!(extension_hint(extensions::CLI)
+            .is_some_and(|hint| hint.contains("아무것도 바꾸거나 내보내지 않습니다")));
+        assert_eq!(extension_hint(extensions::SEARCH), None);
+    }
+
+    #[test]
+    fn extensions_link_to_the_panes_they_own() {
+        let pane = |id| extension_pane(id).map(|item| item.id);
+        assert_eq!(pane(extensions::NOTICES), Some(Pane::Boards));
+        assert_eq!(pane(extensions::CYBERCAMPUS), Some(Pane::Cybercampus));
+        assert_eq!(pane(extensions::EMAIL), Some(Pane::Mail));
+        assert_eq!(
+            pane(extensions::RECOMMENDATIONS),
+            Some(Pane::Personalization)
+        );
+        assert_eq!(pane(extensions::AI), Some(Pane::Ai));
+        assert_eq!(pane(extensions::PROACTIVE), Some(Pane::Notifications));
+        assert_eq!(pane(extensions::CLI), Some(Pane::Agent));
+        assert_eq!(pane(extensions::SEARCH), None);
+        assert_eq!(pane(extensions::MEALS), None);
     }
 
     #[test]

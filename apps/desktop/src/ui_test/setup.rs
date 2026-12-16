@@ -108,7 +108,7 @@ async fn setup_saves_general_feature_and_interest_choices_and_finishes_on_today(
 async fn skipping_setup_keeps_the_default_preferences(cx: &mut TestAppContext) {
     let harness = Harness::open_first_run(cx).await;
     let before = harness.core(async |app| app.settings().snapshot().await);
-    finish_setup(&harness, cx, "건너뛰기").await;
+    finish_setup(&harness, cx, "나중에 설정하기").await;
     let after = harness.core(async |app| app.settings().snapshot().await);
     assert!(after.onboarding_completed);
     assert_eq!(before.settings.theme, after.settings.theme);
@@ -208,6 +208,134 @@ async fn general_settings_can_reopen_completed_setup(cx: &mut TestAppContext) {
     harness.read(cx, |window, _| {
         assert_eq!(window.find_by_label("검색 사용 설정").checked(), Some(true));
     });
-    finish_setup(&harness, cx, "건너뛰기").await;
+    finish_setup(&harness, cx, "나중에 설정하기").await;
+    harness.finish(cx).await;
+}
+
+/// #742 B10: each step says what it does in one short line, and the way out
+/// says that it ends the setup.
+#[gpui_kit::test]
+async fn setup_steps_carry_their_lines_and_the_way_out(cx: &mut TestAppContext) {
+    let harness = Harness::open_first_run(cx).await;
+    harness.read(cx, |window, _| {
+        let line = window.find("학교 소식과 일정을 이 기기에 모읍니다. 계정은 필요 없습니다.");
+        assert_eq!(line.role(), Some(Role::Label));
+        assert_eq!(
+            window.find_by_label("나중에 설정하기").role(),
+            Some(Role::Button)
+        );
+        assert!(!shown(window, "건너뛰기"));
+    });
+    go(&harness, cx, "다음", FEATURES).await;
+    harness.read(cx, |window, _| {
+        assert!(window.try_find("켠 기능만 메뉴에 나타납니다.").is_some());
+        // 기능 groups the features as 확장 기능 does (#742 D7).
+        assert_eq!(
+            super::settings::extension_group_titles(window, "setup-flow"),
+            ["받아 볼 소식", "오늘 화면", "페이지", "연결과 자동화"]
+        );
+    });
+    go(&harness, cx, "다음", SUMMARY).await;
+    harness.read(cx, |window, _| {
+        assert!(window
+            .try_find("설정 → 일반에서 다시 열 수 있습니다.")
+            .is_some());
+    });
+    harness.finish(cx).await;
+}
+
+/// #742 B10 (SHELL-22): a source on and no board picked is flagged on 완료,
+/// with a way back to the boards.
+#[gpui_kit::test]
+async fn setup_summary_flags_a_source_without_boards(cx: &mut TestAppContext) {
+    let harness = Harness::open_profile(
+        cx,
+        Start {
+            extensions: &[extensions::NOTICES],
+            ..Start::default()
+        },
+        false,
+    )
+    .await;
+    go(&harness, cx, "다음", FEATURES).await;
+    go(&harness, cx, "다음", "받아 볼 게시판").await;
+    go(&harness, cx, "다음", SUMMARY).await;
+    harness
+        .until(cx, |window, _| shown(window, "게시판 고르기"))
+        .await;
+    harness.read(cx, |window, _| {
+        let values: Vec<_> = window
+            .within("setup-summary")
+            .find_all_by_role(Role::Label)
+            .into_iter()
+            .filter_map(|label| label.value().map(str::to_owned))
+            .collect();
+        assert!(values.contains(&"구독한 게시판".to_owned()), "{values:?}");
+        assert!(values.contains(&"없음".to_owned()), "{values:?}");
+        assert!(
+            !values.iter().any(|value| value.ends_with('개')),
+            "{values:?}"
+        );
+    });
+    go(&harness, cx, "게시판 고르기", "받아 볼 게시판").await;
+    harness.read(cx, |window, _| assert!(focused(window.find("setup-title"))));
+    harness.finish(cx).await;
+}
+
+/// 완료's board values, as the summary names them.
+fn summary_values(window: &mut Window) -> Vec<String> {
+    window
+        .within("setup-summary")
+        .find_all_by_role(Role::Label)
+        .into_iter()
+        .filter_map(|label| label.value().map(str::to_owned))
+        .collect()
+}
+
+/// A failed or unfinished board read is not a missing board: 완료 says —
+/// and warns only on a read that found none.
+#[gpui_kit::test]
+async fn setup_summary_never_warns_without_a_board_read(cx: &mut TestAppContext) {
+    use rhythm_core::app::TestCall;
+    let harness = Harness::open_profile(
+        cx,
+        Start {
+            extensions: &[extensions::NOTICES],
+            // Preparing a seed also subscribes the first supported board.
+            seed: Some(&|_, _| Ok(())),
+            ..Start::default()
+        },
+        false,
+    )
+    .await;
+    go(&harness, cx, "다음", FEATURES).await;
+    go(&harness, cx, "다음", "받아 볼 게시판").await;
+    harness
+        .app
+        .fail_for_test(TestCall::ArchiveSources, Some("읽지 못했습니다."));
+    go(&harness, cx, "다음", SUMMARY).await;
+    harness
+        .until(cx, |window, _| {
+            window.try_find("setup-summary-error").is_some()
+        })
+        .await;
+    harness.read(cx, |window, _| {
+        let values = summary_values(window);
+        assert!(values.contains(&"—".to_owned()), "{values:?}");
+        assert!(!values.contains(&"없음".to_owned()), "{values:?}");
+        assert!(!shown(window, "게시판 고르기"));
+    });
+    harness.app.fail_for_test(TestCall::ArchiveSources, None);
+    go(&harness, cx, "이전", "받아 볼 게시판").await;
+    go(&harness, cx, "다음", SUMMARY).await;
+    harness
+        .until(cx, |window, _| {
+            summary_values(window).contains(&"1개".to_owned())
+        })
+        .await;
+    harness.read(cx, |window, _| {
+        assert!(window.try_find("setup-summary-error").is_none());
+        assert!(!shown(window, "게시판 고르기"));
+    });
     harness.finish(cx).await;
 }

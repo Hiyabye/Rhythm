@@ -25,22 +25,113 @@ fn menu_pages(cx: &mut TestAppContext) -> Vec<Page> {
     cx.update(|cx| cx.global::<MenuPages>().pages.clone())
 }
 
+/// The open settings pane's title, the settings page's only `h1`.
+fn pane(window: &mut Window) -> Option<String> {
+    window
+        .try_find("settings-pane-title")
+        .and_then(|title| title.label().map(str::to_owned))
+}
+
 #[gpui_kit::test]
 async fn command_comma_opens_settings(cx: &mut TestAppContext) {
     let harness = Harness::open(cx, Start::default()).await;
     harness.press(cx, "secondary-,");
-    harness
-        .until(cx, |window, _| title(window).as_deref() == Some("설정"))
-        .await;
+    harness.until(cx, |window, _| pane(window).is_some()).await;
     harness.read(cx, |window, _| {
-        // The pane the sidebar's 설정 entry opens.
-        assert_eq!(
-            window.find("settings-pane-title").label(),
-            Some("확장 기능")
-        );
+        // The first visit in a run opens 일반 (#742 D7).
+        assert_eq!(pane(window).as_deref(), Some("일반"));
+        // The pane's title is the page's heading; 설정 has none of its own.
+        assert_eq!(title(window), None);
         assert_eq!(entry(window, "설정").description(), Some(a11y::CURRENT));
         assert!(focused(window.find("page")));
     });
+    harness.finish(cx).await;
+}
+
+/// #742 D7: 설정 and ⌘, reopen the pane shown last in this run, across a
+/// window closed to the background too.
+#[gpui_kit::test]
+async fn settings_reopen_the_last_pane_of_the_run(cx: &mut TestAppContext) {
+    let mut harness = Harness::open(
+        cx,
+        Start {
+            extensions: &[extensions::NOTICES],
+            ..Start::default()
+        },
+    )
+    .await;
+    harness.read(cx, |window, cx| open_page(window, "설정", cx));
+    harness
+        .until(cx, |window, _| pane(window).as_deref() == Some("일반"))
+        .await;
+    // A pane opened from the pane list.
+    harness.read(cx, |window, cx| click_in(window, "page", "게시판", cx));
+    harness
+        .until(cx, |window, _| pane(window).as_deref() == Some("게시판"))
+        .await;
+    harness.read(cx, |window, cx| open_page(window, "오늘", cx));
+    harness
+        .until(cx, |window, _| title(window).as_deref() == Some("오늘"))
+        .await;
+    harness.read(cx, |window, cx| open_page(window, "설정", cx));
+    harness
+        .until(cx, |window, _| pane(window).as_deref() == Some("게시판"))
+        .await;
+    // A pane opened from elsewhere counts too: 데이터 및 정보 from 정보.
+    harness.read(cx, |window, cx| window.dispatch_action(Box::new(About), cx));
+    harness
+        .until(cx, |window, _| {
+            pane(window).as_deref() == Some("데이터 및 정보")
+        })
+        .await;
+    harness.read(cx, |window, cx| open_page(window, "오늘", cx));
+    harness
+        .until(cx, |window, _| title(window).as_deref() == Some("오늘"))
+        .await;
+    // Kept in memory for the run, not by the window.
+    harness.reopen(cx).await;
+    harness.wait_for_snapshot(cx).await;
+    harness.press(cx, "secondary-,");
+    harness
+        .until(cx, |window, _| {
+            pane(window).as_deref() == Some("데이터 및 정보")
+        })
+        .await;
+    harness.finish(cx).await;
+}
+
+/// A remembered pane whose extension went off gives way to 일반.
+#[gpui_kit::test]
+async fn settings_fall_back_to_general_when_the_last_pane_is_gone(cx: &mut TestAppContext) {
+    let harness = Harness::open(
+        cx,
+        Start {
+            page: Page::Settings(Pane::Ai),
+            extensions: &[extensions::AI],
+            ..Start::default()
+        },
+    )
+    .await;
+    harness.read(cx, |window, _| {
+        assert_eq!(pane(window).as_deref(), Some("AI 분류"))
+    });
+    harness.read(cx, |window, cx| open_page(window, "오늘", cx));
+    harness
+        .until(cx, |window, _| title(window).as_deref() == Some("오늘"))
+        .await;
+    harness.core(async |app| app.settings().set_extension(extensions::AI, false).await);
+    harness.reload(cx);
+    let view = harness.view.clone();
+    harness
+        .until(cx, move |_, cx| {
+            view.upgrade()
+                .is_some_and(|view| !view.read(cx).enabled().contains(&extensions::AI))
+        })
+        .await;
+    harness.press(cx, "secondary-,");
+    harness
+        .until(cx, |window, _| pane(window).as_deref() == Some("일반"))
+        .await;
     harness.finish(cx).await;
 }
 

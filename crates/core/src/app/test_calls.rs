@@ -18,6 +18,8 @@ pub enum TestCall {
     /// `Archive::set_state` (read and saved state).
     ArchiveState,
     ArchiveSubscribe,
+    /// `Archive::sources`, the board list.
+    ArchiveSources,
     /// `Archive::start`, a source job.
     ArchiveStart,
     ArchiveLocalImage,
