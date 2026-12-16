@@ -70,6 +70,9 @@ pub(crate) struct Today {
     /// A 관심 없어요 that may drop its pick, then where focus goes.
     removal: Option<Removal<i64>>,
     focus_after: Option<(Opener, AfterRemoval<i64>)>,
+    /// Waits for the maintenance that refused one of the page's reads to
+    /// end, then reads them again.
+    maintenance_end: Option<Task<()>>,
 }
 
 impl EventEmitter<TodayEvent> for Today {}
@@ -103,6 +106,7 @@ impl Today {
             entry_focus: a11y::Handles::default(),
             removal: None,
             focus_after: None,
+            maintenance_end: None,
         }
     }
 
@@ -146,9 +150,32 @@ impl Today {
         cx: &mut Context<Self>,
     ) {
         if self.context_error != error {
+            if error.as_deref().is_some_and(is_maintenance) {
+                self.retry_after_maintenance(cx);
+            }
             self.context_error = error;
             cx.notify();
         }
+    }
+
+    /// Called for each read maintenance refuses: once that maintenance ends,
+    /// rereads the context, the picks and the week, as 다시 시도 does. Only a
+    /// new refusal arms it, so each is retried once, and a retry that fails
+    /// for another reason shows that failure.
+    fn retry_after_maintenance(&mut self, cx: &mut Context<Self>) {
+        if self.maintenance_end.is_some() {
+            return;
+        }
+        let ended = cx.global::<Backend>().app.maintenance_ended();
+        self.maintenance_end = Some(cx.spawn(async move |this, cx| {
+            ended.await;
+            let _ = this.update(cx, |this, cx| {
+                this.maintenance_end = None;
+                if this.maintenance() {
+                    cx.emit(TodayEvent::RetryContext);
+                }
+            });
+        }));
     }
 
     /// Whether backup, restore or update maintenance refused one of the
@@ -315,7 +342,11 @@ impl Today {
                     return;
                 };
                 this.week_all_deadlines = data.all_deadlines(this.week_all_deadlines);
+                let refused = load.data.maintenance;
                 this.week_load = Some(load);
+                if refused {
+                    this.retry_after_maintenance(cx);
+                }
                 cx.notify();
             });
         })
@@ -372,6 +403,9 @@ impl Today {
                     Err(error) => {
                         this.picks = None;
                         this.removal = None;
+                        if is_maintenance(&error) {
+                            this.retry_after_maintenance(cx);
+                        }
                         this.error = Some(archive_error(&error));
                     }
                 }
@@ -416,6 +450,11 @@ impl Today {
                     Err(error) => {
                         this.removal = None;
                         this.pending.remove(&id);
+                        // A refused mark is not made again: the picks are
+                        // reread, and the person marks again if they wish.
+                        if is_maintenance(&error) {
+                            this.retry_after_maintenance(cx);
+                        }
                         this.error = Some(archive_error(&error));
                     }
                 }

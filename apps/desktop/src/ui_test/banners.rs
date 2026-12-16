@@ -7,6 +7,7 @@ use gpui_kit::test::TestWindowExt as _;
 use rhythm_core::{extensions, storage::intelligence::AiModel};
 use std::{path::PathBuf, process::Command, sync::Arc};
 
+const MAINTENANCE_RETRY: &str = "백업·복원 또는 업데이트가 끝나면 다시 시도합니다.";
 const MAINTENANCE_WAIT: &str = "백업·복원 또는 업데이트가 끝나면 다시 시도해 주세요.";
 const RESTORED: &str = "백업 복원을 마쳤습니다";
 const SUMMARY_FAILURE: &str = "공지 개수를 확인하지 못했습니다.";
@@ -388,7 +389,7 @@ async fn review_context_sync_completion_reloads_today_picks_and_week(cx: &mut Te
 /// 오늘's one maintenance status, in place of every failure alert.
 fn maintenance_status(window: &mut Window) -> bool {
     window.try_find("today-maintenance").is_some_and(|node| {
-        node.role() == Some(Role::Status) && node.label() == Some(MAINTENANCE_WAIT)
+        node.role() == Some(Role::Status) && node.label() == Some(MAINTENANCE_RETRY)
     }) && ["today-context-error", "today-error", "week-error"]
         .into_iter()
         .all(|id| window.try_find(id).is_none())
@@ -472,7 +473,11 @@ async fn review_week_only_retry_reads_status_and_shows_only_the_context_alert(
 }
 
 #[gpui_kit::test]
-async fn shell_error_retries_a_failed_first_snapshot(cx: &mut TestAppContext) {
+async fn shell_error_reads_again_by_itself_once_maintenance_ends(cx: &mut TestAppContext) {
+    use rhythm_core::app::TestCall;
+
+    const REFUSED: &str = "설정을 읽지 못했습니다.";
+    const TITLE: &str = "설정을 불러오지 못했습니다";
     let (profile, backend, commands) = test_profile(&Start::default(), true);
     let maintenance = backend
         .runtime
@@ -488,31 +493,39 @@ async fn shell_error_retries_a_failed_first_snapshot(cx: &mut TestAppContext) {
         assert_eq!(banner.role(), Some(Role::Status));
         assert_eq!(
             banner.label(),
-            Some(format!("설정을 불러오지 못했습니다. {MAINTENANCE_WAIT}").as_str())
+            Some(format!("{TITLE}. {MAINTENANCE_RETRY}").as_str())
         );
         assert!(harness.view.upgrade().unwrap().read(cx).snapshot.is_none());
         assert_eq!(
             window.find("shell-error-title").label(),
-            Some("설정을 불러오지 못했습니다"),
-            "the wait still says what to try again"
+            Some(TITLE),
+            "the wait still says what runs again"
         );
         assert_eq!(
             window.find("shell-error-detail").value(),
-            Some(MAINTENANCE_WAIT)
+            Some(MAINTENANCE_RETRY)
         );
+        // 다시 시도 stays for trying earlier, and before anything loads it
+        // is the only way on.
         assert_eq!(window.find("shell-error-retry").label(), Some("다시 시도"));
-        // Before anything loads, 다시 시도 is the only way on.
         assert!(window.try_find("shell-error-dismiss").is_none());
     });
+    let reads = harness.app.calls_for_test(TestCall::SettingsSnapshot);
     drop(maintenance);
-    harness.settle_motion(cx);
-    harness.read(cx, |window, cx| click(window, "다시 시도", cx));
+    // No click: the end of maintenance reads the settings again.
     harness.wait_for_snapshot(cx).await;
     harness.settle_motion(cx);
     harness.read(cx, |window, _| {
         assert!(window.try_find("shell-error").is_none())
     });
+    assert_eq!(
+        harness.app.calls_for_test(TestCall::SettingsSnapshot),
+        reads + 1,
+        "the refused read runs again once"
+    );
 
+    // Once something has loaded, a refused reread waits with 닫기, and a
+    // retry that fails for another reason shows that failure.
     let maintenance = harness.core(async |app| app.exclusive_maintenance().await);
     harness.reload(cx);
     harness
@@ -520,10 +533,76 @@ async fn shell_error_retries_a_failed_first_snapshot(cx: &mut TestAppContext) {
         .await;
     harness.read(cx, |window, _| {
         assert_eq!(window.find("shell-error").role(), Some(Role::Status));
+        assert_eq!(
+            window.find("shell-error-detail").value(),
+            Some(MAINTENANCE_RETRY)
+        );
         assert!(window.try_find("shell-error-retry").is_none());
         assert_eq!(window.find("shell-error-dismiss").label(), Some("닫기"));
     });
+    harness
+        .app
+        .fail_for_test(TestCall::SettingsSnapshot, Some(REFUSED));
+    let reads = harness.app.calls_for_test(TestCall::SettingsSnapshot);
     drop(maintenance);
+    harness
+        .until(cx, |window, _| {
+            window.try_find("shell-error").is_some_and(|banner| {
+                banner.role() == Some(Role::Alert)
+                    && banner.label() == Some(format!("{TITLE}. {REFUSED}").as_str())
+            })
+        })
+        .await;
+    // Let any further retry land: there is none.
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    cx.run_until_parked();
+    assert_eq!(
+        harness.app.calls_for_test(TestCall::SettingsSnapshot),
+        reads + 1
+    );
+    harness.app.fail_for_test(TestCall::SettingsSnapshot, None);
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
+async fn shell_error_leaves_a_refused_change_to_the_person(cx: &mut TestAppContext) {
+    use crate::window::Change;
+
+    let harness = Harness::open(cx, Start::default()).await;
+    let maintenance = harness.core(async |app| app.exclusive_maintenance().await);
+    cx.update(|cx| {
+        harness.view.upgrade().unwrap().update(cx, |view, cx| {
+            view.load(Some(Change::Extension(extensions::WEEK, true)), cx)
+        })
+    });
+    harness
+        .until(cx, |window, _| window.try_find("shell-error").is_some())
+        .await;
+    let check = |cx: &mut TestAppContext| {
+        harness.read(cx, |window, cx: &mut App| {
+            let banner = window.find("shell-error");
+            assert_eq!(banner.role(), Some(Role::Status));
+            assert_eq!(
+                window.find("shell-error-title").label(),
+                Some("확장 기능을 바꾸지 못했습니다")
+            );
+            // A change the person made runs again only when they redo it.
+            assert_eq!(
+                window.find("shell-error-detail").value(),
+                Some(MAINTENANCE_WAIT)
+            );
+            assert_eq!(window.find("shell-error-dismiss").label(), Some("닫기"));
+            let enabled = harness.view.upgrade().unwrap().read(cx).enabled();
+            assert!(!enabled.contains(&extensions::WEEK));
+        })
+    };
+    check(cx);
+    drop(maintenance);
+    // Let a retry land, if one were made.
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    cx.run_until_parked();
+    harness.settle_motion(cx);
+    check(cx);
     harness.finish(cx).await;
 }
 
@@ -577,7 +656,9 @@ async fn shell_error_names_the_failed_read_and_closes_or_stays_on_its_page(
 }
 
 #[gpui_kit::test]
-async fn today_shows_maintenance_as_one_status_and_retries(cx: &mut TestAppContext) {
+async fn today_shows_maintenance_as_one_status_and_reads_again_when_it_ends(
+    cx: &mut TestAppContext,
+) {
     const PICK_ACTION: &str = "새 장학금 안내 관심 없어요";
     let harness = Harness::open(
         cx,
@@ -622,9 +703,15 @@ async fn today_shows_maintenance_as_one_status_and_retries(cx: &mut TestAppConte
     )
     .await;
     harness.settle_motion(cx);
-    harness.read(cx, |window, _| assert!(maintenance_status(window)));
+    harness.read(cx, |window, _| {
+        assert!(maintenance_status(window));
+        // 다시 시도 stays for trying earlier.
+        let retry = window.find("today-maintenance-retry");
+        assert_eq!(retry.label(), Some("다시 시도"));
+        assert_eq!(retry.role(), Some(Role::Button));
+    });
     drop(maintenance);
-    harness.read(cx, |window, cx| click_in(window, "page", "다시 시도", cx));
+    // No click: the end of maintenance reads the page again.
     harness
         .until(cx, |window, _| {
             shown(window, PICK_ACTION)
@@ -638,6 +725,64 @@ async fn today_shows_maintenance_as_one_status_and_retries(cx: &mut TestAppConte
                 .all(|id| window.try_find(id).is_none())
         })
         .await;
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
+async fn today_shows_a_real_failure_when_the_retry_after_maintenance_fails(
+    cx: &mut TestAppContext,
+) {
+    use rhythm_core::app::TestCall;
+
+    const PICK_ACTION: &str = "새 장학금 안내 관심 없어요";
+    const FAILURE: &str = "추천을 읽지 못했습니다.";
+    let harness = Harness::open(
+        cx,
+        Start {
+            extensions: &[extensions::NOTICES, extensions::RECOMMENDATIONS],
+            notices: &["새 장학금 안내"],
+            ..Start::default()
+        },
+    )
+    .await;
+    harness
+        .until(cx, |window, _| shown(window, PICK_ACTION))
+        .await;
+    let maintenance = harness.core(async |app| app.exclusive_maintenance().await);
+    cx.update(|cx| {
+        harness
+            .view
+            .upgrade()
+            .unwrap()
+            .update(cx, |view, cx| view.refresh_after_reader_write(cx))
+    });
+    harness
+        .until(cx, |window, _| maintenance_status(window))
+        .await;
+    harness
+        .app
+        .fail_for_test(TestCall::Recommendations, Some(FAILURE));
+    let reads = harness.app.calls_for_test(TestCall::Recommendations);
+    drop(maintenance);
+    harness
+        .until(cx, |window, _| {
+            window.try_find("today-maintenance").is_none()
+                && window.try_find("today-error").is_some_and(|node| {
+                    node.role() == Some(Role::Alert) && node.label() == Some(FAILURE)
+                })
+        })
+        .await;
+    // Let any further retry land: the picks are read again once.
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    cx.run_until_parked();
+    assert_eq!(
+        harness.app.calls_for_test(TestCall::Recommendations),
+        reads + 1
+    );
+    harness.read(cx, |window, _| {
+        assert!(window.try_find("today-error").is_some())
+    });
+    harness.app.fail_for_test(TestCall::Recommendations, None);
     harness.finish(cx).await;
 }
 
