@@ -6,10 +6,7 @@ use super::MainWindow;
 use crate::{backend::Backend, nav::Page, reader};
 use gpui_kit::*;
 use rhythm_core::{archive::model::SyncStatus, extensions, storage::feed::FeedStatus};
-use std::{future::Future, sync::Arc, time::Duration};
-
-/// A status poll's result: the Cybercampus job and the notice feed.
-type StatusRead = Result<(SyncStatus, Option<FeedStatus>), String>;
+use std::{sync::Arc, time::Duration};
 
 #[cfg(test)]
 pub(crate) struct TestArchiveContextRead {
@@ -31,14 +28,12 @@ impl MainWindow {
 
     /// Rereads the sidebar, header and Today.
     pub(super) fn refresh_context(&mut self, cx: &mut Context<Self>) {
-        // This rereads all of 오늘, refused reads included.
-        self.today_after_context = false;
         self.refresh_today(cx);
         self.read_context(cx);
     }
 
     /// Rereads archive context and leaves pages that have become unreachable.
-    pub(super) fn read_context(&mut self, cx: &mut Context<Self>) {
+    fn read_context(&mut self, cx: &mut Context<Self>) {
         self.context_generation += 1;
         self.context_refreshing = true;
         let generation = self.context_generation;
@@ -132,11 +127,8 @@ impl MainWindow {
                 });
                 let feed_finished = this.set_feed(feed, cx);
                 this.leave_unreachable();
-                let today_after = std::mem::take(&mut this.today_after_context);
                 if archive_finished || feed_finished {
                     this.refresh_after_sync(cx);
-                } else if today_after {
-                    this.retry_today(cx);
                 }
                 cx.notify();
             });
@@ -176,7 +168,21 @@ impl MainWindow {
                         today.update(cx, |today, cx| today.tick(cx));
                     }
                 }
-                this.status_request(cx)
+                // The full context refresh already reads status. Keep a poll
+                // from replacing that result, even if one read takes longer.
+                if this.context_refreshing {
+                    return None;
+                }
+                let notices = this.enabled().contains(&extensions::NOTICES);
+                let task = cx.global::<Backend>().run(move |app| async move {
+                    let job = app.archive().status().await?;
+                    let feed = match notices {
+                        true => app.feed().status().await.ok(),
+                        false => None,
+                    };
+                    Ok((job, feed))
+                });
+                Some((this.context_generation, task))
             }) else {
                 return;
             };
@@ -195,44 +201,6 @@ impl MainWindow {
                 return;
             }
         }
-    }
-
-    /// Starts a read of the Cybercampus job and the notice feed, unless a
-    /// full context refresh, which reads them already, is running: keep a
-    /// poll from replacing that result, even if one read takes longer.
-    fn status_request(
-        &mut self,
-        cx: &mut Context<Self>,
-    ) -> Option<(u64, impl Future<Output = StatusRead> + 'static)> {
-        if self.context_refreshing {
-            return None;
-        }
-        let notices = self.enabled().contains(&extensions::NOTICES);
-        let task = cx.global::<Backend>().run(move |app| async move {
-            let job = app.archive().status().await?;
-            let feed = match notices {
-                true => app.feed().status().await.ok(),
-                false => None,
-            };
-            Ok((job, feed))
-        });
-        Some((self.context_generation, task))
-    }
-
-    /// Reads the status once now, as the next poll would.
-    pub(super) fn read_status(&mut self, cx: &mut Context<Self>) {
-        let Some((generation, task)) = self.status_request(cx) else {
-            return;
-        };
-        cx.spawn(async move |this, cx| {
-            let result = task.await;
-            let _ = this.update(cx, |this, cx| {
-                if generation == this.context_generation {
-                    this.polled(result, cx);
-                }
-            });
-        })
-        .detach();
     }
 
     fn set_archive_status(
@@ -257,7 +225,11 @@ impl MainWindow {
         }
     }
 
-    fn polled(&mut self, result: StatusRead, cx: &mut Context<Self>) {
+    fn polled(
+        &mut self,
+        result: Result<(SyncStatus, Option<FeedStatus>), String>,
+        cx: &mut Context<Self>,
+    ) {
         let shown = self.sync_line();
         let previous_error = self.status_error.clone();
         let finished = match result {

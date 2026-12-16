@@ -772,15 +772,14 @@ async fn today_shows_a_real_failure_when_the_retry_after_maintenance_fails(
                 })
         })
         .await;
-    // Let any further retry land: the picks are read again once.
+    // A real failure arms no further retry: it stays.
+    assert!(harness.app.calls_for_test(TestCall::Recommendations) > reads);
     std::thread::sleep(std::time::Duration::from_millis(200));
     cx.run_until_parked();
-    assert_eq!(
-        harness.app.calls_for_test(TestCall::Recommendations),
-        reads + 1
-    );
     harness.read(cx, |window, _| {
-        assert!(window.try_find("today-error").is_some())
+        assert!(window.try_find("today-error").is_some_and(|node| {
+            node.role() == Some(Role::Alert) && node.label() == Some(FAILURE)
+        }))
     });
     harness.app.fail_for_test(TestCall::Recommendations, None);
     harness.finish(cx).await;
@@ -848,23 +847,13 @@ async fn today_rearms_when_the_context_retry_is_refused_again(cx: &mut TestAppCo
 }
 
 #[gpui_kit::test]
-async fn a_refused_status_poll_alone_leaves_today_reads_alone(cx: &mut TestAppContext) {
-    use rhythm_core::app::TestCall;
-
+async fn a_real_context_failure_after_maintenance_shows_as_a_failure(cx: &mut TestAppContext) {
     const PICK_ACTION: &str = "새 장학금 안내 관심 없어요";
     let harness = Harness::open(
         cx,
         Start {
-            extensions: &[
-                extensions::NOTICES,
-                extensions::RECOMMENDATIONS,
-                extensions::WEEK,
-            ],
-            seed: Some(&|store, board| {
-                let mut item = super::notice(0, "새 장학금 안내");
-                item.published_at = jiff::ZonedDateTime::now().date().to_string();
-                store.upsert_article(board, &item, false).map(drop)
-            }),
+            extensions: &[extensions::NOTICES, extensions::RECOMMENDATIONS],
+            notices: &["새 장학금 안내"],
             ..Start::default()
         },
     )
@@ -872,34 +861,35 @@ async fn a_refused_status_poll_alone_leaves_today_reads_alone(cx: &mut TestAppCo
     harness
         .until(cx, |window, _| shown(window, PICK_ACTION))
         .await;
-    std::thread::sleep(std::time::Duration::from_millis(200));
-    cx.run_until_parked();
-    let calls = |harness: &Harness| {
-        [TestCall::Recommendations, TestCall::CalendarNoticeDates]
-            .map(|call| harness.app.calls_for_test(call))
-    };
-    let before = calls(&harness);
     let maintenance = harness.core(async |app| app.exclusive_maintenance().await);
-    settle(
-        cx,
-        "a status poll refused by maintenance shows the maintenance status",
-        |cx| harness.read(cx, |window, _| maintenance_status(window)),
-    )
-    .await;
+    cx.update(|cx| {
+        harness
+            .view
+            .upgrade()
+            .unwrap()
+            .update(cx, |view, cx| view.refresh_after_reader_write(cx))
+    });
+    // Maintenance refuses the context and the picks alike.
+    harness
+        .until(cx, |window, cx| {
+            let today = harness.view.upgrade().unwrap().read(cx).today_for_test();
+            maintenance_status(window)
+                && window.try_find("today-error").is_none()
+                && today.is_some_and(|today| today.read(cx).picks_refused_for_test())
+        })
+        .await;
+    // Once it ends, the context read fails for another reason: that
+    // failure shows, and no maintenance status is left over from the picks.
+    harness.app.archive().fail_reads_for_test(true, false);
     drop(maintenance);
     harness
         .until(cx, |window, _| {
-            window.try_find("today-maintenance").is_none()
+            context_alert(window, SUMMARY_FAILURE)
+                && shown(window, PICK_ACTION)
+                && window.try_find("today-maintenance").is_none()
         })
         .await;
-    std::thread::sleep(std::time::Duration::from_millis(200));
-    cx.run_until_parked();
-    assert_eq!(
-        calls(&harness),
-        before,
-        "only the status read runs again; the picks and the week were not refused"
-    );
-    harness.read(cx, |window, _| assert!(shown(window, PICK_ACTION)));
+    harness.app.archive().fail_reads_for_test(false, false);
     harness.finish(cx).await;
 }
 

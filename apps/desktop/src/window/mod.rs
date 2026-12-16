@@ -110,9 +110,6 @@ pub(crate) struct MainWindow {
     /// Waits for the maintenance that refused one of the window's or
     /// 오늘's reads to end (`maintenance.rs`).
     maintenance_end: Option<Task<()>>,
-    /// 오늘's refused reads run again once the context read retried after
-    /// maintenance returns, unless a sync it reports finished rereads them.
-    today_after_context: bool,
     /// The save notice of the last settings change, and a key that changes
     /// with each notice so it animates again.
     pub(crate) notice: Option<SharedString>,
@@ -298,7 +295,6 @@ impl MainWindow {
             status_error: None,
             error: None,
             maintenance_end: None,
-            today_after_context: false,
             notice: None,
             notice_key: 0,
             proactive: None,

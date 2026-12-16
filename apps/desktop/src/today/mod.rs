@@ -34,8 +34,8 @@ pub(crate) enum TodayEvent {
     /// 초기 설정 이어서 하기 while the archive is empty.
     Setup,
     RetryContext,
-    /// Maintenance refused the picks or the week read: the window runs it
-    /// again once maintenance ends.
+    /// Maintenance refused the picks or the week read: the window refreshes
+    /// the page once maintenance ends.
     Refused,
 }
 
@@ -73,7 +73,8 @@ pub(crate) struct Today {
     /// A 관심 없어요 that may drop its pick, then where focus goes.
     removal: Option<Removal<i64>>,
     focus_after: Option<(Opener, AfterRemoval<i64>)>,
-    /// Whether maintenance refused the last picks read.
+    /// Whether maintenance refused the last picks read, which the status's
+    /// wording follows.
     picks_refused: bool,
 }
 
@@ -157,17 +158,6 @@ impl Today {
         }
     }
 
-    /// Runs the picks and week reads maintenance refused again, once
-    /// maintenance has ended; reads that were not refused stay as they are.
-    pub(crate) fn retry_refused(&mut self, cx: &mut Context<Self>) {
-        if self.picks_refused {
-            self.load(None, cx);
-        }
-        if self.week_refused() {
-            self.load_week(cx);
-        }
-    }
-
     fn week_refused(&self) -> bool {
         self.week
             && self
@@ -194,6 +184,11 @@ impl Today {
             .is_some_and(|load| load.data.maintenance);
         week || self.context_error.as_deref().is_some_and(is_maintenance)
             || self.error.as_deref().is_some_and(is_maintenance)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn picks_refused_for_test(&self) -> bool {
+        self.picks_refused
     }
 
     /// Whether maintenance refused the context, the picks and the week
