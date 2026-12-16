@@ -191,6 +191,21 @@ impl Harness {
         }
     }
 
+    /// Runs `main.rs`'s UI setup with no main window, as a hidden start (at
+    /// login, or `--hidden`) does. [`Hidden::show`] takes the window a later
+    /// request opens.
+    pub(crate) fn open_hidden(cx: &mut TestAppContext, start: Start<'_>) -> Hidden {
+        let (profile, backend, commands) = test_profile(&start, true);
+        cx.executor().allow_parking();
+        let (app, runtime) = (backend.app.clone(), backend.runtime.clone());
+        cx.update(|cx| init_ui(backend, commands, cx));
+        Hidden {
+            app,
+            runtime,
+            profile,
+        }
+    }
+
     async fn wait_for_snapshot(&self, cx: &mut TestAppContext) {
         let view = self.view.clone();
         self.until(cx, move |_, cx| {
@@ -323,6 +338,37 @@ impl Harness {
     }
 }
 
+/// The UI set up with no main window ([`Harness::open_hidden`]).
+pub(crate) struct Hidden {
+    app: Arc<Rhythm>,
+    runtime: Arc<Runtime>,
+    profile: Profile,
+}
+
+impl Hidden {
+    /// Runs `open` and takes the main window it opens, once its settings
+    /// have loaded.
+    pub(crate) async fn show(
+        self,
+        cx: &mut TestAppContext,
+        open: impl FnOnce(&mut App),
+    ) -> Harness {
+        cx.update(open);
+        cx.run_until_parked();
+        let (window, view) = cx.update(|cx| window::main_window(cx));
+        let harness = Harness {
+            window,
+            view,
+            app: self.app,
+            runtime: self.runtime,
+            gpui: cx.to_async(),
+            _profile: self.profile,
+        };
+        harness.wait_for_snapshot(cx).await;
+        harness
+    }
+}
+
 /// The output of a task that has already finished, such as a window open
 /// after `run_until_parked`: GPUI opens windows on a later turn of the
 /// event loop.
@@ -417,11 +463,13 @@ fn init_ui(backend: Backend, commands: shell::Commands, cx: &mut App) {
     a11y::init(cx);
     reader::init(cx);
     crate::preview::init(cx);
+    crate::menu::install(cx);
     fonts::register(cx);
     theme::set("light".into(), cx);
     shell::serve(commands, cx);
     shell::forward_events(backend.app.events(), cx);
     cx.set_global(backend);
+    crate::menu::load(cx);
 }
 
 /// Waits until `done` holds, running GPUI's tasks in between; fails with
@@ -663,6 +711,7 @@ mod previews;
 mod settings;
 mod settings_failures;
 mod setup;
+mod shortcuts;
 mod sidebar;
 mod studium;
 mod trash;

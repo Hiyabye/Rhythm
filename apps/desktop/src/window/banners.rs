@@ -1,14 +1,14 @@
 //! The page column's banners (the window's error, a finished restore, an
 //! available update) and the save notice.
 
-use super::{MainWindow, PageFocus};
+use super::MainWindow;
 use crate::{
     a11y::{self, LiveRegion as _},
     archive::count,
     backend::Backend,
     icon::{icon, Name},
     motion,
-    nav::{Page, Pane},
+    nav::Page,
     reader, settings,
     theme::{self, radius, text, Palette},
 };
@@ -342,10 +342,7 @@ impl MainWindow {
                     .link()
                     .small()
                     .label("업데이트 보기")
-                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                        this.open_settings(Pane::Data, cx);
-                        this.focus_to = Some(PageFocus::About);
-                    }))
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.open_about(cx)))
                     .into_any_element(),
                 Button::new("update-banner-dismiss")
                     .link()

@@ -15,6 +15,7 @@ mod update;
 #[cfg(test)]
 pub(crate) use data::update_steps;
 pub(crate) use update::available as update_available;
+pub(crate) use update::request_check as request_update_check;
 pub(crate) use update::SetupUpdatePreference;
 #[cfg(test)]
 pub(crate) use update::{TestUpdateActions, UpdateAction};

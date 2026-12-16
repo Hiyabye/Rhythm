@@ -7,7 +7,7 @@ use crate::{
     archive::{count, group_scope},
     icon::{beat, icon, Name},
     motion::{self, GlideTargetExt as _},
-    nav::{self, Page, Pane},
+    nav::{self, Page},
     sidebar::{self, Scoped},
     theme::{self, radius, text::Tabular as _, Palette},
 };
@@ -311,7 +311,7 @@ impl MainWindow {
                         None,
                         settings,
                         (
-                            Page::Settings(Pane::Extensions),
+                            super::shortcuts::settings_entry(),
                             String::new(),
                             String::new(),
                         ),

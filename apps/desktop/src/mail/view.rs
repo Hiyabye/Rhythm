@@ -539,7 +539,9 @@ impl MailPage {
         let palette = *theme::palette(cx);
         let back = states::reader_back(
             Button::new("mail-back").track_focus(&self.back_focus),
-            cx.listener(|this, _: &ClickEvent, _, cx| this.close_message(cx)),
+            cx.listener(|this, _: &ClickEvent, _, cx| {
+                this.close_message(cx);
+            }),
             &palette,
         );
         let Some((message, document)) = self.open.as_ref().and_then(|open| open.message.as_ref())
