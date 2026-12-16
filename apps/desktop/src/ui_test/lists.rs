@@ -568,6 +568,101 @@ async fn a_search_without_matches_shows_the_filtered_empty_state(cx: &mut TestAp
         assert_eq!(heading_label(window).as_deref(), Some("검색 결과 0"));
         // Searching asks for no source settings.
         assert!(window.try_find_by_label("게시판 설정 열기").is_none());
+        // One word: nothing about every word having to occur.
+        assert_eq!(
+            empty_line(window).as_deref(),
+            Some("검색어나 필터를 바꿔 보세요.")
+        );
+    });
+    // Several words that found nothing: that is when every word must occur.
+    search(&harness, cx, "장학금 등록금");
+    harness
+        .until(cx, |window, _| {
+            empty_line(window).as_deref() == Some("띄어 쓴 검색어는 모두 포함된 공지만 찾습니다.")
+        })
+        .await;
+    harness.finish(cx).await;
+}
+
+/// The empty state's line (`empty-text`).
+fn empty_line(window: &mut Window) -> Option<String> {
+    window
+        .try_find("empty-text")
+        .and_then(|line| line.label().or(line.value()).map(str::to_owned))
+}
+
+/// 검색 explains itself in the title's ⓘ (DESIGN.md's Title-Only Rule):
+/// the field's placeholder says the query stays here, no standing note sits
+/// under it, and its ✕ brings back the whole list.
+#[gpui_kit::test]
+async fn search_explains_itself_in_its_hint_and_its_field_clears(cx: &mut TestAppContext) {
+    let harness = Harness::open(
+        cx,
+        Start {
+            page: Page::Search,
+            extensions: &[extensions::NOTICES, extensions::SEARCH],
+            notices: &SEARCHED,
+            ..Start::default()
+        },
+    )
+    .await;
+    harness
+        .until(cx, |window, _| row_titles(window) == SEARCHED)
+        .await;
+    harness.read(cx, |window, _| {
+        assert_eq!(window.find_by_label("검색 설명").role(), Some(Role::Button));
+        assert_eq!(
+            window.find_by_label("받은 공지 검색").placeholder(),
+            Some("제목과 본문에서 검색 · 이 기기 안에서만 찾습니다")
+        );
+        assert!(!window.find_all_by_role(Role::Label).iter().any(|node| node
+            .value()
+            .is_some_and(|text| text.contains("띄어 쓴 검색어"))));
+        // Nothing to clear yet.
+        assert!(!shown(window, "지우기"));
+    });
+    search(&harness, cx, "장학금");
+    harness
+        .until(cx, |window, _| row_titles(window) == SEARCHED[..1])
+        .await;
+    harness.read(cx, |window, cx| click(window, "지우기", cx));
+    harness
+        .until(cx, |window, _| row_titles(window) == SEARCHED)
+        .await;
+    harness.read(cx, |window, _| {
+        assert_eq!(window.find_by_label("받은 공지 검색").value(), Some(""));
+        assert!(!shown(window, "지우기"));
+    });
+    harness.finish(cx).await;
+}
+
+/// 기회 keeps one visible line, that its deadlines can be wrong; the rest is
+/// the title's ⓘ.
+#[gpui_kit::test]
+async fn opportunities_keep_only_the_deadline_caveat_in_view(cx: &mut TestAppContext) {
+    let harness = Harness::open(
+        cx,
+        Start {
+            page: Page::Opportunities,
+            extensions: &[extensions::NOTICES, extensions::AI],
+            ..Start::default()
+        },
+    )
+    .await;
+    harness
+        .until(cx, |window, _| shown(window, "기회 설명"))
+        .await;
+    harness.read(cx, |window, _| {
+        assert_eq!(window.find_by_label("기회 설명").role(), Some(Role::Button));
+        let notes: Vec<String> = window
+            .find_all_by_role(Role::Label)
+            .iter()
+            .filter_map(|node| node.value().map(str::to_owned))
+            .collect();
+        assert!(notes
+            .iter()
+            .any(|note| note == "마감은 본문에서 찾은 날짜라 틀릴 수 있으니 원문에서 확인하세요."));
+        assert!(!notes.iter().any(|note| note.contains("AI가 공모전·대회")));
     });
     harness.finish(cx).await;
 }
@@ -583,13 +678,14 @@ async fn each_empty_list_page_says_what_it_collects(cx: &mut TestAppContext) {
         },
     )
     .await;
+    // Each page with an explanation has it behind the title's ⓘ.
     let pages = [
-        ("받은 소식", "아직 받은 공지가 없습니다"),
-        ("검색", "아직 받은 공지가 없습니다"),
-        ("보관함", "아직 저장한 공지가 없습니다"),
-        ("휴지통", "휴지통이 비어 있습니다"),
+        ("받은 소식", "아직 받은 공지가 없습니다", false),
+        ("검색", "아직 받은 공지가 없습니다", true),
+        ("보관함", "아직 저장한 공지가 없습니다", false),
+        ("휴지통", "휴지통이 비어 있습니다", true),
     ];
-    for (entry_label, empty) in pages {
+    for (entry_label, empty, hint) in pages {
         harness.read(cx, |window, cx| open_page(window, entry_label, cx));
         harness
             .until(cx, |window, _| {
@@ -600,6 +696,15 @@ async fn each_empty_list_page_says_what_it_collects(cx: &mut TestAppContext) {
         harness.read(cx, |window, _| {
             assert!(rows(window).is_empty(), "{entry_label} lists nothing");
             assert_eq!(window.try_find("page-range").map(|_| ()), None);
+            let name = format!("{entry_label} 설명");
+            assert_eq!(shown(window, &name), hint, "{name}");
+            if hint {
+                assert_eq!(window.find_by_label(&name).role(), Some(Role::Button));
+            }
+            // No page note stands above the list.
+            assert!(!window.find_all_by_role(Role::Label).iter().any(|node| node
+                .value()
+                .is_some_and(|text| text.contains("휴지통의 공지는"))));
         });
     }
     harness.finish(cx).await;

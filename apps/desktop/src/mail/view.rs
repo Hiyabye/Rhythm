@@ -31,8 +31,9 @@ const FOLDER_COLUMN: Pixels = px(200.);
 /// Below this page width the folder column goes above the list.
 const STACKED_WIDTH: Pixels = px(720.);
 const LOADING: &str = "메일을 불러오는 중입니다…";
-const ATTACHMENT_NOTE: &str =
-    "첨부 파일은 메일 서비스에서 내려받을 수 있습니다. Rhythm은 첨부 파일을 받거나 열지 않습니다.";
+const ATTACHMENT_NOTE: &str = "첨부 파일은 메일 서비스에서 내려받을 수 있습니다.";
+/// The attachments heading's ⓘ (DESIGN.md's Title-Only Rule).
+const ATTACHMENT_HINT: &str = "Rhythm은 첨부 파일을 받거나 열지 않습니다.";
 const HEADERS_ONLY_NOTE: &str =
     "이 메일은 머리글만 저장했습니다. 본문과 첨부 파일은 메일 서비스에서 확인해 주세요.";
 const BODY_LABEL: &str = "메일 본문";
@@ -302,16 +303,21 @@ impl MailPage {
             })
             .collect();
         let empty = rows.is_empty() && !self.list.loading && self.error.is_none();
-        let (empty_title, empty_text) = if self.query.is_some() {
-            (
+        // Only a query of several words that found nothing says that every
+        // word must occur; the field's placeholder says it stays local.
+        let (empty_title, empty_text) = match &self.query {
+            Some(query) => (
                 "검색 결과가 없습니다",
-                "띄어 쓴 검색어는 모두 들어 있는 메일을 찾습니다. 검색어는 외부로 보내지 않습니다.",
-            )
-        } else {
-            (
+                query
+                    .split_whitespace()
+                    .nth(1)
+                    .is_some()
+                    .then_some("띄어 쓴 검색어는 모두 들어 있는 메일을 찾습니다."),
+            ),
+            None => (
                 "이 메일함에 받은 메일이 없습니다",
-                "최근 90일 동안 받은 메일만 이 기기에 둡니다. 지금 받기를 누르면 새 메일을 받습니다.",
-            )
+                Some("최근 90일 동안 받은 메일만 이 기기에 둡니다. 지금 받기를 누르면 새 메일을 받습니다."),
+            ),
         };
         div()
             .v_flex()
@@ -380,7 +386,7 @@ impl MailPage {
                         },
                         empty_title,
                     )
-                    .line(empty_text),
+                    .when_some(empty_text, |state, text| state.line(text)),
                 ))
             })
     }
@@ -693,7 +699,8 @@ fn attachments(message: &MailMessage, palette: &Palette) -> Div {
         .child(
             section_heading("mail-attachments-title", "첨부 파일")
                 .level(3)
-                .count(count.to_string()),
+                .count(count.to_string())
+                .hint(ATTACHMENT_HINT),
         )
         .child(
             div()

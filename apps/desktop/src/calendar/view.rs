@@ -17,6 +17,7 @@ use crate::{
     motion::{self, Enter, EnterExt as _, GlideTargetExt as _},
     preview::{Preview, Subject},
     reader::notice_date_mark,
+    settings::widgets::Hint,
     states::{error_line, footnote_style},
     theme::{self, radius, Palette},
 };
@@ -115,36 +116,37 @@ impl Calendar {
             }))
     }
 
+    /// The two layer checkboxes. 모든 공지의 마감 표시 explains itself in its
+    /// ⓘ and, while on, keeps in view that found dates can be wrong (the
+    /// month grid names them without 원문 확인); 학사 일정 표시 shows a line
+    /// only while 서강대학교 공지 is off, when what it shows is no longer
+    /// kept current.
     fn layer_options(&self, cx: &mut Context<Self>) -> impl IntoIterator<Item = a11y::Reveal> {
         let palette = theme::palette(cx);
-        let deadline_note = if self.dates.all_deadlines {
-            "저장한 공지의 날짜와 모든 공지의 마감을 표시합니다."
-        } else {
-            "저장한 공지의 본문에서 찾은 날짜를 표시합니다."
-        };
         [
             (
                 Layer::AllDeadlines,
                 "모든 공지의 마감 표시",
                 self.dates.all_deadlines,
-                format!("{deadline_note} 찾은 날짜는 틀릴 수 있으니 원문에서 확인하세요."),
+                Some("끄면 저장한 공지의 본문에서 찾은 날짜만, 켜면 모든 공지의 마감도 함께 표시합니다."),
+                self.dates.all_deadlines.then_some("찾은 날짜는 틀릴 수 있으니 원문에서 확인하세요."),
             ),
             (
                 Layer::Academic,
                 "학사 일정 표시",
                 self.dates.academic,
-                if self.notices {
-                    "학교가 게시한 학사 일정을 표시합니다."
-                } else {
-                    "학사 일정은 서강대학교 공지가 켜져 있을 때 받습니다. 지금 보이는 일정은 마지막으로 받은 것입니다."
-                }.into(),
+                None,
+                (!self.notices).then_some(
+                    "학사 일정은 서강대학교 공지가 켜져 있을 때 받습니다. 지금 보이는 일정은 마지막으로 받은 것입니다.",
+                ),
             ),
-        ].map(|(layer, label, checked, note)| {
+        ].map(|(layer, label, checked, hint, note)| {
             let option = div().h_flex().w_full().min_w_0().flex_wrap().items_center().gap_x_3().gap_y_1()
-                .child(Checkbox::new(label).label(label).checked(checked).disabled(self.busy())
-                    .flex_none()
-                    .on_click(cx.listener(move |this, checked, _, cx| this.set_layer(layer, *checked, cx))))
-                .child(a11y::text_node(footnote_style(palette), note));
+                .child(div().h_flex().flex_none().items_center().gap(px(2.))
+                    .child(Checkbox::new(label).label(label).checked(checked).disabled(self.busy())
+                        .on_click(cx.listener(move |this, checked, _, cx| this.set_layer(layer, *checked, cx))))
+                    .children(hint.map(|hint| Hint::new(label, hint))))
+                .children(note.map(|note| a11y::text_node(footnote_style(palette), note)));
             a11y::reveal(label, option)
         })
     }
@@ -867,10 +869,16 @@ fn render_form(
                 row.child(field("날짜", picker, palette).flex_none())
             })
             .child(field("시간 (선택)", form.time.clone(), palette).flex_none())
-            .child(field("알림", Select::new(&form.reminder.state).small().w(px(138.))
-                .accessibility_label("알림").disabled(busy), palette).flex_none()))
+            .child(div().v_flex().gap_1().flex_none()
+                .child(div().h_flex().items_center().gap(px(2.)).child(small(palette, "알림"))
+                    // Negative margins keep the ⓘ from pushing this select
+                    // below the 날짜 and 시간 fields beside it.
+                    .child(div().my(px(-5.)).child(Hint::new("알림", "앱이 꺼져 있던 사이의 알림은 할 일 시간 전이면 다음 실행 때 보냅니다."))))
+                .child(Select::new(&form.reminder.state).small().w(px(138.))
+                    .accessibility_label("알림").disabled(busy))))
+        // Reminders are not guaranteed: when they go out stays visible.
         .when(form.draft.reminder_minutes.is_some(), |form| {
-            form.section("todo-reminder-note", a11y::text_node(footnote_style(palette), "알림·백그라운드에서 알림을 켜 두고 Rhythm이 열려 있는 동안 보냅니다. 앱이 꺼져 있던 사이의 알림은 할 일 시간 전이면 다음 실행 때 보냅니다."))
+            form.section("todo-reminder-note", a11y::text_node(footnote_style(palette), "알림·백그라운드에서 알림을 켜 두고 Rhythm이 열려 있는 동안 보냅니다."))
         })
         .section("todo-memo", field("메모 (선택)", a11y::multi_line(Textarea::new(&form.memo).aria_label("메모 (선택)").disabled(busy)), palette))
         .section("todo-actions", div().h_flex().justify_end().gap(px(6.))
