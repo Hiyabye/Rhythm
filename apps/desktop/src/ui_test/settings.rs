@@ -187,6 +187,105 @@ async fn quiet_hours_can_be_enabled_and_disabled_without_enabling_notifications(
     harness.finish(cx).await;
 }
 
+/// The 방해 금지 시간 fields name the hour with 오전/오후 in one select and
+/// keep a stored minute between the five-minute steps through a change and
+/// a reopen.
+#[gpui_kit::test]
+async fn quiet_hours_keep_an_off_step_minute_through_an_hour_change_and_reopen(
+    cx: &mut TestAppContext,
+) {
+    let seed = |store: &Store, _: &str| {
+        let mut settings = store.proactive_settings()?;
+        settings.quiet_hours.start = "22:07".into();
+        settings.quiet_hours.end = "07:00".into();
+        store.proactive_save_settings(&settings).map(drop)
+    };
+    let harness = Harness::open(
+        cx,
+        Start {
+            page: Page::Settings(Pane::Notifications),
+            extensions: &[extensions::PROACTIVE],
+            seed: Some(&seed),
+            ..Start::default()
+        },
+    )
+    .await;
+    // Start, then end: the queries list elements top to bottom, left to right.
+    let fields = |window: &Window| {
+        let value = |label: &str| {
+            window
+                .find_all_by_label(label)
+                .iter()
+                .map(|node| node.value().unwrap_or_default().to_owned())
+                .collect::<Vec<_>>()
+        };
+        (value("시"), value("분"))
+    };
+    let shows = |window: &Window, start_hour: &str| {
+        fields(window)
+            == (
+                vec![start_hour.to_owned(), "오전 7시".to_owned()],
+                vec!["07분".to_owned(), "00분".to_owned()],
+            )
+    };
+    harness
+        .until(cx, |window, _| shows(window, "오후 10시"))
+        .await;
+    harness.read(cx, |window, cx| {
+        assert!(!shown(window, "오전"));
+        assert!(!shown(window, "오후"));
+        for label in ["시", "분"] {
+            for node in window.find_all_by_label(label) {
+                assert_eq!(node.role(), Some(Role::ComboBox));
+            }
+        }
+        click_nth_in(window, "page", "시", 0, cx);
+    });
+    harness.press(cx, "down");
+    harness.press(cx, "enter");
+    harness
+        .until(cx, |window, _| {
+            shows(window, "오후 11시") && window.find("quiet-hours").disabled() != Some(true)
+        })
+        .await;
+    let read = harness.core(async |app| app.proactive().snapshot().await);
+    assert_eq!(read.settings.quiet_hours.start, "23:07");
+    assert_eq!(read.settings.quiet_hours.end, "07:00");
+    // The pane reads the stored settings again when it opens.
+    for pane in ["일반", "알림·백그라운드"] {
+        harness.read(cx, |window, cx| {
+            let button = window
+                .find_all_by_label(pane)
+                .into_iter()
+                .find(|node| node.role() == Some(Role::Button))
+                .expect("the pane button");
+            click_on(window, &button, cx);
+        });
+    }
+    harness
+        .until(cx, |window, _| shows(window, "오후 11시"))
+        .await;
+    harness.finish(cx).await;
+}
+
+/// Clicks the `n`th control named `label` (top to bottom, left to right),
+/// scrolling the given column when necessary, as `click_in` does.
+fn click_nth_in(window: &mut Window, column: &'static str, label: &str, n: usize, cx: &mut App) {
+    use gpui_kit::{point, ScrollDelta};
+
+    window.render_frame(cx);
+    let mut target = window.find_all_by_label(label).remove(n);
+    let bounds = window.find(column).bounds();
+    let y = target.bounds().center().y;
+    if !target.visible() || y < bounds.origin.y || y >= bounds.origin.y + bounds.size.height {
+        let offset = bounds.center().y - y;
+        window.scroll(column, ScrollDelta::Pixels(point(px(0.), offset)), cx);
+        window.render_frame(cx);
+        target = window.find_all_by_label(label).remove(n);
+    }
+    click_on(window, &target, cx);
+}
+
 /// Voice control users say what they see (WCAG 2.5.3, label in name), so
 /// each switch's name starts with its row's visible label.
 #[gpui_kit::test]
