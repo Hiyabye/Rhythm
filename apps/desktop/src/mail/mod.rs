@@ -482,13 +482,16 @@ impl MailPage {
         cx.notify();
     }
 
-    /// 목록으로 돌아가기 or Escape: focus returns to the message's row.
-    fn close_message(&mut self, cx: &mut Context<Self>) {
-        if let Some(open) = self.open.take() {
-            self.open_generation += 1;
-            self.focus_to = Some(Focus::Row(open.id));
-            cx.notify();
-        }
+    /// 목록으로 돌아가기, Escape or ⌘[: focus returns to the message's row.
+    /// `false` when no message was open.
+    pub(crate) fn close_message(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(open) = self.open.take() else {
+            return false;
+        };
+        self.open_generation += 1;
+        self.focus_to = Some(Focus::Row(open.id));
+        cx.notify();
+        true
     }
 
     /// 새로고침: one sync of every account, then the accounts and the list

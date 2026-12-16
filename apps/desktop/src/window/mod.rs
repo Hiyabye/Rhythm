@@ -51,6 +51,7 @@ mod open;
 mod pages;
 mod panes;
 mod render;
+mod shortcuts;
 mod sidebar_view;
 
 #[cfg(test)]
@@ -72,6 +73,7 @@ pub(crate) use {
     events::{apply_event, refresh_studium, studium_updates_closed},
     open::{activate, close, reveal_main, show_main, show_main_activated},
     panes::{BoardPanes, ProactivePanes},
+    shortcuts::{go, Go},
 };
 
 pub(crate) struct MainWindow {
@@ -517,6 +519,8 @@ enum PageFocus {
     PaneTitle,
     /// The 정보 heading, after 업데이트 보기 opens 데이터 및 정보.
     About,
+    /// 검색's query field, after ⌘F.
+    SearchField,
     /// After the reader closed: the element that opened it, else notice
     /// `notice`'s row, else the page's heading.
     Return { opener: a11y::Opener, notice: i64 },

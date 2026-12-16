@@ -555,7 +555,9 @@ impl MailPage {
             .ghost()
             .small()
             .label("목록으로 돌아가기")
-            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.close_message(cx)));
+            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                this.close_message(cx);
+            }));
         let Some((message, document)) = self.open.as_ref().and_then(|open| open.message.as_ref())
         else {
             return div()

@@ -1,0 +1,156 @@
+//! The menu bar's and the keyboard's moves in the main window (`menu.rs`):
+//! a page by its place in the sidebar (⌘1…⌘9), 설정 (⌘,), 검색 (⌘F), 뒤로
+//! (⌘[) and 정보 with its update check. Each goes through the same method
+//! as the sidebar entry or button that does the same.
+
+use super::{
+    activate,
+    banners::updater_configured,
+    open::{show_main_on, MainWindowRef},
+    MainWindow, PageFocus,
+};
+use crate::{
+    menu,
+    nav::{self, Page, Pane},
+    settings,
+};
+use gpui_kit::{component::WindowExt as _, *};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Go {
+    /// The `n`th page the sidebar shows, counted from 0.
+    Page(usize),
+    Settings,
+    Search,
+    /// Out of the open notice or message, back to its list.
+    Back,
+    /// 데이터 및 정보, at its 정보 section.
+    About,
+    /// 정보, and the same check as its 업데이트 확인 button.
+    CheckForUpdates,
+}
+
+/// Where the sidebar's 설정 entry, ⌘, and 설정… lead.
+pub(super) fn settings_entry() -> Page {
+    Page::Settings(Pane::Extensions)
+}
+
+/// Makes `target`'s move in the main window. It does nothing while a dialog
+/// is open there, while the setup flow shows, or when the move has no target
+/// now (a page past the last, 검색 with its extension off). With the window
+/// closed to the tray, a move to a page opens it there.
+pub(crate) fn go(target: Go, cx: &mut App) {
+    if target == Go::CheckForUpdates && !updater_configured(cx) {
+        return;
+    }
+    let open = cx
+        .try_global::<MainWindowRef>()
+        .and_then(|main| Some((main.window, main.view.upgrade()?)));
+    let Some((handle, view)) = open else {
+        if let Some(page) = closed_target(target, cx) {
+            show_main_on(page, cx);
+            if target == Go::CheckForUpdates {
+                settings::request_update_check(cx);
+            }
+        }
+        return;
+    };
+    // The action is dispatched through a window, maybe this one, which
+    // cannot be updated until the dispatch ends.
+    cx.defer(move |cx| {
+        let _ = handle.update(cx, |_, window, cx| {
+            if window.has_active_dialog(cx) {
+                return;
+            }
+            let moved = view.update(cx, |this, cx| this.go(target, cx));
+            // From the menu while another window (the mini window) is in
+            // front.
+            if moved && !window.is_window_active() {
+                activate(window, cx);
+                cx.activate(true);
+            }
+        });
+    });
+}
+
+/// The page a move opens the main window on when it is closed; the menu
+/// lists the pages the window showed last.
+fn closed_target(target: Go, cx: &App) -> Option<Page> {
+    match target {
+        Go::Page(index) => menu::page_at(index, cx),
+        Go::Settings => Some(settings_entry()),
+        Go::Search => (0..)
+            .map_while(|index| menu::page_at(index, cx))
+            .find(|page| *page == Page::Search),
+        Go::Back => None,
+        Go::About | Go::CheckForUpdates => Some(Page::Settings(Pane::Data)),
+    }
+}
+
+impl MainWindow {
+    /// Makes `target`'s move; `false` when it had nothing to do.
+    pub(super) fn go(&mut self, target: Go, cx: &mut Context<Self>) -> bool {
+        if self.setup.is_some() || self.snapshot.is_none() {
+            return false;
+        }
+        match target {
+            Go::Page(index) => {
+                let Some(page) = nav::primary(&self.enabled(), self.trashed())
+                    .get(index)
+                    .map(|item| item.id)
+                else {
+                    return false;
+                };
+                self.navigate(page, String::new(), String::new(), cx);
+            }
+            Go::Settings => self.navigate(settings_entry(), String::new(), String::new(), cx),
+            Go::Search => return self.open_search(cx),
+            Go::Back => return self.back(cx),
+            Go::About => self.open_about(cx),
+            Go::CheckForUpdates => {
+                self.open_about(cx);
+                settings::request_update_check(cx);
+            }
+        }
+        true
+    }
+
+    /// 검색 with keyboard focus in its field. On 검색 already, the query and
+    /// results stay and an open notice closes.
+    fn open_search(&mut self, cx: &mut Context<Self>) -> bool {
+        if !self.reachable(Page::Search) {
+            return false;
+        }
+        if self.page == Page::Search {
+            if self.reader.is_some() {
+                self.close_reader(cx);
+            }
+        } else {
+            self.navigate(Page::Search, String::new(), String::new(), cx);
+        }
+        self.focus_to = Some(PageFocus::SearchField);
+        cx.notify();
+        true
+    }
+
+    /// Closes the open notice, as its 목록으로 돌아가기 and Escape do, or
+    /// else the open message on 메일.
+    fn back(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.reader.is_some() {
+            self.close_reader(cx);
+            return true;
+        }
+        match &self.mail {
+            Some((mail, _)) if self.page == Page::Mail => {
+                mail.update(cx, |mail, cx| mail.close_message(cx))
+            }
+            _ => false,
+        }
+    }
+
+    /// 데이터 및 정보 with focus on its 정보 heading, as 업데이트 보기 opens it.
+    pub(super) fn open_about(&mut self, cx: &mut Context<Self>) {
+        self.open_settings(Pane::Data, cx);
+        self.focus_to = Some(PageFocus::About);
+    }
+}

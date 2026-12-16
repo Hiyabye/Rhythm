@@ -402,7 +402,7 @@ A link that leads elsewhere shows a small card with what it points to (#589): th
 
 Theme selection applies once core has saved it (core then sends the theme event); a failed save keeps the current theme. System mode follows the OS appearance. Energy profiles select scheduled-sync cadence when the interval is automatic (`0`, the default). Scheduled archive sync is independently opt-in; explicit intervals, including 60 minutes, remain exact. Effects are short, and under the OS reduced-motion setting movement stops while fades stay (`motion/`).
 
-The interface includes labels, icon-button names, native keyboard-operable controls, focus-visible outlines, a skip link, landmarks, ordered headings and status/alert semantics. These are implementation properties, **not full accessibility conformance**.
+The interface includes labels, icon-button names, native keyboard-operable controls, focus-visible outlines, a skip link, landmarks, ordered headings and status/alert semantics. Keyboard moves follow macOS: ⌘1…⌘9 open the first nine sidebar pages, ⌘, opens 설정, ⌘F opens 검색 with focus in its field, and ⌘[ leaves an open notice or message; the 이동 menu lists the same pages, and Windows and Linux use Ctrl. These are implementation properties, **not full accessibility conformance**.
 
 Native accessibility evidence is in [the roadmap](ROADMAP.md#verification-status). Theme token pairs meet 4.5:1 except `--muted` on `--soft` (4.41 light, 3.88 dark), which no element renders.
 

@@ -740,6 +740,32 @@ async fn the_keyboard_goes_from_folder_to_list_to_reader_and_back(cx: &mut TestA
     harness.finish(cx).await;
 }
 
+/// ⌘[ (Ctrl+[) leaves the open message like Escape (#742 B7).
+#[gpui_kit::test]
+async fn command_bracket_closes_the_open_message(cx: &mut TestAppContext) {
+    let (harness, _) = open(cx, naver(Login::Accept)).await;
+    seed(&harness, true);
+    go(&harness, cx, Page::Mail);
+    harness
+        .until(cx, |window, _| subjects(window).len() == 4)
+        .await;
+    let first = harness.read(cx, |window, _| subjects(window)[0].clone());
+    harness.read(cx, |window, cx| {
+        let target = row(window, &first);
+        click_on(window, &target, cx);
+    });
+    harness
+        .until(cx, |window, _| window.try_find("mail-subject").is_some())
+        .await;
+    harness.press(cx, "secondary-[");
+    harness
+        .until(cx, |window, _| {
+            window.try_find("mail-subject").is_none() && focused(row(window, &first))
+        })
+        .await;
+    harness.finish(cx).await;
+}
+
 #[gpui_kit::test]
 async fn a_sync_under_the_reader_shows_its_rows_after_escape(cx: &mut TestAppContext) {
     let script = naver(Login::Accept);

@@ -1,0 +1,315 @@
+//! The menu bar's and the keyboard's moves (#742 B7): ⌘, ⌘F, ⌘1…⌘9, ⌘[,
+//! 정보 and 업데이트 확인…, and the 이동 menu following the sidebar.
+//! `secondary` is ⌘ on macOS and Ctrl elsewhere.
+
+use super::*;
+use crate::menu::{About, CheckForUpdates, MenuPages, ShowPage};
+
+const NOTICES: [&str; 2] = ["2027학년도 1학기 수강신청 안내", "중앙도서관 휴관 안내"];
+
+/// Whether 검색's query field has keyboard focus.
+fn search_field_focused(harness: &Harness, window: &mut Window, cx: &mut App) -> bool {
+    harness
+        .view
+        .upgrade()
+        .and_then(|view| {
+            view.read(cx)
+                .archive_list()
+                .map(|list| list.read(cx).search_focus(cx))
+        })
+        .is_some_and(|focus| focus.is_focused(window))
+}
+
+/// The pages 이동 was last built from.
+fn menu_pages(cx: &mut TestAppContext) -> Vec<Page> {
+    cx.update(|cx| cx.global::<MenuPages>().pages.clone())
+}
+
+#[gpui_kit::test]
+async fn command_comma_opens_settings(cx: &mut TestAppContext) {
+    let harness = Harness::open(cx, Start::default()).await;
+    harness.press(cx, "secondary-,");
+    harness
+        .until(cx, |window, _| title(window).as_deref() == Some("설정"))
+        .await;
+    harness.read(cx, |window, _| {
+        // The pane the sidebar's 설정 entry opens.
+        assert_eq!(
+            window.find("settings-pane-title").label(),
+            Some("확장 기능")
+        );
+        assert_eq!(entry(window, "설정").description(), Some(a11y::CURRENT));
+        assert!(focused(window.find("page")));
+    });
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
+async fn command_f_opens_search_with_focus_in_its_field(cx: &mut TestAppContext) {
+    let harness = Harness::open(
+        cx,
+        Start {
+            extensions: &[extensions::SEARCH],
+            ..Start::default()
+        },
+    )
+    .await;
+    harness.press(cx, "secondary-f");
+    harness
+        .until(cx, |window, cx| {
+            title(window).as_deref() == Some("검색") && search_field_focused(&harness, window, cx)
+        })
+        .await;
+    // In the field, ⌘F stays on 검색 and keeps the typed query, and ⌘[ with
+    // no notice open leaves the text alone.
+    harness.read(cx, |window, cx| window.input("장학", cx));
+    harness.press(cx, "secondary-f");
+    harness.press(cx, "secondary-[");
+    harness.read(cx, |window, cx| {
+        assert_eq!(title(window).as_deref(), Some("검색"));
+        assert!(search_field_focused(&harness, window, cx));
+        assert_eq!(
+            window.find_by_label("보관된 공지 검색").value(),
+            Some("장학")
+        );
+    });
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
+async fn command_f_does_nothing_without_search(cx: &mut TestAppContext) {
+    let harness = Harness::open(cx, Start::default()).await;
+    harness.press(cx, "secondary-f");
+    harness.read(cx, |window, _| {
+        assert_eq!(title(window).as_deref(), Some("오늘"))
+    });
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
+async fn command_numbers_open_the_sidebar_s_pages_in_order(cx: &mut TestAppContext) {
+    let harness = Harness::open(
+        cx,
+        Start {
+            extensions: &[extensions::SAVED, extensions::CALENDAR],
+            ..Start::default()
+        },
+    )
+    .await;
+    // 오늘, 보관함, 캘린더.
+    harness.press(cx, "secondary-2");
+    harness
+        .until(cx, |window, _| title(window).as_deref() == Some("보관함"))
+        .await;
+    harness.read(cx, |window, _| {
+        assert_eq!(entry(window, "보관함").description(), Some(a11y::CURRENT));
+        assert!(focused(window.find("page")));
+    });
+    harness.press(cx, "secondary-3");
+    harness
+        .until(cx, |window, _| title(window).as_deref() == Some("캘린더"))
+        .await;
+    // Past the last page: nothing.
+    harness.press(cx, "secondary-9");
+    harness.read(cx, |window, _| {
+        assert_eq!(title(window).as_deref(), Some("캘린더"))
+    });
+    harness.press(cx, "secondary-1");
+    harness
+        .until(cx, |window, _| title(window).as_deref() == Some("오늘"))
+        .await;
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
+async fn command_bracket_closes_the_reader(cx: &mut TestAppContext) {
+    let harness = Harness::open(
+        cx,
+        Start {
+            page: Page::Inbox,
+            extensions: &[extensions::NOTICES],
+            notices: &NOTICES,
+            ..Start::default()
+        },
+    )
+    .await;
+    harness
+        .until(cx, |window, _| row_titles(window) == NOTICES)
+        .await;
+    harness.read(cx, |window, cx| {
+        let target = row(window, NOTICES[1]);
+        click_on(window, &target, cx);
+    });
+    harness
+        .until(cx, |window, _| focused(window.find("reader-title")))
+        .await;
+    harness.press(cx, "secondary-[");
+    harness
+        .until(cx, |window, _| {
+            window.try_find("reader-title").is_none() && focused(row(window, NOTICES[1]))
+        })
+        .await;
+    harness.read(cx, |window, _| {
+        assert_eq!(title(window).as_deref(), Some("받은 소식"))
+    });
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
+async fn shortcuts_wait_while_a_dialog_is_open(cx: &mut TestAppContext) {
+    let harness = Harness::open(
+        cx,
+        Start {
+            extensions: &[extensions::CALENDAR],
+            ..Start::default()
+        },
+    )
+    .await;
+    harness.read(cx, |window, cx| {
+        // The answer is not needed here.
+        drop(dialog::confirm("계속할까요?", "계속", window, cx));
+    });
+    harness.settle_motion(cx);
+    harness.read(cx, |window, _| assert!(shown(window, "계속")));
+    for keys in ["secondary-2", "secondary-,"] {
+        harness.press(cx, keys);
+        harness.settle_motion(cx);
+        harness.read(cx, |window, _| {
+            assert_eq!(title(window).as_deref(), Some("오늘"), "{keys}")
+        });
+    }
+    // Once it has closed, the same key moves.
+    harness.press(cx, "escape");
+    harness.until_dialog_closed(cx).await;
+    harness.press(cx, "secondary-2");
+    harness
+        .until(cx, |window, _| title(window).as_deref() == Some("캘린더"))
+        .await;
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
+async fn the_go_menu_follows_the_extensions(cx: &mut TestAppContext) {
+    let harness = Harness::open(
+        cx,
+        Start {
+            extensions: &[extensions::CALENDAR],
+            ..Start::default()
+        },
+    )
+    .await;
+    assert_eq!(menu_pages(cx), [Page::Today, Page::Calendar]);
+    for (enabled, pages) in [
+        (false, &[Page::Today][..]),
+        (true, &[Page::Today, Page::Calendar][..]),
+    ] {
+        harness.core(async |app| {
+            app.settings()
+                .set_extension(extensions::CALENDAR, enabled)
+                .await
+        });
+        harness.reload(cx);
+        harness
+            .until(cx, |_, cx| cx.global::<MenuPages>().pages == pages)
+            .await;
+        // macOS shows it in the menu bar.
+        #[cfg(target_os = "macos")]
+        {
+            let menus = cx.update(|cx| cx.get_menus()).expect("a menu bar");
+            let go = menus
+                .iter()
+                .find(|menu| menu.name.as_ref() == "이동")
+                .expect("an 이동 menu");
+            let calendar = go.items.iter().any(|item| {
+                matches!(item, gpui_kit::OwnedMenuItem::Action { name, .. } if name == "캘린더")
+            });
+            assert_eq!(calendar, enabled);
+        }
+    }
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
+async fn a_menu_page_opens_the_window_closed_to_the_tray_on_it(cx: &mut TestAppContext) {
+    let mut harness = Harness::open(
+        cx,
+        Start {
+            extensions: &[extensions::CALENDAR],
+            ..Start::default()
+        },
+    )
+    .await;
+    harness
+        .reopen_with(cx, |cx| cx.dispatch_action(&ShowPage(1)))
+        .await;
+    harness
+        .until(cx, |window, _| title(window).as_deref() == Some("캘린더"))
+        .await;
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
+async fn about_opens_data_settings_at_its_about_section(cx: &mut TestAppContext) {
+    let harness = Harness::open(cx, Start::default()).await;
+    harness.read(cx, |window, cx| window.dispatch_action(Box::new(About), cx));
+    harness
+        .until(cx, |window, _| {
+            window.try_find_by_label("정보").is_some_and(focused)
+        })
+        .await;
+    harness.read(cx, |window, _| {
+        assert_eq!(
+            window.find("settings-pane-title").label(),
+            Some("데이터 및 정보")
+        );
+    });
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
+async fn check_for_updates_is_only_in_builds_with_a_key(cx: &mut TestAppContext) {
+    let harness = Harness::open(cx, Start::default()).await;
+    assert!(!cx.update(|cx| cx.global::<MenuPages>().updater));
+    harness.read(cx, |window, cx| {
+        window.dispatch_action(Box::new(CheckForUpdates), cx)
+    });
+    harness.settle_motion(cx);
+    harness.read(cx, |window, _| {
+        assert_eq!(title(window).as_deref(), Some("오늘"))
+    });
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
+async fn check_for_updates_runs_the_settings_check_from_about(cx: &mut TestAppContext) {
+    use crate::settings::{TestUpdateActions, UpdateAction};
+    cx.update(|cx| cx.set_global(TestUpdateActions::default()));
+    let harness = Harness::open(
+        cx,
+        Start {
+            updater: Some("0.0.0"),
+            ..Start::default()
+        },
+    )
+    .await;
+    assert!(cx.update(|cx| cx.global::<MenuPages>().updater));
+    harness.read(cx, |window, cx| {
+        window.dispatch_action(Box::new(CheckForUpdates), cx)
+    });
+    harness
+        .until(cx, |window, _| shown(window, "최신 버전입니다."))
+        .await;
+    harness.read(cx, |window, cx| {
+        assert_eq!(
+            window.find("settings-pane-title").label(),
+            Some("데이터 및 정보")
+        );
+        assert!(focused(window.find_by_label("정보")));
+        // The pane read the updater's state first, then checked once.
+        assert_eq!(
+            cx.global::<TestUpdateActions>().attempts,
+            [UpdateAction::Load, UpdateAction::Check]
+        );
+    });
+    harness.finish(cx).await;
+}

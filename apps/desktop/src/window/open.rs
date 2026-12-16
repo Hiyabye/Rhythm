@@ -190,6 +190,15 @@ fn open_main(focus: bool, cx: &mut App) -> Task<()> {
     })
 }
 
+/// Opens the closed main window on `page`: a menu item chosen while the
+/// window was closed to the tray. One that is opening already keeps its page.
+pub(super) fn show_main_on(page: Page, cx: &mut App) {
+    if !cx.has_global::<MainOpening>() {
+        cx.set_global(LastPage(page));
+    }
+    show_main(cx);
+}
+
 /// Opens the main window on `page`, for the view tests (`ui_test.rs`); it is
 /// in place once the returned task has finished.
 #[cfg(test)]
