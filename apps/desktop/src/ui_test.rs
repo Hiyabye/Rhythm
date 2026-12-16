@@ -635,6 +635,20 @@ fn open_page(window: &mut Window, label: &str, cx: &mut App) {
     click_on(window, &target, cx);
 }
 
+/// Opens 검색 the way the sidebar does: Return in its 검색 field.
+fn open_search(window: &mut Window, cx: &mut App) {
+    open_page(window, crate::window::SEARCH_FIELD, cx);
+    window.press("enter", cx);
+}
+
+/// Whether the sidebar's 검색 field has keyboard focus.
+fn sidebar_search_focused(harness: &Harness, window: &mut Window, cx: &mut App) -> bool {
+    harness
+        .view
+        .upgrade()
+        .is_some_and(|view| view.read(cx).sidebar_search_focus(cx).is_focused(window))
+}
+
 fn click_on(window: &mut Window, target: &ElementSnapshot, cx: &mut App) {
     assert!(target.visible(), "{:?} is visible", target.label());
     let at = target.bounds().center();

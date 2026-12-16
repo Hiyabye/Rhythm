@@ -90,7 +90,11 @@ async fn setup_saves_general_feature_and_interest_choices_and_finishes_on_today(
     go(&harness, cx, "다음", SUMMARY).await;
     finish_setup(&harness, cx, "시작하기").await;
     harness.read(cx, |window, _| {
-        assert_eq!(entry(window, "검색").role(), Some(Role::Button));
+        // 검색 is the sidebar's field.
+        assert_eq!(
+            entry(window, crate::window::SEARCH_FIELD).role(),
+            Some(Role::TextInput)
+        );
     });
     let snapshot = harness.core(async |app| app.settings().snapshot().await);
     assert!(snapshot.onboarding_completed);

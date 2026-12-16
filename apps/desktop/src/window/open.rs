@@ -197,6 +197,12 @@ fn open_main(focus: bool, cx: &mut App) -> Task<()> {
     })
 }
 
+/// The page the closed main window opens on: the one it showed last.
+pub(super) fn closed_page(cx: &App) -> Page {
+    cx.try_global::<LastPage>()
+        .map_or(Page::Today, |last| last.0)
+}
+
 /// Opens the closed main window on `page`: a menu item chosen while the
 /// window was closed to the tray. One that is opening already keeps its page.
 pub(super) fn show_main_on(page: Page, cx: &mut App) {

@@ -143,7 +143,7 @@ async fn the_reader_board_links_to_its_subscribed_inbox(cx: &mut TestAppContext)
         })
         .await;
 
-    harness.read(cx, |window, cx| open_page(window, "검색", cx));
+    harness.read(cx, open_search);
     harness
         .until(cx, |window, _| row_titles(window) == [notice])
         .await;

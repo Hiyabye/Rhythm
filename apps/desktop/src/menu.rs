@@ -114,11 +114,13 @@ pub(crate) fn install(cx: &mut App) {
 }
 
 /// What the menu bar was last built from: the sidebar's pages, in its
-/// order, and whether 업데이트 확인… shows; and whether a main window built
-/// it (else [`load`] did).
+/// order, whether 검색 is reachable (its 검색 entry and ⌘F reach the
+/// sidebar's field, not a page entry) and whether 업데이트 확인… shows; and
+/// whether a main window built it (else [`load`] did).
 #[derive(Default, PartialEq)]
 pub(crate) struct MenuPages {
     pub(crate) pages: Vec<Page>,
+    pub(crate) search: bool,
     pub(crate) updater: bool,
     from_window: bool,
 }
@@ -156,7 +158,8 @@ pub(crate) fn load(cx: &mut App) {
         if let Ok((enabled, trashed)) = read.await {
             cx.update(|cx| {
                 if !cx.global::<MenuPages>().from_window {
-                    rebuild(nav::primary(&enabled, trashed), updater, false, cx);
+                    let search = nav::shown(Page::Search, &enabled, trashed);
+                    rebuild(nav::primary(&enabled, trashed), search, updater, false, cx);
                 }
             });
         }
@@ -167,21 +170,38 @@ pub(crate) fn load(cx: &mut App) {
 /// Rebuilds the menu bar when the sidebar's pages or the updater changed,
 /// so 이동 always lists what the sidebar shows. The main window calls it
 /// on every frame; an unchanged list costs a comparison.
-pub(crate) fn sync(items: Vec<&'static nav::Item<Page>>, updater: bool, cx: &mut App) {
-    rebuild(items, updater, true, cx);
+pub(crate) fn sync(
+    items: Vec<&'static nav::Item<Page>>,
+    search: bool,
+    updater: bool,
+    cx: &mut App,
+) {
+    rebuild(items, search, updater, true, cx);
 }
 
 /// Replaces the bar after the current frame, outside the window's drawing.
-fn rebuild(items: Vec<&'static nav::Item<Page>>, updater: bool, from_window: bool, cx: &mut App) {
+fn rebuild(
+    items: Vec<&'static nav::Item<Page>>,
+    search: bool,
+    updater: bool,
+    from_window: bool,
+    cx: &mut App,
+) {
     let pages: Vec<Page> = items.iter().map(|item| item.id).collect();
     let last = cx.global_mut::<MenuPages>();
     last.from_window |= from_window;
+    last.search = search;
     if last.pages == pages && last.updater == updater {
         return;
     }
     last.pages = pages;
     last.updater = updater;
     cx.defer(move |cx| show(&items, updater, cx));
+}
+
+/// Whether 검색 is reachable, as the menu was last built.
+pub(crate) fn search_shown(cx: &App) -> bool {
+    cx.try_global::<MenuPages>().is_some_and(|menu| menu.search)
 }
 
 /// The page 이동's `index`th entry opens, as the menu was last built.
@@ -376,11 +396,11 @@ mod tests {
                 format!("검색 {}", key("secondary-f")),
             ]
         );
-        // Every extension on: eleven pages, and only the first nine get a
-        // number.
+        // Every extension on: ten pages (검색 is the field, reached by its
+        // own entry), and only the first nine get a number.
         let all: Vec<&str> = BUILT_IN.iter().map(|extension| extension.id).collect();
         let pages = nav::primary(&all, 0);
-        assert_eq!(pages.len(), 11);
+        assert_eq!(pages.len(), 10);
         let go = entries(menu(&menus(&pages, false), "이동"), &bindings);
         for (index, (entry, page)) in go.iter().zip(&pages).enumerate() {
             if index < 9 {

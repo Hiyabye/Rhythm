@@ -136,7 +136,7 @@ async fn settings_fall_back_to_general_when_the_last_pane_is_gone(cx: &mut TestA
 }
 
 #[gpui_kit::test]
-async fn command_f_opens_search_with_focus_in_its_field(cx: &mut TestAppContext) {
+async fn command_f_focuses_the_sidebar_search_field(cx: &mut TestAppContext) {
     let harness = Harness::open(
         cx,
         Start {
@@ -148,18 +148,71 @@ async fn command_f_opens_search_with_focus_in_its_field(cx: &mut TestAppContext)
     harness.press(cx, "secondary-f");
     harness
         .until(cx, |window, cx| {
+            sidebar_search_focused(&harness, window, cx)
+        })
+        .await;
+    harness.read(cx, |window, _| {
+        // Focus only: the page stays until the query is sent.
+        assert_eq!(title(window).as_deref(), Some("오늘"))
+    });
+    // Return sends the query to 검색, whose own field takes it and focus;
+    // the sidebar's field empties.
+    harness.read(cx, |window, cx| {
+        window.input("장학", cx);
+        window.press("enter", cx);
+    });
+    harness
+        .until(cx, |window, cx| {
             title(window).as_deref() == Some("검색") && search_field_focused(&harness, window, cx)
         })
         .await;
-    // In the field, ⌘F stays on 검색 and keeps the typed query, and ⌘[ with
-    // no notice open leaves the text alone.
-    harness.read(cx, |window, cx| window.input("장학", cx));
-    harness.press(cx, "secondary-f");
-    harness.press(cx, "secondary-[");
-    harness.read(cx, |window, cx| {
-        assert_eq!(title(window).as_deref(), Some("검색"));
-        assert!(search_field_focused(&harness, window, cx));
+    harness.read(cx, |window, _| {
         assert_eq!(window.find_by_label("받은 공지 검색").value(), Some("장학"));
+        assert_eq!(entry(window, crate::window::SEARCH_FIELD).value(), Some(""));
+    });
+    // On 검색, ⌘F goes back to the sidebar's field and the query stays.
+    harness.press(cx, "secondary-f");
+    harness
+        .until(cx, |window, cx| {
+            sidebar_search_focused(&harness, window, cx)
+        })
+        .await;
+    harness.read(cx, |window, _| {
+        assert_eq!(title(window).as_deref(), Some("검색"));
+        assert_eq!(window.find_by_label("받은 공지 검색").value(), Some("장학"));
+    });
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
+async fn command_f_in_the_icon_column_opens_search_with_focus_in_its_field(
+    cx: &mut TestAppContext,
+) {
+    let harness = Harness::open(
+        cx,
+        Start {
+            extensions: &[extensions::SEARCH],
+            ..Start::default()
+        },
+    )
+    .await;
+    cx.simulate_window_resize(
+        harness.window,
+        gpui_kit::size(gpui_kit::px(640.), gpui_kit::px(800.)),
+    );
+    harness.read(cx, |window, _| {
+        // A magnifier entry stands in for the field.
+        assert!(window.try_find_by_label("받은 공지 검색").is_none());
+        assert_eq!(entry(window, "검색").role(), Some(Role::Button));
+    });
+    harness.press(cx, "secondary-f");
+    harness
+        .until(cx, |window, cx| {
+            title(window).as_deref() == Some("검색") && search_field_focused(&harness, window, cx)
+        })
+        .await;
+    harness.read(cx, |window, _| {
+        assert_eq!(entry(window, "검색").description(), Some(a11y::CURRENT));
     });
     harness.finish(cx).await;
 }
@@ -336,9 +389,9 @@ async fn a_menu_item_opens_the_window_closed_to_the_tray_with_its_focus(cx: &mut
         },
     )
     .await;
-    // 오늘, 검색, 캘린더.
+    // 오늘, 캘린더: 검색 is the sidebar's field, not a page entry.
     harness
-        .reopen_with(cx, |cx| cx.dispatch_action(&ShowPage(2)))
+        .reopen_with(cx, |cx| cx.dispatch_action(&ShowPage(1)))
         .await;
     harness
         .until(cx, |window, _| title(window).as_deref() == Some("캘린더"))
@@ -348,7 +401,7 @@ async fn a_menu_item_opens_the_window_closed_to_the_tray_with_its_focus(cx: &mut
         .await;
     harness
         .until(cx, |window, cx| {
-            title(window).as_deref() == Some("검색") && search_field_focused(&harness, window, cx)
+            sidebar_search_focused(&harness, window, cx)
         })
         .await;
     harness
@@ -382,7 +435,7 @@ async fn a_hidden_start_builds_the_whole_menu_bar(cx: &mut TestAppContext) {
     settle(cx, "the menu bar was not built from the profile", |cx| {
         cx.update(|cx| {
             let menu = cx.global::<MenuPages>();
-            menu.pages == [Page::Today, Page::Search] && menu.updater
+            menu.pages == [Page::Today] && menu.search && menu.updater
         })
     })
     .await;
@@ -400,13 +453,14 @@ async fn a_hidden_start_builds_the_whole_menu_bar(cx: &mut TestAppContext) {
             })
             .collect();
         assert!(names.iter().any(|name| name == "업데이트 확인…"));
-        assert_eq!(names.iter().filter(|name| *name == "검색").count(), 2);
+        // 이동's own 검색 entry; 검색 is no page entry.
+        assert_eq!(names.iter().filter(|name| *name == "검색").count(), 1);
     }
-    // 이동 › 검색 opens the window there, ready to type.
+    // 이동 › 검색 opens the window with its 검색 field ready to type.
     let harness = hidden.show(cx, |cx| cx.dispatch_action(&OpenSearch)).await;
     harness
         .until(cx, |window, cx| {
-            title(window).as_deref() == Some("검색") && search_field_focused(&harness, window, cx)
+            sidebar_search_focused(&harness, window, cx)
         })
         .await;
     harness.finish(cx).await;

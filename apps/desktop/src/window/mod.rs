@@ -64,6 +64,8 @@ pub(crate) use context::TestArchiveContextRead;
 pub(crate) use open::open_for_screenshot;
 #[cfg(test)]
 pub(crate) use open::{main_window, open_on};
+#[cfg(test)]
+pub(crate) use sidebar_view::SEARCH_FIELD;
 use {
     banners::{
         read_update_announcement, updater_configured, RestoreAnnouncement, UpdateAnnouncement,
@@ -177,8 +179,28 @@ pub(crate) struct MainWindow {
     scroll: ScrollHandle,
     /// The sidebar's entry list, scrolled to the entry keyboard focus reaches.
     sidebar_scroll: ScrollHandle,
-    /// The sidebar entries' tab stops, by entry id.
+    /// The sidebar entries' focus handles, by entry id. One of them is the
+    /// sidebar's tab stop: the entry the arrow keys last moved to
+    /// (`sidebar_roving`, until a page change), else the current page's.
     sidebar_focus: a11y::Handles<ElementId>,
+    sidebar_roving: Option<ElementId>,
+    /// The entries in keyboard order as last drawn, and those under 받은 소식.
+    sidebar_order: Vec<ElementId>,
+    sidebar_nested: Vec<ElementId>,
+    /// The sync line's slot as last drawn, which the status poll compares
+    /// with: a check that ages past two hours changes it with no new data.
+    last_sync_line: Option<sidebar_view::StatusLine>,
+    /// The sidebar's 검색 field.
+    sidebar_search: Entity<gpui_kit::component::input::InputState>,
+    _sidebar_search: Subscription,
+    /// A query from the 검색 field for 검색's list, once it is made.
+    search_query: Option<String>,
+    /// Whether the sidebar was last drawn as the icon column.
+    icon_column: bool,
+    /// The unread mail in the inboxes, 메일's badge.
+    mail_unread: u64,
+    /// The window title last set: the page's name and the product.
+    title: String,
     /// The skip link's tab stop, the window's first.
     skip_focus: FocusHandle,
     /// The page column: focusable, never a tab
@@ -216,6 +238,18 @@ impl MainWindow {
     #[cfg(test)]
     pub(crate) fn reader_for_test(&self) -> Option<Entity<NoticeReader>> {
         self.reader.as_ref().map(|(reader, _)| reader.clone())
+    }
+
+    /// The sidebar's 검색 field's focus handle.
+    #[cfg(test)]
+    pub(crate) fn sidebar_search_focus(&self, cx: &App) -> FocusHandle {
+        self.sidebar_search.read(cx).focus_handle(cx)
+    }
+
+    /// The window title last set (the test platform cannot read it back).
+    #[cfg(test)]
+    pub(crate) fn title_for_test(&self) -> &str {
+        &self.title
     }
 
     /// 오늘 while it is the page.
@@ -272,6 +306,7 @@ impl MainWindow {
             }
         });
         let scroll = ScrollHandle::new();
+        let (sidebar_search, sidebar_search_subscription) = Self::search_field(window, cx);
         let calendar = cx.new(|cx| Calendar::new(scroll.clone(), cx));
         let calendar_subscription = cx.subscribe_in(
             &calendar,
@@ -338,6 +373,16 @@ impl MainWindow {
             scroll,
             sidebar_scroll: ScrollHandle::new(),
             sidebar_focus: a11y::Handles::default(),
+            sidebar_roving: None,
+            sidebar_order: Vec::new(),
+            sidebar_nested: Vec::new(),
+            last_sync_line: None,
+            sidebar_search,
+            _sidebar_search: sidebar_search_subscription,
+            search_query: None,
+            icon_column: false,
+            mail_unread: 0,
+            title: String::new(),
             // Its negative index sorts it before every other tab stop (GPUI
             // orders tab stops by index, then by paint order).
             skip_focus: cx.focus_handle().tab_index(-1).tab_stop(true),
@@ -538,8 +583,11 @@ enum PageFocus {
     PaneTitle,
     /// The 정보 heading, after 업데이트 보기 opens 데이터 및 정보.
     About,
-    /// 검색's query field, after ⌘F.
+    /// 검색's query field, after ⌘F in the icon column or a query from
+    /// the sidebar's field.
     SearchField,
+    /// The sidebar's 검색 field, after ⌘F.
+    SidebarSearch,
     /// After the reader closed: the element that opened it, else notice
     /// `notice`'s row, else the page's heading.
     Return { opener: a11y::Opener, notice: i64 },

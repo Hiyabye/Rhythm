@@ -43,42 +43,68 @@ impl MainWindow {
         enter
     }
 
-    /// The page title with the page's ⓘ explanation, and below it the scope
-    /// of 받은 소식 or 오늘's date and counts (`.page-header`).
-    pub(super) fn header(&self, cx: &mut Context<Self>) -> Div {
-        let palette = theme::palette(cx);
+    /// What 받은 소식 is scoped to, if anything.
+    fn scoped(&self) -> Scoped<'_> {
         let courses: Vec<&str> = self
             .courses
             .iter()
             .map(|course| course.name.as_str())
             .collect();
-        let scoped = Scoped::of(
+        Scoped::of(
             self.page,
             &self.scope,
             &self.scope_category,
             &self.sources,
             &self.groups,
             &courses,
-        );
-        let title = scoped
+        )
+    }
+
+    /// The page's name: the scoped course, group or board on 받은 소식, else
+    /// the page's heading.
+    fn page_title(&self) -> String {
+        let scoped = self.scoped();
+        scoped
             .course
             .or(scoped.group.map(|group| group.name.as_str()))
             .or(scoped.board.map(|board| board.definition.name.as_str()))
             .unwrap_or_else(|| nav::heading(self.page))
-            .to_owned();
+            .to_owned()
+    }
+
+    /// The window title (#742 D5): the page's name (the settings pane's on
+    /// 설정) and the product; the product alone while setup shows or
+    /// nothing has loaded.
+    pub(super) fn window_title(&self) -> String {
+        if self.setup.is_some() || self.snapshot.is_none() {
+            return crate::PRODUCT_NAME.to_owned();
+        }
+        format!("{} — {}", self.page_title(), crate::PRODUCT_NAME)
+    }
+
+    /// The page title with the page's ⓘ explanation, and below it the scope
+    /// of 받은 소식 or 오늘's date (`.page-header`).
+    pub(super) fn header(&self, cx: &mut Context<Self>) -> Div {
+        let palette = theme::palette(cx);
+        let scoped = self.scoped();
+        let title = self.page_title();
         let hint = page_hint(self.page).map(|text| Hint::new(nav::heading(self.page), text));
-        let subtitle = if let Some(group) = scoped.group {
-            let boards = sidebar::boards(&self.sources)
-                .filter(|board| board.definition.group.as_deref() == Some(group.id.as_str()))
-                .count();
-            Some(format!("게시판 {boards}개 · 받은 소식"))
+        let subtitle = if scoped.group.is_some() {
+            // The source the group belongs to, by its extension's name.
+            let source = self
+                .snapshot
+                .iter()
+                .flat_map(|snapshot| &snapshot.extensions)
+                .find(|extension| extension.id == extensions::NOTICES)
+                .map_or("서강대학교 공지", |extension| extension.display_name);
+            Some(format!("{source} · 받은 소식"))
         } else if let Some(board) = scoped.board {
             Some(format!(
                 "{} · 받은 소식",
                 organization_label(&board.definition.organization)
             ))
         } else if self.page == Page::Today {
-            // Only the date: the sidebar badges already carry the unread and new counts (#588).
+            // Only the date (#588).
             Some(sidebar::header_date(crate::clock::local_now().date()))
         } else {
             None
@@ -131,7 +157,12 @@ fn page_hint(page: Page) -> Option<&'static str> {
 impl Render for MainWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let content = self.render_content(window, cx);
-        crate::decorations::frame(content, crate::PRODUCT_NAME, close, window, cx)
+        let title = self.window_title();
+        if self.title != title {
+            window.set_window_title(&title);
+            self.title = title.clone();
+        }
+        crate::decorations::frame(content, title, close, window, cx)
     }
 }
 
@@ -144,7 +175,8 @@ impl MainWindow {
         if self.snapshot.is_some() {
             // 이동 lists the sidebar's pages.
             let pages = nav::primary(&self.enabled(), self.trashed());
-            crate::menu::sync(pages, super::banners::updater_configured(cx), cx);
+            let search = self.reachable(Page::Search);
+            crate::menu::sync(pages, search, super::banners::updater_configured(cx), cx);
         }
         if self.setup.is_some() {
             return self.render_setup(window, cx);
@@ -257,6 +289,7 @@ impl MainWindow {
         let palette = theme::palette(cx);
         let width = window.viewport_size().width;
         let icon_column = width <= spacing::NARROW_WIDTH;
+        self.icon_column = icon_column;
         let (sidebar_width, content_x) = if icon_column {
             (spacing::SIDEBAR_ICON, spacing::CONTENT_X_NARROW)
         } else if width <= spacing::COMPACT_WIDTH {
@@ -272,7 +305,7 @@ impl MainWindow {
             .size_full()
             .bg(palette.bg)
             .text_color(palette.text)
-            .child(self.sidebar(sidebar_width, icon_column, cx))
+            .child(self.sidebar(sidebar_width, icon_column, window, cx))
             .child(a11y::reveal_scope(
                 "page-scope",
                 &self.scroll,

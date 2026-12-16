@@ -1,12 +1,13 @@
 //! The menu bar's and the keyboard's moves in the main window (`menu.rs`):
-//! a page by its place in the sidebar (⌘1…⌘9), 설정 (⌘,), 검색 (⌘F), 뒤로
-//! (⌘[) and 정보 with its update check. Each goes through the same method
-//! as the sidebar entry or button that does the same.
+//! a page by its place in the sidebar (⌘1…⌘9), 설정 (⌘,), the sidebar's
+//! 검색 field (⌘F), 뒤로 (⌘[) and 정보 with its update check. Each goes
+//! through the same method as the sidebar entry or button that does the
+//! same.
 
 use super::{
     activate,
     banners::updater_configured,
-    open::{show_main_on, MainWindowRef},
+    open::{closed_page, show_main_on, MainWindowRef},
     MainWindow, PageFocus,
 };
 use crate::{
@@ -114,9 +115,8 @@ fn closed_target(target: Go, cx: &App) -> Option<Page> {
         // Before the settings load, only the core panes are known; the
         // window makes the move again once they have loaded.
         Go::Settings => Some(settings_entry(&[], cx)),
-        Go::Search => (0..)
-            .map_while(|index| menu::page_at(index, cx))
-            .find(|page| *page == Page::Search),
+        // The window opens where it was, with focus in its 검색 field.
+        Go::Search => menu::search_shown(cx).then(|| closed_page(cx)),
         Go::Back => None,
         Go::About | Go::CheckForUpdates => Some(Page::Settings(Pane::Data)),
     }
@@ -158,12 +158,26 @@ impl MainWindow {
         true
     }
 
-    /// 검색 with keyboard focus in its field. On 검색 already, the query and
-    /// results stay and an open notice closes.
+    /// Keyboard focus in the sidebar's 검색 field. The icon column has no
+    /// field, so there it opens 검색 with focus in the page's own field; on
+    /// 검색 already, the query and results stay and an open notice closes.
     fn open_search(&mut self, cx: &mut Context<Self>) -> bool {
         if !self.reachable(Page::Search) {
             return false;
         }
+        if !self.icon_column {
+            self.focus_to = Some(PageFocus::SidebarSearch);
+            cx.notify();
+            return true;
+        }
+        self.open_search_page(cx);
+        true
+    }
+
+    /// 검색 with focus in its own field, as the icon column's magnifier
+    /// opens it; on 검색 already, the query and results stay and an open
+    /// notice closes.
+    pub(super) fn open_search_page(&mut self, cx: &mut Context<Self>) {
         if self.page == Page::Search {
             if self.reader.is_some() {
                 self.close_reader(cx);
@@ -173,7 +187,6 @@ impl MainWindow {
         }
         self.focus_to = Some(PageFocus::SearchField);
         cx.notify();
-        true
     }
 
     /// Closes the open notice, as its 목록으로 돌아가기 and Escape do, or

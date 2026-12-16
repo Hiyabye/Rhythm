@@ -189,6 +189,23 @@ async fn the_page_and_pane_appear_only_while_email_is_on(cx: &mut TestAppContext
     harness.finish(cx).await;
 }
 
+#[gpui_kit::test]
+async fn the_mail_entry_counts_unread_inbox_mail(cx: &mut TestAppContext) {
+    let (harness, _) = open(cx, naver(Login::Accept)).await;
+    harness.read(cx, |window, _| {
+        assert_eq!(super::entry(window, "메일").description(), None);
+    });
+    seed(&harness, true);
+    harness.reload(cx);
+    // Three of INBOX's four are unread; 보낸편지함 does not count.
+    harness
+        .until(cx, |window, _| {
+            super::entry(window, "메일").description() == Some("읽지 않은 메일 3개")
+        })
+        .await;
+    harness.finish(cx).await;
+}
+
 async fn mail_form(cx: &mut TestAppContext) -> Harness {
     let harness = Harness::open(
         cx,

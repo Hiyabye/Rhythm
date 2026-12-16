@@ -40,6 +40,7 @@ impl MainWindow {
         let enabled = self.enabled();
         let cybercampus = enabled.contains(&extensions::CYBERCAMPUS);
         let notices = enabled.contains(&extensions::NOTICES);
+        let email = enabled.contains(&extensions::EMAIL);
         #[cfg(test)]
         let status_release = cx
             .has_global::<TestArchiveContextRead>()
@@ -73,7 +74,17 @@ impl MainWindow {
                 true => app.feed().status().await.ok(),
                 false => None,
             };
-            Ok((summary, sources, groups, courses, tasks, feed, status))
+            let mail_unread = mail_unread(&app, email).await;
+            Ok((
+                summary,
+                sources,
+                groups,
+                courses,
+                tasks,
+                feed,
+                status,
+                mail_unread,
+            ))
         });
         cx.spawn(async move |this, cx| {
             let result = task.await;
@@ -82,22 +93,26 @@ impl MainWindow {
                     return;
                 }
                 this.context_refreshing = false;
-                let (summary, sources, groups, courses, tasks, feed, status) = match result {
-                    Ok(context) => {
-                        this.context_error = None;
-                        context
-                    }
-                    Err(error) => {
-                        if reader::is_maintenance(&error) {
-                            this.retry_after_maintenance(cx);
+                let (summary, sources, groups, courses, tasks, feed, status, mail_unread) =
+                    match result {
+                        Ok(context) => {
+                            this.context_error = None;
+                            context
                         }
-                        this.context_error = Some(reader::archive_error(&error).into());
-                        cx.notify();
-                        return;
-                    }
-                };
+                        Err(error) => {
+                            if reader::is_maintenance(&error) {
+                                this.retry_after_maintenance(cx);
+                            }
+                            this.context_error = Some(reader::archive_error(&error).into());
+                            cx.notify();
+                            return;
+                        }
+                    };
                 let archive_finished = this.set_archive_status(status, cx);
                 this.summary = Some(summary);
+                if let Some(count) = mail_unread {
+                    this.mail_unread = count;
+                }
                 this.sources = sources.into();
                 if let Some((reader, _)) = &this.reader {
                     reader.update(cx, |reader, cx| {
@@ -174,13 +189,15 @@ impl MainWindow {
                     return None;
                 }
                 let notices = this.enabled().contains(&extensions::NOTICES);
+                let email = this.enabled().contains(&extensions::EMAIL);
                 let task = cx.global::<Backend>().run(move |app| async move {
                     let job = app.archive().status().await?;
                     let feed = match notices {
                         true => app.feed().status().await.ok(),
                         false => None,
                     };
-                    Ok((job, feed))
+                    // A mail sync ends on its own (the automatic one).
+                    Ok((job, feed, mail_unread(&app, email).await))
                 });
                 Some((this.context_generation, task))
             }) else {
@@ -227,13 +244,16 @@ impl MainWindow {
 
     fn polled(
         &mut self,
-        result: Result<(SyncStatus, Option<FeedStatus>), String>,
+        result: Result<(SyncStatus, Option<FeedStatus>, Option<u64>), String>,
         cx: &mut Context<Self>,
     ) {
-        let shown = self.sync_line();
         let previous_error = self.status_error.clone();
+        let previous_mail = self.mail_unread;
         let finished = match result {
-            Ok((job, feed)) => {
+            Ok((job, feed, mail_unread)) => {
+                if let Some(count) = mail_unread {
+                    self.mail_unread = count;
+                }
                 let archive_finished = self.set_archive_status(Ok(job), cx);
                 let feed_finished = self.set_feed(feed, cx);
                 archive_finished || feed_finished
@@ -245,7 +265,10 @@ impl MainWindow {
             self.refresh_after_sync(cx);
         }
         // Each poll would otherwise redraw the whole window.
-        if self.status_error != previous_error || self.sync_line() != shown {
+        if self.status_error != previous_error
+            || self.sync_line() != self.last_sync_line
+            || self.mail_unread != previous_mail
+        {
             cx.notify();
         }
     }
@@ -260,4 +283,18 @@ impl MainWindow {
             page.update(cx, |page, cx| page.reload(cx));
         }
     }
+}
+
+/// The unread mail in every inbox while `email` is on (메일's badge), 0
+/// while it is off; `None` when the read failed, so the badge keeps its
+/// count (the 메일 page reports the error).
+async fn mail_unread(app: &rhythm_core::app::App, email: bool) -> Option<u64> {
+    if !email {
+        return Some(0);
+    }
+    app.mail()
+        .accounts()
+        .await
+        .ok()
+        .map(|accounts| crate::sidebar::inbox_unread(&accounts))
 }

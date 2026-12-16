@@ -426,6 +426,47 @@ async fn review_status_poll_shows_maintenance_as_a_status_until_it_ends(cx: &mut
 }
 
 #[gpui_kit::test]
+async fn the_sidebar_shows_maintenance_as_a_wait_on_any_page(cx: &mut TestAppContext) {
+    let harness = Harness::open(
+        cx,
+        Start {
+            page: Page::Calendar,
+            extensions: &[extensions::CALENDAR],
+            ..Start::default()
+        },
+    )
+    .await;
+    let maintenance = harness.core(async |app| app.exclusive_maintenance().await);
+    // The status poll is refused: the sidebar's slot says the wait, as a
+    // status that offers no retry and takes no focus.
+    settle(cx, "the sidebar shows the maintenance wait", |cx| {
+        harness.read(cx, |window, _| {
+            window
+                .try_find("sync-line")
+                .is_some_and(|line| line.label() == Some(MAINTENANCE_RETRY))
+        })
+    })
+    .await;
+    harness.read(cx, |window, _| {
+        let line = window.find("sync-line");
+        assert_eq!(line.role(), Some(Role::Status));
+        assert_eq!(line.focused(), None);
+        assert!(!window
+            .within("sidebar")
+            .find_all_by_role(Role::Button)
+            .iter()
+            .any(|button| button
+                .label()
+                .is_some_and(|label| label.contains("다시 시도"))));
+    });
+    drop(maintenance);
+    harness
+        .until(cx, |window, _| window.try_find("sync-line").is_none())
+        .await;
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
 async fn review_week_only_retry_reads_status_and_shows_only_the_context_alert(
     cx: &mut TestAppContext,
 ) {
