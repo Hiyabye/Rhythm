@@ -538,7 +538,8 @@ async fn the_window_title_names_the_page(cx: &mut TestAppContext) {
             window.try_find("settings-pane-title").is_some()
         })
         .await;
-    assert_eq!(window_title(&harness, cx), format!("확장 기능 — {product}"));
+    // 설정 opens 일반 first (#742 D7); the title names the pane.
+    assert_eq!(window_title(&harness, cx), format!("일반 — {product}"));
     harness.finish(cx).await;
 }
 

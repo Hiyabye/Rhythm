@@ -329,9 +329,14 @@ pub(crate) fn is_day(value: &str) -> bool {
         })
 }
 
+/// A page's name: its sidebar entry's label, or the settings pane's (the
+/// settings page has no page heading of its own, only the pane's title).
 pub(crate) fn heading(page: Page) -> &'static str {
     match page {
-        Page::Settings(_) => "설정",
+        Page::Settings(pane) => SETTINGS_PANES
+            .iter()
+            .find(|item| item.id == pane)
+            .map_or("", |item| item.label),
         page => NAVIGATION
             .iter()
             .chain([&SEARCH])
@@ -453,7 +458,7 @@ mod tests {
     #[test]
     fn headings_follow_the_page() {
         assert_eq!(heading(Page::Opportunities), "기회");
-        assert_eq!(heading(Page::Settings(Pane::Ai)), "설정");
+        assert_eq!(heading(Page::Settings(Pane::Ai)), "AI 분류");
     }
 
     fn activation(event_ids: Vec<i64>) -> NotificationActivation {

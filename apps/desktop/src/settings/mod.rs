@@ -257,7 +257,7 @@ pub(crate) fn pane_icon(pane: Pane) -> Name {
 /// The selection indicator gliding between the settings panes.
 const PANE_GLIDE: &str = "settings-pane-glide";
 
-pub(crate) fn pane_label(pane: Pane) -> &'static str {
+fn pane_label(pane: Pane) -> &'static str {
     nav::SETTINGS_PANES
         .iter()
         .find(|item| item.id == pane)

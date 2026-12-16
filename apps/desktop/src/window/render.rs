@@ -72,18 +72,14 @@ impl MainWindow {
             .to_owned()
     }
 
-    /// The window title (#742 D5): the page's name, or the settings pane's,
-    /// and the product; the product alone while setup shows or nothing has
-    /// loaded.
+    /// The window title (#742 D5): the page's name (the settings pane's on
+    /// 설정) and the product; the product alone while setup shows or
+    /// nothing has loaded.
     pub(super) fn window_title(&self) -> String {
         if self.setup.is_some() || self.snapshot.is_none() {
             return crate::PRODUCT_NAME.to_owned();
         }
-        let page = match self.page {
-            Page::Settings(pane) => crate::settings::pane_label(pane).to_owned(),
-            _ => self.page_title(),
-        };
-        format!("{page} — {}", crate::PRODUCT_NAME)
+        format!("{} — {}", self.page_title(), crate::PRODUCT_NAME)
     }
 
     /// The page title with the page's ⓘ explanation, and below it the scope
