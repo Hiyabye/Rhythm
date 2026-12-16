@@ -34,6 +34,9 @@ pub(crate) enum TodayEvent {
     /// 초기 설정 이어서 하기 while the archive is empty.
     Setup,
     RetryContext,
+    /// Maintenance refused the picks or the week read: the window refreshes
+    /// the page once maintenance ends.
+    Refused,
 }
 
 pub(crate) struct Today {
@@ -70,6 +73,9 @@ pub(crate) struct Today {
     /// A 관심 없어요 that may drop its pick, then where focus goes.
     removal: Option<Removal<i64>>,
     focus_after: Option<(Opener, AfterRemoval<i64>)>,
+    /// Whether maintenance refused the last picks read, which the status's
+    /// wording follows.
+    picks_refused: bool,
 }
 
 impl EventEmitter<TodayEvent> for Today {}
@@ -103,6 +109,7 @@ impl Today {
             entry_focus: a11y::Handles::default(),
             removal: None,
             focus_after: None,
+            picks_refused: false,
         }
     }
 
@@ -151,6 +158,22 @@ impl Today {
         }
     }
 
+    fn week_refused(&self) -> bool {
+        self.week
+            && self
+                .week_load
+                .as_ref()
+                .is_some_and(|load| load.data.maintenance)
+    }
+
+    /// Whether maintenance refused a read, which runs again by itself once
+    /// it ends, rather than only a 관심 표시, which the person makes again.
+    fn read_refused(&self) -> bool {
+        self.picks_refused
+            || self.week_refused()
+            || self.context_error.as_deref().is_some_and(is_maintenance)
+    }
+
     /// Whether backup, restore or update maintenance refused one of the
     /// page's reads. 오늘 then shows one neutral status in place of its
     /// failure alerts, which would only fail again on retry.
@@ -161,6 +184,11 @@ impl Today {
             .is_some_and(|load| load.data.maintenance);
         week || self.context_error.as_deref().is_some_and(is_maintenance)
             || self.error.as_deref().is_some_and(is_maintenance)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn picks_refused_for_test(&self) -> bool {
+        self.picks_refused
     }
 
     /// Whether maintenance refused the context, the picks and the week
@@ -226,6 +254,7 @@ impl Today {
                 self.generation += 1;
                 self.picks = None;
                 self.error = None;
+                self.picks_refused = false;
             }
         }
     }
@@ -315,7 +344,11 @@ impl Today {
                     return;
                 };
                 this.week_all_deadlines = data.all_deadlines(this.week_all_deadlines);
+                let refused = load.data.maintenance;
                 this.week_load = Some(load);
+                if refused {
+                    cx.emit(TodayEvent::Refused);
+                }
                 cx.notify();
             });
         })
@@ -356,6 +389,10 @@ impl Today {
                 }
                 if generation != this.generation {
                     return;
+                }
+                this.picks_refused = result.as_ref().is_err_and(|error| is_maintenance(error));
+                if this.picks_refused {
+                    cx.emit(TodayEvent::Refused);
                 }
                 match result {
                     Ok(picks) => {
@@ -416,6 +453,8 @@ impl Today {
                     Err(error) => {
                         this.removal = None;
                         this.pending.remove(&id);
+                        // A mark maintenance refused is not made again; the
+                        // person marks again once it ends.
                         this.error = Some(archive_error(&error));
                     }
                 }

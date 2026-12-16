@@ -45,7 +45,7 @@ impl MainWindow {
             .has_global::<TestArchiveContextRead>()
             .then(|| cx.remove_global::<TestArchiveContextRead>())
             .map(|held| {
-                self.set_archive_status(Ok(held.running));
+                self.set_archive_status(Ok(held.running), cx);
                 held.release
             });
         let task = cx.global::<Backend>().run(move |app| async move {
@@ -88,12 +88,15 @@ impl MainWindow {
                         context
                     }
                     Err(error) => {
+                        if reader::is_maintenance(&error) {
+                            this.retry_after_maintenance(cx);
+                        }
                         this.context_error = Some(reader::archive_error(&error).into());
                         cx.notify();
                         return;
                     }
                 };
-                let archive_finished = this.set_archive_status(status);
+                let archive_finished = this.set_archive_status(status, cx);
                 this.summary = Some(summary);
                 this.sources = sources.into();
                 if let Some((reader, _)) = &this.reader {
@@ -200,7 +203,11 @@ impl MainWindow {
         }
     }
 
-    fn set_archive_status(&mut self, status: Result<SyncStatus, String>) -> bool {
+    fn set_archive_status(
+        &mut self,
+        status: Result<SyncStatus, String>,
+        cx: &mut Context<Self>,
+    ) -> bool {
         match status {
             Ok(job) => {
                 self.status_error = None;
@@ -209,6 +216,9 @@ impl MainWindow {
                 finished
             }
             Err(error) => {
+                if reader::is_maintenance(&error) {
+                    self.retry_after_maintenance(cx);
+                }
                 self.status_error = Some(reader::archive_error(&error).into());
                 false
             }
@@ -224,11 +234,11 @@ impl MainWindow {
         let previous_error = self.status_error.clone();
         let finished = match result {
             Ok((job, feed)) => {
-                let archive_finished = self.set_archive_status(Ok(job));
+                let archive_finished = self.set_archive_status(Ok(job), cx);
                 let feed_finished = self.set_feed(feed, cx);
                 archive_finished || feed_finished
             }
-            Err(error) => self.set_archive_status(Err(error)),
+            Err(error) => self.set_archive_status(Err(error), cx),
         };
         if finished {
             self.read_context(cx);

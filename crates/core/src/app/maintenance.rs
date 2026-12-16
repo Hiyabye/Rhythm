@@ -3,7 +3,7 @@
 
 use super::{App, StudiumViews};
 use crate::{intelligence, operation_gate};
-use std::sync::Arc;
+use std::{future::Future, sync::Arc};
 use tokio::runtime::Handle;
 
 impl App {
@@ -69,6 +69,15 @@ impl App {
         // request ends and nothing is stored) and waited for before returning.
         guard.classifier_guard = Some(self.classifier.quiesce().await);
         Ok(guard)
+    }
+
+    /// Resolves once no backup, restore or update maintenance holds the app:
+    /// at once when none does, otherwise when it ends (its guard drops, or
+    /// it is cancelled before it holds the app). A restore or update that
+    /// goes ahead keeps the app until exit, so this never resolves after
+    /// one. The future needs no runtime and does not keep the app alive.
+    pub fn maintenance_ended(&self) -> impl Future<Output = ()> + Send + 'static {
+        self.operation_gate.opened()
     }
 }
 

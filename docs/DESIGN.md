@@ -342,7 +342,7 @@ Row controls wrap below their title whenever they do not fit.
 Every page draws these states the same way (`apps/desktop/src/states.rs`), so a state looks alike wherever it appears; each page keeps its own words.
 
 - **Empty state:** the page's 30 px line icon in `--secondary`, a centred heading (`h2`) in the Empty title style, at most one line of body text (13 px, `--secondary`, at most 360 px wide) and at most one action, an outline button with →. A first read that fails takes the same place, with the error as its line (announced as an alert) and **다시 시도**.
-- **Error line:** meta-size text in `--danger`, announced at once, with a small **다시 시도** text button beside it when the failed action can run again. 다시 시도 is the only retry label. There are no bordered error boxes; the window's banner is for errors without a page. A maintenance wait is not an error and stays a neutral status.
+- **Error line:** meta-size text in `--danger`, announced at once, with a small **다시 시도** text button beside it when the failed action can run again. 다시 시도 is the only retry label. There are no bordered error boxes; the window's banner is for errors without a page. A maintenance wait is not an error and stays a neutral status; a refused read says it runs again by itself (백업·복원 또는 업데이트가 끝나면 다시 시도합니다.) and does so once maintenance ends, while a refused write asks the person to try again.
 - **Loading line:** `<무엇>을 불러오는 중입니다…` at meta size in `--secondary`, announced politely.
 - **Footnote:** the Footnote style, read as a label.
 - **Section heading:** the Pane heading style with its count beside it in tabular meta numerals and no unit (no 개); the heading is named `<title> <count>`.
