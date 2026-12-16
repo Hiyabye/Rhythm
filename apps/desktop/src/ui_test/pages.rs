@@ -62,7 +62,13 @@ async fn meals_is_opt_in_and_explains_the_missing_menu_when_notices_are_off(
         let empty = window.find("meals-empty-title");
         assert_eq!(empty.role(), Some(Role::Heading));
         assert_eq!(empty.label(), Some("이번 주 식단이 아직 없습니다"));
-        assert_eq!(window.find("meals-note").role(), Some(Role::Note));
+        let note = window.find("meals-note");
+        assert_eq!(note.role(), Some(Role::Note));
+        assert_eq!(
+            note.label(),
+            Some("서강대학교 공지가 꺼져 있어 새 메뉴표를 받지 않습니다.")
+        );
+        assert_eq!(window.find_by_label("식단 설명").role(), Some(Role::Button));
         assert!(window.try_find("meal-days").is_none());
     });
     harness.finish(cx).await;
@@ -295,6 +301,21 @@ async fn the_empty_tasks_page_opens_the_cybercampus_pane(cx: &mut TestAppContext
         .await;
     harness.settle_motion(cx);
     harness.read(cx, |window, cx| {
+        // The page's explanation is the title's ⓘ; only that the list is
+        // the last one fetched stays in view.
+        assert_eq!(
+            window.find_by_label("과제·마감 설명").role(),
+            Some(Role::Button)
+        );
+        assert_eq!(
+            window
+                .find("사이버캠퍼스에서 마지막으로 받은 과제입니다.")
+                .role(),
+            Some(Role::Label)
+        );
+        assert!(window
+            .try_find("제출은 사이버캠퍼스에서 해 주세요.")
+            .is_none());
         let button = window.find("tasks-settings");
         assert_eq!(button.role(), Some(Role::Button));
         assert_eq!(button.label(), Some("사이버캠퍼스 설정 열기"));

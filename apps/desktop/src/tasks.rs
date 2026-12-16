@@ -33,6 +33,11 @@ use rhythm_core::{
 };
 use std::{sync::Arc, time::Duration};
 
+/// The explanation behind the page title's ⓘ (DESIGN.md's Title-Only Rule).
+pub(crate) const HINT: &str =
+    "제출은 사이버캠퍼스에서 해 주세요. 지금 받기를 누르면 최신 상태로 바뀝니다.";
+/// The page's one visible line: what it lists can be out of date.
+const STALE: &str = "사이버캠퍼스에서 마지막으로 받은 과제입니다.";
 const OPEN: &str = "남은 과제";
 const HISTORY: &str = "지난 과제";
 const DAY: SignedDuration = SignedDuration::from_hours(24);
@@ -382,7 +387,7 @@ impl Render for TasksPage {
         let page = div()
             .v_flex()
             .gap(px(12.))
-            .section("tasks-note", footnote("사이버캠퍼스에서 마지막으로 받은 과제입니다. 제출은 사이버캠퍼스에서 해 주세요. 지금 받기를 누르면 최신 상태로 바뀝니다.", crate::theme::palette(cx)));
+            .section("tasks-note", footnote(STALE, palette));
         let tasks = match &self.result {
             None => {
                 return page.section(
