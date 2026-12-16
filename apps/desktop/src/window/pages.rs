@@ -38,20 +38,7 @@ impl MainWindow {
             reader
         });
         let subscription = cx.subscribe(&reader, |this, _, event, cx| match event {
-            ReaderEvent::Close => {
-                this.reader = None;
-                this.route = None;
-                this.focus_to = Some(match this.reader_return.take() {
-                    Some((opener, notice)) => PageFocus::Return { opener, notice },
-                    None => PageFocus::Main,
-                });
-                // Back where the row was; a reader opened by a notification
-                // starts its page at the top.
-                this.scroll
-                    .set_offset(this.page_offset.take().unwrap_or_default());
-                this.refresh_after_reader_write(cx);
-                cx.notify();
-            }
+            ReaderEvent::Close => this.close_reader(cx),
             ReaderEvent::Open(id) => {
                 this.route = None;
                 // Its button goes with this reader: focus returns to the
@@ -74,6 +61,23 @@ impl MainWindow {
             .update(cx, |calendar, _| calendar.settle_month());
         // A notice starts at its top.
         self.scroll.set_offset(point(px(0.), px(0.)));
+    }
+
+    /// Closes the reader (목록으로 돌아가기, Escape, ⌘[): focus returns to
+    /// what opened it and the page to where it was scrolled.
+    pub(super) fn close_reader(&mut self, cx: &mut Context<Self>) {
+        self.reader = None;
+        self.route = None;
+        self.focus_to = Some(match self.reader_return.take() {
+            Some((opener, notice)) => PageFocus::Return { opener, notice },
+            None => PageFocus::Main,
+        });
+        // Back where the row was; a reader opened by a notification
+        // starts its page at the top.
+        self.scroll
+            .set_offset(self.page_offset.take().unwrap_or_default());
+        self.refresh_after_reader_write(cx);
+        cx.notify();
     }
 
     /// Rereads the sidebar, list and calendar when a reader write finishes,
@@ -378,6 +382,11 @@ impl MainWindow {
             PageFocus::Main => self.main_focus.clone(),
             PageFocus::PaneTitle => self.pane_title_focus.clone(),
             PageFocus::About => self.about_focus.clone(),
+            // `sync_list` has made 검색's list by now.
+            PageFocus::SearchField => match &self.list {
+                Some((list, _)) => list.read(cx).search_focus(cx),
+                None => self.main_focus.clone(),
+            },
             // A reader opened meanwhile takes focus itself.
             PageFocus::Return { .. } if self.reader.is_some() => return,
             PageFocus::Return { opener, notice } => opener

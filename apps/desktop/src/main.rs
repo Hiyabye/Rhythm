@@ -224,6 +224,7 @@ fn main() {
             app: app.clone(),
             runtime: runtime.clone(),
         });
+        menu::load(cx);
         cx.on_app_quit(|cx| {
             // While the mini window still exists.
             studium::mini::save_on_exit(cx);
