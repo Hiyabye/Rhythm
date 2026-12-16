@@ -381,7 +381,6 @@ impl Render for TasksPage {
         // Every part is scrolled into view as keyboard focus reaches it.
         let page = div()
             .v_flex()
-            .max_w(px(820.))
             .gap(px(12.))
             .section("tasks-note", footnote("사이버캠퍼스에서 마지막으로 받은 과제입니다. 제출은 사이버캠퍼스에서 해 주세요. 지금 받기를 누르면 최신 상태로 바뀝니다.", crate::theme::palette(cx)));
         let tasks = match &self.result {

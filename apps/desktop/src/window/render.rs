@@ -184,6 +184,20 @@ impl MainWindow {
             (None, page) => format!("page-{page:?}"),
         };
         let entrance = self.entrance(&key);
+        // Single-column pages share one right edge. 메일 and 캘린더 (two
+        // panes), 오늘 and 설정 keep their own layouts.
+        let single_column = reader.is_some()
+            || matches!(
+                self.page,
+                Page::Inbox
+                    | Page::Search
+                    | Page::Bookmark
+                    | Page::Opportunities
+                    | Page::Trash
+                    | Page::Tasks
+                    | Page::Meals
+                    | Page::Studium
+            );
         self.sidebar_focus.prune(window);
         let save_notice = self.save_notice(window, cx);
         // Banners grow in and fold away; the page column's gap goes with them.
@@ -259,7 +273,12 @@ impl MainWindow {
                         page.section("update-banner-unit", banner)
                     })
                     // Page swaps animate entry only, so two pages never coexist.
-                    .child(div().child(body).enter(SharedString::from(key), entrance)),
+                    .child(
+                        div()
+                            .when(single_column, |body| body.max_w(spacing::CONTENT_MAX))
+                            .child(body)
+                            .enter(SharedString::from(key), entrance),
+                    ),
             ))
             .children(week)
             .when_some(save_notice, |root, notice| root.child(notice))

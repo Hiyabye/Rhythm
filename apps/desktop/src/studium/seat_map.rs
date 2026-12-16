@@ -7,9 +7,7 @@ use super::{
 use crate::a11y::{Press as _, RevealExt as _};
 use crate::theme::text::Tabular as _;
 use crate::{
-    a11y,
-    clock::{self, ClockFormat},
-    fonts,
+    a11y, fonts,
     theme::{self, radius},
 };
 use gpui_kit::{base::Disableable as _, component::StyledExt as _, prelude::FluentBuilder as _, *};
@@ -199,18 +197,6 @@ fn legend(search: bool) -> &'static [&'static str] {
     &labels[..if search { 4 } else { 3 }]
 }
 
-fn source_clock(value: &str, format: ClockFormat) -> String {
-    let Ok(at) = value.parse::<Timestamp>() else {
-        return "확인할 수 없음".into();
-    };
-    let seoul = clock::KST.to_datetime(at);
-    format!(
-        "{} {}",
-        seoul.strftime("%-m. %-d."),
-        clock::time(seoul.time(), true, format)
-    )
-}
-
 #[derive(Debug, PartialEq, Eq)]
 struct SeatMark {
     marker: &'static str,
@@ -263,7 +249,6 @@ pub(super) struct SeatMap {
     preferred: HashSet<u32>,
     search: Option<u32>,
     stale: bool,
-    clock: ClockFormat,
     drawing: Option<Rc<Drawing>>,
     scroll: ScrollHandle,
     pub(super) room_heading: FocusHandle,
@@ -283,7 +268,6 @@ pub(super) struct MapInput<'a> {
     pub favorites: &'a [u32],
     pub search: Option<u32>,
     pub now: Timestamp,
-    pub clock: ClockFormat,
 }
 
 impl SeatMap {
@@ -297,7 +281,6 @@ impl SeatMap {
             preferred: HashSet::new(),
             search: None,
             stale: false,
-            clock: ClockFormat::Twelve,
             drawing: None,
             scroll: ScrollHandle::new(),
             room_heading: cx.focus_handle(),
@@ -340,12 +323,10 @@ impl SeatMap {
             self.drawing = None;
         }
         let is_stale = data.is_some_and(|data| stale(&data.source_time, input.now));
-        let text_changed =
-            self.stale != is_stale || self.clock != input.clock || self.room != input.room_label;
+        let text_changed = self.stale != is_stale || self.room != input.room_label;
         self.room = input.room_label;
         self.search = input.search;
         self.stale = is_stale;
-        self.clock = input.clock;
         let identity = result.map(|(state, data)| {
             format!(
                 "{}:{}:{}:{}",
@@ -511,16 +492,6 @@ impl Render for SeatMap {
                 .child(
                     status("studium-map-summary", summary.clone(), &palette)
                         .text_color(palette.text),
-                )
-                .child(
-                    help(
-                        format!(
-                            "원본 기준 시각 · 한국시간: {}",
-                            source_clock(&data.source_time, self.clock)
-                        ),
-                        &palette,
-                    )
-                    .tabular(),
                 )
                 .when(self.stale, |content| {
                     content.child(warning(

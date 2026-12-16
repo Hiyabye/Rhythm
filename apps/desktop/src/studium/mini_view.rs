@@ -1,31 +1,32 @@
 //! The mini window reads and acts only through `App::studium_mini()`, plus the
 //! shell's own window controls (`mini.rs`): no backup, extension, credential
-//! or settings write other than the display room.
+//! or settings write other than the display room. Its order puts the answer
+//! first: the selected room's count and freshness, 지금 확인, the other rooms,
+//! then one footer row (자동 확인, 항상 위에 표시, Rhythm 열기).
 
 use super::{
     mini,
-    model::{selected, stale, studium_state_label},
-    view::{actions, button, help, status},
+    model::{freshness, selected, seoul_clock, stale, studium_state_label},
+    view::{actions, button, freshness_line, source_tooltip, status},
 };
 use crate::a11y::RevealExt as _;
 use crate::states::{self, error_line, loading_status};
 use crate::theme::text::Tabular as _;
 use crate::{
-    a11y,
+    a11y::{self, Press as _},
     backend::Backend,
     clock::{self, ClockFormat},
     fonts,
     motion::{self, Enter, EnterExt as _},
     reader::archive_error,
-    settings::widgets::{sync_select, Choice},
     theme::{self, radius, text, Palette},
 };
 use gpui_kit::{
-    base::Disableable as _,
+    base::{A11yDisabledExt as _, Disableable as _},
     component::{
         button::{Button, ButtonVariants as _},
         checkbox::Checkbox,
-        select::{Select, SelectEvent, SelectState},
+        switch::Switch,
         Sizable as _, StyledExt as _,
     },
     prelude::FluentBuilder as _,
@@ -35,7 +36,10 @@ use jiff::Timestamp;
 use rhythm_core::{
     extensions::STUDIUM,
     shell::Event,
-    studium::model::{RoomState, Snapshot},
+    studium::{
+        model::{RoomState, RoomStatus, Snapshot},
+        rooms,
+    },
 };
 use std::time::Duration;
 
@@ -61,32 +65,29 @@ fn phase(loading: bool, loaded: bool, enabled: bool) -> Phase {
     }
 }
 
-/// `11. 10. 오전 12:00:00` in Korean time (the mini view's `clock`), or
-/// 확인 불가.
-fn seoul_clock(value: Option<&str>, format: ClockFormat) -> String {
-    let Some(at) = value.and_then(|at| at.parse::<Timestamp>().ok()) else {
-        return "확인할 수 없음".into();
-    };
-    let seoul = clock::KST.to_datetime(at);
-    format!(
-        "{} {}",
-        seoul.strftime("%-m. %-d."),
-        clock::time(seoul.time(), true, format)
-    )
-}
-
-/// The automatic check's status line.
-fn automatic_line(value: &Snapshot, format: ClockFormat) -> String {
+/// The status beside the 자동 확인 switch while the session runs: the next
+/// check's time in Korean time, or what it does now. The switch itself says
+/// when it is off.
+fn automatic_line(value: &Snapshot, format: ClockFormat) -> Option<String> {
     let automatic = &value.automatic;
     if !automatic.active {
-        "자동 확인 꺼짐".into()
-    } else if value.running {
-        "자동 확인 켜짐 · 현재 확인 중".into()
-    } else if let Some(at) = &automatic.next_check_at {
-        format!("다음 자동 확인: {}", seoul_clock(Some(at), format))
-    } else {
-        "자동 확인 켜짐 · 대기 중".into()
+        return None;
     }
+    Some(if value.running {
+        "자동 확인 중".into()
+    } else if let Some(at) = automatic
+        .next_check_at
+        .as_deref()
+        .and_then(|at| at.parse::<Timestamp>().ok())
+    {
+        let seoul = clock::KST.to_datetime(at);
+        format!(
+            "다음 자동 확인 {}",
+            clock::time(seoul.time(), false, format)
+        )
+    } else {
+        "자동 확인 대기 중".into()
+    })
 }
 
 /// The checkbox after setting the window level: the requested state, or
@@ -145,9 +146,9 @@ enum Action {
     SetViewRoom(&'static str),
     Start,
     Cancel(u64),
+    /// The 자동 확인 switch: the page's automatic session.
+    SetAutomatic(bool),
 }
-
-type RoomSelect = Entity<SelectState<Vec<Choice<&'static str>>>>;
 
 pub(crate) struct MiniView {
     snapshot: Option<Snapshot>,
@@ -165,14 +166,17 @@ pub(crate) struct MiniView {
     generation: u64,
     /// Keeps an older settings read from undoing a newer clock event.
     clock_generation: u64,
-    room_choices: Vec<&'static str>,
-    room_select: RoomSelect,
     start_focus: FocusHandle,
+    /// The card, where focus goes when a pressed room row leaves the list
+    /// because its room now fills the card. Not a tab stop.
+    card_focus: FocusHandle,
+    /// Each catalog room's row, keyed by room so that focus stays with its
+    /// room as rows come and go.
+    row_focus: Vec<(&'static str, FocusHandle)>,
     /// The window's scrolling column, scrolled to what keyboard focus reaches.
     scroll: ScrollHandle,
     cancel_focus: FocusHandle,
     keep_action_focus: bool,
-    _select: Subscription,
     _activation: Subscription,
     /// Clears focus left on an element that stopped rendering
     /// (`a11y::keep_focus_drawn`).
@@ -196,18 +200,6 @@ impl Global for MiniReadPause {}
 
 impl MiniView {
     pub(crate) fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let room_select = cx.new(|cx| SelectState::new(Vec::new(), None, window, cx));
-        let select = cx.subscribe(
-            &room_select,
-            |this, _, event: &SelectEvent<Vec<Choice<&'static str>>>, cx| {
-                if let SelectEvent::Confirm(Some(room)) = event {
-                    if this.view_room != *room {
-                        this.view_room = (*room).into();
-                        this.act(Action::SetViewRoom(room), cx);
-                    }
-                }
-            },
-        );
         // The window reads everything again when it gains focus.
         let activation = cx.observe_window_activation(window, |this, window, cx| {
             if window.is_window_active() {
@@ -258,13 +250,15 @@ impl MiniView {
             reads: Reads::default(),
             generation: 0,
             clock_generation: 0,
-            room_choices: Vec::new(),
-            room_select,
             start_focus: cx.focus_handle(),
+            card_focus: cx.focus_handle(),
+            row_focus: rooms::all()
+                .into_iter()
+                .map(|room| (room.id, cx.focus_handle().tab_stop(true)))
+                .collect(),
             scroll: ScrollHandle::new(),
             cancel_focus: cx.focus_handle(),
             keep_action_focus: false,
-            _select: select,
             _activation: activation,
             _focus_lost: a11y::keep_focus_drawn(window, cx, |_: &Self, _| Vec::new()),
             _appearance: appearance,
@@ -378,6 +372,7 @@ impl MiniView {
                 Action::SetViewRoom(room) => mini.set_view_room(room).await,
                 Action::Start => mini.start().await,
                 Action::Cancel(job) => mini.cancel(job).await,
+                Action::SetAutomatic(on) => mini.set_automatic(on).await,
             }
         });
         cx.spawn(async move |this, cx| {
@@ -438,8 +433,8 @@ impl MiniView {
         cx.notify();
     }
 
-    /// Rhythm 열기 and 미니 창 닫기, each after Studium's check.
-    fn window_action(&mut self, close: bool, cx: &mut Context<Self>) {
+    /// Rhythm 열기, after Studium's check.
+    fn show_main(&mut self, cx: &mut Context<Self>) {
         if self.busy {
             return;
         }
@@ -451,7 +446,6 @@ impl MiniView {
             let _ = this.update(cx, |this, cx| {
                 this.busy = false;
                 match checked {
-                    Ok(()) if close => cx.defer(mini::close_current),
                     Ok(()) => cx.defer(crate::window::show_main),
                     Err(error) => this.error = Some(archive_error(&error)),
                 }
@@ -463,22 +457,6 @@ impl MiniView {
         })
         .detach();
         cx.notify();
-    }
-
-    fn sync_controls(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(value) = &self.snapshot else {
-            return;
-        };
-        if self.room_choices != value.preferences.room_ids {
-            let choices: Vec<_> = selected(value).map(|room| (room.id, room.label)).collect();
-            self.room_select.update(cx, |state, cx| {
-                state.set_items(Choice::list(&choices), window, cx)
-            });
-            self.room_choices = choices.iter().map(|&(id, _)| id).collect();
-        }
-        if let Some(room) = self.room_choices.iter().find(|&&id| id == self.view_room) {
-            sync_select(&self.room_select, room, self.busy, window, cx);
-        }
     }
 
     /// Keeps keyboard focus on 지금 확인 / 확인 취소 as the check starts and
@@ -518,9 +496,13 @@ impl MiniView {
             .results
             .iter()
             .find(|state| state.room_id == self.view_room);
+        let data = result.and_then(|state| state.result.as_ref());
         let label = room.map_or("열람실", |room| room.label);
+        // The answer first: the room, its count and how fresh it is.
         let detail = div()
             .id("mini-detail")
+            .test_support()
+            .track_focus(&self.card_focus)
             .role(Role::Group)
             .aria_label(format!("{label} 좌석 정보"))
             .v_flex()
@@ -535,85 +517,52 @@ impl MiniView {
                     .text_size(px(13.))
                     .font_weight(fonts::weight(650)),
             )
-            .child(status(
-                "mini-current-state",
-                studium_state_label(result),
-                palette,
-            ))
-            .when_some(
-                result.and_then(|state| state.result.as_ref()),
-                |detail, data| {
-                    detail
-                        .child(
-                            div()
-                                .id("mini-remaining")
-                                .role(Role::Label)
-                                .aria_value(format!(
-                                    "빈 좌석 {}석 / 전체 {}석",
-                                    data.remaining, data.total
-                                ))
-                                .h_flex()
-                                .items_baseline()
-                                .gap(px(4.))
-                                .my(px(6.))
-                                .child("빈 좌석")
-                                .child(
-                                    div()
-                                        .text_size(px(23.))
-                                        .font_weight(fonts::weight(700))
-                                        .tabular()
-                                        .child(format!("{}석", data.remaining)),
-                                )
-                                .child(
-                                    div()
-                                        .text_size(px(11.))
-                                        .text_color(palette.secondary)
-                                        .tabular()
-                                        .child(format!(" / 전체 {}석", data.total)),
-                                ),
-                        )
-                        .when(stale(&data.source_time, self.now), |detail| {
-                            detail.child(danger(
-                                "mini-stale",
-                                "이전 확인 기준입니다. 현재 빈자리 여부는 다시 확인해 주세요.",
-                                palette,
+            .when_some(data, |detail, data| {
+                detail
+                    .child(
+                        div()
+                            .id("mini-remaining")
+                            .test_support()
+                            .role(Role::Label)
+                            .aria_value(format!(
+                                "빈 좌석 {}석 / 전체 {}석",
+                                data.remaining, data.total
                             ))
-                        })
-                        .child(
-                            div()
-                                .v_flex()
-                                .gap(px(6.))
-                                .mt(px(8.))
-                                .text_size(px(11.))
-                                .text_color(palette.secondary)
-                                .child(time_row(
-                                    "원본 기준 시각 · 한국시간",
-                                    seoul_clock(Some(&data.source_time), self.clock),
-                                ))
-                                .child(time_row(
-                                    "확인 시각 · 한국시간",
-                                    seoul_clock(
-                                        result.and_then(|state| state.checked_at.as_deref()),
-                                        self.clock,
-                                    ),
-                                )),
-                        )
-                },
-            )
+                            .h_flex()
+                            .items_baseline()
+                            .gap(px(4.))
+                            .child("빈 좌석")
+                            .child(
+                                div()
+                                    .text_size(px(23.))
+                                    .font_weight(fonts::weight(700))
+                                    .tabular()
+                                    .child(format!("{}석", data.remaining)),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(11.))
+                                    .text_color(palette.secondary)
+                                    .tabular()
+                                    .child(format!(" / 전체 {}석", data.total)),
+                            ),
+                    )
+                    .child(freshness_line(
+                        "mini-freshness",
+                        &data.source_time,
+                        result.and_then(|state| state.checked_at.as_deref()),
+                        self.now,
+                        self.clock,
+                        palette,
+                    ))
+            })
+            .when_some(state_note(result), |detail, note| {
+                detail.child(status("mini-current-state", note, palette))
+            })
             .when_some(
                 result.and_then(|state| state.error.clone()),
                 |detail, error| detail.child(danger("mini-detail-error", error, palette)),
             );
-        let summary = div()
-            .id("mini-room-summary")
-            .role(Role::List)
-            .aria_label("열람실별 확인 상태")
-            .v_flex()
-            .text_size(px(12.))
-            .children(selected(value).enumerate().map(|(index, room)| {
-                let state = value.results.iter().find(|state| state.room_id == room.id);
-                summary_row(index, room.label, state, self.now, self.clock, palette)
-            }));
         let action_row = actions()
             .child(
                 Button::new("mini-start")
@@ -639,45 +588,170 @@ impl MiniView {
                         })),
                 )
             });
+        // The other selected rooms, each a compact row that shows it above.
+        let others: Vec<_> = selected(value)
+            .filter(|room| room.id != self.view_room)
+            .map(|room| {
+                let state = value.results.iter().find(|state| state.room_id == room.id);
+                self.room_row(room.id, room.label, state, palette, cx)
+            })
+            .collect();
+        let automatic = &value.automatic;
+        let footer = actions()
+            .id("mini-footer")
+            .test_support()
+            .role(Role::Group)
+            .aria_label("자동 확인과 창")
+            .gap_x(px(14.))
+            .text_size(px(12.))
+            .child(
+                Switch::new("mini-automatic-switch")
+                    .small()
+                    .label("자동 확인")
+                    .accessibility_label("자동 확인")
+                    .checked(automatic.active)
+                    .disabled(self.busy)
+                    .on_click(cx.listener(|this, checked: &bool, _, cx| {
+                        this.act(Action::SetAutomatic(*checked), cx)
+                    })),
+            )
+            .when_some(automatic_line(value, self.clock), |footer, line| {
+                footer.child(status("mini-automatic", line, palette))
+            })
+            // Linux has no window level to set: GNOME on Wayland offers
+            // none, so the choice is left out there (#647).
+            .when(cfg!(any(target_os = "macos", windows)), |footer| {
+                footer.child(
+                    Checkbox::new("mini-on-top")
+                        .label("항상 위에 표시")
+                        .checked(self.on_top)
+                        .disabled(self.busy || self.loading)
+                        .on_click(cx.listener(|this, checked, window, cx| {
+                            this.set_on_top(*checked, window, cx)
+                        })),
+                )
+            })
+            .child(
+                div().ml_auto().child(
+                    button("mini-show-main", "Rhythm 열기")
+                        .disabled(self.busy)
+                        .on_click(cx.listener(|this, _, _, cx| this.show_main(cx))),
+                ),
+            );
         div()
             .v_flex()
             .gap(px(12.))
-            .child(a11y::reveal(
-                "mini-room-unit",
-                div()
-                    .v_flex()
-                    .gap(px(6.))
-                    .text_size(px(12.))
-                    .child("표시할 열람실")
-                    .child(
-                        Select::new(&self.room_select)
-                            .small()
-                            .w_full()
-                            .accessibility_label("표시할 열람실")
-                            .disabled(self.busy),
-                    ),
-            ))
             .child(a11y::reveal("mini-detail-unit", detail))
-            .section("mini-summary", summary)
             .child(a11y::reveal("mini-start-unit", action_row))
-            .section("mini-automatic", status(
-                "mini-automatic",
-                automatic_line(value, self.clock),
-                palette,
-            ))
-            .when_some(value.automatic.error.clone(), |content, error| {
-                content.section("mini-automatic-error", danger("mini-automatic-error", error, palette))
+            .when(!others.is_empty(), |content| {
+                content.child(a11y::reveal(
+                    "mini-rooms-unit",
+                    div()
+                        .id("mini-rooms")
+                        .role(Role::Group)
+                        .aria_label("다른 열람실")
+                        .v_flex()
+                        .text_size(px(12.))
+                        .children(others),
+                ))
             })
-            .section("mini-help", help(
-                "창을 열거나 표시를 바꿔도 새로 확인하지 않습니다. 자동 확인 설정은 기본 창에서 바꿀 수 있습니다.",
-                palette,
-            ))
+            .child(a11y::reveal("mini-footer-unit", footer))
+            .when_some(automatic.error.clone(), |content, error| {
+                content.section(
+                    "mini-automatic-error",
+                    danger("mini-automatic-error", error, palette),
+                )
+            })
+    }
+
+    /// Another selected room: its name and count (or state) with the
+    /// freshness; pressing it shows the room above. Switching rooms starts no
+    /// check.
+    fn room_row(
+        &self,
+        id: &'static str,
+        label: &'static str,
+        state: Option<&RoomState>,
+        palette: &Palette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let data = state.and_then(|state| state.result.as_ref());
+        let fresh = data.map(|data| freshness(&data.source_time, self.now));
+        let old = data.is_some_and(|data| stale(&data.source_time, self.now));
+        let mut name = format!("{label} · {}", studium_state_label(state));
+        if let (Some(data), Some(fresh)) = (data, &fresh) {
+            name.push_str(&format!(
+                " · {fresh} · 기준 시각 {}",
+                seoul_clock(Some(&data.source_time), self.clock)
+            ));
+        }
+        let shown = match data {
+            Some(data) => format!("빈 {}석", data.remaining),
+            None => studium_state_label(state),
+        };
+        // `act` refuses while another action runs; the row says so.
+        let disabled = self.busy || !self.enabled;
+        let format = self.clock;
+        let row = div()
+            // Keyed by room, so a row's focus never passes to the room
+            // that takes its place.
+            .id(SharedString::from(format!("mini-room-row-{id}")))
+            .test_support();
+        let row = match self.row_focus.iter().find(|(room, _)| *room == id) {
+            Some((_, focus)) => row.track_focus(focus),
+            None => row.tab_index(0),
+        };
+        row.role(Role::Button)
+            .aria_label(name)
+            .relative()
+            .h_flex()
+            .justify_between()
+            .gap(px(10.))
+            .px(px(8.))
+            .py(px(6.))
+            .rounded(radius::ROW)
+            .when(!disabled, |row| {
+                row.cursor_pointer()
+                    .child(motion::hover_layer("hover", palette.hover, radius::ROW))
+            })
+            .focus_visible(|row| a11y::focus_ring(row, palette.accent))
+            .child(div().truncate().child(label))
+            .child(
+                div()
+                    .h_flex()
+                    .flex_none()
+                    .gap(px(6.))
+                    .text_color(palette.secondary)
+                    .tabular()
+                    .child(shown)
+                    .when_some(data.zip(fresh), |values, (data, fresh)| {
+                        values.child(source_tooltip(
+                            div()
+                                .id(SharedString::from(format!("mini-room-fresh-{id}")))
+                                .text_size(px(11.))
+                                .when(old, |line| line.text_color(palette.danger))
+                                .child(fresh),
+                            &data.source_time,
+                            format,
+                        ))
+                    }),
+            )
+            .on_press(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                if this.busy || !this.enabled || this.snapshot.is_none() || this.view_room == id {
+                    return;
+                }
+                this.view_room = id.into();
+                this.act(Action::SetViewRoom(id), cx);
+                // The pressed row leaves the list as its room fills the card.
+                a11y::focus(&this.card_focus, window, cx);
+            }))
+            .a11y_disabled(disabled)
+            .into_any_element()
     }
 }
 
 impl Render for MiniView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.sync_controls(window, cx);
         self.keep_focus(window, cx);
         let palette = theme::palette(cx);
         let phase = phase(self.loading, self.snapshot.is_some(), self.enabled);
@@ -703,6 +777,8 @@ impl Render for MiniView {
                 self.content(value, palette, cx).into_any_element()
             }
         };
+        // No heading: the window title already names it, and the answer
+        // comes first. The OS close button closes the window.
         let main = text::BODY
             .apply(div())
             .font_features(text::features())
@@ -719,22 +795,6 @@ impl Render for MiniView {
                     .v_flex()
                     .gap(px(12.))
                     .p(px(16.))
-                    .section(
-                        "mini-title",
-                        div()
-                            .v_flex()
-                            .gap(px(4.))
-                            .child(
-                                div()
-                                    .id("mini-title")
-                                    .role(Role::Heading)
-                                    .aria_label("열람실 미니 창")
-                                    .text_size(px(18.))
-                                    .font_weight(fonts::weight(650))
-                                    .child("열람실 미니 창"),
-                            )
-                            .child(help("확인한 좌석 현황", palette)),
-                    )
                     .when_some(error, |main, error| {
                         let retry = (phase == Phase::Reload).then(|| {
                             states::retry("mini-reload").on_click(
@@ -745,38 +805,6 @@ impl Render for MiniView {
                             "mini-error",
                             error_line("mini-error", error, retry, palette),
                         )
-                    })
-                    .child(a11y::reveal(
-                        "mini-actions-unit",
-                        actions()
-                            .child(
-                                button("mini-show-main", "Rhythm 열기")
-                                    .disabled(self.busy)
-                                    .on_click(
-                                        cx.listener(|this, _, _, cx| this.window_action(false, cx)),
-                                    ),
-                            )
-                            .child(
-                                button("mini-close", "미니 창 닫기")
-                                    .disabled(self.busy)
-                                    .on_click(
-                                        cx.listener(|this, _, _, cx| this.window_action(true, cx)),
-                                    ),
-                            ),
-                    ))
-                    // Linux has no window level to set: GNOME on Wayland
-                    // offers none, so the choice is left out there (#647).
-                    .when(cfg!(any(target_os = "macos", windows)), |this| {
-                        this.child(a11y::reveal(
-                            "mini-on-top-unit",
-                            Checkbox::new("mini-on-top")
-                                .label("항상 위에 표시")
-                                .checked(self.on_top)
-                                .disabled(self.busy || self.loading)
-                                .on_click(cx.listener(|this, checked, window, cx| {
-                                    this.set_on_top(*checked, window, cx)
-                                })),
-                        ))
                     })
                     .section("mini-body", body)
                     .enter("mini-entry", Enter::fade(motion::ENTRY_FADE)),
@@ -795,79 +823,25 @@ fn danger(id: &'static str, line: impl Into<SharedString>, palette: &Palette) ->
     status(id, line, palette).text_color(palette.danger)
 }
 
-fn time_row(term: &'static str, value: String) -> Div {
-    div()
-        .h_flex()
-        .flex_wrap()
-        .gap_x(px(10.))
-        .gap_y(px(2.))
-        .child(div().min_w(px(80.)).child(term))
-        .child(div().tabular().child(value))
-}
-
-fn summary_row(
-    index: usize,
-    label: &'static str,
-    state: Option<&RoomState>,
-    now: Timestamp,
-    format: ClockFormat,
-    palette: &Palette,
-) -> a11y::Node {
-    let data = state.and_then(|state| state.result.as_ref());
-    let old = data.is_some_and(|data| stale(&data.source_time, now));
-    let mut name = format!("{label} · {}", studium_state_label(state));
-    if let Some(data) = data {
-        name.push_str(&format!(
-            " · 기준 {} · 한국시간",
-            seoul_clock(Some(&data.source_time), format)
-        ));
+/// What the card says beside or instead of the count: nothing for a full
+/// result, 번호 확인 안 됨 for a count-only one, otherwise the state
+/// (확인 중, 확인 실패, …), so a missing count never reads as zero.
+fn state_note(state: Option<&RoomState>) -> Option<String> {
+    match state {
+        Some(state) if state.result.is_some() && state.status == RoomStatus::Ready => None,
+        Some(state) if state.result.is_some() && state.status == RoomStatus::CountOnly => {
+            Some("번호 확인 안 됨".into())
+        }
+        state => Some(studium_state_label(state)),
     }
-    if old {
-        name.push_str(" · 오래됨 · 이전 확인 기준");
-    }
-    div()
-        .id(("mini-summary", index))
-        .test_support()
-        .role(Role::ListItem)
-        .aria_label(name)
-        .h_flex()
-        .flex_wrap()
-        .justify_between()
-        .gap_x(px(10.))
-        .gap_y(px(4.))
-        .py(px(8.))
-        .border_b_1()
-        .border_color(palette.line)
-        .child(label)
-        .child(
-            div()
-                .v_flex()
-                .items_end()
-                .gap(px(3.))
-                .ml_auto()
-                .text_color(palette.secondary)
-                .child(studium_state_label(state))
-                .when_some(data, |values, data| {
-                    values
-                        .child(div().text_size(px(11.)).tabular().child(format!(
-                            "기준 {} · 한국시간",
-                            seoul_clock(Some(&data.source_time), format)
-                        )))
-                        .when(old, |values| {
-                            values.child(
-                                div()
-                                    .text_color(palette.danger)
-                                    .child("오래됨 · 이전 확인 기준"),
-                            )
-                        })
-                }),
-        )
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{automatic_line, on_top_after, phase, seoul_clock, ClockFormat, Phase, Reads};
-    use rhythm_core::studium::model::{AutomaticStatus, Preferences, Snapshot};
+    use super::{automatic_line, on_top_after, phase, state_note, ClockFormat, Phase, Reads};
+    use rhythm_core::studium::model::{
+        AutomaticStatus, Preferences, RoomState, RoomStatus, SeatData, Snapshot,
+    };
 
     fn snapshot(active: bool, running: bool, next: Option<&str>) -> Snapshot {
         Snapshot {
@@ -901,61 +875,66 @@ mod tests {
     }
 
     #[test]
-    fn times_read_in_korean_time_in_both_clock_formats() {
-        let cases = [
-            (
-                "2026-11-09T15:00:00Z",
-                "11. 10. 오전 12:00:00",
-                "11. 10. 00:00:00",
-            ),
-            (
-                "2026-11-09T03:05:09Z",
-                "11. 9. 오후 12:05:09",
-                "11. 9. 12:05:09",
-            ),
-            (
-                "2026-01-02T12:05:03Z",
-                "1. 2. 오후 9:05:03",
-                "1. 2. 21:05:03",
-            ),
-        ];
-        for (at, twelve, twenty_four) in cases {
-            assert_eq!(seoul_clock(Some(at), ClockFormat::Twelve), twelve);
-            assert_eq!(seoul_clock(Some(at), ClockFormat::TwentyFour), twenty_four);
-        }
-        assert_eq!(seoul_clock(None, ClockFormat::Twelve), "확인할 수 없음");
+    fn the_automatic_line_shows_only_while_the_session_runs_in_the_clock_setting() {
+        let format = ClockFormat::TwentyFour;
+        assert_eq!(automatic_line(&snapshot(false, true, None), format), None);
         assert_eq!(
-            seoul_clock(Some("어제"), ClockFormat::Twelve),
-            "확인할 수 없음"
+            automatic_line(&snapshot(true, true, Some("2026-11-09T15:00:00Z")), format).as_deref(),
+            Some("자동 확인 중")
+        );
+        assert_eq!(
+            automatic_line(&snapshot(true, false, Some("2026-11-09T15:05:00Z")), format).as_deref(),
+            Some("다음 자동 확인 00:05")
+        );
+        assert_eq!(
+            automatic_line(
+                &snapshot(true, false, Some("2026-11-09T15:05:00Z")),
+                ClockFormat::Twelve
+            )
+            .as_deref(),
+            Some("다음 자동 확인 오전 12:05")
+        );
+        assert_eq!(
+            automatic_line(&snapshot(true, false, None), format).as_deref(),
+            Some("자동 확인 대기 중")
         );
     }
 
     #[test]
-    fn the_automatic_line_follows_the_session_and_the_clock_setting() {
-        let format = ClockFormat::TwentyFour;
+    fn the_card_notes_count_only_and_every_state_without_a_count() {
+        let state = |status, result: bool| RoomState {
+            room_id: "5".into(),
+            status,
+            error: None,
+            checked_at: None,
+            result: result.then(|| SeatData {
+                total: 102,
+                used: 100,
+                remaining: 2,
+                source_time: "2026-11-09T15:00:00Z".into(),
+                seat_numbers: (status == RoomStatus::Ready).then(Vec::new),
+                source_url: String::new(),
+                layout: None,
+                layout_error: None,
+            }),
+        };
+        assert_eq!(state_note(Some(&state(RoomStatus::Ready, true))), None);
         assert_eq!(
-            automatic_line(&snapshot(false, true, None), format),
-            "자동 확인 꺼짐"
+            state_note(Some(&state(RoomStatus::CountOnly, true))).as_deref(),
+            Some("번호 확인 안 됨")
         );
-        assert_eq!(
-            automatic_line(&snapshot(true, true, Some("2026-11-09T15:00:00Z")), format),
-            "자동 확인 켜짐 · 현재 확인 중"
-        );
-        assert_eq!(
-            automatic_line(&snapshot(true, false, Some("2026-11-09T15:00:00Z")), format),
-            "다음 자동 확인: 11. 10. 00:00:00"
-        );
-        assert_eq!(
-            automatic_line(
-                &snapshot(true, false, Some("2026-11-09T15:00:00Z")),
-                ClockFormat::Twelve
-            ),
-            "다음 자동 확인: 11. 10. 오전 12:00:00"
-        );
-        assert_eq!(
-            automatic_line(&snapshot(true, false, None), format),
-            "자동 확인 켜짐 · 대기 중"
-        );
+        for (status, note) in [
+            (RoomStatus::Failed, "확인 실패"),
+            (RoomStatus::Loading, "확인 중"),
+            (RoomStatus::Cancelled, "확인 취소됨"),
+            (RoomStatus::NotChecked, "아직 확인하지 않음"),
+        ] {
+            assert_eq!(
+                state_note(Some(&state(status, false))).as_deref(),
+                Some(note)
+            );
+        }
+        assert_eq!(state_note(None).as_deref(), Some("아직 확인하지 않음"));
     }
 
     #[test]

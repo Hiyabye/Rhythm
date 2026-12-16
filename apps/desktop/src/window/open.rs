@@ -62,6 +62,13 @@ pub(crate) fn activate(window: &mut Window, cx: &mut App) {
         .then(|| cx.remove_global::<ActivationToken>())
         .filter(|ActivationToken(_, at)| at.elapsed() < TOKEN_WAIT)
         .map(|ActivationToken(token, _)| token);
+    activate_with(window, token);
+}
+
+/// Brings `window` forward with focus, with `token`: the activation token of
+/// the click that asked for this very window (the tray's 미니 창 열기), never
+/// the one a click left for the main window.
+pub(crate) fn activate_with(window: &mut Window, token: Option<String>) {
     #[cfg(target_os = "linux")]
     if let Some(token) = token {
         if crate::wayland_activation::activate(window, token) {

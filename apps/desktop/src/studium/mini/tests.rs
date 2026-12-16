@@ -1,6 +1,8 @@
 //! Placement, geometry and close-generation rules, in logical pixels. No window
 //! or display exists here.
-use super::{content_bounds, geometry, placement, MiniGeometry, Placement, Screen, WindowState};
+use super::{
+    content_bounds, geometry, placement, MiniGeometry, Opening, Placement, Screen, WindowState,
+};
 use gpui_kit::{point, px, size, Bounds, Size, WindowBounds};
 
 fn screen(x: f32, y: f32, width: f32, height: f32) -> Screen {
@@ -247,4 +249,29 @@ fn a_failed_creation_rolls_back_only_its_own_uncreated_generation() {
     assert!(state.current(current));
     state.rollback_open(current, false);
     assert!(!state.open);
+}
+
+#[test]
+fn an_open_that_joins_keeps_the_latest_reservation_and_click_token() {
+    let mut opening = Opening {
+        generation: 1,
+        token: Some("first".into()),
+    };
+    // A page click brings no token and leaves the tray click's in place.
+    opening.join(2, None);
+    assert_eq!(
+        opening,
+        Opening {
+            generation: 2,
+            token: Some("first".into())
+        }
+    );
+    opening.join(3, Some("second".into()));
+    assert_eq!(
+        opening,
+        Opening {
+            generation: 3,
+            token: Some("second".into())
+        }
+    );
 }
