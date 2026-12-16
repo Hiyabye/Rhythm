@@ -402,3 +402,76 @@ async fn studium(cx: &mut TestAppContext) -> Harness {
         .await;
     harness
 }
+
+/// On a wide window the single-column pages stop at one right edge,
+/// `spacing::CONTENT_MAX` from the content's left edge (#742 B2): a list
+/// row's save button stays near its title, the tasks page's empty state
+/// centres in that width and the 열람실 room card ends there.
+#[gpui_kit::test]
+async fn single_column_pages_stop_at_the_content_width(cx: &mut TestAppContext) {
+    use crate::theme::spacing;
+    use gpui_kit::{px, size, Pixels};
+
+    let harness = Harness::open(
+        cx,
+        Start {
+            page: Page::Inbox,
+            extensions: &[
+                extensions::NOTICES,
+                extensions::CYBERCAMPUS,
+                extensions::STUDIUM,
+            ],
+            notices: &NOTICES,
+            ..Start::default()
+        },
+    )
+    .await;
+    cx.simulate_window_resize(harness.window, size(px(1600.), px(900.)));
+    // The content's left edge: the page column's padding at this width.
+    let left = |window: &mut Window| window.find("page").bounds().left() + spacing::CONTENT_X;
+    let near = |actual: Pixels, expected: Pixels, what: &str| {
+        assert!(
+            (actual - expected).abs() <= px(1.),
+            "{what} at {actual:?}, expected {expected:?}"
+        );
+    };
+
+    let save = format!("{} 보관함에 저장", NOTICES[0]);
+    harness.until(cx, |window, _| shown(window, &save)).await;
+    harness.settle_motion(cx);
+    harness.read(cx, |window, _| {
+        let edge = left(window) + spacing::CONTENT_MAX;
+        // The row's actions sit 4 px inside its right edge.
+        let button = window.find_by_label(&save).bounds();
+        near(
+            button.right(),
+            edge - px(4.),
+            "the save button's right edge",
+        );
+    });
+
+    harness.read(cx, |window, cx| open_page(window, "과제·마감", cx));
+    harness
+        .until(cx, |window, _| {
+            window.try_find("tasks-empty-title").is_some()
+        })
+        .await;
+    harness.settle_motion(cx);
+    harness.read(cx, |window, _| {
+        let centre = left(window) + spacing::CONTENT_MAX / 2.;
+        let title = window.find("tasks-empty-title").bounds();
+        near(title.center().x, centre, "the empty tasks title's centre");
+    });
+
+    harness.read(cx, |window, cx| open_page(window, "열람실", cx));
+    harness
+        .until(cx, |window, _| window.try_find("studium-targets").is_some())
+        .await;
+    harness.settle_motion(cx);
+    harness.read(cx, |window, _| {
+        let edge = left(window) + spacing::CONTENT_MAX;
+        let card = window.find("studium-targets").bounds();
+        near(card.right(), edge, "the room card's right edge");
+    });
+    harness.finish(cx).await;
+}
