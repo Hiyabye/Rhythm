@@ -1401,13 +1401,16 @@ async fn mini_puts_the_count_then_the_check_then_the_other_rooms_within_its_defa
         })
     })
     .await;
-    assert_eq!(
+    // The room is stored by a core call the click starts; on a slow
+    // runner it can land after the mini window has redrawn.
+    settle(cx, "core stores the failed room as the shown one", |_| {
         harness
             .core(async |app| app.studium().snapshot().await)
             .preferences
-            .view_room,
-        "11"
-    );
+            .view_room
+            == "11"
+    })
+    .await;
     assert_eq!(
         *requests.lock().unwrap(),
         ["/robots.txt", COMMON, LOYOLA, K, PA]
