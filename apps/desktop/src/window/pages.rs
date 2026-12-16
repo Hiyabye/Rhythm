@@ -368,7 +368,7 @@ impl MainWindow {
 
     /// A settings pane opened from elsewhere, with focus on
     /// its title.
-    pub(super) fn open_settings(&mut self, pane: Pane, cx: &mut Context<Self>) {
+    pub(crate) fn open_settings(&mut self, pane: Pane, cx: &mut Context<Self>) {
         self.navigate(Page::Settings(pane), String::new(), String::new(), cx);
         self.focus_to = Some(PageFocus::PaneTitle);
     }

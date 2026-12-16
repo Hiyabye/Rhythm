@@ -44,6 +44,7 @@ async fn meals_is_opt_in_and_explains_the_missing_menu_when_notices_are_off(
         assert!(window.within("sidebar").try_find_by_label("식단").is_none());
         open_page(window, "설정", cx);
     });
+    harness.read(cx, |window, cx| click(window, "확장 기능", cx));
     harness.read(cx, |window, cx| {
         click_in(window, "page", "식단 사용 설정", cx)
     });

@@ -623,3 +623,175 @@ async fn the_agent_pane_shows_and_copies_the_full_command(cx: &mut TestAppContex
     // The only test that writes a launcher; other tests only remove theirs.
     let _ = std::fs::remove_dir_all(crate::cli::path_command::test_folder());
 }
+
+/// 확장 기능's group titles, as their headings name them, top to bottom.
+pub(super) fn extension_group_titles(window: &mut Window, column: &'static str) -> Vec<String> {
+    const GROUPS: [&str; 4] = ["받아 볼 소식", "오늘 화면", "페이지", "연결과 자동화"];
+    let mut found: Vec<_> = window
+        .within(column)
+        .find_all_by_role(Role::Heading)
+        .into_iter()
+        .filter_map(|heading| {
+            let label = heading.label()?.to_owned();
+            GROUPS
+                .contains(&label.as_str())
+                .then(|| (heading.bounds().top(), label))
+        })
+        .collect();
+    found.sort_by(|a, b| a.0.partial_cmp(&b.0).expect("finite bounds"));
+    found.into_iter().map(|(_, label)| label).collect()
+}
+
+/// The lines an extension's row shows: its name, then its detail lines.
+fn extension_lines(window: &mut Window, id: &str) -> Vec<String> {
+    window
+        .within(gpui_kit::SharedString::from(format!("extension-{id}")))
+        .find_all_by_role(Role::Label)
+        .into_iter()
+        .filter_map(|label| label.value().map(str::to_owned))
+        .collect()
+}
+
+/// #742 D7: four groups in order; the features that need a source say so
+/// until one is on.
+#[gpui_kit::test]
+async fn extensions_are_grouped_and_source_features_wait_for_a_source(cx: &mut TestAppContext) {
+    use crate::settings::NEEDS_SOURCE;
+    let harness = settings(cx, Pane::Extensions, &[]).await;
+    const DEPENDENT: [&str; 5] = ["search", "saved", "recommendations", "week", "ai"];
+    harness.read(cx, |window, _| {
+        assert_eq!(
+            extension_group_titles(window, "page"),
+            ["받아 볼 소식", "오늘 화면", "페이지", "연결과 자동화"]
+        );
+        for id in DEPENDENT {
+            assert!(
+                extension_lines(window, id).contains(&NEEDS_SOURCE.to_owned()),
+                "{id} waits for a source"
+            );
+            // Dimmed, not locked: it still switches.
+            assert!(enabled(
+                window,
+                &format!("{} 사용 설정", extension_name(id))
+            ));
+        }
+        for id in ["calendar", "studium", "meals", "proactive", "cli", "email"] {
+            assert!(
+                !extension_lines(window, id).contains(&NEEDS_SOURCE.to_owned()),
+                "{id} needs no source"
+            );
+        }
+        // Mail's and the agent's promises are in their ⓘ.
+        assert!(shown(window, "메일 설명"));
+        assert!(shown(window, "AI 에이전트 연결 설명"));
+        assert_eq!(
+            extension_lines(window, "search"),
+            ["검색", NEEDS_SOURCE],
+            "검색 has no line of its own"
+        );
+    });
+    harness.read(cx, |window, cx| {
+        click_in(window, "page", "사이버캠퍼스 사용 설정", cx)
+    });
+    harness
+        .until(cx, |window, _| {
+            window.find_by_label("사이버캠퍼스 사용 설정").checked() == Some(true)
+                && enabled(window, "사이버캠퍼스 사용 설정")
+        })
+        .await;
+    harness.read(cx, |window, _| {
+        for id in DEPENDENT {
+            assert!(
+                !extension_lines(window, id).contains(&NEEDS_SOURCE.to_owned()),
+                "{id} has its source"
+            );
+        }
+        assert_eq!(extension_lines(window, "search"), ["검색"]);
+        assert_eq!(
+            extension_lines(window, "recommendations"),
+            ["나를 위한 소식", "오늘 화면의 추천 공지"]
+        );
+    });
+    harness.finish(cx).await;
+}
+
+fn extension_name(id: &str) -> &'static str {
+    rhythm_core::extensions::declaration(id)
+        .expect("a built-in extension")
+        .display_name
+}
+
+/// #742 B18: an extension that owns a pane links to it while it is on.
+#[gpui_kit::test]
+async fn an_extension_links_to_its_pane_while_on(cx: &mut TestAppContext) {
+    let harness = settings(cx, Pane::Extensions, &[extensions::RECOMMENDATIONS]).await;
+    harness.read(cx, |window, _| {
+        assert_eq!(
+            window.find_by_label("관심사 설정 열기").role(),
+            Some(Role::Link)
+        );
+        // Off, or without a pane of its own: no link.
+        assert!(!shown(window, "AI 분류 설정 열기"));
+        assert!(!shown(window, "게시판 설정 열기"));
+        assert!(window
+            .within("extension-search")
+            .find_all_by_role(Role::Button)
+            .is_empty());
+    });
+    harness.read(cx, |window, cx| {
+        click_in(window, "page", "AI 분류 사용 설정", cx)
+    });
+    harness
+        .until(cx, |window, _| shown(window, "AI 분류 설정 열기"))
+        .await;
+    harness.read(cx, |window, cx| {
+        click_in(window, "page", "관심사 설정 열기", cx)
+    });
+    harness
+        .until(cx, |window, _| {
+            window
+                .try_find("settings-pane-title")
+                .is_some_and(|title| title.label() == Some("관심사"))
+        })
+        .await;
+    harness.read(cx, |window, _| {
+        assert!(focused(window.find("settings-pane-title")));
+    });
+    harness.finish(cx).await;
+}
+
+/// #742 D12-11: 식단 on without 서강대학교 공지 says where menus come from
+/// and offers to turn that on.
+#[gpui_kit::test]
+async fn meals_without_notices_offers_to_turn_them_on(cx: &mut TestAppContext) {
+    use crate::settings::MEALS_NEED_NOTICES;
+    let harness = settings(cx, Pane::Extensions, &[extensions::MEALS]).await;
+    harness.read(cx, |window, _| {
+        assert_eq!(
+            extension_lines(window, "meals"),
+            ["식단", MEALS_NEED_NOTICES]
+        );
+        assert!(enabled(window, "서강대학교 공지 켜기"));
+    });
+    harness.read(cx, |window, cx| {
+        click_in(window, "page", "서강대학교 공지 켜기", cx)
+    });
+    harness
+        .until(cx, |window, _| {
+            window.find_by_label("서강대학교 공지 사용 설정").checked() == Some(true)
+                && !shown(window, "서강대학교 공지 켜기")
+        })
+        .await;
+    harness.read(cx, |window, _| {
+        assert_eq!(
+            extension_lines(window, "meals"),
+            ["식단", "벨라르미노 학사 식당 메뉴"]
+        );
+    });
+    assert!(harness
+        .core(async |app| app.settings().snapshot().await)
+        .extensions
+        .iter()
+        .any(|extension| extension.id == extensions::NOTICES && extension.enabled));
+    harness.finish(cx).await;
+}
