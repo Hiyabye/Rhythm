@@ -15,7 +15,9 @@
 use super::{
     enter_guard::{EnterGuard, Step},
     password_paste,
-    widgets::{group_heading, group_title, segmented, Group, Hint, Row, Segment},
+    widgets::{
+        group_heading, group_heading_keyed, group_title, segmented, Group, Hint, Row, Segment,
+    },
 };
 use crate::states::{error_line, footnote};
 use crate::{
@@ -43,7 +45,7 @@ use rhythm_core::{
     storage::mail::MailAccount,
 };
 
-const ADDED: &str = "메일 계정을 추가했습니다. 메일 페이지에서 새로고침하면 메일을 받아 옵니다.";
+const ADDED: &str = "메일 계정을 추가했습니다. 메일 페이지에서 지금 받기를 누르면 메일을 받습니다.";
 const REMOVED: &str = "메일 계정을 삭제했습니다.";
 const CHECKED: &str = "메일 서버에 연결했습니다.";
 const AUTO_SYNC_ON: &str = "자동으로 메일을 받습니다.";
@@ -52,7 +54,7 @@ const AUTO_SYNC_OFF: &str = "자동으로 메일을 받지 않습니다.";
 /// decision, #586).
 const AUTO_SYNC: &str = "15분마다 메일 받기";
 const AUTO_SYNC_DETAIL: &str =
-    "Rhythm이 켜져 있는 동안 15분마다 모든 계정의 새 메일을 확인합니다. 끄면 메일 페이지의 새로고침을 누를 때만 받습니다.";
+    "Rhythm이 켜져 있는 동안 15분마다 모든 계정의 새 메일을 확인합니다. 끄면 메일 페이지의 지금 받기를 누를 때만 받습니다.";
 const NOTIFY_ON: &str = "새 메일 알림을 켰습니다.";
 const NOTIFY_OFF: &str = "새 메일 알림을 껐습니다.";
 /// Count-only new-mail notifications (#723, user decision).
@@ -527,7 +529,7 @@ impl MailPane {
                     .outline()
                     .small()
                     .label(if self.adding {
-                        "확인하는 중…"
+                        "로그인하는 중…"
                     } else {
                         "추가"
                     })
@@ -608,7 +610,7 @@ impl Render for MailPane {
             .children(error)
             .child(group_title("계정 추가", None))
             .section("mail-add", Group::new("mail-add").row(self.add_form(cx)))
-            .child(group_title("동기화", None))
+            .child(group_heading_keyed("동기화", "메일 받기", None, None))
             .section(
                 "mail-sync",
                 Group::new("mail-sync")

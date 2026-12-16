@@ -1,7 +1,10 @@
 use super::*;
 
-const UPCOMING: &str = "해야 할 일";
-const HISTORY: &str = "제출했거나 마감이 지난 항목";
+const UPCOMING: &str = "남은 과제";
+const HISTORY: &str = "지난 과제";
+/// The lists' element IDs, kept from before the #742 renames.
+const UPCOMING_ID: &str = "해야 할 일";
+const HISTORY_ID: &str = "제출했거나 마감이 지난 항목";
 
 #[gpui_kit::test]
 async fn tasks_show_soonest_first_and_keep_history_collapsed(cx: &mut TestAppContext) {
@@ -49,18 +52,18 @@ async fn tasks_show_soonest_first_and_keep_history_collapsed(cx: &mut TestAppCon
         })
         .await;
     harness.read(cx, |window, _| {
-        let rows = window.within(UPCOMING).find_all_by_role(Role::ListItem);
+        let rows = window.within(UPCOMING_ID).find_all_by_role(Role::ListItem);
         assert_eq!(rows.len(), 2);
         assert!(rows[0].label().unwrap().starts_with("과제 먼저 할 과제"));
         assert!(rows[1].label().unwrap().starts_with("과제 나중 과제"));
         assert!(rows[1].description().unwrap().contains("9주차"));
         assert!(!shown(window, HISTORY));
-        assert!(!shown(window, "먼저 할 과제 캘린더에 추가"));
+        assert!(!shown(window, "먼저 할 과제 할 일로 추가"));
     });
     press_button(&harness, cx, &disclosure).await;
     harness.until(cx, |window, _| shown(window, HISTORY)).await;
     harness.read(cx, |window, _| {
-        let rows = window.within(HISTORY).find_all_by_role(Role::ListItem);
+        let rows = window.within(HISTORY_ID).find_all_by_role(Role::ListItem);
         assert_eq!(rows.len(), 2);
         assert!(rows[0].label().unwrap().starts_with("과제 놓친 과제"));
         assert!(rows[1].label().unwrap().starts_with("과제 끝낸 과제"));
@@ -125,7 +128,7 @@ async fn an_eclass_deadline_prefills_an_unlinked_todo_with_time_and_course(
         },
     )
     .await;
-    press_button(&harness, cx, "실습 과제 2 캘린더에 추가").await;
+    press_button(&harness, cx, "실습 과제 2 할 일로 추가").await;
     harness
         .until(cx, |window, _| {
             day_selected(window, day) && shown(window, "제목")
@@ -307,7 +310,7 @@ async fn task_countdowns_roll_over_at_korean_midnight_without_reload(cx: &mut Te
         if !shown(window, UPCOMING) {
             return false;
         }
-        let rows = window.within(UPCOMING).find_all_by_role(Role::ListItem);
+        let rows = window.within(UPCOMING_ID).find_all_by_role(Role::ListItem);
         rows.len() == 2
             && rows[0].label().unwrap().ends_with(first)
             && rows[1].label().unwrap().ends_with(second)
@@ -380,7 +383,7 @@ async fn tasks_reload_when_a_sync_finishes(cx: &mut TestAppContext) {
     release.send(()).unwrap();
     harness
         .until(cx, |window, _| {
-            window.try_find(UPCOMING).is_some() && window.try_find("tasks-empty-title").is_none()
+            window.try_find(UPCOMING_ID).is_some() && window.try_find("tasks-empty-title").is_none()
         })
         .await;
     harness.finish(cx).await;

@@ -350,9 +350,9 @@ mod tests {
 
     #[test]
     fn a_label_holds_its_text_once_as_its_value() {
-        let node = node_of(&label("note", "정보원이 꺼져 있습니다"));
+        let node = node_of(&label("note", "게시판이 꺼져 있습니다"));
         assert_eq!(node.role(), Role::Label);
-        assert_eq!(node.value(), Some("정보원이 꺼져 있습니다"));
+        assert_eq!(node.value(), Some("게시판이 꺼져 있습니다"));
         assert_eq!(node.label(), None);
 
         let node = node_of(&label("message", "삭제할까요?").live(accesskit::Live::Assertive));
@@ -418,10 +418,10 @@ mod tests {
         let root = div()
             .id("feed-settings")
             .role(Role::Group)
-            .aria_label("공지 피드")
-            .section("feed-status", "피드");
+            .aria_label("공지 받기")
+            .section("feed-status", "공지 받기 상태");
         let node = node_of(&root);
         assert_eq!(node.role(), Role::Group);
-        assert_eq!(node.label(), Some("공지 피드"));
+        assert_eq!(node.label(), Some("공지 받기"));
     }
 }

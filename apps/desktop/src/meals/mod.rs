@@ -194,7 +194,7 @@ impl MealsPage {
                     .ghost()
                     .text_size(px(13.))
                     .text_color(palette.accent)
-                    .label("확장 기능 설정")
+                    .label("확장 기능 설정 열기")
                     .on_click(
                         cx.listener(|_, _: &ClickEvent, _, cx| cx.emit(MealsEvent::Settings)),
                     ),

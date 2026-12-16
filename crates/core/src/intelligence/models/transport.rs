@@ -22,7 +22,7 @@ pub(super) fn validate_destination(url: &Url, origin: &Url) -> Result<(), String
         || url.fragment().is_some()
         || url.as_str().len() > 16384
     {
-        return Err("검증되지 않은 모델 다운로드 이동 주소를 차단했습니다.".into());
+        return Err("검증되지 않은 모델 내려받기 이동 주소를 차단했습니다.".into());
     }
     Ok(())
 }
@@ -156,7 +156,7 @@ impl Transport for HttpsTransport {
             let response = tokio::select! {r=request.send()=>r.map_err(|_|"모델 서버에 안전하게 연결하지 못했습니다.")?,_=crate::job::cancelled(cancel,CANCEL_POLL)=>return check_cancel(cancel).and(Err("설치를 취소했습니다.".into()))};
             if response.status().is_redirection() {
                 if hop == 5 {
-                    return Err("모델 다운로드 이동 횟수가 너무 많습니다.".into());
+                    return Err("모델 내려받기 이동 횟수가 너무 많습니다.".into());
                 }
                 let location = response
                     .headers()
@@ -173,7 +173,7 @@ impl Transport for HttpsTransport {
                 .get(header::CONTENT_ENCODING)
                 .is_some_and(|v| v != "identity")
             {
-                return Err("압축된 모델 다운로드 응답을 거부했습니다.".into());
+                return Err("압축된 모델 내려받기 응답을 거부했습니다.".into());
             }
             let text_header = |name| {
                 response
@@ -226,7 +226,7 @@ pub(super) fn validate_response(
             Ok(true)
         }
         _ => Err(format!(
-            "모델 다운로드에 실패했습니다. (HTTP {})",
+            "모델 내려받기에 실패했습니다. (HTTP {})",
             response.status
         )),
     }

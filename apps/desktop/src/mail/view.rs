@@ -126,9 +126,9 @@ impl MailPage {
                     .label(if self.syncing {
                         "받는 중…"
                     } else {
-                        "새로고침"
+                        "지금 받기"
                     })
-                    .accessibility_label("새로고침")
+                    .accessibility_label("지금 받기")
                     .loading(self.syncing)
                     .disabled(self.syncing)
                     .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.refresh(cx))),
@@ -246,7 +246,7 @@ impl MailPage {
                         column.child(
                             a11y::label(
                                 ("mail-account-empty", account.id as u64),
-                                "아직 받은 메일함이 없습니다. 새로고침을 눌러 주세요.",
+                                "아직 받은 메일함이 없습니다. 지금 받기를 눌러 주세요.",
                             )
                             .px(px(10.))
                             .text_size(px(12.))
@@ -310,7 +310,7 @@ impl MailPage {
         } else {
             (
                 "이 메일함에 받은 메일이 없습니다",
-                "최근 90일 동안 받은 메일만 이 기기에 보관합니다. 새로고침을 누르면 새 메일을 받아 옵니다.",
+                "최근 90일 동안 받은 메일만 이 기기에 둡니다. 지금 받기를 누르면 새 메일을 받습니다.",
             )
         };
         div()

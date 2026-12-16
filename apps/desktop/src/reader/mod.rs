@@ -93,7 +93,7 @@ pub(crate) struct ImageReadGate {
 #[cfg(test)]
 impl Global for ImageReadGate {}
 
-/// One version in 보관 이력.
+/// One version in 수정 기록.
 #[derive(Clone, PartialEq)]
 struct RevisionItem {
     id: i64,
@@ -112,7 +112,7 @@ impl SearchableListItem for RevisionItem {
     }
 }
 
-/// The 보관 이력 select, made again when its versions, their wording or the
+/// The 수정 기록 select, made again when its versions, their wording or the
 /// open one change.
 struct RevisionSelect {
     items: Vec<RevisionItem>,
@@ -139,7 +139,7 @@ pub(crate) struct NoticeReader {
     /// Local files found missing or damaged, kept until they read again or
     /// are shown in the file manager.
     file_errors: HashMap<i64, String>,
-    /// Files whose 무결성 정보 (the SHA-256) is open.
+    /// Files whose 파일 확인 정보 (the SHA-256) is open.
     hashes_shown: HashSet<i64>,
     /// The extensions that are on, which decide whether this notice's source
     /// may fetch anything.

@@ -21,10 +21,11 @@ use gpui_kit::{
 use rhythm_core::archive::cybercampus::Status;
 
 const TITLE: &str = "사이버캠퍼스 로그인";
-const HINT: &str = "학번과 SAINT 비밀번호로 이번 학기 강좌의 공지와 과제·마감을 가져옵니다. 비밀번호는 운영체제 보안 저장소에만 저장하고 백업에는 넣지 않습니다. 제출이나 게시는 하지 않지만, 가져온 공지는 eClass에 읽은 것으로 기록됩니다.";
+const HINT: &str = "학번과 SAINT 비밀번호로 이번 학기 강좌의 공지와 과제·마감을 가져옵니다. 비밀번호는 운영체제 보안 저장소에만 저장하고 백업에는 넣지 않습니다. 제출이나 게시는 하지 않지만, 받은 공지는 사이버캠퍼스에 읽은 것으로 기록됩니다.";
 const HANGUL_ERROR: &str = "비밀번호에 한글이 들어 있습니다. 영문 입력으로 바꿔 입력해 주세요.";
-const SAVED: &str = "로그인 정보를 저장했습니다. 강의 공지를 구독하고 새로고침하면 가져옵니다.";
-const FORGOTTEN: &str = "로그인 정보를 삭제했습니다. 보관한 공지와 과제는 남습니다.";
+const SAVED: &str =
+    "로그인 정보를 저장했습니다. 강의 공지를 구독하고 지금 받기를 누르면 가져옵니다.";
+const FORGOTTEN: &str = "로그인 정보를 삭제했습니다. 받은 공지와 과제는 남습니다.";
 
 fn saved_id(status: Option<&Status>) -> Option<&str> {
     status?.id.as_deref().filter(|id| !id.is_empty())
@@ -34,7 +35,7 @@ fn status_detail(status: Option<&Status>) -> Option<(String, bool)> {
     let status = status?;
     if status.rejected {
         return Some((
-            "eClass가 로그인을 거부했습니다. 다시 저장할 때까지 시도하지 않습니다.".into(),
+            "사이버캠퍼스가 로그인을 거부했습니다. 비밀번호를 확인하고 다시 저장해 주세요.".into(),
             true,
         ));
     }
@@ -491,7 +492,8 @@ mod tests {
         assert_eq!(
             status_detail(Some(&status)),
             Some((
-                "eClass가 로그인을 거부했습니다. 다시 저장할 때까지 시도하지 않습니다.".into(),
+                "사이버캠퍼스가 로그인을 거부했습니다. 비밀번호를 확인하고 다시 저장해 주세요."
+                    .into(),
                 true,
             ))
         );

@@ -13,9 +13,9 @@ use std::time::Duration;
 
 pub(super) const LOADING: &str = "모델 정보를 불러오는 중입니다…";
 pub(super) const NO_MODEL: &str = "분류 모델을 제공하지 않는 빌드입니다.";
-pub(super) const CLASSIFICATION_HINT: &str = "사이버캠퍼스 공지처럼 피드에 없는 공지를 11개 분류로 나누고, 뜻으로 찾는 검색에 씁니다. 학교 게시판 공지는 서버가 미리 분류하므로 모델이 없어도 됩니다.";
+pub(super) const CLASSIFICATION_HINT: &str = "사이버캠퍼스 공지처럼 서버가 분류하지 않는 공지를 11개 분류로 나누고, 뜻으로 찾는 검색에 씁니다. 학교 게시판 공지는 서버가 미리 분류하므로 모델이 없어도 됩니다.";
 pub(super) const AUTO_HINT: &str = "1분 넘게 할 일이 없으면 모델이 메모리에서 내려갑니다.";
-pub(super) const FOLDER_HINT: &str = "새로 설치하는 모델에만 적용됩니다. 이미 설치한 모델은 옮기지 않고, 중단한 다운로드는 원래 폴더에서 이어받습니다.";
+pub(super) const FOLDER_HINT: &str = "새로 설치하는 모델에만 적용됩니다. 이미 설치한 모델은 옮기지 않고, 중단한 내려받기는 원래 폴더에서 이어받습니다.";
 pub(super) const REMOTE_FOOTNOTE: &str =
     "AI 요약과 원격 AI는 더 이상 제공하지 않습니다. 원격 분류를 쓰던 경우 분류 모델을 설치하세요.";
 pub(super) const RETIRED_DETAIL: &str = "더 이상 쓰지 않는 모델입니다. 공간을 비우려면 삭제하세요.";
@@ -23,7 +23,7 @@ pub(super) const KEEP_FILES_NOTE: &str =
     "폴더에 접근할 수 없으면 파일은 두고 목록에서만 제거하세요.";
 
 pub(super) const INSTALL_STARTED: &str = "분류 모델을 내려받기 시작했습니다.";
-pub(super) const DOWNLOAD_CANCELLED: &str = "다운로드를 중단했습니다. 나중에 이어받을 수 있습니다.";
+pub(super) const DOWNLOAD_CANCELLED: &str = "내려받기를 중단했습니다. 나중에 이어받을 수 있습니다.";
 pub(super) const FOLDER_CHANGED: &str = "설치 폴더를 바꿨습니다. 기존 모델은 옮기지 않습니다.";
 pub(super) const FOLDER_RESET: &str = "설치 폴더를 기본 위치로 되돌렸습니다.";
 pub(super) const CLASSIFICATION_RETRIED: &str = "분류를 다시 준비했습니다.";
@@ -33,7 +33,7 @@ pub(super) const POLL: Duration = Duration::from_secs(1);
 /// A model's status; an unknown status shows as it is.
 pub(super) fn model_status(status: &str) -> &str {
     match status {
-        "pending" => "다운로드 대기",
+        "pending" => "내려받기 대기",
         "downloading" => "내려받는 중",
         "verifying" => "파일 확인 중",
         "installed" => "설치됨",
@@ -103,7 +103,7 @@ pub(super) fn status_detail(
     };
     if classification.processed > 0 {
         format!(
-            "{state} · 이번 실행에서 {}건",
+            "{state} · 이번 실행에서 {}개",
             count(classification.processed)
         )
     } else {
@@ -150,7 +150,7 @@ pub(super) fn installed_line(model: &AiModel, entry: Option<&CatalogEntry>) -> S
 
 pub(super) fn offer_line(entry: &CatalogEntry) -> String {
     format!(
-        "다운로드 {} · 메모리 약 {}",
+        "내려받기 {} · 메모리 약 {}",
         archive_size(Some(entry.bytes)),
         archive_size(Some(entry.memory_bytes))
     )

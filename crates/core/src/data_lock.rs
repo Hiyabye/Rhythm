@@ -15,7 +15,7 @@ impl Drop for DataDirLock {
 }
 
 pub fn lock_data_dir(root: &std::path::Path) -> Result<DataDirLock, String> {
-    std::fs::create_dir_all(root).map_err(|_| "로컬 저장 폴더를 만들지 못했습니다.")?;
+    std::fs::create_dir_all(root).map_err(|_| "데이터 폴더를 만들지 못했습니다.")?;
     let file = std::fs::OpenOptions::new()
         .create(true)
         .truncate(false)

@@ -33,8 +33,8 @@ use rhythm_core::{
 };
 use std::{sync::Arc, time::Duration};
 
-const OPEN: &str = "해야 할 일";
-const HISTORY: &str = "제출했거나 마감이 지난 항목";
+const OPEN: &str = "남은 과제";
+const HISTORY: &str = "지난 과제";
 const DAY: SignedDuration = SignedDuration::from_hours(24);
 
 pub(crate) enum TasksEvent {
@@ -177,8 +177,14 @@ impl TasksPage {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let label = if open { OPEN } else { HISTORY };
+        // The IDs keep the lists' names from before #742.
+        let id = if open {
+            "해야 할 일"
+        } else {
+            "제출했거나 마감이 지난 항목"
+        };
         div()
-            .id(label)
+            .id(id)
             .test_support()
             .role(Role::List)
             .aria_label(label)
@@ -356,8 +362,8 @@ impl TasksPage {
                             .ghost()
                             .text_size(px(13.))
                             .text_color(palette.accent)
-                            .label("캘린더에 추가")
-                            .accessibility_label(format!("{} 캘린더에 추가", task.title))
+                            .label("할 일로 추가")
+                            .accessibility_label(format!("{} 할 일로 추가", task.title))
                             .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
                                 cx.emit(TasksEvent::Calendar(prefill.clone()));
                             })),
@@ -376,7 +382,7 @@ impl Render for TasksPage {
         let page = div()
             .v_flex()
             .gap(px(12.))
-            .section("tasks-note", footnote("사이버캠퍼스에서 마지막으로 가져온 과제와 할 일입니다. 제출은 사이버캠퍼스에서 해 주세요. 새로고침하면 최신 상태로 바뀝니다.", crate::theme::palette(cx)));
+            .section("tasks-note", footnote("사이버캠퍼스에서 마지막으로 받은 과제입니다. 제출은 사이버캠퍼스에서 해 주세요. 지금 받기를 누르면 최신 상태로 바뀝니다.", crate::theme::palette(cx)));
         let tasks = match &self.result {
             None => {
                 return page.section(
@@ -450,7 +456,7 @@ impl Render for TasksPage {
                     .apply(div())
                     .line_height(relative(1.7))
                     .text_color(palette.secondary),
-                "해야 할 일이 없습니다.",
+                "남은 과제가 없습니다.",
             )
             .into_any_element()
         } else {
@@ -492,8 +498,8 @@ impl Render for TasksPage {
 }
 
 fn empty(cx: &Context<TasksPage>) -> impl IntoElement {
-    empty_state("tasks-empty", Name::Check, "가져온 과제가 없습니다")
-        .line("사이버캠퍼스에 로그인하고 새로고침을 누르면 이번 학기 과제와 마감을 가져옵니다.")
+    empty_state("tasks-empty", Name::Check, "아직 받은 과제가 없습니다")
+        .line("사이버캠퍼스에 로그인하고 지금 받기를 누르면 이번 학기 과제와 마감을 받습니다.")
         .action(
             Button::new("tasks-settings")
                 .outline()
@@ -630,7 +636,7 @@ pub(crate) fn progress(task: &CybercampusTask, clock: ClockFormat) -> String {
     }
     task.status.clone().unwrap_or_else(|| {
         if task.pending {
-            "미완료"
+            "제출 전"
         } else {
             "제출 기록 없음"
         }
@@ -681,7 +687,7 @@ mod tests {
             meta.name(&open),
             "과제 보고서 제출, 마감 11월 29일 (일) 오후 8:00, 8시간 남음"
         );
-        assert_eq!(meta.description(), "자료구조 · 13주차 · 미완료");
+        assert_eq!(meta.description(), "자료구조 · 13주차 · 제출 전");
         let mut done = task("done", None);
         done.label = String::new();
         done.late_due_at = Some("2026-12-01T18:00".into());
@@ -720,11 +726,8 @@ mod tests {
             .iter()
             .map(|task| task.item_id.as_str())
             .eq(["submitted", "old", "undated"]));
-        assert_eq!(heading(OPEN, open.len()), "해야 할 일 4개");
-        assert_eq!(
-            heading(HISTORY, rest.len()),
-            "제출했거나 마감이 지난 항목 3개"
-        );
+        assert_eq!(heading(OPEN, open.len()), "남은 과제 4개");
+        assert_eq!(heading(HISTORY, rest.len()), "지난 과제 3개");
     }
 
     #[test]
@@ -843,7 +846,7 @@ mod tests {
         let mut task = task("item", None);
         assert_eq!(progress(&task, Twelve), "제출 기록 없음");
         task.pending = true;
-        assert_eq!(progress(&task, Twelve), "미완료");
+        assert_eq!(progress(&task, Twelve), "제출 전");
         task.status = Some("채점 완료".into());
         assert_eq!(progress(&task, Twelve), "채점 완료");
         task.submitted_at = Some("2026-11-29T18:00".into());

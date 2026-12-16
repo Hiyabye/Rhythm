@@ -23,7 +23,7 @@ const PA: &str = "/SEAT/roomview5.asp?room_no=11";
 const START: &str = "지금 확인";
 const CANCEL: &str = "확인 취소";
 const AUTOMATIC: &str = "자동 확인 시작";
-const PAUSE: &str = "자동 확인 일시정지";
+const PAUSE: &str = "자동 확인 일시 중지";
 
 struct Gate {
     entered: AtomicBool,
@@ -750,8 +750,7 @@ async fn mini_retries_a_failed_local_read_without_starting_a_check(cx: &mut Test
     });
     settle(cx, "the retry loaded the current room", |cx| {
         read_mini(cx, mini, |window, _| {
-            enabled(window, START)
-                && status(window, "mini-current-state", "아직 확인하지 않았습니다")
+            enabled(window, START) && status(window, "mini-current-state", "아직 확인하지 않음")
         })
     })
     .await;
@@ -1336,8 +1335,9 @@ async fn mini_puts_the_count_then_the_check_then_the_other_rooms_within_its_defa
         assert!(automatic.bounds().bottom() <= height, "the footer fits");
         // The selected room is not repeated; the others say what is known.
         assert_eq!(rows[0].role(), Some(Role::Button));
-        assert!(rows[0].label().is_some_and(|label| label
-            .starts_with("K관 열람실 · 빈 좌석 2석 · 번호 확인 불가 · 방금 전 기준 · 기준 시각 ")));
+        assert!(rows[0].label().is_some_and(|label| label.starts_with(
+            "K관 열람실 · 빈 좌석 2석 · 번호 확인 안 됨 · 방금 전 기준 · 기준 시각 "
+        )));
         assert_eq!(rows[1].label(), Some("PA관 열람실 · 확인 실패"));
         assert!(window.try_find("mini-room-row-5").is_none());
         // Automatic checks are off: the footer has no status yet.
@@ -1384,7 +1384,7 @@ async fn mini_puts_the_count_then_the_check_then_the_other_rooms_within_its_defa
             window.find("mini-remaining").value(),
             Some("빈 좌석 2석 / 전체 311석")
         );
-        assert!(status(window, "mini-current-state", "번호 확인 불가"));
+        assert!(status(window, "mini-current-state", "번호 확인 안 됨"));
         assert!(window
             .find("mini-room-row-5")
             .label()

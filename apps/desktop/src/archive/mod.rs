@@ -74,7 +74,7 @@ pub(crate) enum ListEvent {
     Changed,
     /// A page change, which starts at the top of the list.
     Paged,
-    /// 정보원 설정하기 or the feed banner's 상태 보기.
+    /// The empty list's settings button or the feed banner's 게시판 설정 열기.
     Settings(Pane),
     /// The scope (board, `group:` scope or "") and category changed here.
     Scope(String, String),
@@ -681,7 +681,7 @@ impl ArchiveList {
                             if saved {
                                 "보관함에 저장했습니다."
                             } else {
-                                "보관함에서 해제했습니다."
+                                "저장을 해제했습니다."
                             }
                             .into(),
                         );
@@ -773,7 +773,7 @@ impl ArchiveList {
         };
         let confirmed = dialog::confirm(
             &format!("{what} {count}개를 영구 삭제할까요?"),
-            "본문, 첨부 자료, AI 결과가 이 기기에서 지워집니다. 학교 사이트에 남아 있어도 다시 가져오지 않습니다.",
+            "본문, 첨부 자료, AI 분류 결과가 이 기기에서 지워집니다. 학교 사이트에 남아 있어도 다시 받지 않습니다.",
             "영구 삭제",
             dialog::Kind::Destructive,
             window,

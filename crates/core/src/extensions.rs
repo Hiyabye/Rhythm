@@ -134,7 +134,7 @@ pub const BUILT_IN: &[Extension] = &[
     Extension::new(
         NOTICES,
         "서강대학교 공지",
-        "학교 게시판 공지를 받아 이 기기에 보관합니다.",
+        "학교 게시판 공지를 받아 이 기기에서 읽습니다.",
     )
     .cancels(&[Work::Archive, Work::Feed, Work::Bodies])
     .settles(&[Work::Archive, Work::Bodies])
@@ -142,7 +142,7 @@ pub const BUILT_IN: &[Extension] = &[
     Extension::new(
         CYBERCAMPUS,
         "사이버캠퍼스",
-        "eClass에서 수강 과목의 공지와 과제·마감을 가져옵니다.",
+        "사이버캠퍼스에서 수강 과목의 공지와 과제·마감을 가져옵니다.",
     )
     .cancels(&[Work::Archive])
     .settles(&[Work::Archive]),
@@ -157,7 +157,7 @@ pub const BUILT_IN: &[Extension] = &[
     .settles(&[Work::Mail])
     .runs(&[Loop::Mail])
     .clears(&[Tokens::MailNotifications]),
-    Extension::new(SEARCH, "검색", "보관한 공지를 검색합니다."),
+    Extension::new(SEARCH, "검색", "받은 공지를 검색합니다."),
     Extension::new(SAVED, "보관함", "저장한 공지를 모아 봅니다."),
     Extension::new(
         RECOMMENDATIONS,

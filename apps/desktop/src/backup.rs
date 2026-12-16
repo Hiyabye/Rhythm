@@ -63,7 +63,7 @@ fn created_at(value: &str, format: ClockFormat, zone: &TimeZone) -> String {
 /// The 복원할 백업 확인 line: what the backup holds and when it was made.
 fn preview_line(preview: &BackupPreview, format: ClockFormat, zone: &TimeZone) -> String {
     format!(
-        "공지 {}건 · 첨부 자료 {}개 ({}) · {}",
+        "공지 {}개 · 첨부 자료 {}개 ({}) · {}",
         count(preview.documents),
         count(preview.resources),
         archive_size(Some(preview.resource_bytes)),
@@ -177,7 +177,7 @@ impl BackupPane {
                     Ok(made) => {
                         this.notice = Some(
                             format!(
-                                "백업을 만들었습니다(공지 {}건, 첨부 자료 {}개).",
+                                "백업을 만들었습니다(공지 {}개, 첨부 자료 {}개).",
                                 count(made.documents),
                                 count(made.resources)
                             )
@@ -352,7 +352,7 @@ impl Render for BackupPane {
                 .outline()
                 .small()
                 .label(if busy {
-                    "검사 중…"
+                    "처리 중…"
                 } else {
                     "백업 파일 선택"
                 })
@@ -364,7 +364,7 @@ impl Render for BackupPane {
             let message = if self.cancelling {
                 "취소하고 임시 파일을 정리하는 중…"
             } else {
-                "작업 중…"
+                "처리 중…"
             };
             let line = div()
                 .h_flex()
@@ -509,11 +509,11 @@ mod tests {
         let backup = preview("1764400205");
         assert_eq!(
             preview_line(&backup, ClockFormat::Twelve, &seoul),
-            "공지 1,234건 · 첨부 자료 56개 (3.3 MB) · 2025. 11. 29. 오후 4:10:05"
+            "공지 1,234개 · 첨부 자료 56개 (3.3 MB) · 2025. 11. 29. 오후 4:10:05"
         );
         assert_eq!(
             preview_line(&backup, ClockFormat::TwentyFour, &seoul),
-            "공지 1,234건 · 첨부 자료 56개 (3.3 MB) · 2025. 11. 29. 16:10:05"
+            "공지 1,234개 · 첨부 자료 56개 (3.3 MB) · 2025. 11. 29. 16:10:05"
         );
     }
 

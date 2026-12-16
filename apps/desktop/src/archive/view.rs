@@ -54,7 +54,7 @@ impl ArchiveList {
                         div().flex_1().min_w_0().child(
                             Input::new(&self.search)
                                 .appearance(false)
-                                .aria_label("보관된 공지 검색"),
+                                .aria_label("받은 공지 검색"),
                         ),
                     )
                     .child(
@@ -96,26 +96,26 @@ impl ArchiveList {
             .items_end()
             .gap(px(12.))
             .child(label(
-                "정보원",
+                "게시판",
                 Select::new(&self.scope_filter.state)
                     .small()
                     .w(px(220.))
                     .menu_width(px(300.))
-                    .placeholder("모든 정보원")
-                    .search_placeholder("정보원 찾기")
+                    .placeholder("모든 게시판")
+                    .search_placeholder("게시판 찾기")
                     .cleanable(true)
-                    .accessibility_label("정보원")
+                    .accessibility_label("게시판")
                     .into_any_element(),
             ))
             .child(label(
-                "게시판 분류",
+                "말머리",
                 Select::new(&self.category_filter.state)
                     .small()
                     .w(px(160.))
                     .menu_width(px(240.))
-                    .placeholder("모든 분류")
+                    .placeholder("모든 말머리")
                     .cleanable(true)
-                    .accessibility_label("게시판 분류")
+                    .accessibility_label("말머리")
                     .into_any_element(),
             ))
             .when(self.page != Page::Opportunities, |this| {
@@ -276,8 +276,8 @@ impl ArchiveList {
         Some(match feed.result.as_deref() {
             Some("update_required") => (
                 true,
-                "공지 피드를 받으려면 앱을 업데이트하세요".to_owned(),
-                "공지 피드 형식이 바뀌어 이 버전에서는 새 공지를 받을 수 없습니다. 받은 공지는 그대로 볼 수 있습니다.",
+                "새 공지를 받으려면 앱을 업데이트해 주세요".to_owned(),
+                "받은 공지는 그대로 볼 수 있습니다.",
             ),
             Some("offline") => (
                 false,
@@ -286,8 +286,8 @@ impl ArchiveList {
             ),
             _ => (
                 false,
-                format!("공지 피드가 {when} 이후 갱신되지 않았습니다"),
-                "서버에서 3시간 넘게 새 피드를 만들지 못했습니다. 받은 공지는 그대로 볼 수 있고, 갱신되면 자동으로 받습니다.",
+                format!("{when} 이후 새 공지가 들어오지 않았습니다"),
+                "받은 공지는 그대로 볼 수 있고, 새 공지가 생기면 자동으로 받습니다.",
             ),
         })
     }
@@ -352,7 +352,7 @@ impl ArchiveList {
                 Button::new("feed-status")
                     .link()
                     .role(Role::Button)
-                    .label("상태 보기")
+                    .label("게시판 설정 열기")
                     .on_click(cx.listener(|_, _: &ClickEvent, _, cx| {
                         cx.emit(ListEvent::Settings(Pane::Boards))
                     })),
@@ -425,7 +425,7 @@ impl ArchiveList {
                         Button::new("list-refresh")
                             .link()
                             .role(Role::Button)
-                            .label("목록 새로고침")
+                            .label("목록 다시 확인")
                             .disabled(self.loading)
                             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.refresh(cx))),
                     ),
@@ -578,7 +578,11 @@ impl ArchiveList {
                 this.action(
                     Button::new("empty-settings")
                         .outline()
-                        .label("정보원 설정하기")
+                        .label(if pane == Pane::Boards {
+                            "게시판 설정 열기"
+                        } else {
+                            "확장 기능 설정 열기"
+                        })
                         .child(icon(Name::Arrow).size(px(16.)))
                         .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
                             cx.emit(ListEvent::Settings(pane))
@@ -661,7 +665,7 @@ impl Render for ArchiveList {
             .child(a11y::reveal("heading-unit", self.list_heading(cx)))
             .when_some(unclassified, |this, unclassified| {
                 this.child(footnote(
-                    format!("아직 분류되지 않은 공지 {}건은 이 목록에 없습니다.", count(unclassified)),
+                    format!("아직 분류되지 않은 공지 {}개는 이 목록에 없습니다.", count(unclassified)),
                     palette,
                 ))
             })
@@ -673,7 +677,7 @@ impl Render for ArchiveList {
             })
             .when(self.page == Page::Trash, |this| {
                 this.child(footnote(
-                    "휴지통의 공지는 직접 비우기 전까지 이 기기에 보관됩니다. 목록, 검색, 추천, 알림에는 나타나지 않습니다. 영구 삭제한 공지는 학교 사이트에 남아 있어도 다시 가져오지 않습니다.",
+                    "휴지통의 공지는 직접 비우기 전까지 이 기기에 남습니다. 목록, 검색, 추천, 알림에는 나타나지 않습니다. 영구 삭제한 공지는 학교 사이트에 남아 있어도 다시 받지 않습니다.",
                     palette,
                 ))
             })

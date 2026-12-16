@@ -446,7 +446,7 @@ async fn disabling_calendar_removes_its_page_and_the_reader_todo_action(cx: &mut
     harness.finish(cx).await;
 }
 
-const OVERFLOW: &str = "외 1건 · 받은 소식에서 모두 보기";
+const OVERFLOW: &str = "외 1개 · 받은 소식에서 모두 보기";
 const COURSE: &str = "자료구조실습";
 const WEEK_TASK: &str = "주간 실습 과제";
 

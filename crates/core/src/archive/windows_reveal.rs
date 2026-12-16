@@ -10,19 +10,19 @@ const ERROR: &str = "저장 폴더를 열지 못했습니다. 데이터 저장 �
 pub fn resource_path(root: &Path, relative: &str) -> Result<PathBuf, String> {
     let mut pieces = relative.split('/');
     if pieces.next() != Some("resources") {
-        return Err("로컬 자료 경로가 안전하지 않습니다.".into());
+        return Err("자료 경로가 안전하지 않습니다.".into());
     }
     let mut path = root.join("resources");
     let mut count = 0;
     for piece in pieces {
         if piece.is_empty() || piece == "." || piece == ".." || piece.contains(['\\', ':', '\0']) {
-            return Err("로컬 자료 경로가 안전하지 않습니다.".into());
+            return Err("자료 경로가 안전하지 않습니다.".into());
         }
         path.push(piece);
         count += 1;
     }
     if count == 0 {
-        return Err("로컬 자료 경로가 안전하지 않습니다.".into());
+        return Err("자료 경로가 안전하지 않습니다.".into());
     }
     Ok(path)
 }
@@ -52,7 +52,7 @@ fn resolved_resource(root: &Path, path: &Path) -> Result<PathBuf, String> {
     let base = std::fs::canonicalize(root.join("resources")).map_err(|_| ERROR.to_string())?;
     let target = std::fs::canonicalize(path).map_err(|_| ERROR.to_string())?;
     if target == base || !target.starts_with(&base) || !target.is_file() {
-        return Err("로컬 자료 경로가 안전하지 않습니다.".into());
+        return Err("자료 경로가 안전하지 않습니다.".into());
     }
     Ok(shell_path(&target))
 }

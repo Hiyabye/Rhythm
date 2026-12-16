@@ -49,7 +49,7 @@ pub(super) const INTERVALS: [(u32, &str); 7] = [
 
 pub(super) const SENSITIVITIES: [(NotificationSensitivity, &str); 3] = [
     (NotificationSensitivity::Important, "중요한 공지만"),
-    (NotificationSensitivity::Interested, "관심 분야 공지"),
+    (NotificationSensitivity::Interested, "관심사에 맞는 공지"),
     (NotificationSensitivity::All, "모든 새 공지와 변경"),
 ];
 
@@ -100,13 +100,13 @@ pub(super) fn status_label(status: Status, windows: bool) -> &'static str {
 pub(super) fn status_detail(status: Status, windows: bool) -> Option<&'static str> {
     match (status, windows) {
         (Status::Denied, true) => {
-            Some("Windows 설정 → 시스템 → 알림에서 Rhythm을 허용한 뒤 새로고침하세요.")
+            Some("Windows 설정 → 시스템 → 알림에서 Rhythm을 허용한 뒤 다시 확인을 눌러 주세요.")
         }
         (Status::Denied, false) => {
-            Some("시스템 설정의 알림에서 Rhythm을 허용한 뒤 새로고침하세요.")
+            Some("시스템 설정의 알림에서 Rhythm을 허용한 뒤 다시 확인을 눌러 주세요.")
         }
         (Status::Unavailable, true) => {
-            Some("Windows 알림 상태를 확인할 수 없습니다. Windows 알림 설정을 확인하세요.")
+            Some("Windows 알림 상태를 확인할 수 없습니다. Windows 알림 설정을 확인해 주세요.")
         }
         (Status::Unavailable, false) => Some("이 환경에서는 권한을 확인할 수 없습니다."),
         (Status::Unknown, _) => Some("운영체제가 상태를 알려 주지 않았습니다."),
@@ -183,7 +183,7 @@ pub(super) fn history_label(item: &ProactiveHistoryItem) -> String {
         ProactiveEventState::Attempted => "보냄 · 표시 여부 모름",
         ProactiveEventState::Deferred => "나중에 보냄",
         ProactiveEventState::Delivered => "알림을 열었음",
-        ProactiveEventState::Suppressed => "기준 미달",
+        ProactiveEventState::Suppressed => "조건에 맞지 않음",
         ProactiveEventState::Failed => "실패",
     };
     format!("{kind} · {state}")

@@ -8,13 +8,13 @@ use rhythm_core::storage::personalization::{
 };
 
 /// `action`'s notice.
-pub(super) const SAVED: &str = "개인화 설정을 저장했습니다.";
-pub(super) const RESETTING: &str = "개인화 데이터를 초기화하는 중입니다.";
-pub(super) const LOADING: &str = "개인화 정보를 불러오는 중입니다…";
+pub(super) const SAVED: &str = "관심사 설정을 저장했습니다.";
+pub(super) const RESETTING: &str = "관심사 데이터를 초기화하는 중입니다.";
+pub(super) const LOADING: &str = "관심사 정보를 불러오는 중입니다…";
 pub(super) const INTERESTS_HINT: &str = "추천 순서에만 쓰이고 이 기기에만 저장됩니다. 주제를 눌러 별칭과 우선순위를 바꿀 수 있습니다. 학습된 관심사는 저장하거나 관심 표시한 공지가 쌓이면 생깁니다.";
 pub(super) const LEARNING_HINT: &str =
     "관심 표시와 저장만 학습합니다. 읽기와 검색은 학습하지 않습니다.";
-pub(super) const RESET_QUESTION: &str = "개인화 데이터를 초기화할까요?";
+pub(super) const RESET_QUESTION: &str = "관심사 데이터를 초기화할까요?";
 pub(super) const RESET_DETAIL: &str = "프로필, 관심사, 학습된 기억, 공지별 관심 표시를 모두 지웁니다. 되돌릴 수 없습니다.\n\n받은 공지, 읽음·저장 상태, 공지 분류는 남습니다.";
 pub(super) const ALIASES_INVALID: &str = "별칭은 12개까지, 각 80자 이내로 입력해 주세요.";
 pub(super) const ALIAS_PLACEHOLDER: &str = "한국어·영어 표현을 쉼표로 구분";
@@ -34,6 +34,9 @@ pub(super) const EXPLICIT: &str = "explicit";
 
 /// The 관심 and 관심 없음 rows, in order; each has a quick-add field.
 pub(super) const DIRECTIONS: [(&str, &str); 2] = [(POSITIVE, "관심"), (NEGATIVE, "관심 없음")];
+
+/// The quick-add fields' accessible names, in [`DIRECTIONS`] order.
+pub(super) const QUICK_ADD_LABELS: [&str; 2] = ["관심사 추가", "보고 싶지 않은 주제 추가"];
 
 /// The profile fields: label, placeholder and `maxlength`.
 pub(super) const PROFILE_FIELDS: [(&str, &str, usize); 3] = [

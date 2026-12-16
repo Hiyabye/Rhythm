@@ -28,7 +28,7 @@ pub fn refresh_disk_space(mut hardware: Hardware, root: &Path) -> Hardware {
 #[cfg(windows)]
 pub(super) const BACKEND_LABEL: &str = "CPU";
 #[cfg(not(windows))]
-pub(super) const BACKEND_LABEL: &str = "작업 프로세스 빌드에 따름 · 가속 사용 여부 미확인";
+pub(super) const BACKEND_LABEL: &str = "작업 프로세스 빌드에 따름 · 가속 사용 여부 확인 안 됨";
 #[cfg(target_os = "macos")]
 pub(super) fn ram_bytes() -> u64 {
     std::process::Command::new("/usr/sbin/sysctl")

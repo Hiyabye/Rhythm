@@ -5,14 +5,14 @@ use super::{
     model::{
         aliases_invalid, chip_name, parse_aliases, ALIASES_INVALID, DIRECTIONS, EXPLICIT,
         INTERESTS_HINT, LEARNED, LEARNING_HINT, LOADING, POLARITIES, PRIORITIES, PROFILE_FIELDS,
-        RESETTING,
+        QUICK_ADD_LABELS, RESETTING,
     },
     Editor, PersonalizationPane, Write,
 };
 use crate::a11y::RevealExt as _;
 use crate::settings::{
     interest_picker::{self, Picks},
-    widgets::{group_heading, group_title, segmented, Group, Hint, Row},
+    widgets::{group_heading_keyed, group_title, segmented, Group, Hint, Row},
 };
 use crate::{
     a11y, fonts,
@@ -181,7 +181,7 @@ impl PersonalizationPane {
                         .text_size(px(13.))
                         .font_weight(fonts::weight(650))
                         .text_color(palette.text),
-                    format!("학습된 관심사 · 근거 {}건", interest.evidence_count),
+                    format!("학습된 관심사 · 근거 {}개", interest.evidence_count),
                 ))
                 .when_some(interest.evidence_summary.clone(), |body, summary| {
                     body.child(a11y::text_node(div(), summary))
@@ -288,14 +288,7 @@ impl PersonalizationPane {
     }
 
     /// A "+ 추가" field (`.chip-input`): dashed, wider while focused.
-    fn quick_add(
-        &self,
-        index: usize,
-        row: &str,
-        palette: &Palette,
-        window: &Window,
-        cx: &App,
-    ) -> AnyElement {
+    fn quick_add(&self, index: usize, palette: &Palette, window: &Window, cx: &App) -> AnyElement {
         let input = &self.quick[index].input;
         let focused = input.read(cx).focus_handle(cx).is_focused(window);
         div()
@@ -304,7 +297,7 @@ impl PersonalizationPane {
             .child(
                 Input::new(input)
                     .small()
-                    .aria_label(format!("{row} 주제 추가"))
+                    .aria_label(QUICK_ADD_LABELS[index])
                     .disabled(self.reset_pending)
                     .w(px(if focused { 160. } else { 96. }))
                     .min_h(px(26.))
@@ -337,7 +330,7 @@ impl PersonalizationPane {
             cx,
         );
         let mut group =
-            Group::new("personalization-interests").row(chip_row("추천 주제", picker, palette));
+            Group::new("personalization-interests").row(chip_row("추천 관심사", picker, palette));
         for (index, (polarity, row)) in DIRECTIONS.into_iter().enumerate() {
             let chips: Vec<_> = data
                 .interests
@@ -347,7 +340,7 @@ impl PersonalizationPane {
                 .collect();
             let list = chip_list(row)
                 .children(chips)
-                .child(self.quick_add(index, row, palette, window, cx));
+                .child(self.quick_add(index, palette, window, cx));
             group = group.row(chip_row(row, list, palette));
         }
         if !self.compact {
@@ -398,14 +391,14 @@ impl PersonalizationPane {
                     ),
             )
             .row(
-                Row::new("개인화 초기화").control(
+                Row::new("관심사 초기화").key("개인화 초기화").control(
                     Button::new("personalization-reset")
                         .track_focus(&self.reset_focus)
                         .outline()
                         .small()
                         .label("초기화")
                         .text_color(palette.danger)
-                        .accessibility_label("개인화 데이터 초기화")
+                        .accessibility_label("관심사 데이터 초기화")
                         .disabled(self.busy)
                         .on_click(
                             cx.listener(|this, _: &ClickEvent, window, cx| this.reset(window, cx)),
@@ -467,9 +460,11 @@ impl Render for PersonalizationPane {
                 .section("personalization-profile", self.profile_group(&palette, cx))
                 .section(
                     "personalization-interests-title",
-                    group_heading(
+                    // Keyed on the old title so the IDs stay (#742).
+                    group_heading_keyed(
                         "관심 분야",
-                        Some(Hint::new("관심 분야", INTERESTS_HINT)),
+                        "관심사",
+                        Some(Hint::new("관심사", INTERESTS_HINT).key("관심 분야")),
                         Some(&self.interests_heading),
                     ),
                 )

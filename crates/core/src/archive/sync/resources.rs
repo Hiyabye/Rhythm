@@ -9,7 +9,7 @@ pub(super) const BUDGET_REACHED: &str =
 pub(in crate::archive) fn robots_refused(error: &network::FetchError) -> Option<String> {
     let status = error.status.filter(|_| error.access_denied())?;
     Some(format!(
-        "학교 서버가 수집 정책(robots.txt) 확인을 거부해 이 파일을 내려받지 않았습니다. (HTTP {status}) 학교 원문에서 확인해 주세요."
+        "학교 서버가 robots.txt 확인을 거부해 이 파일을 내려받지 않았습니다. (HTTP {status}) 학교 원문에서 확인해 주세요."
     ))
 }
 /// The robots.txt policy of another image host, loaded once per job. A failed
@@ -115,7 +115,7 @@ pub(super) async fn download_resource<T: Transport>(
     }
 }
 pub(crate) const UNSUPPORTED_ATTACHMENT: &str =
-    "자동 다운로드를 지원하지 않는 첨부 파일 형식입니다.";
+    "자동 내려받기를 지원하지 않는 첨부 파일 형식입니다.";
 pub(crate) fn supported_attachment(filename: &str) -> bool {
     let lower = filename.to_ascii_lowercase();
     [
@@ -372,32 +372,32 @@ pub async fn local_resource(
 ) -> Result<(ResourceRecord, Vec<u8>), String> {
     let resource = with_store(store, |s| s.resource(id))?;
     if resource.status != "downloaded" {
-        return Err("이 자료는 아직 로컬에 저장되지 않았습니다.".into());
+        return Err("이 자료는 아직 이 기기에 없습니다.".into());
     }
     let path = root.join(
         resource
             .local_path
             .as_ref()
-            .ok_or("로컬 자료 경로가 없습니다.")?,
+            .ok_or("이 자료는 이 기기에 없습니다.")?,
     );
     let canonical_root = tokio::fs::canonicalize(root.join("resources"))
         .await
         .map_err(|_| "첨부 저장 폴더를 찾지 못했습니다.")?;
     let canonical = tokio::fs::canonicalize(&path)
         .await
-        .map_err(|_| "로컬 첨부 파일을 찾지 못했습니다. 다시 내려받아 주세요.")?;
+        .map_err(|_| "첨부 파일을 찾지 못했습니다. 다시 내려받아 주세요.")?;
     if !canonical.starts_with(canonical_root) {
-        return Err("안전하지 않은 로컬 자료 경로입니다.".into());
+        return Err("안전하지 않은 자료 경로입니다.".into());
     }
     let metadata = tokio::fs::metadata(&canonical)
         .await
-        .map_err(|_| "로컬 첨부 파일을 확인하지 못했습니다.")?;
+        .map_err(|_| "첨부 파일을 확인하지 못했습니다.")?;
     if metadata.len() > FILE_LIMIT as u64 {
-        return Err("로컬 첨부 파일의 크기가 허용 범위를 초과했습니다.".into());
+        return Err("첨부 파일의 크기가 허용 범위를 넘었습니다.".into());
     }
     let bytes = tokio::fs::read(&canonical)
         .await
-        .map_err(|_| "로컬 첨부 파일을 읽지 못했습니다.")?;
+        .map_err(|_| "첨부 파일을 읽지 못했습니다.")?;
     if Some(crate::sha256_hex(Sha256::digest(&bytes))) != resource.sha256 {
         return Err("저장된 자료가 손상되었습니다. 다시 내려받아 주세요.".into());
     }

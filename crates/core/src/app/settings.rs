@@ -21,7 +21,7 @@ pub struct Snapshot {
 /// Logs a storage error and returns the message the UI shows for it.
 pub fn storage_error(error: String) -> String {
     eprintln!("Storage: {error}");
-    "로컬 데이터를 읽거나 저장하지 못했습니다. 저장 공간과 파일 권한을 확인해 주세요.".into()
+    "이 기기의 데이터를 읽거나 저장하지 못했습니다. 저장 공간과 파일 권한을 확인해 주세요.".into()
 }
 
 /// The lifecycle preferences the shell applies; see [`Settings::lifecycle`].

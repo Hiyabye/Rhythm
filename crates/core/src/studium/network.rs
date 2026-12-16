@@ -35,7 +35,7 @@ impl<'a, T: Transport> Session<'a, T> {
         let url = Url::parse(value).map_err(|_| "열람실 주소 오류")?;
         validate_url(&url)?;
         if !self.policy.permits(&url) {
-            return Err("학교의 수집 정책에서 좌석 조회를 허용하지 않습니다.".into());
+            return Err("학교 사이트의 robots.txt 정책에서 좌석 확인을 허용하지 않습니다.".into());
         }
         let delay = Duration::from_secs_f64(self.policy.delay).saturating_sub(self.last.elapsed());
         tokio::select! {

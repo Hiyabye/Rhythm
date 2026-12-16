@@ -28,7 +28,7 @@ const AUTO_TRASH_CHOICES: [(u32, &str); 6] = [
 ];
 
 const AUTO_TRASH_HINT: &str = "선택한 기간보다 오래된 공지를 휴지통으로 옮깁니다. 저장한 공지는 옮기지 않으며, 휴지통에서 언제든 복원할 수 있습니다.";
-const LOCAL_DATA_HINT: &str = "프로필, 관심사, 공지는 모두 이 기기에만 저장합니다. 클라우드 저장과 사용 정보 수집은 하지 않습니다.";
+const LOCAL_DATA_HINT: &str = "프로필, 관심사, 공지는 모두 이 기기에만 저장합니다. 클라우드 저장과 사용 정보 전송은 하지 않습니다.";
 const TRASH_SELECT_WIDTH: Pixels = px(120.);
 const UPDATE_DETAIL: &str =
     "이 빌드는 앱 안에서 업데이트할 수 없습니다. 새 버전은 직접 설치하세요.";
@@ -183,8 +183,10 @@ impl MainWindow {
         let palette = theme::palette(cx);
         let storage = self.snapshot.as_ref().map(|snapshot| &snapshot.storage);
         let local_hint = match storage {
-            Some(storage) => Hint::new("로컬 데이터", LOCAL_DATA_HINT).code(storage.path.clone()),
-            None => Hint::new("로컬 데이터", LOCAL_DATA_HINT),
+            Some(storage) => Hint::new("이 기기의 데이터", LOCAL_DATA_HINT)
+                .key("로컬 데이터")
+                .code(storage.path.clone()),
+            None => Hint::new("이 기기의 데이터", LOCAL_DATA_HINT).key("로컬 데이터"),
         };
         let open = self.update_steps_open;
         // Built only while open or folding away.
@@ -216,20 +218,23 @@ impl MainWindow {
                 "data-local",
                 div().mt(px(14.)).child(
                     Group::new("data-local").row(
-                        Row::new("로컬 데이터").hint(local_hint).control(
-                            // `.value`
-                            a11y::label(
-                                "local-data-size",
-                                storage.map_or("—".to_owned(), |storage| {
-                                    storage_size(storage.bytes)
-                                }),
-                            )
-                            .flex_shrink_0()
-                            .whitespace_nowrap()
-                            .text_size(px(12.))
-                            .text_color(palette.secondary)
-                            .tabular(),
-                        ),
+                        Row::new("이 기기의 데이터")
+                            .key("로컬 데이터")
+                            .hint(local_hint)
+                            .control(
+                                // `.value`
+                                a11y::label(
+                                    "local-data-size",
+                                    storage.map_or("—".to_owned(), |storage| {
+                                        storage_size(storage.bytes)
+                                    }),
+                                )
+                                .flex_shrink_0()
+                                .whitespace_nowrap()
+                                .text_size(px(12.))
+                                .text_color(palette.secondary)
+                                .tabular(),
+                            ),
                     ),
                 ),
             )

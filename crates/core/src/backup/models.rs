@@ -290,7 +290,7 @@ pub(super) fn managed_model_matches(
     let root_metadata = match fs::symlink_metadata(model_root) {
         Ok(metadata) => metadata,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
-        Err(_) => return Err("로컬 모델 파일 목록을 확인하지 못했습니다.".into()),
+        Err(_) => return Err("모델 파일 목록을 확인하지 못했습니다.".into()),
     };
     if !root_metadata.is_dir() || unsafe_link(&root_metadata) {
         return Ok(false);
@@ -299,7 +299,7 @@ pub(super) fn managed_model_matches(
     let metadata = match fs::symlink_metadata(&path) {
         Ok(metadata) => metadata,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
-        Err(_) => return Err("로컬 모델 파일을 확인하지 못했습니다.".into()),
+        Err(_) => return Err("모델 파일을 확인하지 못했습니다.".into()),
     };
     if !metadata.is_file()
         || unsafe_link(&metadata)
@@ -311,7 +311,7 @@ pub(super) fn managed_model_matches(
         if error == CANCELLED {
             error
         } else {
-            "로컬 모델 파일의 무결성을 확인하지 못했습니다.".to_owned()
+            "모델 파일의 SHA-256 값을 확인하지 못했습니다.".to_owned()
         }
     })?;
     Ok(bytes == expected_bytes.unwrap_or_default() as u64

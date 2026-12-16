@@ -41,7 +41,7 @@ const ROUTES: [&str; 15] = [
     "/ilos/co/file_download_v2.acl",
 ];
 pub const CANCELLED: &str = super::super::sync::STOPPED;
-pub const NO_LOGIN: &str = "설정의 정보원에서 사이버캠퍼스 로그인 정보를 먼저 저장해 주세요.";
+pub const NO_LOGIN: &str = "설정 → 사이버캠퍼스에서 로그인 정보를 먼저 저장해 주세요.";
 pub const REJECTED: &str =
     "사이버캠퍼스 로그인에 실패했습니다. 아이디와 비밀번호를 확인해 다시 저장해 주세요.";
 
@@ -199,7 +199,7 @@ async fn send(
         .content_length()
         .is_some_and(|size| size > limit as u64)
     {
-        return Err("파일이 다운로드 크기 제한을 초과했습니다.".into());
+        return Err("파일이 내려받기 크기 제한을 넘었습니다.".into());
     }
     let mut bytes = Vec::new();
     while let Some(chunk) = response
@@ -208,7 +208,7 @@ async fn send(
         .map_err(|_| "사이버캠퍼스 자료를 받던 중 연결이 끊어졌습니다.")?
     {
         if bytes.len().saturating_add(chunk.len()) > limit {
-            return Err("파일이 다운로드 크기 제한을 초과했습니다.".into());
+            return Err("파일이 내려받기 크기 제한을 넘었습니다.".into());
         }
         bytes.extend_from_slice(&chunk);
         if cancel.load(Ordering::Acquire) {

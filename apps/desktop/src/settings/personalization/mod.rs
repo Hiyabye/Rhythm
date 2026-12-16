@@ -1,4 +1,4 @@
-//! 개인화 (#351) includes 프로필, 관심 분야 (the 추천 주제 picker in
+//! 관심사 (#351) includes 프로필, 관심사 (the 추천 관심사 picker in
 //! `interest_picker.rs`, the 관심 and 관심 없음 chips with their quick-add
 //! fields, and 학습됨), 행동으로 배우기 and 개인화 초기화. A
 //! [`PersonalizationPane`] loads on its own.
@@ -84,7 +84,7 @@ pub(crate) struct PersonalizationPane {
     /// Bumped by opening the editor and by every edit in it.
     revision: u64,
     entering: Entering,
-    /// The chips (their editor's trigger), 관심 분야's heading and
+    /// The chips (their editor's trigger), 관심사's heading and
     /// 초기화: focus goes back to the chip whose editor saved, to the
     /// heading when the chip was deleted, and stays on 초기화 after a
     /// reset, never in a 「+ 추가」 field.

@@ -77,7 +77,7 @@ pub(crate) fn summary_rows(snapshot: &Snapshot, now: i64, time: Time) -> Vec<Str
                                 Time::Absolute(format) => (
                                     if stale { "오래됨 · " } else { "" },
                                     source.map_or_else(
-                                        || "기준 시각 미확인".into(),
+                                        || "기준 시각 확인 안 됨".into(),
                                         |source| seoul_minute(source, format),
                                     ),
                                 ),
@@ -94,18 +94,18 @@ pub(crate) fn summary_rows(snapshot: &Snapshot, now: i64, time: Time) -> Vec<Str
                                 "{marker}빈 {}석 · {time}{}",
                                 data.remaining,
                                 if value.status == RoomStatus::CountOnly {
-                                    " · 번호 미확인"
+                                    " · 번호 확인 안 됨"
                                 } else {
                                     ""
                                 }
                             )
                         }
-                        None => "미조회".into(),
+                        None => "아직 확인하지 않음".into(),
                     }
                 }
-                Some(value) if value.status == RoomStatus::Failed => "조회 실패".into(),
+                Some(value) if value.status == RoomStatus::Failed => "확인 실패".into(),
                 Some(value) if value.status == RoomStatus::Cancelled => "취소됨".into(),
-                _ => "미조회".into(),
+                _ => "아직 확인하지 않음".into(),
             };
             Some(format!("{} · {status}", room.label))
         })
@@ -220,10 +220,10 @@ mod tests {
             [
                 "로욜라 인벤툼 I · 빈 0석 · 11/10 00:00",
                 "로욜라 인벤툼 II · 빈 0석 · 11/10 00:00",
-                "K관 열람실 · 빈 0석 · 11/10 00:00 · 번호 미확인",
-                "PA관 열람실 · 조회 실패",
+                "K관 열람실 · 빈 0석 · 11/10 00:00 · 번호 확인 안 됨",
+                "PA관 열람실 · 확인 실패",
                 "J관 일반열람실 · 확인 중",
-                "J관 노트북전용실 · 미조회",
+                "J관 노트북전용실 · 아직 확인하지 않음",
                 "MA관 열람실 · 취소됨",
             ]
         );
@@ -241,7 +241,10 @@ mod tests {
         );
         assert_eq!(
             rows,
-            ["PA관 열람실 · 조회 실패", "로욜라 인벤툼 II · 미조회"]
+            [
+                "PA관 열람실 · 확인 실패",
+                "로욜라 인벤툼 II · 아직 확인하지 않음"
+            ]
         );
     }
 
@@ -256,7 +259,7 @@ mod tests {
         assert_eq!(rows[0], "로욜라 인벤툼 I · 오래됨 · 빈 0석 · 11/10 00:00");
         assert_eq!(
             rows[2],
-            "K관 열람실 · 오래됨 · 빈 0석 · 11/10 00:00 · 번호 미확인"
+            "K관 열람실 · 오래됨 · 빈 0석 · 11/10 00:00 · 번호 확인 안 됨"
         );
         // Five minutes old is still fresh; more than a minute ahead is not.
         let fresh = summary_rows(
@@ -279,7 +282,7 @@ mod tests {
                 at("2026-11-09T15:00:00Z"),
                 Time::Absolute(ClockFormat::TwentyFour)
             )[0],
-            "로욜라 인벤툼 I · 오래됨 · 빈 0석 · 기준 시각 미확인"
+            "로욜라 인벤툼 I · 오래됨 · 빈 0석 · 기준 시각 확인 안 됨"
         );
     }
 
@@ -334,19 +337,25 @@ mod tests {
         assert_eq!(tray_tooltip("Rhythm", &[]), "Rhythm");
         assert_eq!(tray_tooltip("Rhythm Validation", &[]), "Rhythm Validation");
         assert_eq!(
-            tray_tooltip("Rhythm Validation", &["PA관 열람실 · 미조회".into()]),
-            "Rhythm Validation · PA관 열람실 · 미조회"
+            tray_tooltip(
+                "Rhythm Validation",
+                &["PA관 열람실 · 아직 확인하지 않음".into()]
+            ),
+            "Rhythm Validation · PA관 열람실 · 아직 확인하지 않음"
         );
         assert_eq!(
-            tray_tooltip("Rhythm", &["PA관 열람실 · 미조회".into()]),
-            "Rhythm · PA관 열람실 · 미조회"
+            tray_tooltip("Rhythm", &["PA관 열람실 · 아직 확인하지 않음".into()]),
+            "Rhythm · PA관 열람실 · 아직 확인하지 않음"
         );
         assert_eq!(
             tray_tooltip(
                 "Rhythm",
-                &["PA관 열람실 · 미조회".into(), "K관 열람실 · 확인 중".into()]
+                &[
+                    "PA관 열람실 · 아직 확인하지 않음".into(),
+                    "K관 열람실 · 확인 중".into()
+                ]
             ),
-            "Rhythm · PA관 열람실 · 미조회 외 1개 열람실"
+            "Rhythm · PA관 열람실 · 아직 확인하지 않음 외 1개 열람실"
         );
         let rows = vec!["열람실😀".repeat(50); 7];
         let tooltip = tray_tooltip("Rhythm", &rows);

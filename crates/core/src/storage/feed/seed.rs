@@ -66,7 +66,7 @@ impl Store {
         self.feed_apply_snapshot(1, &[entry(1, Record::Notice(Box::new(notice)))], &[])?;
         let id = self
             .document_id(source_id, external_id)?
-            .ok_or("피드 공지를 보관하지 못했습니다.")?;
+            .ok_or("받은 공지를 저장하지 못했습니다.")?;
         if removed {
             self.set_document_state(id, None, Some(true))?;
             let removal = Removal {
@@ -140,7 +140,7 @@ impl Store {
             .map(|(source, article, _)| {
                 let id = self
                     .document_id(source, &article.external_id)?
-                    .ok_or("피드 공지를 보관하지 못했습니다.")?;
+                    .ok_or("받은 공지를 저장하지 못했습니다.")?;
                 self.fill_feed_body(id, article, true)?;
                 // The revision insert defaults to SQLite's wall clock. Keep
                 // the reader's archive timestamp fixed to the fixture's date.

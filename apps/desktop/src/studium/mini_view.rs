@@ -2,7 +2,7 @@
 //! shell's own window controls (`mini.rs`): no backup, extension, credential
 //! or settings write other than the display room. Its order puts the answer
 //! first: the selected room's count and freshness, 지금 확인, the other rooms,
-//! then one footer row (자동 확인, 항상 위에 표시, 기본 창 열기).
+//! then one footer row (자동 확인, 항상 위에 표시, Rhythm 열기).
 
 use super::{
     mini,
@@ -433,7 +433,7 @@ impl MiniView {
         cx.notify();
     }
 
-    /// 기본 창 열기, after Studium's check.
+    /// Rhythm 열기, after Studium's check.
     fn show_main(&mut self, cx: &mut Context<Self>) {
         if self.busy {
             return;
@@ -633,7 +633,7 @@ impl MiniView {
             })
             .child(
                 div().ml_auto().child(
-                    button("mini-show-main", "기본 창 열기")
+                    button("mini-show-main", "Rhythm 열기")
                         .disabled(self.busy)
                         .on_click(cx.listener(|this, _, _, cx| this.show_main(cx))),
                 ),
@@ -784,7 +784,7 @@ impl Render for MiniView {
             .font_features(text::features())
             .id("mini-main")
             .role(Role::Main)
-            .aria_label("Studium 미니 창")
+            .aria_label("열람실 미니 창")
             .track_scroll(&self.scroll)
             .size_full()
             .overflow_y_scroll()
@@ -824,13 +824,13 @@ fn danger(id: &'static str, line: impl Into<SharedString>, palette: &Palette) ->
 }
 
 /// What the card says beside or instead of the count: nothing for a full
-/// result, 번호 확인 불가 for a count-only one, otherwise the state
+/// result, 번호 확인 안 됨 for a count-only one, otherwise the state
 /// (확인 중, 확인 실패, …), so a missing count never reads as zero.
 fn state_note(state: Option<&RoomState>) -> Option<String> {
     match state {
         Some(state) if state.result.is_some() && state.status == RoomStatus::Ready => None,
         Some(state) if state.result.is_some() && state.status == RoomStatus::CountOnly => {
-            Some("번호 확인 불가".into())
+            Some("번호 확인 안 됨".into())
         }
         state => Some(studium_state_label(state)),
     }
@@ -921,23 +921,20 @@ mod tests {
         assert_eq!(state_note(Some(&state(RoomStatus::Ready, true))), None);
         assert_eq!(
             state_note(Some(&state(RoomStatus::CountOnly, true))).as_deref(),
-            Some("번호 확인 불가")
+            Some("번호 확인 안 됨")
         );
         for (status, note) in [
             (RoomStatus::Failed, "확인 실패"),
             (RoomStatus::Loading, "확인 중"),
             (RoomStatus::Cancelled, "확인 취소됨"),
-            (RoomStatus::NotChecked, "아직 확인하지 않았습니다"),
+            (RoomStatus::NotChecked, "아직 확인하지 않음"),
         ] {
             assert_eq!(
                 state_note(Some(&state(status, false))).as_deref(),
                 Some(note)
             );
         }
-        assert_eq!(
-            state_note(None).as_deref(),
-            Some("아직 확인하지 않았습니다")
-        );
+        assert_eq!(state_note(None).as_deref(), Some("아직 확인하지 않음"));
     }
 
     #[test]

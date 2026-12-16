@@ -12,7 +12,7 @@ use rhythm_core::{
     },
 };
 
-const SAVED: &str = "개인화 설정을 저장했습니다.";
+const SAVED: &str = "관심사 설정을 저장했습니다.";
 
 async fn personalization(cx: &mut TestAppContext, seed: Option<Seed<'_>>) -> Harness {
     let harness = Harness::open(
@@ -26,7 +26,7 @@ async fn personalization(cx: &mut TestAppContext, seed: Option<Seed<'_>>) -> Har
     )
     .await;
     harness
-        .until(cx, |window, _| enabled(window, "관심 주제 추가"))
+        .until(cx, |window, _| enabled(window, "관심사 추가"))
         .await;
     harness
 }
@@ -93,7 +93,7 @@ async fn a_rejected_picker_save_shows_the_error_and_leaves_the_chip_unselected(
     cx: &mut TestAppContext,
 ) {
     let harness = personalization(cx, None).await;
-    let refused = "직접 설정할 수 있는 관심 분야는 최대 50개입니다.";
+    let refused = "직접 설정할 수 있는 관심사는 최대 50개입니다.";
     harness
         .app
         .fail_for_test(TestCall::SaveInterest, Some(refused));
@@ -208,7 +208,7 @@ async fn open_learned(harness: &Harness, cx: &mut TestAppContext) {
     harness.read(cx, |window, cx| click_in(window, "page", LEARNED_CHIP, cx));
     harness.until(cx, |window, _| shown(window, "이름")).await;
     harness.read(cx, |window, _| {
-        assert!(has_label_text(window, "학습된 관심사 · 근거 2건"));
+        assert!(has_label_text(window, "학습된 관심사 · 근거 2개"));
     });
 }
 
@@ -323,7 +323,7 @@ fn next_frame(harness: &Harness, cx: &mut TestAppContext) {
 #[gpui_kit::test]
 async fn typing_during_an_interest_save_keeps_the_new_draft(cx: &mut TestAppContext) {
     let harness = personalization(cx, None).await;
-    let add = "관심 주제 추가";
+    let add = "관심사 추가";
     harness.read(cx, |window, cx| {
         click_in(window, "page", add, cx);
         window.input("네트워크", cx);
@@ -492,7 +492,7 @@ async fn unavailable_notification_permission_cannot_be_requested(cx: &mut TestAp
 async fn linux_permission_row(cx: &mut TestAppContext, status: Authorization, available: bool) {
     const UNREACHABLE: &str =
         "알림 서비스에 연결하지 못했습니다. 데스크톱의 알림 설정을 확인해 주세요.";
-    let refresh = "알림 권한 상태 새로고침";
+    let refresh = "알림 권한 상태 다시 확인";
     let harness = notifications(cx, status, &[], None).await;
     harness
         .until(cx, |window, _| enabled(window, refresh))
@@ -587,7 +587,7 @@ async fn denied_notification_permission_stays_denied_after_a_request(cx: &mut Te
         assert!(has_label_text(window, "거부됨"));
         assert!(has_label_text(
             window,
-            "시스템 설정의 알림에서 Rhythm을 허용한 뒤 새로고침하세요."
+            "시스템 설정의 알림에서 Rhythm을 허용한 뒤 다시 확인을 눌러 주세요."
         ));
         assert!(!has_label_text(window, "허용됨"));
     };
@@ -644,12 +644,12 @@ async fn an_unanswered_request_waits_and_shows_the_answer_when_the_window_is_act
         // The prompt may be gone: both a new request and a refresh work.
         assert_eq!(window.find_by_label(REQUEST).role(), Some(Role::Button));
         assert!(enabled(window, REQUEST));
-        assert!(enabled(window, "알림 권한 상태 새로고침"));
+        assert!(enabled(window, "알림 권한 상태 다시 확인"));
     });
 
     // A read that finds the permission still not determined keeps waiting.
     harness.read(cx, |window, cx| {
-        click_in(window, "page", "알림 권한 상태 새로고침", cx)
+        click_in(window, "page", "알림 권한 상태 다시 확인", cx)
     });
     harness
         .until(cx, |window, _| {
@@ -910,7 +910,7 @@ async fn ai_settings(cx: &mut TestAppContext) -> Harness {
         Start {
             page: Page::Settings(Pane::Ai),
             extensions: &[extensions::NOTICES, extensions::AI],
-            notices: &["보관된 공지"],
+            notices: &["받은 공지"],
             ..Start::default()
         },
     )
@@ -924,7 +924,7 @@ async fn ai_settings(cx: &mut TestAppContext) -> Harness {
 #[gpui_kit::test]
 async fn a_failed_model_installation_leaves_retry_and_the_archive(cx: &mut TestAppContext) {
     let harness = ai_settings(cx).await;
-    let refused = "모델 다운로드에 실패했습니다. 연결을 확인하고 이어받아 주세요.";
+    let refused = "모델 내려받기에 실패했습니다. 연결을 확인하고 이어받아 주세요.";
     // Also keeps every attempt here from reaching the network.
     harness
         .app
@@ -948,7 +948,7 @@ async fn a_failed_model_installation_leaves_retry_and_the_archive(cx: &mut TestA
     }
     harness.read(cx, |window, cx| open_page(window, "받은 소식", cx));
     harness
-        .until(cx, |window, _| row_titles(window) == ["보관된 공지"])
+        .until(cx, |window, _| row_titles(window) == ["받은 공지"])
         .await;
     harness.finish(cx).await;
 }
@@ -1167,7 +1167,7 @@ async fn a_fresh_setup_walkthrough_starts_no_network_work(cx: &mut TestAppContex
     for heading in [
         "받아 볼 게시판",
         "관심사",
-        "공지 분류",
+        "AI 분류",
         "백그라운드 실행",
         "알림",
         "준비가 끝났습니다",

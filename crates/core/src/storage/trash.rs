@@ -169,7 +169,7 @@ impl Store {
         // The deletion is committed: a failed recompute must not turn it into
         // an error that drops the orphan list. The next recompute catches up.
         if let Err(error) = self.refresh_learned() {
-            eprintln!("Archive: 개인화 학습 결과를 다시 계산하지 못했습니다: {error}");
+            eprintln!("Archive: 관심사 학습 결과를 다시 계산하지 못했습니다: {error}");
         }
         Ok(orphaned)
     }

@@ -52,11 +52,11 @@ fn authorization_maps_to_its_states_and_labels() {
 fn each_state_says_what_to_do() {
     assert_eq!(
         status_detail(Status::Denied, false),
-        Some("시스템 설정의 알림에서 Rhythm을 허용한 뒤 새로고침하세요.")
+        Some("시스템 설정의 알림에서 Rhythm을 허용한 뒤 다시 확인을 눌러 주세요.")
     );
     assert_eq!(
         status_detail(Status::Denied, true),
-        Some("Windows 설정 → 시스템 → 알림에서 Rhythm을 허용한 뒤 새로고침하세요.")
+        Some("Windows 설정 → 시스템 → 알림에서 Rhythm을 허용한 뒤 다시 확인을 눌러 주세요.")
     );
     assert_eq!(
         status_detail(Status::Unavailable, false),
@@ -64,7 +64,7 @@ fn each_state_says_what_to_do() {
     );
     assert_eq!(
         status_detail(Status::Unavailable, true),
-        Some("Windows 알림 상태를 확인할 수 없습니다. Windows 알림 설정을 확인하세요.")
+        Some("Windows 알림 상태를 확인할 수 없습니다. Windows 알림 설정을 확인해 주세요.")
     );
     for windows in [false, true] {
         assert_eq!(
@@ -195,7 +195,7 @@ fn history_rows_name_the_event_and_its_state() {
         (Attempted, "보냄 · 표시 여부 모름"),
         (Deferred, "나중에 보냄"),
         (Delivered, "알림을 열었음"),
-        (Suppressed, "기준 미달"),
+        (Suppressed, "조건에 맞지 않음"),
         (Failed, "실패"),
     ];
     for (state, label) in states {
@@ -321,7 +321,7 @@ fn the_choices_are_the_stored_options() {
         SENSITIVITIES,
         [
             (NotificationSensitivity::Important, "중요한 공지만"),
-            (NotificationSensitivity::Interested, "관심 분야 공지"),
+            (NotificationSensitivity::Interested, "관심사에 맞는 공지"),
             (NotificationSensitivity::All, "모든 새 공지와 변경"),
         ]
     );

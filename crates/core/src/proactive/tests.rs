@@ -422,8 +422,8 @@ fn notification_digest_text_uses_stable_revision_events() {
     assert_eq!(
         notification::digest_text(&[item(3, 71, "장학 공지"), item(4, 72, "수정 공지")]),
         Some((
-            "새 소식 2건".into(),
-            "공지 · 장학 공지 외 1건의 새 소식이 있습니다.".into()
+            "새 소식 2개".into(),
+            "공지 · 장학 공지 외 1개의 새 소식이 있습니다.".into()
         ))
     );
 }

@@ -19,6 +19,8 @@ mod clock;
 mod decorations;
 mod dialog;
 mod fonts;
+#[cfg(test)]
+mod glossary_tests;
 mod icon;
 // `build.rs` picks the build's identity with it; the crate only tests it.
 #[cfg(test)]

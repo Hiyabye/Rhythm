@@ -177,7 +177,7 @@ fn start_check(cx: &mut App) {
         .run(|app| async move { app.studium().start().await.map(drop) });
     cx.spawn(async move |_| {
         if let Err(error) = start.await {
-            eprintln!("Studium: 트레이에서 좌석 확인을 시작하지 못했습니다: {error}");
+            eprintln!("열람실: 트레이에서 좌석 확인을 시작하지 못했습니다: {error}");
         }
     })
     .detach();
@@ -190,7 +190,7 @@ fn open_mini(token: Option<String>, cx: &mut App) {
     let open = mini::open(token, cx);
     cx.spawn(async move |_| {
         if let Err(error) = open.await {
-            eprintln!("Studium: 트레이에서 미니 창을 열지 못했습니다: {error}");
+            eprintln!("열람실: 트레이에서 미니 창을 열지 못했습니다: {error}");
         }
     })
     .detach();

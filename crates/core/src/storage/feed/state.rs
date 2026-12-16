@@ -86,7 +86,7 @@ impl Store {
     /// cannot roll the mirror back. Stores its time, base and board health.
     pub fn feed_accept(&self, manifest: &Manifest, base: &str) -> Result<(), String> {
         let generated = parse_time(&manifest.generated_at)
-            .ok_or("공지 피드의 생성 시각이 올바르지 않습니다.")?;
+            .ok_or("받은 공지 목록의 생성 시각이 올바르지 않습니다.")?;
         let transaction = self
             .connection
             .unchecked_transaction()
@@ -101,7 +101,7 @@ impl Store {
             .and_then(parse_time)
             .is_some_and(|previous| generated < previous)
         {
-            return Err("받은 공지 피드가 이미 반영한 것보다 오래되었습니다.".into());
+            return Err("받은 공지 목록이 이미 반영한 것보다 오래되었습니다.".into());
         }
         // A new manifest moves the last one into `previous_generated_at`, the
         // line between what the previous sync brought and what this one did.

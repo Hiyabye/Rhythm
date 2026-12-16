@@ -154,7 +154,7 @@ async fn the_week_lists_seven_days_and_puts_future_notice_dates_in_later(cx: &mu
             .all(|row| row.label().unwrap().starts_with("오늘 소식")));
         assert_eq!(
             window
-                .find_by_label("외 2건 · 받은 소식에서 모두 보기")
+                .find_by_label("외 2개 · 받은 소식에서 모두 보기")
                 .role(),
             Some(Role::Link)
         );

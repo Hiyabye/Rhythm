@@ -74,7 +74,7 @@ async fn next_and_previous_page_through_and_focus_lands_on_the_heading(cx: &mut 
         .await;
     harness.read(cx, |window, _| {
         assert_eq!(row_titles(window), titles[..30]);
-        assert_eq!(heading_label(window).as_deref(), Some("보관된 공지 35"));
+        assert_eq!(heading_label(window).as_deref(), Some("받은 공지 35"));
         assert_eq!(window.find("page-previous").disabled(), Some(true));
     });
     // 다음 is the window's last tab stop; Return activates it.
@@ -196,7 +196,7 @@ const SEARCHED: [&str; 3] = [
 /// Replaces the search field's text with `query` and submits it.
 fn search(harness: &Harness, cx: &mut TestAppContext, query: &str) {
     harness.read(cx, |window, cx| {
-        click(window, "보관된 공지 검색", cx);
+        click(window, "받은 공지 검색", cx);
         window.press("secondary-a", cx);
         window.press("backspace", cx);
         if !query.is_empty() {
@@ -445,7 +445,7 @@ async fn a_search_lists_only_its_matches_and_clearing_it_lists_everything(cx: &m
     search(&harness, cx, "");
     harness
         .until(cx, |window, _| {
-            heading_label(window).as_deref() == Some("보관된 공지 3")
+            heading_label(window).as_deref() == Some("받은 공지 3")
         })
         .await;
     harness.read(cx, |window, _| assert_eq!(row_titles(window), SEARCHED));
@@ -484,7 +484,7 @@ async fn the_sort_select_names_the_order_the_search_page_lists_in(cx: &mut TestA
     search(&harness, cx, "");
     harness
         .until(cx, |window, _| {
-            heading_label(window).as_deref() == Some("보관된 공지 3")
+            heading_label(window).as_deref() == Some("받은 공지 3")
         })
         .await;
     harness.read(cx, |window, _| {
@@ -567,7 +567,7 @@ async fn a_search_without_matches_shows_the_filtered_empty_state(cx: &mut TestAp
         assert!(rows(window).is_empty());
         assert_eq!(heading_label(window).as_deref(), Some("검색 결과 0"));
         // Searching asks for no source settings.
-        assert!(window.try_find_by_label("정보원 설정하기").is_none());
+        assert!(window.try_find_by_label("게시판 설정 열기").is_none());
     });
     harness.finish(cx).await;
 }
@@ -584,8 +584,8 @@ async fn each_empty_list_page_says_what_it_collects(cx: &mut TestAppContext) {
     )
     .await;
     let pages = [
-        ("받은 소식", "아직 보관된 공지가 없습니다"),
-        ("검색", "아직 보관된 공지가 없습니다"),
+        ("받은 소식", "아직 받은 공지가 없습니다"),
+        ("검색", "아직 받은 공지가 없습니다"),
         ("보관함", "아직 저장한 공지가 없습니다"),
         ("휴지통", "휴지통이 비어 있습니다"),
     ];
@@ -605,8 +605,9 @@ async fn each_empty_list_page_says_what_it_collects(cx: &mut TestAppContext) {
     harness.finish(cx).await;
 }
 
-/// Opens `page` on an empty archive with `enabled` on, clicks 정보원 설정하기
-/// and waits for the settings pane `pane` to take focus.
+/// Opens `page` on an empty archive with `enabled` on, clicks the empty
+/// state's `<pane> 설정 열기` and waits for the settings pane `pane` to take
+/// focus.
 async fn empty_list_opens_settings(
     cx: &mut TestAppContext,
     page: Page,
@@ -625,7 +626,8 @@ async fn empty_list_opens_settings(
     harness
         .until(cx, |window, _| empty_title(window).is_some())
         .await;
-    harness.read(cx, |window, cx| click(window, "정보원 설정하기", cx));
+    let button = format!("{pane} 설정 열기");
+    harness.read(cx, |window, cx| click(window, &button, cx));
     harness
         .until(cx, |window, _| {
             window
@@ -671,9 +673,7 @@ async fn an_unreadable_feed_asks_for_an_app_update(cx: &mut TestAppContext) {
     harness.read(cx, |window, _| {
         assert_eq!(
             banner(window).as_deref(),
-            Some(
-                "공지 피드를 받으려면 앱을 업데이트하세요. 공지 피드 형식이 바뀌어 이 버전에서는 새 공지를 받을 수 없습니다. 받은 공지는 그대로 볼 수 있습니다."
-            )
+            Some("새 공지를 받으려면 앱을 업데이트해 주세요. 받은 공지는 그대로 볼 수 있습니다.")
         );
         // The notices already received stay listed.
         assert_eq!(row_titles(window), ["기존 공지"]);
@@ -731,10 +731,9 @@ async fn an_old_feed_says_it_has_not_been_updated(cx: &mut TestAppContext) {
         .await;
     harness.read(cx, |window, _| {
         let banner = banner(window).expect("the feed banner");
-        assert!(banner.starts_with("공지 피드가 "), "{banner}");
         assert!(
             banner.ends_with(
-                " 이후 갱신되지 않았습니다. 서버에서 3시간 넘게 새 피드를 만들지 못했습니다. 받은 공지는 그대로 볼 수 있고, 갱신되면 자동으로 받습니다."
+                " 이후 새 공지가 들어오지 않았습니다. 받은 공지는 그대로 볼 수 있고, 새 공지가 생기면 자동으로 받습니다."
             ),
             "{banner}"
         );

@@ -264,7 +264,7 @@ async fn a_calendar_task_previews_its_course_deadline_and_state(cx: &mut TestApp
     assert_eq!(card.role(), Some(Role::Tooltip));
     assert_eq!(
         card.label(),
-        Some(format!("과제 {TASK}, {COURSE} · {due} · 미완료").as_str())
+        Some(format!("과제 {TASK}, {COURSE} · {due} · 제출 전").as_str())
     );
     harness.press(cx, "escape");
     harness.settle_motion(cx);
@@ -747,9 +747,7 @@ async fn a_task_s_course_link_previews_its_unread_notices_and_open_tasks(cx: &mu
     assert!(no_preview(&harness, cx), "Escape closes the card");
 
     // A course with nothing left to do says so.
-    harness.read(cx, |window, cx| {
-        click(window, "제출했거나 마감이 지난 항목 2개", cx)
-    });
+    harness.read(cx, |window, cx| click(window, "지난 과제 2개", cx));
     harness
         .until(cx, |window, _| course_link(window, COURSE_DONE).is_some())
         .await;
@@ -762,7 +760,7 @@ async fn a_task_s_course_link_previews_its_unread_notices_and_open_tasks(cx: &mu
         card.label(),
         Some(format!("{COURSE_DONE}, 사이버캠퍼스 · 읽지 않은 공지 0개").as_str())
     );
-    assert_eq!(card.description(), Some("해야 할 일이 없습니다."));
+    assert_eq!(card.description(), Some("남은 과제가 없습니다."));
     assert_eq!(
         harness.read(cx, |window, _| title(window)).as_deref(),
         Some("과제·마감")

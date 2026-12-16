@@ -1240,7 +1240,7 @@ impl Store {
                 [id],
                 |row| row.get(0),
             )
-            .map_err(|_| "등록된 정보원을 찾을 수 없습니다.".into())
+            .map_err(|_| "등록된 게시판을 찾을 수 없습니다.".into())
     }
 
     pub fn mark_seed_complete(&self, id: &str) -> Result<(), String> {
@@ -1249,7 +1249,7 @@ impl Store {
             .execute("UPDATE sources SET seed_complete=1 WHERE id=?1", [id])
             .map_err(|e| e.to_string())?;
         if changed == 0 {
-            return Err("등록된 정보원을 찾을 수 없습니다.".into());
+            return Err("등록된 게시판을 찾을 수 없습니다.".into());
         }
         Ok(())
     }

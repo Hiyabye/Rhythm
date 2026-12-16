@@ -73,8 +73,8 @@ pub(crate) const SETTINGS_PANES: [Item<Pane>; 10] = [
     item(Pane::Boards, "게시판", Some("sogang_notices")),
     item(Pane::Cybercampus, "사이버캠퍼스", Some("cybercampus")),
     item(Pane::Mail, "메일", Some("email")),
-    item(Pane::Personalization, "개인화", Some("recommendations")),
-    item(Pane::Ai, "AI", Some("ai")),
+    item(Pane::Personalization, "관심사", Some("recommendations")),
+    item(Pane::Ai, "AI 분류", Some("ai")),
     item(Pane::Notifications, "알림·백그라운드", Some("proactive")),
     // The command for local AI agents (#585).
     item(Pane::Agent, "AI 에이전트 연결", Some("cli")),

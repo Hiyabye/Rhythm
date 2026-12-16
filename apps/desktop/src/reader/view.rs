@@ -42,20 +42,20 @@ fn local_status(detail: &DocumentDetail, file_errors: &HashMap<i64, String>) -> 
         .iter()
         .any(|r| file_errors.contains_key(&r.id))
     {
-        "일부 로컬 자료가 없거나 손상되었을 수 있습니다. 아래에서 확인하거나 다시 내려받아 주세요."
+        "일부 자료가 이 기기에 없거나 손상되었을 수 있습니다. 아래에서 확인하거나 다시 내려받아 주세요."
     } else if detail.resources.iter().all(|r| r.status == "downloaded") {
-        "연결된 자료도 모두 저장되어 있습니다."
+        "연결된 자료도 모두 이 기기에 있습니다."
     } else {
-        "일부 자료는 로컬에 없습니다. 아래에서 상태를 확인하세요."
+        "일부 자료는 이 기기에 없습니다. 아래에서 상태를 확인해 주세요."
     };
     if detail.body_html.is_empty() && detail.body_text.is_empty() {
         if detail.resources.is_empty() {
-            "본문은 지원되지 않아 로컬에 보관되지 않았습니다.".into()
+            "본문은 지원되지 않는 형식이라 받지 않았습니다.".into()
         } else {
-            format!("본문은 지원되지 않아 로컬에 보관되지 않았습니다. {files}")
+            format!("본문은 지원되지 않는 형식이라 받지 않았습니다. {files}")
         }
     } else {
-        format!("본문은 로컬에 보관되어 있습니다. {files}")
+        format!("본문은 이 기기에 있습니다. {files}")
     }
 }
 
@@ -292,13 +292,13 @@ impl NoticeReader {
                         .mt(px(18.))
                         .text_size(px(11.))
                         .text_color(palette.secondary)
-                        .child("보관 이력")
+                        .child("수정 기록")
                         .child(
                             Select::new(&select.state)
                                 .small()
                                 .w(px(260.))
                                 .menu_width(px(260.))
-                                .accessibility_label("보관 이력")
+                                .accessibility_label("수정 기록")
                                 .disabled(self.loading),
                         ),
                 )
@@ -337,7 +337,7 @@ impl NoticeReader {
                     Button::new("reader-interest-clear")
                         .link()
                         .role(Role::Button)
-                        .label("피드백 취소")
+                        .label("관심 표시 취소")
                         .disabled(busy)
                         .on_click(
                             cx.listener(|this, _: &ClickEvent, _, cx| this.set_interest(None, cx)),
@@ -502,7 +502,7 @@ impl NoticeReader {
             palette,
             "비슷한 공지",
             self.similar.len(),
-            "분류에 쓰는 임베딩을 최근 공지와 비교했습니다. 제목과 본문의 날짜·시간·숫자가 모두 같을 때만 같은 공지로 표시합니다.",
+            "내용이 비슷한 최근 공지입니다. 제목과 본문의 날짜·시간·숫자가 모두 같을 때만 같은 공지로 표시합니다.",
         )
         .children(rows)
     }
@@ -540,7 +540,7 @@ impl NoticeReader {
                     .into_any_element()
                 } else if !enabled {
                     footnote(
-                        "본문을 받으려면 설정 → 확장 기능에서 이 공지의 정보원을 켜 주세요.",
+                        "본문을 받으려면 설정 → 확장 기능에서 이 공지를 받는 기능을 켜 주세요.",
                         palette,
                     )
                     .into_any_element()
@@ -564,7 +564,7 @@ impl NoticeReader {
             // A status line in the body's own size.
             return a11y::live_status(
                 "reader-unsupported",
-                "본문 미지원 · 이 공지의 본문은 로컬에 보관되지 않았습니다. 학교 원문을 열어 확인해 주세요.",
+                "본문을 표시할 수 없음 · 이 공지의 본문은 받지 않았습니다. 학교 원문을 열어 확인해 주세요.",
             )
             .text_size(px(14.))
             .into_any_element();
@@ -713,7 +713,7 @@ impl NoticeReader {
         let name = if !alt.is_empty() {
             alt
         } else {
-            file.unwrap_or("로컬 파일 없음")
+            file.unwrap_or("이 기기에 파일 없음")
         };
         let placeholder = format!("[이미지: {name} · 첨부 자료에서 상태 확인]");
         div()
@@ -746,12 +746,12 @@ impl NoticeReader {
             };
             let local_error = self.file_errors.get(&id);
             let retry_label = if self.retrying == Some(id) {
-                "자료 다운로드 중…"
+                "자료 내려받는 중…"
             } else {
                 "다시 내려받기"
             };
             let state = if local_error.is_some() {
-                "로컬 자료 확인 필요"
+                "파일 확인 필요"
             } else {
                 resource_status(&resource.status)
             };
@@ -799,9 +799,9 @@ impl NoticeReader {
                                     .text_size(px(11.))
                                     .text_color(palette.secondary)
                                     .label(if shown {
-                                        "▾ 무결성 정보"
+                                        "▾ 파일 확인 정보"
                                     } else {
-                                        "▸ 무결성 정보"
+                                        "▸ 파일 확인 정보"
                                     })
                                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                                         if !this.hashes_shown.remove(&id) {
@@ -830,7 +830,7 @@ impl NoticeReader {
                                     .link()
                                     .role(Role::Button)
                                     .label(if local_error.is_some() {
-                                        "로컬 파일 다시 확인"
+                                        "파일 다시 확인"
                                     } else {
                                         "저장 폴더에서 보기"
                                     })
@@ -883,7 +883,7 @@ impl NoticeReader {
         .children(rows)
         .when(!enabled, |this| {
             this.child(footnote(
-                "자료를 추가로 받으려면 설정 → 확장 기능에서 이 공지의 정보원을 켜 주세요.",
+                "자료를 추가로 받으려면 설정 → 확장 기능에서 이 공지를 받는 기능을 켜 주세요.",
                 palette,
             ))
         })
@@ -905,14 +905,14 @@ impl NoticeReader {
             .child(a11y::label(
                 "reader-collected",
                 format!(
-                    "처음 수집: {}",
+                    "처음 받은 때: {}",
                     clock::archive_date(Some(&detail.item.collected_at), Some(self.clock))
                 ),
             ))
             .child(a11y::label(
                 "reader-kept",
                 format!(
-                    "이 버전 보관: {}",
+                    "이 버전을 받은 때: {}",
                     clock::archive_date(kept, Some(self.clock))
                 ),
             ))

@@ -12,18 +12,18 @@ pub(super) const FILTER_LABEL: &str = "게시판 찾기";
 pub(super) const FILTER_EMPTY: &str = "찾는 게시판이 없습니다.";
 pub(super) const CANCELLED: &str = "중단을 요청했습니다. 저장한 공지는 남습니다.";
 pub(super) const UNSUPPORTED_NOTE: &str = "아직 지원하지 않아 구독할 수 없는 게시판입니다.";
-pub(super) const NOT_RECEIVED: &str = "아직 이 게시판 소식을 받지 않았습니다.";
+pub(super) const NOT_RECEIVED: &str = "아직 받지 않음";
 pub(super) const SKIPPED_NOTE: &str = "원문을 읽지 못해 건너뛴 공지입니다.";
-pub(super) const ARCHIVED_SKIP: &str = "전에 보관한 내용은 읽을 수 있습니다.";
+pub(super) const ARCHIVED_SKIP: &str = "전에 받은 내용은 읽을 수 있습니다.";
 pub(super) const FEED_ALERT: &str = "서버가 계속 가져오지 못하는 게시판";
-pub(super) const COLLECT_ALERT: &str = "최근 가져오기 오류";
+pub(super) const COLLECT_ALERT: &str = "최근 받기 오류";
 
 /// A group card's count.
 pub(super) fn group_count(node: &GroupNode) -> String {
     if node.group.enabled {
         format!("구독 {}/{}", node.on(), node.total.len())
     } else {
-        format!("꺼짐 · 게시판 {}개", node.total.len())
+        format!("꺼짐 · {}개", node.total.len())
     }
 }
 
@@ -39,7 +39,7 @@ pub(super) fn category_label(node: &GroupNode) -> String {
 
 pub(super) fn mode_label(mode: SyncMode) -> &'static str {
     match mode {
-        SyncMode::Refresh => "새로고침 준비 중",
+        SyncMode::Refresh => "다시 받을 준비 중",
         SyncMode::Incremental => "새 소식 확인 중",
         SyncMode::Resource => "첨부 자료 내려받는 중",
         SyncMode::Skipped => "가져오지 못한 공지 다시 확인 중",
@@ -105,7 +105,7 @@ pub(super) fn history_label(source: &SourceInfo) -> String {
     if source.history_complete {
         "공개된 이전 공지 모두 가져옴".to_owned()
     } else if source.last_attempt.is_none() {
-        "아직 가져오지 않음".to_owned()
+        "아직 받지 않음".to_owned()
     } else {
         format!("이전 공지 {}쪽부터 이어받기", source.next_page)
     }
@@ -115,7 +115,7 @@ pub(super) fn history_label(source: &SourceInfo) -> String {
 pub(super) fn source_status(status: SourceStatus) -> &'static str {
     match status {
         SourceStatus::Idle => "대기",
-        SourceStatus::Running => "수집 중",
+        SourceStatus::Running => "가져오는 중",
         SourceStatus::Completed => "완료",
         SourceStatus::Failed => "오류",
         SourceStatus::Cancelled => "취소됨",
@@ -158,11 +158,15 @@ pub(super) fn subscribe_feedback(source: &SourceInfo, subscribed: bool, running:
         (false, false, _) => {
             format!("{name} 구독을 해제했습니다. 받은 공지는 남지만 추천과 알림에서 빠집니다.")
         }
-        (true, false, _) => format!("{name} 구독을 해제했습니다. 보관한 공지는 남습니다."),
+        (true, false, _) => format!("{name} 구독을 해제했습니다. 받은 공지는 남습니다."),
         (true, true, true) => {
-            format!("{name} 구독을 시작했습니다. 지금 작업이 끝난 뒤 새로고침하면 가져옵니다.")
+            format!(
+                "{name} 구독을 시작했습니다. 진행 중인 작업이 끝난 뒤 지금 받기를 누르면 가져옵니다."
+            )
         }
-        (true, true, false) => format!("{name} 구독을 시작했습니다. 새로고침하면 가져옵니다."),
+        (true, true, false) => {
+            format!("{name} 구독을 시작했습니다. 지금 받기를 누르면 가져옵니다.")
+        }
     }
 }
 

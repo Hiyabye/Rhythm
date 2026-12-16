@@ -264,15 +264,15 @@ impl MainWindow {
     /// restore is announced. Counts of zero are left out.
     pub(super) fn restore_detail(cx: &App) -> Option<String> {
         let outcome = cx.try_global::<RestoreAnnouncement>()?.0.as_ref()?;
-        let documents = format!("공지 {}건", count(outcome.documents()));
+        let documents = format!("공지 {}개", count(outcome.documents()));
         let resources = format!("첨부 자료 {}개", count(outcome.resources()));
         let restored = match (outcome.documents() > 0, outcome.resources() > 0) {
-            (true, true) => format!("{documents}과 {resources}를"),
-            (true, false) => format!("{documents}을"),
+            (true, true) => format!("{documents}와 {resources}를"),
+            (true, false) => format!("{documents}를"),
             (false, true) => format!("{resources}를"),
             (false, false) => "데이터를".into(),
         };
-        let mut detail = format!("{restored} 복원하고 무결성을 확인했습니다.");
+        let mut detail = format!("{restored} 복원했습니다.");
         if outcome.unavailable_resources() > 0 {
             detail.push_str(&format!(
                 " 백업 당시 내려받지 못한 첨부 자료 {}개는 포함되지 않았습니다.",

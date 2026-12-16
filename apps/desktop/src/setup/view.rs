@@ -361,7 +361,7 @@ impl MainWindow {
                                 .text_size(px(11.))
                                 .text_color(palette.secondary)
                                 .child(
-                                    Progress::new("setup-ai-download", format!("{name} 다운로드"))
+                                    Progress::new("setup-ai-download", format!("{name} 내려받기"))
                                         .value(
                                             model.downloaded_bytes as f64,
                                             model.expected_bytes.unwrap_or(0) as f64,
@@ -433,8 +433,11 @@ impl MainWindow {
             line.control(value(row.value, &palette))
         }));
         if offers_import(&snapshot.extensions, &setup.sources_list) {
-            let mut row = Row::new("사이버캠퍼스 가져오기")
-                .hint(Hint::new("사이버캠퍼스 가져오기", IMPORT_HINT));
+            let mut row = Row::new("사이버캠퍼스 공지·과제")
+                .key("사이버캠퍼스 가져오기")
+                .hint(
+                    Hint::new("사이버캠퍼스 공지·과제", IMPORT_HINT).key("사이버캠퍼스 가져오기"),
+                );
             if let Some(message) = &setup.sync_message {
                 row = row.detail(message.clone());
             }
@@ -443,7 +446,7 @@ impl MainWindow {
                     Button::new("setup-import")
                         .outline()
                         .small()
-                        .label("가져오기")
+                        .label("지금 받기")
                         .disabled(setup.sync_busy || setup.sync_message.is_some())
                         .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.setup_import(cx))),
                 ),

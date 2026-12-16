@@ -20,7 +20,7 @@ pub(crate) fn folder_name(folder: &MailFolder) -> String {
     match folder.role {
         Some(Role::Inbox) => "받은편지함".into(),
         Some(Role::Sent) => "보낸편지함".into(),
-        Some(Role::Archive) => "보관함".into(),
+        Some(Role::Archive) => "보관 편지함".into(),
         Some(Role::Flagged) => "중요 편지함".into(),
         _ => leaf(folder).into(),
     }
@@ -98,16 +98,16 @@ pub(crate) fn fetched_line(accounts: &[MailAccount], clock: ClockFormat) -> Opti
 
 fn fetched_in(value: &str, format: ClockFormat, today: Date, zone: &TimeZone) -> String {
     let Some(local) = clock::local_time(value, zone) else {
-        return format!("{value}에 받음");
+        return format!("마지막 확인 {value}");
     };
     let time = clock::time(local.time(), false, format);
     if local.date() == today {
-        format!("{time}에 받음")
+        format!("마지막 확인 {time}")
     } else if local.year() == today.year() {
-        format!("{}월 {}일 {time}에 받음", local.month(), local.day())
+        format!("마지막 확인 {}월 {}일 {time}", local.month(), local.day())
     } else {
         format!(
-            "{}년 {}월 {}일에 받음",
+            "마지막 확인 {}년 {}월 {}일",
             local.year(),
             local.month(),
             local.day()
@@ -195,10 +195,10 @@ pub(crate) fn synced_line(account: &MailAccount, clock: ClockFormat) -> String {
     let service = service(&account.preset);
     match &account.synced_at {
         Some(at) => format!(
-            "{service} · 마지막으로 받은 때 {}",
+            "{service} · 마지막 확인 {}",
             clock::archive_date(Some(at), Some(clock))
         ),
-        None => format!("{service} · 아직 메일을 받지 않았습니다"),
+        None => format!("{service} · 아직 받지 않음"),
     }
 }
 
@@ -228,8 +228,7 @@ pub(crate) fn sync_result(outcome: &SyncOutcome) -> (String, Vec<(i64, String)>)
 }
 
 /// 새로고침 while another sync, explicit or automatic, already runs.
-pub(crate) const ALREADY_RUNNING: &str =
-    "이미 메일을 받고 있습니다. 잠시 뒤 다시 새로고침해 주세요.";
+pub(crate) const ALREADY_RUNNING: &str = "이미 메일을 받고 있습니다. 잠시 뒤 다시 시도해 주세요.";
 
 #[cfg(test)]
 mod tests {
@@ -271,7 +270,7 @@ mod tests {
         );
         assert_eq!(
             folder_name(&folder(Some(Role::Archive), "A", true)),
-            "보관함"
+            "보관 편지함"
         );
         assert_eq!(
             folder_name(&folder(Some(Role::Flagged), "F", true)),
@@ -349,19 +348,19 @@ mod tests {
         let at = |value, clock| fetched_in(value, clock, today, &seoul);
         assert_eq!(
             at("2026-12-14T06:12:00.250Z", ClockFormat::Twelve),
-            "오후 3:12에 받음"
+            "마지막 확인 오후 3:12"
         );
         assert_eq!(
             at("2026-12-14T06:12:00Z", ClockFormat::TwentyFour),
-            "15:12에 받음"
+            "마지막 확인 15:12"
         );
         assert_eq!(
             at("2026-12-13T03:00:00Z", ClockFormat::Twelve),
-            "12월 13일 오후 12:00에 받음"
+            "마지막 확인 12월 13일 오후 12:00"
         );
         assert_eq!(
             at("2025-12-31T03:00:00Z", ClockFormat::Twelve),
-            "2025년 12월 31일에 받음"
+            "마지막 확인 2025년 12월 31일"
         );
     }
 
@@ -384,7 +383,7 @@ mod tests {
             account(3, None),
         ];
         let line = fetched_line(&both, ClockFormat::Twelve).unwrap();
-        assert!(line.starts_with("2025년 6월 1일"), "{line}");
+        assert!(line.starts_with("마지막 확인 2025년 6월 1일"), "{line}");
     }
 
     #[test]

@@ -233,7 +233,7 @@ impl StudiumPage {
                     )
             }));
         section()
-            .section("studium-target-title", header("studium-target-title", "확인할 열람실", Some("저장한 열람실을 지금 확인 버튼으로 한 번에 확인합니다. 선택을 바꾸기만 해서는 학교에 요청하지 않습니다. 조회 결과는 앱을 종료하면 지워집니다.")))
+            .section("studium-target-title", header("studium-target-title", "확인할 열람실", Some("저장한 열람실을 지금 확인 버튼으로 한 번에 확인합니다. 선택을 바꾸기만 해서는 학교에 요청하지 않습니다. 확인 결과는 앱을 종료하면 지워집니다.")))
             .section("studium-target-rooms", rooms)
             .section("studium-target-actions", actions()
                 .child(button("studium-target-save", "선택 저장").disabled(disabled || !dirty || empty)
@@ -258,7 +258,7 @@ impl StudiumPage {
         let active = value.automatic.active;
         let invalid = self.drafts.interval_value().is_none();
         section()
-            .section("studium-auto-title", header("studium-auto-title", "자동 확인", Some("시작하면 저장한 열람실을 바로 확인합니다. 이미 확인 중이면 그 확인이 끝난 뒤 저장한 간격만큼 기다립니다. 일시정지하면 진행 중인 자동 확인은 취소되고, 직접 시작한 확인은 계속됩니다.")))
+            .section("studium-auto-title", header("studium-auto-title", "자동 확인", Some("시작하면 저장한 열람실을 바로 확인합니다. 이미 확인 중이면 그 확인이 끝난 뒤 저장한 간격만큼 기다립니다. 일시 중지하면 진행 중인 자동 확인은 취소되고, 직접 시작한 확인은 계속됩니다.")))
             .section("studium-auto-interval", actions()
                 .child("자동 확인 간격 (2–60분)")
                 .child(div().w(px(64.)).child(self.input(Field::Interval, "자동 확인 간격 (2–60분)")))
@@ -266,7 +266,7 @@ impl StudiumPage {
                 .child(self.cancel_button(Field::Interval, "studium-interval-cancel", "간격 변경 취소", !self.drafts.interval_editing, cx)))
             .section("studium-auto-interval-note", help(format!("저장한 간격 {}분. 간격 저장만으로 확인을 시작하지 않습니다. 변경한 간격은 다음 확인이 끝난 뒤 적용됩니다.", value.automatic.interval_minutes), palette))
             .when(invalid, |section| section.section("studium-auto-interval-invalid", validation("studium-interval-invalid", "2부터 60 사이의 정수를 입력해 주세요.", palette)))
-            .section("studium-auto-toggle", actions().child(button("studium-automatic-toggle", if active { "자동 확인 일시정지" } else { "자동 확인 시작" })
+            .section("studium-auto-toggle", actions().child(button("studium-automatic-toggle", if active { "자동 확인 일시 중지" } else { "자동 확인 시작" })
                 .track_focus(&self.automatic_focus)
                 .disabled(self.busy)
                 .on_click(cx.listener(move |this, _, window, cx| {
@@ -487,7 +487,7 @@ impl StudiumPage {
                     .child(help_style(palette).tabular().child(format!("/ 전체 {}석", count(u64::from(data.total))))))
                 .when(old, |detail| detail.section("studium-stale", warning("studium-stale", "오래되었거나 PC 시계와 맞지 않는 정보입니다. 지금 확인을 눌러 다시 확인해 주세요.", palette)))
                 .when_some(search_count, |detail, matches| detail.section("studium-search-count", status("studium-search-count",
-                    format!("전체 빈 좌석 {}석 · 검색 결과 {matches}개{}", data.remaining, if old { " · 이전 조회 기준" } else { "" }), palette)))
+                    format!("전체 빈 좌석 {}석 · 검색 결과 {matches}개{}", data.remaining, if old { " · 이전 확인 기준" } else { "" }), palette)))
                 .section("studium-numbers", div().id("studium-numbers").test_support().role(Role::Label).aria_value(format!("빈 좌석 번호: {line}"))
                     .v_flex().gap(px(6.)).child(help_style(palette).child("빈 좌석 번호"))
                     .child(div().line_height(relative(1.8)).font_weight(fonts::weight(500)).tabular().child(preferred_numbers(line, palette))))
@@ -590,13 +590,13 @@ impl StudiumPage {
             .when(alert.kind == AlertKind::Preferred && favorites.is_empty(), |editor| editor.child(validation("studium-alert-favorites-required", "선호 좌석 알림을 켜려면 이 열람실의 선호 번호를 먼저 저장해 주세요.", palette)))
             .when(invalid && !(alert.kind == AlertKind::Preferred && favorites.is_empty()), |editor| editor.child(validation("studium-alert-invalid", format!("1부터 {capacity} 사이의 정수를 입력해 주세요."), palette)))
             .child(help(format!("저장한 조건: {}", saved_alert_label(saved)), palette))
-            .child(help("최신 조회가 조건을 처음 만족하면 한 번 알립니다. 이후 조건을 벗어났다가 다시 만족하면 다시 알립니다. 조회에 실패했을 때는 반복해서 알리지 않습니다. 조건을 저장하기만 해서는 조회하거나 알리지 않습니다.", palette))
+            .child(help("최신 확인 결과가 조건을 처음 만족하면 한 번 알립니다. 이후 조건을 벗어났다가 다시 만족하면 다시 알립니다. 확인에 실패했을 때는 반복해서 알리지 않습니다. 조건을 저장하기만 해서는 확인하거나 알리지 않습니다.", palette))
             .child(status("studium-notification-policy", policy, palette))
             .children(context.settings.as_ref().filter(|settings| settings.quiet_hours.enabled).map(|settings| {
                 let quiet = &settings.quiet_hours;
                 help(format!("조용한 시간 {}–{}(PC 현지 시각)에는 알리지 않습니다.", clock::wall_time(&quiet.start, self.clock), clock::wall_time(&quiet.end, self.clock)), palette)
             }))
-            .child(help("전체 알림의 10분당 최대 3회 제한도 적용됩니다. 조용한 시간이나 횟수 제한 때문에 보내지 못하면 다음 조회에서 다시 판단합니다. 알림을 눌렀을 때 빈자리가 남아 있다고 보장하지 않습니다.", palette))
+            .child(help("전체 알림의 10분당 최대 3회 제한도 적용됩니다. 조용한 시간이나 횟수 제한 때문에 보내지 못하면 다음 확인에서 다시 판단합니다. 알림을 눌렀을 때 빈자리가 남아 있다고 보장하지 않습니다.", palette))
             .child(actions()
                 .child(button("studium-notification-settings", if context.enabled { "알림 설정 열기" } else { "확장 기능 설정 열기" })
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(StudiumEvent::Settings))))

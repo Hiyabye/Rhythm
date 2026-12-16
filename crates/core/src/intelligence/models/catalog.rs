@@ -102,5 +102,5 @@ pub(super) fn download_url(e: &CatalogEntry) -> Result<Url, String> {
         "https://huggingface.co/{}/resolve/{}/{}",
         e.repository, e.revision, e.filename
     ))
-    .map_err(|_| "모델 다운로드 주소가 올바르지 않습니다.".into())
+    .map_err(|_| "모델 내려받기 주소가 올바르지 않습니다.".into())
 }

@@ -198,7 +198,7 @@ impl Server {
             "AI engine embedding request failed with HTTP {status}: {}",
             String::from_utf8_lossy(&response)
         );
-        Err("로컬 임베딩 계산에 실패했습니다. AI 엔진 로그를 확인해 주세요.".into())
+        Err("AI 분류를 계산하지 못했습니다. 잠시 뒤 다시 시도해 주세요.".into())
     }
 
     /// One bounded POST whose body must parse as JSON. Returns the status, the

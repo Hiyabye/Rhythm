@@ -120,11 +120,11 @@ impl Drop for MaintenanceGuard {
             eprintln!("Proactive: 유지보수 후 스케줄러를 다시 시작하지 못했습니다: {error}");
         }
         if let Err(error) = self.studium_notifications.start() {
-            eprintln!("Studium: 유지보수 후 알림 수신을 다시 시작하지 못했습니다: {error}");
+            eprintln!("열람실: 유지보수 후 알림 수신을 다시 시작하지 못했습니다: {error}");
         }
         if let Some(views) = &self.views {
             if let Err(error) = views.clone().start() {
-                eprintln!("Studium: 표시 재개 실패: {error}");
+                eprintln!("열람실: 표시 재개 실패: {error}");
             }
         }
     }

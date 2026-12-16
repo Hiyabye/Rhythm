@@ -66,7 +66,7 @@ fn delete_and_reset_ask_with_their_warnings() {
             "지난 기록만으로는 다시 생기지 않습니다. 받은 공지와 관심 표시는 남습니다."
         )
     );
-    assert_eq!(RESET_QUESTION, "개인화 데이터를 초기화할까요?");
+    assert_eq!(RESET_QUESTION, "관심사 데이터를 초기화할까요?");
     assert_eq!(
         RESET_DETAIL,
         "프로필, 관심사, 학습된 기억, 공지별 관심 표시를 모두 지웁니다. 되돌릴 수 없습니다.\n\n받은 공지, 읽음·저장 상태, 공지 분류는 남습니다."

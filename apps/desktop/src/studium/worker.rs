@@ -91,7 +91,7 @@ impl Views {
                 let next = summaries.borrow_and_update().clone();
                 cx.update(|cx| {
                     if let Err(error) = crate::tray::show_summary(next, cx) {
-                        eprintln!("Studium: 트레이 현황을 갱신하지 못했습니다: {error}");
+                        eprintln!("열람실: 트레이 현황을 갱신하지 못했습니다: {error}");
                     }
                 });
             }
@@ -143,7 +143,7 @@ impl Views {
                 _ = stop.changed() => break,
                 result = self.update() => {
                     if let Err(error) = result {
-                        eprintln!("Studium: 표시 갱신 실패: {error}");
+                        eprintln!("열람실: 표시 갱신 실패: {error}");
                     }
                 }
             }
@@ -253,7 +253,7 @@ impl StudiumViews for Views {
                 let _ = done.changed().await;
             }
             if let Err(error) = self.start() {
-                eprintln!("Studium: 표시 재개 실패: {error}");
+                eprintln!("열람실: 표시 재개 실패: {error}");
             }
         })
     }

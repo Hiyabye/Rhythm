@@ -289,7 +289,7 @@ impl ProactivePane {
             }
             sync_group = sync_group.row(status.control(refresh_button(
                 "scheduler-refresh",
-                "백그라운드 상태 새로고침",
+                "백그라운드 상태 다시 확인",
                 busy,
                 palette.secondary,
                 cx,
@@ -380,7 +380,7 @@ impl ProactivePane {
         }
         permission = permission.control(refresh_button(
             "notification-refresh",
-            "알림 권한 상태 새로고침",
+            "알림 권한 상태 다시 확인",
             busy,
             palette.secondary,
             cx,

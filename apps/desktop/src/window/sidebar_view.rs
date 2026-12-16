@@ -42,7 +42,7 @@ impl MainWindow {
         }
         sidebar::boards(&self.sources)
             .next()
-            .map(|_| (false, "아직 가져온 적 없음".to_owned()))
+            .map(|_| (false, "아직 받지 않음".to_owned()))
     }
 
     /// One sidebar entry (`.source-item`): a page with its icon, or a board,
