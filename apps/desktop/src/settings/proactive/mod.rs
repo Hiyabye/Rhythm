@@ -15,8 +15,8 @@ use crate::{
 };
 use gpui_kit::{component::select::SelectState, *};
 use model::{
-    confirm_failed, delivers, merged, status, Status, CLEAR_WARNING, HISTORY_CLEARED,
-    HISTORY_LIMIT, LIFECYCLE_SAVED, PERMISSION_GRANTED, TEST_NOT_SENT, TEST_SENT,
+    confirm_failed, delivers, merged, status, Status, CLEAR_DETAIL, CLEAR_QUESTION,
+    HISTORY_CLEARED, HISTORY_LIMIT, LIFECYCLE_SAVED, PERMISSION_GRANTED, TEST_NOT_SENT, TEST_SENT,
 };
 use rhythm_core::{
     notification::permission::Authorization,
@@ -479,7 +479,14 @@ impl ProactivePane {
         self.error = None;
         cx.emit(PaneEvent::Notice(None));
         let from = a11y::Opener::record(window, cx);
-        let answer = dialog::confirm_with_error(CLEAR_WARNING, "기록 비우기", window, cx);
+        let answer = dialog::confirm_with_error(
+            CLEAR_QUESTION,
+            CLEAR_DETAIL,
+            "기록 비우기",
+            dialog::Kind::Destructive,
+            window,
+            cx,
+        );
         cx.spawn(async move |this, cx| {
             let answer = answer.await;
             let Ok(task) = this.update(cx, |this, cx| {
