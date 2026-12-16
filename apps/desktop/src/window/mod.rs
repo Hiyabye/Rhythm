@@ -8,7 +8,8 @@
 //! `open` (opening, focusing and closing the window), `events` (core events
 //! and notification clicks), `context` (the shared archive reads and the
 //! status poll), `pages` (each page's view, the reader, navigation and
-//! focus), `panes` (the settings panes it owns), `banners`, `sidebar_view`
+//! focus), `panes` (the settings panes it owns), `banners`, `maintenance`
+//! (reads refused by maintenance, run again once it ends), `sidebar_view`
 //! and `render`.
 
 use crate::{
@@ -47,6 +48,7 @@ use std::sync::Arc;
 mod banners;
 mod context;
 mod events;
+mod maintenance;
 mod open;
 mod pages;
 mod panes;
@@ -105,8 +107,12 @@ pub(crate) struct MainWindow {
     status_error: Option<SharedString>,
     /// The failed settings read or change the window's banner reports.
     pub(crate) error: Option<ShellError>,
-    /// Waits for the maintenance that refused a settings read to end.
+    /// Waits for the maintenance that refused one of the window's or
+    /// 오늘's reads to end (`maintenance.rs`).
     maintenance_end: Option<Task<()>>,
+    /// 오늘's refused reads run again once the context read retried after
+    /// maintenance returns, unless a sync it reports finished rereads them.
+    today_after_context: bool,
     /// The save notice of the last settings change, and a key that changes
     /// with each notice so it animates again.
     pub(crate) notice: Option<SharedString>,
@@ -292,6 +298,7 @@ impl MainWindow {
             status_error: None,
             error: None,
             maintenance_end: None,
+            today_after_context: false,
             notice: None,
             notice_key: 0,
             proactive: None,
@@ -502,7 +509,7 @@ impl MainWindow {
                             read,
                         });
                         if maintenance {
-                            this.reload_after_maintenance(cx);
+                            this.retry_after_maintenance(cx);
                         }
                     }
                 }
@@ -510,29 +517,6 @@ impl MainWindow {
             });
         })
         .detach();
-    }
-
-    /// Reads the settings again once the maintenance that refused the last
-    /// read ends, if the banner still shows that refusal. A second refusal
-    /// waits again; any other result shows as usual.
-    fn reload_after_maintenance(&mut self, cx: &mut Context<Self>) {
-        if self.maintenance_end.is_some() {
-            return;
-        }
-        let ended = cx.global::<Backend>().app.maintenance_ended();
-        self.maintenance_end = Some(cx.spawn(async move |this, cx| {
-            ended.await;
-            let _ = this.update(cx, |this, cx| {
-                this.maintenance_end = None;
-                let refused = this
-                    .error
-                    .as_ref()
-                    .is_some_and(|error| error.read && reader::is_maintenance(&error.message));
-                if refused {
-                    this.load(None, cx);
-                }
-            });
-        }));
     }
 
     /// Whether whole-settings saves wait: one is running.

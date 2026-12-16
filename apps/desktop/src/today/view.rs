@@ -65,12 +65,17 @@ impl Render for Today {
             })
             // Maintenance refuses every read: one neutral status stands in
             // for the page's failure alerts, whose retries would fail again.
-            // The reads run again by themselves once it ends; 다시 시도 stays for
-            // trying earlier.
+            // Refused reads run again by themselves once it ends, and 다시
+            // 시도 stays for trying earlier; a refused 관심 표시 alone waits
+            // for the person.
             .when(maintenance, |this| {
+                let wait = match self.read_refused() {
+                    true => reader::MAINTENANCE_RETRY,
+                    false => reader::MAINTENANCE_WAIT,
+                };
                 this.section(
                     "today-maintenance-unit",
-                    a11y::live_status("today-maintenance", reader::MAINTENANCE_RETRY)
+                    a11y::live_status("today-maintenance", wait)
                         .h_flex()
                         .flex_wrap()
                         .items_center()

@@ -787,6 +787,162 @@ async fn today_shows_a_real_failure_when_the_retry_after_maintenance_fails(
 }
 
 #[gpui_kit::test]
+async fn today_rearms_when_the_context_retry_is_refused_again(cx: &mut TestAppContext) {
+    use crate::window::TestArchiveContextRead;
+
+    const PICK_ACTION: &str = "새 장학금 안내 관심 없어요";
+    let harness = Harness::open(
+        cx,
+        Start {
+            extensions: &[extensions::NOTICES, extensions::RECOMMENDATIONS],
+            notices: &["새 장학금 안내"],
+            ..Start::default()
+        },
+    )
+    .await;
+    harness
+        .until(cx, |window, _| shown(window, PICK_ACTION))
+        .await;
+    let idle = harness.core(async |app| app.archive().status().await);
+    let first = harness.core(async |app| app.exclusive_maintenance().await);
+    cx.update(|cx| {
+        harness
+            .view
+            .upgrade()
+            .unwrap()
+            .update(cx, |view, cx| view.refresh_after_reader_write(cx))
+    });
+    harness
+        .until(cx, |window, _| maintenance_status(window))
+        .await;
+    // The context read retried when the first maintenance ends is held,
+    // and a second maintenance refuses it with the same message.
+    let (release, held) = tokio::sync::oneshot::channel();
+    cx.update(|cx| {
+        cx.set_global(TestArchiveContextRead {
+            running: idle,
+            release: held,
+        })
+    });
+    drop(first);
+    harness
+        .until(cx, |_, cx| !cx.has_global::<TestArchiveContextRead>())
+        .await;
+    let second = harness.core(async |app| app.exclusive_maintenance().await);
+    release.send(()).unwrap();
+    // Let the refused result land while the second maintenance holds.
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    cx.run_until_parked();
+    harness.read(cx, |window, _| assert!(maintenance_status(window)));
+    drop(second);
+    // The repeated refusal armed a new wait: its end reads again.
+    harness
+        .until(cx, |window, _| {
+            shown(window, PICK_ACTION)
+                && ["today-maintenance", "today-context-error", "today-error"]
+                    .into_iter()
+                    .all(|id| window.try_find(id).is_none())
+        })
+        .await;
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
+async fn a_refused_status_poll_alone_leaves_today_reads_alone(cx: &mut TestAppContext) {
+    use rhythm_core::app::TestCall;
+
+    const PICK_ACTION: &str = "새 장학금 안내 관심 없어요";
+    let harness = Harness::open(
+        cx,
+        Start {
+            extensions: &[
+                extensions::NOTICES,
+                extensions::RECOMMENDATIONS,
+                extensions::WEEK,
+            ],
+            seed: Some(&|store, board| {
+                let mut item = super::notice(0, "새 장학금 안내");
+                item.published_at = jiff::ZonedDateTime::now().date().to_string();
+                store.upsert_article(board, &item, false).map(drop)
+            }),
+            ..Start::default()
+        },
+    )
+    .await;
+    harness
+        .until(cx, |window, _| shown(window, PICK_ACTION))
+        .await;
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    cx.run_until_parked();
+    let calls = |harness: &Harness| {
+        [TestCall::Recommendations, TestCall::CalendarNoticeDates]
+            .map(|call| harness.app.calls_for_test(call))
+    };
+    let before = calls(&harness);
+    let maintenance = harness.core(async |app| app.exclusive_maintenance().await);
+    settle(
+        cx,
+        "a status poll refused by maintenance shows the maintenance status",
+        |cx| harness.read(cx, |window, _| maintenance_status(window)),
+    )
+    .await;
+    drop(maintenance);
+    harness
+        .until(cx, |window, _| {
+            window.try_find("today-maintenance").is_none()
+        })
+        .await;
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    cx.run_until_parked();
+    assert_eq!(
+        calls(&harness),
+        before,
+        "only the status read runs again; the picks and the week were not refused"
+    );
+    harness.read(cx, |window, _| assert!(shown(window, PICK_ACTION)));
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
+async fn a_refused_mark_alone_waits_for_the_person(cx: &mut TestAppContext) {
+    use rhythm_core::app::TestCall;
+
+    const PICK_ACTION: &str = "새 장학금 안내 관심 없어요";
+    let harness = Harness::open(
+        cx,
+        Start {
+            extensions: &[extensions::NOTICES, extensions::RECOMMENDATIONS],
+            notices: &["새 장학금 안내"],
+            ..Start::default()
+        },
+    )
+    .await;
+    harness
+        .until(cx, |window, _| shown(window, PICK_ACTION))
+        .await;
+    harness.settle_motion(cx);
+    let maintenance = harness.core(async |app| app.exclusive_maintenance().await);
+    let reads = harness.app.calls_for_test(TestCall::Recommendations);
+    harness.read(cx, |window, cx| click(window, PICK_ACTION, cx));
+    let waits = |window: &mut Window| {
+        window.try_find("today-maintenance").is_some_and(|node| {
+            node.role() == Some(Role::Status) && node.label() == Some(MAINTENANCE_WAIT)
+        })
+    };
+    harness.until(cx, |window, _| waits(window)).await;
+    drop(maintenance);
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    cx.run_until_parked();
+    // Neither the mark nor the picks run again by themselves.
+    harness.read(cx, |window, _| {
+        assert!(waits(window));
+        assert!(shown(window, PICK_ACTION));
+    });
+    assert_eq!(harness.app.calls_for_test(TestCall::Recommendations), reads);
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
 async fn today_retries_failed_picks_from_their_alert(cx: &mut TestAppContext) {
     use rhythm_core::app::TestCall;
 
