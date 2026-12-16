@@ -177,17 +177,49 @@ pub(crate) fn heading(page: Page, query: &str) -> &'static str {
     }
 }
 
-/// The empty list's title and explanation; `filtered` when a search term or
-/// filter narrowed the list.
+/// The search field's placeholder: where it looks, and that the query
+/// stays on this device.
+pub(crate) const SEARCH_PLACEHOLDER: &str = "제목과 본문에서 검색 · 이 기기 안에서만 찾습니다";
+
+/// The explanation behind a list page title's ⓘ (DESIGN.md's Title-Only
+/// Rule); the 기회 page keeps its deadline caveat visible
+/// ([`OPPORTUNITIES_CAVEAT`]).
+pub(crate) fn page_hint(page: Page) -> Option<&'static str> {
+    match page {
+        Page::Search => Some(
+            "한국어 일부 단어, 영문, 숫자를 검색할 수 있습니다. 띄어 쓴 검색어는 모두 포함된 공지를 찾습니다. 검색어는 외부로 보내지 않습니다.",
+        ),
+        Page::Opportunities => Some(
+            "AI가 공모전·대회, 인턴·채용, 교육·프로그램, 행사·활동으로 분류한 공지를 마감이 가까운 순서로 보여 줍니다. 마감을 찾지 못한 공지는 그 뒤에 최신순으로 표시합니다.",
+        ),
+        Page::Trash => Some(
+            "휴지통의 공지는 직접 비우기 전까지 이 기기에 남습니다. 목록, 검색, 추천, 알림에는 나타나지 않습니다. 영구 삭제한 공지는 학교 사이트에 남아 있어도 다시 받지 않습니다.",
+        ),
+        _ => None,
+    }
+}
+
+/// The 기회 page's one visible line: its order rests on found dates.
+pub(crate) const OPPORTUNITIES_CAVEAT: &str =
+    "마감은 본문에서 찾은 날짜라 틀릴 수 있으니 원문에서 확인하세요.";
+
+/// The empty list's title and line; `filtered` when a search term or
+/// filter narrowed the list. `all_terms` when a query of several words
+/// alone narrowed it: then the line says that every word must occur.
 pub(crate) fn empty_text(
     page: Page,
     filtered: bool,
+    all_terms: bool,
     include_closed: bool,
 ) -> (&'static str, &'static str) {
     if filtered {
         return (
             "조건에 맞는 공지가 없습니다",
-            "검색어나 필터를 바꿔 보세요. 이 기기에 받은 공지만 검색하므로 인터넷 연결은 필요하지 않습니다.",
+            if all_terms {
+                "띄어 쓴 검색어는 모두 포함된 공지만 찾습니다."
+            } else {
+                "검색어나 필터를 바꿔 보세요."
+            },
         );
     }
     match page {

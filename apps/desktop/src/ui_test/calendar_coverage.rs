@@ -297,14 +297,19 @@ async fn all_deadlines_adds_only_the_unsaved_deadline_and_persists(cx: &mut Test
             cell_mentions(window, day - 1.days(), "공지 날짜 1개")
         })
         .await;
+    // Found dates can be wrong: said beside the option only while it shows
+    // every notice's deadline.
+    let caveat = "찾은 날짜는 틀릴 수 있으니 원문에서 확인하세요.";
     harness.read(cx, |window, _| {
         assert_eq!(window.find_by_label(toggle).checked(), Some(false));
         assert!(!cell_mentions(window, day, "공지 날짜"));
+        assert!(!value_containing(window, caveat));
     });
     press_button(&harness, cx, toggle).await;
     harness
         .until(cx, |window, _| cell_mentions(window, day, "공지 날짜 1개"))
         .await;
+    harness.read(cx, |window, _| assert!(value_containing(window, caveat)));
     set_cell(&harness, cx, day);
     harness.read(cx, |window, _| {
         assert!(shown(window, "마감 오후 6:00 저장하지 않은 공지"));
@@ -397,10 +402,18 @@ async fn an_academic_event_creates_a_todo_on_its_first_day_after_confirmation(
     harness
         .until(cx, |window, _| cell_mentions(window, last, "학사 일정 1개"))
         .await;
-    assert!(harness.read(cx, |window, _| value_containing(
-        window,
-        "학교가 게시한 학사 일정을 표시합니다."
-    )));
+    harness.read(cx, |window, _| {
+        // With 서강대학교 공지 on, the option says nothing beside its label,
+        // and 모든 공지의 마감 표시 explains itself in its ⓘ.
+        assert!(!value_containing(window, "학사 일정은"));
+        assert!(!value_containing(window, "학사 일정을 표시합니다"));
+        assert!(!value_containing(window, "찾은 날짜를 표시합니다"));
+        assert_eq!(
+            window.find_by_label("모든 공지의 마감 표시 설명").role(),
+            Some(Role::Button)
+        );
+        assert!(!shown(window, "학사 일정 표시 설명"));
+    });
     set_cell(&harness, cx, last);
     press_button(&harness, cx, "중간시험 할 일로 추가").await;
     finish_prefill(&harness, cx).await;
@@ -526,6 +539,9 @@ async fn timed_reminder_choices_clear_with_the_time_and_persist_on_save(cx: &mut
             window,
             "알림·백그라운드에서 알림을 켜 두고"
         ));
+        // When a missed reminder goes out is the field's ⓘ.
+        assert!(!value_containing(window, "앱이 꺼져 있던 사이의 알림"));
+        assert_eq!(window.find_by_label("알림 설명").role(), Some(Role::Button));
     });
     choose(&harness, cx, "시", "up", 2).await;
     harness.read(cx, |window, _| {

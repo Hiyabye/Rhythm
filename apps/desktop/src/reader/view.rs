@@ -161,7 +161,7 @@ impl NoticeReader {
                 this.child(
                     Self::note(
                         palette,
-                        "휴지통에 있는 공지입니다. 목록, 검색, 추천과 알림에 나타나지 않습니다.",
+                        "휴지통에 있는 공지입니다.",
                     )
                     .h_flex()
                     .flex_wrap()
@@ -347,8 +347,15 @@ impl NoticeReader {
     }
 
     /// A section below the body (`.reader-resources`): its heading with a
-    /// count, then a footnote.
-    fn section(palette: &Palette, title: &'static str, count: usize, note: &'static str) -> Div {
+    /// count and the section's ⓘ explanation, then the caveat that must
+    /// stay visible, if any.
+    fn section(
+        palette: &Palette,
+        title: &'static str,
+        count: usize,
+        hint: &'static str,
+        caveat: Option<&'static str>,
+    ) -> Div {
         div()
             .v_flex()
             .w_full()
@@ -356,8 +363,12 @@ impl NoticeReader {
             .pt(px(25.))
             .border_t_1()
             .border_color(palette.line)
-            .child(section_heading(title, title).count(count.to_string()))
-            .child(footnote(note, palette))
+            .child(
+                section_heading(title, title)
+                    .count(count.to_string())
+                    .hint(hint),
+            )
+            .children(caveat.map(|caveat| footnote(caveat, palette)))
     }
 
     /// 공지 속 날짜 and the calendar's editable todo suggestion.
@@ -437,7 +448,8 @@ impl NoticeReader {
             palette,
             "공지 속 날짜",
             self.dates.len(),
-            "본문에 적힌 날짜 표기를 찾았습니다. 연도가 없으면 게시일을 기준으로 정하니 원문에서 날짜와 의미를 확인하세요.",
+            "본문에 적힌 날짜 표기를 찾았습니다. 연도가 없으면 게시일을 기준으로 정합니다.",
+            Some("찾은 날짜는 틀릴 수 있으니 원문에서 날짜와 의미를 확인하세요."),
         )
         .children(rows)
     }
@@ -503,6 +515,7 @@ impl NoticeReader {
             "비슷한 공지",
             self.similar.len(),
             "내용이 비슷한 최근 공지입니다. 제목과 본문의 날짜·시간·숫자가 모두 같을 때만 같은 공지로 표시합니다.",
+            None,
         )
         .children(rows)
     }
@@ -858,6 +871,7 @@ impl NoticeReader {
             "첨부 자료 및 이미지",
             detail.resources.len(),
             "저장된 파일은 폴더에서 직접 확인할 수 있습니다. 파일은 자동으로 실행되지 않습니다.",
+            None,
         )
         .when(self.files.busy, |this| {
             this.child(

@@ -39,8 +39,10 @@ use rhythm_core::storage::meals::{MealStatus, MealWeek, Meals};
 const LOADING: &str = "식단을 불러오는 중입니다…";
 /// The selection indicator gliding between the day tabs.
 const DAY_GLIDE: &str = "meal-day-glide";
-const NOTE: &str =
-    "식단은 서강대학교 공지와 함께 받아 옵니다. 서강대학교 공지를 끄면 새 메뉴표를 받지 않습니다.";
+/// The explanation behind the page title's ⓘ (DESIGN.md's Title-Only Rule).
+pub(crate) const HINT: &str = "식단은 서강대학교 공지와 함께 받아 옵니다.";
+/// What 서강대학교 공지 being off means for this page, shown only then.
+const NOTE: &str = "서강대학교 공지가 꺼져 있어 새 메뉴표를 받지 않습니다.";
 const WEEK_SWITCH: [Segment<bool>; 2] = [
     Segment {
         value: false,
