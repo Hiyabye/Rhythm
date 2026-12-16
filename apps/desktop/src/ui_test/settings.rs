@@ -252,7 +252,7 @@ async fn quiet_hours_keep_an_off_step_minute_through_an_hour_change_and_reopen(
     assert_eq!(read.settings.quiet_hours.start, "23:07");
     assert_eq!(read.settings.quiet_hours.end, "07:00");
     // The pane reads the stored settings again when it opens.
-    for pane in ["일반", "알림·백그라운드"] {
+    let open_pane = |harness: &Harness, cx: &mut TestAppContext, pane: &str| {
         harness.read(cx, |window, cx| {
             let button = window
                 .find_all_by_label(pane)
@@ -261,10 +261,25 @@ async fn quiet_hours_keep_an_off_step_minute_through_an_hour_change_and_reopen(
                 .expect("the pane button");
             click_on(window, &button, cx);
         });
-    }
+        harness.settle_motion(cx);
+    };
+    open_pane(&harness, cx, "일반");
+    harness.read(cx, |window, _| {
+        assert_eq!(window.find("settings-pane-title").label(), Some("일반"));
+        assert!(window.try_find("quiet-hours").is_none());
+        assert!(window.find_all_by_label("시").is_empty());
+        assert!(window.find_all_by_label("분").is_empty());
+    });
+    open_pane(&harness, cx, "알림·백그라운드");
     harness
         .until(cx, |window, _| shows(window, "오후 11시"))
         .await;
+    harness.read(cx, |window, _| {
+        assert_eq!(
+            window.find("settings-pane-title").label(),
+            Some("알림·백그라운드")
+        );
+    });
     harness.finish(cx).await;
 }
 
