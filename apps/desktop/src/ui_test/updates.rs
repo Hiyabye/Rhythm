@@ -118,7 +118,7 @@ async fn cancelling_update_confirmation_preserves_the_staged_install_action(
         .core(async |app| app.updater().check().await)
         .is_some());
     harness.read(cx, |window, cx| click(window, "데이터 및 정보", cx));
-    let fetch = "다운로드 및 설치";
+    let fetch = "내려받기 및 설치";
     harness.until(cx, |window, _| enabled(window, fetch)).await;
     harness.read(cx, |window, cx| {
         assert_eq!(window.find_by_label(fetch).role(), Some(Role::Button));
@@ -126,7 +126,7 @@ async fn cancelling_update_confirmation_preserves_the_staged_install_action(
         window.render_frame(cx);
         assert_eq!(window.find_by_label("업데이트 중…").disabled(), Some(true));
         assert_eq!(
-            window.find_by_label("업데이트 다운로드").role(),
+            window.find_by_label("업데이트 내려받기").role(),
             Some(Role::ProgressIndicator)
         );
     });
@@ -445,7 +445,7 @@ mod update_banner {
             click_in(window, "page", "업데이트 확인", cx)
         });
         harness
-            .until(cx, |window, _| enabled(window, "다운로드 및 설치"))
+            .until(cx, |window, _| enabled(window, "내려받기 및 설치"))
             .await;
         harness.read(cx, |window, cx| open_page(window, "오늘", cx));
         harness.read(cx, |window, _| {
@@ -468,10 +468,10 @@ mod update_banner {
         // Deliver the old version to the Settings pane after its initial read.
         cx.update(|cx| announce("9.9.8", cx));
         harness
-            .until(cx, |window, _| enabled(window, "다운로드 및 설치"))
+            .until(cx, |window, _| enabled(window, "내려받기 및 설치"))
             .await;
         harness.read(cx, |window, cx| {
-            click_in(window, "page", "다운로드 및 설치", cx)
+            click_in(window, "page", "내려받기 및 설치", cx)
         });
         harness.until(cx, |window, _| shown(window, "취소")).await;
         harness.press(cx, "escape");
@@ -776,10 +776,10 @@ mod update_retry {
             click_in(window, "page", "업데이트 확인", cx)
         });
         harness
-            .until(cx, |window, _| enabled(window, "다운로드 및 설치"))
+            .until(cx, |window, _| enabled(window, "내려받기 및 설치"))
             .await;
         harness.read(cx, |window, cx| {
-            click_in(window, "page", "다운로드 및 설치", cx)
+            click_in(window, "page", "내려받기 및 설치", cx)
         });
         retry(
             &harness,
@@ -818,10 +818,10 @@ mod update_retry {
             click_in(window, "page", "업데이트 확인", cx)
         });
         harness
-            .until(cx, |window, _| enabled(window, "다운로드 및 설치"))
+            .until(cx, |window, _| enabled(window, "내려받기 및 설치"))
             .await;
         harness.read(cx, |window, cx| {
-            click_in(window, "page", "다운로드 및 설치", cx)
+            click_in(window, "page", "내려받기 및 설치", cx)
         });
         harness.until(cx, |window, _| shown(window, "취소")).await;
         // Let the entrance run on GPUI's test clock so dismissal exercises

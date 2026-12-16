@@ -163,12 +163,12 @@ async fn the_model_tile_names_its_install_button_by_its_label(cx: &mut TestAppCo
             window.find_by_label("AI 분류 사용 설정").checked() == Some(true)
         })
         .await;
-    go(&harness, cx, "다음", "공지 분류").await;
+    go(&harness, cx, "다음", "AI 분류").await;
     let resume = format!("{} 이어받기", entry.name);
     harness.until(cx, |window, _| shown(window, &resume)).await;
     harness.read(cx, |window, _| {
         assert_eq!(window.find_by_label(&resume).role(), Some(Role::Button));
-        assert!(!shown(window, &format!("{} 다운로드 및 설치", entry.name)));
+        assert!(!shown(window, &format!("{} 내려받기 및 설치", entry.name)));
     });
     harness.finish(cx).await;
 }

@@ -19,7 +19,7 @@ const MEETING: &str = "학생회 회의록";
 const REPORT: &str = "과제 보고서 제출";
 const LARGE: &str = "대용량 자료 공유";
 const SENT: &str = "교수님께 드리는 질문";
-const ADDED: &str = "메일 계정을 추가했습니다. 메일 페이지에서 새로고침하면 메일을 받아 옵니다.";
+const ADDED: &str = "메일 계정을 추가했습니다. 메일 페이지에서 지금 받기를 누르면 메일을 받습니다.";
 
 fn today() -> jiff::civil::Date {
     jiff::ZonedDateTime::now().date()
@@ -586,7 +586,7 @@ async fn refresh_syncs_and_says_when_a_sync_already_runs(cx: &mut TestAppContext
                 == Some("이 메일함에 받은 메일이 없습니다")
         })
         .await;
-    harness.read(cx, |window, cx| click_in(window, "page", "새로고침", cx));
+    harness.read(cx, |window, cx| click_in(window, "page", "지금 받기", cx));
     harness
         .until(cx, |window, _| {
             // The inbox's four and 보낸편지함's one.
@@ -610,11 +610,11 @@ async fn refresh_syncs_and_says_when_a_sync_already_runs(cx: &mut TestAppContext
     harness
         .until(cx, |_, _| *fetches.lock().unwrap() > before)
         .await;
-    harness.read(cx, |window, cx| click_in(window, "page", "새로고침", cx));
+    harness.read(cx, |window, cx| click_in(window, "page", "지금 받기", cx));
     harness
         .until(cx, |window, _| {
             label_of(window, "mail-sync-result").as_deref()
-                == Some("이미 메일을 받고 있습니다. 잠시 뒤 다시 새로고침해 주세요.")
+                == Some("이미 메일을 받고 있습니다. 잠시 뒤 다시 시도해 주세요.")
         })
         .await;
     running.abort();
@@ -764,7 +764,7 @@ async fn a_sync_under_the_reader_shows_its_rows_after_escape(cx: &mut TestAppCon
             plain(NEW, "n@naver.com", "새 메일"),
         ));
     });
-    harness.read(cx, |window, cx| click_in(window, "page", "새로고침", cx));
+    harness.read(cx, |window, cx| click_in(window, "page", "지금 받기", cx));
     harness
         .until(cx, |window, _| {
             label_of(window, "mail-sync-result").as_deref() == Some("새 메일 1통")
@@ -953,7 +953,7 @@ async fn the_toolbar_says_when_mail_was_fetched_and_a_result_folds_away(cx: &mut
         // Nothing fetched yet.
         assert!(window.try_find("mail-fetched").is_none());
     });
-    harness.read(cx, |window, cx| click_in(window, "page", "새로고침", cx));
+    harness.read(cx, |window, cx| click_in(window, "page", "지금 받기", cx));
     harness
         .until(cx, |window, _| {
             label_of(window, "mail-sync-result").as_deref() == Some("새 메일 5통")
@@ -1039,7 +1039,7 @@ async fn an_account_that_syncs_again_loses_its_error(cx: &mut TestAppContext) {
         .until(cx, |window, _| subjects(window).len() == 4)
         .await;
     refuse.store(true, Ordering::SeqCst);
-    harness.read(cx, |window, cx| click_in(window, "page", "새로고침", cx));
+    harness.read(cx, |window, cx| click_in(window, "page", "지금 받기", cx));
     harness
         .until(cx, |window, _| {
             window

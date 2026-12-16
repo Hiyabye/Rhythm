@@ -122,7 +122,7 @@ impl AiPane {
                             .mt(px(6.))
                             .text_size(px(11.))
                             .text_color(palette.secondary)
-                            .child(Progress::new("ai-download", "분류 모델 다운로드").value(
+                            .child(Progress::new("ai-download", "분류 모델 내려받기").value(
                                 model.downloaded_bytes as f64,
                                 model.expected_bytes.unwrap_or(0) as f64,
                             ))

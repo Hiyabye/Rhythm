@@ -267,7 +267,7 @@ async fn cybercampus_jobs_wait_for_a_saved_login(cx: &mut TestAppContext) {
 async fn cybercampus_jobs_start_with_a_saved_login(cx: &mut TestAppContext) {
     let harness = cybercampus_pane(cx, true).await;
     harness
-        .until(cx, |window, _| enabled(window, "새로고침"))
+        .until(cx, |window, _| enabled(window, "지금 받기"))
         .await;
     harness.read(cx, |window, _| {
         assert_ne!(window.find("collect-refresh").disabled(), Some(true));

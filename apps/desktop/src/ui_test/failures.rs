@@ -73,7 +73,7 @@ async fn a_failed_read_mark_keeps_the_notice_open_and_says_why(cx: &mut TestAppC
             Some(NOTICES[0])
         );
         assert!(value_of(window, "reader-local-status")
-            .is_some_and(|status| status.starts_with("본문은 로컬에 보관되어 있습니다.")));
+            .is_some_and(|status| status.starts_with("본문은 이 기기에 있습니다.")));
         let mark = window.find_by_label("읽음으로 표시");
         assert_eq!(mark.role(), Some(Role::Button));
         assert_eq!(
@@ -125,14 +125,14 @@ async fn an_unsupported_body_is_explained_and_earlier_text_stays_in_the_history(
     harness.read(cx, |window, _| {
         assert_eq!(
             value_of(window, "reader-local-status").as_deref(),
-            Some("본문은 지원되지 않아 로컬에 보관되지 않았습니다.")
+            Some("본문은 지원되지 않는 형식이라 받지 않았습니다.")
         );
         // The body's note is a status line, as `role="status"` was.
         let note = window.find("reader-unsupported");
         assert_eq!(note.role(), Some(Role::Status));
         assert_eq!(
             note.label(),
-            Some("본문 미지원 · 이 공지의 본문은 로컬에 보관되지 않았습니다. 학교 원문을 열어 확인해 주세요.")
+            Some("본문을 표시할 수 없음 · 이 공지의 본문은 받지 않았습니다. 학교 원문을 열어 확인해 주세요.")
         );
         // No body region or embedded frame: only the way to the original.
         assert_eq!(
@@ -140,7 +140,7 @@ async fn an_unsupported_body_is_explained_and_earlier_text_stays_in_the_history(
             Some(Role::Link)
         );
         assert!(window.try_find("reader-summary").is_none());
-        assert!(shown(window, "보관 이력"), "both versions are kept");
+        assert!(shown(window, "수정 기록"), "both versions are kept");
     });
     // The earlier version keeps its text.
     let id = harness
@@ -155,7 +155,7 @@ async fn an_unsupported_body_is_explained_and_earlier_text_stays_in_the_history(
 
 #[gpui_kit::test]
 async fn a_failed_first_list_read_is_not_an_empty_archive_and_retries(cx: &mut TestAppContext) {
-    let refused = "로컬 검색을 완료하지 못했습니다.";
+    let refused = "공지 목록을 불러오지 못했습니다.";
     // Fail before the window's first read.
     let (profile, backend, commands) = test_profile(&inbox(&NOTICES), true);
     backend
@@ -177,7 +177,7 @@ async fn a_failed_first_list_read_is_not_an_empty_archive_and_retries(cx: &mut T
         );
         assert!(window.try_find("list-loading").is_none());
         // Nothing was read, so there is no count, not a 0.
-        assert_eq!(heading(window).as_deref(), Some("보관된 공지"));
+        assert_eq!(heading(window).as_deref(), Some("받은 공지"));
         // The failure takes the empty state's place, with its retry.
         let title = window.find("load-error-title");
         assert_eq!(title.role(), Some(Role::Heading));
@@ -193,7 +193,7 @@ async fn a_failed_first_list_read_is_not_an_empty_archive_and_retries(cx: &mut T
     harness.read(cx, |window, _| {
         assert!(window.try_find("list-error").is_none());
         assert!(window.try_find("load-error-title").is_none());
-        assert_eq!(heading(window).as_deref(), Some("보관된 공지 3"));
+        assert_eq!(heading(window).as_deref(), Some("받은 공지 3"));
     });
     assert!(harness.app.calls_for_test(TestCall::ArchiveQuery) > failed);
     harness.finish(cx).await;
@@ -201,7 +201,7 @@ async fn a_failed_first_list_read_is_not_an_empty_archive_and_retries(cx: &mut T
 
 #[gpui_kit::test]
 async fn only_a_failed_page_read_takes_the_empty_states_place(cx: &mut TestAppContext) {
-    let refused = "로컬 검색을 완료하지 못했습니다.";
+    let refused = "공지 목록을 불러오지 못했습니다.";
     let summary = "공지 개수를 확인하지 못했습니다.";
     let (profile, backend, commands) = test_profile(&inbox(&NOTICES), true);
     backend
@@ -229,7 +229,7 @@ async fn only_a_failed_page_read_takes_the_empty_states_place(cx: &mut TestAppCo
         .await;
     harness.read(cx, |window, _| {
         assert!(window.try_find("load-error-title").is_none());
-        assert_eq!(heading(window).as_deref(), Some("보관된 공지"));
+        assert_eq!(heading(window).as_deref(), Some("받은 공지"));
     });
     // The held page read fails too, and takes the empty state's place.
     harness.app.archive().fail_reads_for_test(false, false);
@@ -249,7 +249,7 @@ async fn only_a_failed_page_read_takes_the_empty_states_place(cx: &mut TestAppCo
 
 #[gpui_kit::test]
 async fn a_failed_reread_keeps_the_rows_and_their_count(cx: &mut TestAppContext) {
-    let refused = "로컬 검색을 완료하지 못했습니다.";
+    let refused = "공지 목록을 불러오지 못했습니다.";
     let harness = Harness::open(cx, inbox(&NOTICES)).await;
     harness
         .until(cx, |window, _| row_titles(window) == NOTICES)
@@ -257,14 +257,14 @@ async fn a_failed_reread_keeps_the_rows_and_their_count(cx: &mut TestAppContext)
     harness
         .app
         .fail_for_test(TestCall::ArchiveQuery, Some(refused));
-    harness.read(cx, |window, cx| click(window, "목록 새로고침", cx));
+    harness.read(cx, |window, cx| click(window, "목록 다시 확인", cx));
     harness
         .until(cx, |window, _| window.try_find("list-error").is_some())
         .await;
     harness.read(cx, |window, _| {
         assert_eq!(window.find("list-error").label(), Some(refused));
         assert_eq!(row_titles(window), NOTICES);
-        assert_eq!(heading(window).as_deref(), Some("보관된 공지 3"));
+        assert_eq!(heading(window).as_deref(), Some("받은 공지 3"));
         assert!(window.try_find("load-error-title").is_none());
     });
     harness.app.fail_for_test(TestCall::ArchiveQuery, None);
@@ -302,7 +302,7 @@ async fn saving_admits_one_write_at_a_time_and_announces_it(cx: &mut TestAppCont
 /// Replaces the search field's text with `query` and submits it.
 fn search(harness: &Harness, cx: &mut TestAppContext, query: &str) {
     harness.read(cx, |window, cx| {
-        click(window, "보관된 공지 검색", cx);
+        click(window, "받은 공지 검색", cx);
         window.press("secondary-a", cx);
         window.press("backspace", cx);
         window.input(query, cx);
@@ -539,7 +539,7 @@ async fn a_legacy_inline_image_is_read_once_for_every_place_it_shows(cx: &mut Te
         let images = window.find_all_by_role(Role::Image);
         assert_eq!(images.len(), 2, "{images:?}");
         assert!(value_of(window, "reader-local-status")
-            .is_some_and(|status| status.ends_with("연결된 자료도 모두 저장되어 있습니다.")));
+            .is_some_and(|status| status.ends_with("연결된 자료도 모두 이 기기에 있습니다.")));
     });
     assert_eq!(harness.app.calls_for_test(TestCall::ArchiveLocalImage), 1);
     harness.finish(cx).await;
@@ -678,7 +678,7 @@ async fn a_corrupt_image_stays_listed_offers_repair_and_reports_a_failed_retry(
         assert!(
             value_of(window, "reader-local-status").is_some_and(|status| status.contains("손상"))
         );
-        assert!(shown(window, "로컬 파일 다시 확인"));
+        assert!(shown(window, "파일 다시 확인"));
         assert!(enabled(window, IMAGE_RETRY));
         click_in(window, "page", IMAGE_RETRY, cx);
     });
@@ -702,8 +702,7 @@ async fn a_corrupt_image_stays_listed_offers_repair_and_reports_a_failed_retry(
             .collect();
         assert!(
             rows.iter()
-                .any(|row| row.starts_with("본문.png, 로컬 자료 확인 필요")
-                    && row.ends_with(damaged)),
+                .any(|row| row.starts_with("본문.png, 파일 확인 필요") && row.ends_with(damaged)),
             "{rows:?}"
         );
         assert!(enabled(window, IMAGE_RETRY));
@@ -744,7 +743,7 @@ async fn turning_notices_off_keeps_saved_notices_and_disables_file_retries(
     harness.read(cx, |window, _| {
         assert_eq!(window.find_by_label(IMAGE_RETRY).disabled(), Some(true));
         assert!(value_of(window, "reader-local-status")
-            .is_some_and(|status| status.starts_with("본문은 로컬에 보관되어 있습니다.")));
+            .is_some_and(|status| status.starts_with("본문은 이 기기에 있습니다.")));
     });
     harness.finish(cx).await;
 }
@@ -865,10 +864,10 @@ async fn emptying_a_filtered_trash_names_everything_it_removes(cx: &mut TestAppC
     harness
         .until(cx, |window, _| row_titles(window) == NOTICES[..2])
         .await;
-    harness.read(cx, |window, cx| click_in(window, "page", "게시판 분류", cx));
+    harness.read(cx, |window, cx| click_in(window, "page", "말머리", cx));
     harness
         .until(cx, |window, _| {
-            window.find_by_label("게시판 분류").expanded() == Some(true)
+            window.find_by_label("말머리").expanded() == Some(true)
         })
         .await;
     // The 분류 select lists the categories of the notices in 휴지통 (장학,
@@ -880,7 +879,7 @@ async fn emptying_a_filtered_trash_names_everything_it_removes(cx: &mut TestAppC
         .until(cx, |window, _| row_titles(window) == [NOTICES[1]])
         .await;
     harness.read(cx, |window, _| {
-        assert_eq!(window.find_by_label("게시판 분류").value(), Some("장학"));
+        assert_eq!(window.find_by_label("말머리").value(), Some("장학"));
     });
     harness.read(cx, |window, cx| click(window, "휴지통 비우기", cx));
     harness
@@ -895,7 +894,7 @@ async fn emptying_a_filtered_trash_names_everything_it_removes(cx: &mut TestAppC
         assert_eq!(
             window.find("confirm-announcement").value(),
             Some(
-                "휴지통의 공지 2개를 영구 삭제할까요? 본문, 첨부 자료, AI 결과가 이 기기에서 지워집니다. 학교 사이트에 남아 있어도 다시 가져오지 않습니다."
+                "휴지통의 공지 2개를 영구 삭제할까요? 본문, 첨부 자료, AI 분류 결과가 이 기기에서 지워집니다. 학교 사이트에 남아 있어도 다시 받지 않습니다."
             )
         );
         window.click("cancel", cx);

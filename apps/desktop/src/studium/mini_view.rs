@@ -65,7 +65,7 @@ fn phase(loading: bool, loaded: bool, enabled: bool) -> Phase {
 /// 확인 불가.
 fn seoul_clock(value: Option<&str>, format: ClockFormat) -> String {
     let Some(at) = value.and_then(|at| at.parse::<Timestamp>().ok()) else {
-        return "확인 불가".into();
+        return "확인할 수 없음".into();
     };
     let seoul = clock::KST.to_datetime(at);
     format!(
@@ -438,7 +438,7 @@ impl MiniView {
         cx.notify();
     }
 
-    /// 기본 창 열기 and 미니 창 닫기, each after Studium's check.
+    /// Rhythm 열기 and 미니 창 닫기, each after Studium's check.
     fn window_action(&mut self, close: bool, cx: &mut Context<Self>) {
         if self.busy {
             return;
@@ -575,7 +575,7 @@ impl MiniView {
                         .when(stale(&data.source_time, self.now), |detail| {
                             detail.child(danger(
                                 "mini-stale",
-                                "이전 조회 기준입니다. 현재 빈자리 여부는 다시 확인해 주세요.",
+                                "이전 확인 기준입니다. 현재 빈자리 여부는 다시 확인해 주세요.",
                                 palette,
                             ))
                         })
@@ -591,7 +591,7 @@ impl MiniView {
                                     seoul_clock(Some(&data.source_time), self.clock),
                                 ))
                                 .child(time_row(
-                                    "조회 시각 · 한국시간",
+                                    "확인 시각 · 한국시간",
                                     seoul_clock(
                                         result.and_then(|state| state.checked_at.as_deref()),
                                         self.clock,
@@ -669,7 +669,7 @@ impl MiniView {
                 content.section("mini-automatic-error", danger("mini-automatic-error", error, palette))
             })
             .section("mini-help", help(
-                "창을 열거나 표시를 바꿔도 새로 조회하지 않습니다. 자동 확인 설정은 기본 창에서 바꿀 수 있습니다.",
+                "창을 열거나 표시를 바꿔도 새로 확인하지 않습니다. 자동 확인 설정은 기본 창에서 바꿀 수 있습니다.",
                 palette,
             ))
     }
@@ -708,7 +708,7 @@ impl Render for MiniView {
             .font_features(text::features())
             .id("mini-main")
             .role(Role::Main)
-            .aria_label("Studium 미니 창")
+            .aria_label("열람실 미니 창")
             .track_scroll(&self.scroll)
             .size_full()
             .overflow_y_scroll()
@@ -728,12 +728,12 @@ impl Render for MiniView {
                                 div()
                                     .id("mini-title")
                                     .role(Role::Heading)
-                                    .aria_label("Studium 미니 창")
+                                    .aria_label("열람실 미니 창")
                                     .text_size(px(18.))
                                     .font_weight(fonts::weight(650))
-                                    .child("Studium 미니 창"),
+                                    .child("열람실 미니 창"),
                             )
-                            .child(help("조회한 좌석 현황", palette)),
+                            .child(help("확인한 좌석 현황", palette)),
                     )
                     .when_some(error, |main, error| {
                         let retry = (phase == Phase::Reload).then(|| {
@@ -750,7 +750,7 @@ impl Render for MiniView {
                         "mini-actions-unit",
                         actions()
                             .child(
-                                button("mini-show-main", "기본 창 열기")
+                                button("mini-show-main", "Rhythm 열기")
                                     .disabled(self.busy)
                                     .on_click(
                                         cx.listener(|this, _, _, cx| this.window_action(false, cx)),
@@ -823,7 +823,7 @@ fn summary_row(
         ));
     }
     if old {
-        name.push_str(" · 오래됨 · 이전 조회 기준");
+        name.push_str(" · 오래됨 · 이전 확인 기준");
     }
     div()
         .id(("mini-summary", index))
@@ -857,7 +857,7 @@ fn summary_row(
                             values.child(
                                 div()
                                     .text_color(palette.danger)
-                                    .child("오래됨 · 이전 조회 기준"),
+                                    .child("오래됨 · 이전 확인 기준"),
                             )
                         })
                 }),
@@ -923,8 +923,11 @@ mod tests {
             assert_eq!(seoul_clock(Some(at), ClockFormat::Twelve), twelve);
             assert_eq!(seoul_clock(Some(at), ClockFormat::TwentyFour), twenty_four);
         }
-        assert_eq!(seoul_clock(None, ClockFormat::Twelve), "확인 불가");
-        assert_eq!(seoul_clock(Some("어제"), ClockFormat::Twelve), "확인 불가");
+        assert_eq!(seoul_clock(None, ClockFormat::Twelve), "확인할 수 없음");
+        assert_eq!(
+            seoul_clock(Some("어제"), ClockFormat::Twelve),
+            "확인할 수 없음"
+        );
     }
 
     #[test]

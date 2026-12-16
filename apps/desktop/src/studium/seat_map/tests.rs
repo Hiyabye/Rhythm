@@ -194,7 +194,7 @@ fn layout_issue_prefers_the_source_error_then_numbers_then_geometry() {
     data.seat_numbers = Some(Vec::new());
     assert_eq!(
         layout_issue(&data),
-        Some("이 조회에는 좌석 위치 정보가 없습니다. 번호 목록을 이용해 주세요.")
+        Some("이 확인 결과에는 좌석 위치 정보가 없습니다. 번호 목록을 이용해 주세요.")
     );
     data.layout = Some(SeatLayout {
         width: 0,
@@ -219,19 +219,19 @@ fn summary_and_legend_follow_search_and_freshness() {
     );
     assert_eq!(
         summary(&data, "열람실", Some(false), true),
-        "열람실 · 전체 3석 · 빈 좌석 1석 · 사용 중 2석 · 검색 결과 0개 · 이전 조회 기준"
+        "열람실 · 전체 3석 · 빈 좌석 1석 · 사용 중 2석 · 검색 결과 0개 · 이전 확인 기준"
     );
     assert_eq!(
         summary(&data, "열람실", None, true),
-        "열람실 · 전체 3석 · 빈 좌석 1석 · 사용 중 2석 · 이전 조회 기준"
+        "열람실 · 전체 3석 · 빈 좌석 1석 · 사용 중 2석 · 이전 확인 기준"
     );
-    assert_eq!(legend(false), ["○ 빈 좌석", "× 사용 중", "★ 선호 설정"]);
+    assert_eq!(legend(false), ["○ 빈 좌석", "× 사용 중", "★ 선호 좌석"]);
     assert_eq!(
         legend(true),
         [
             "○ 빈 좌석",
             "× 사용 중",
-            "★ 선호 설정",
+            "★ 선호 좌석",
             "밑줄 검색한 빈 좌석"
         ]
     );
@@ -359,7 +359,7 @@ fn source_clock_uses_korean_month_day_and_seoul_time_with_seconds() {
     );
     assert_eq!(
         source_clock("invalid", ClockFormat::TwentyFour),
-        "확인 불가"
+        "확인할 수 없음"
     );
 }
 

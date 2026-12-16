@@ -608,7 +608,7 @@ pub(super) async fn run_scheduled_task<H: archive::cybercampus::client::Http + '
             }
         }
     };
-    let error = (outcome == ProactiveOutcome::Failure).then_some("정보원 동기화에 실패했습니다.");
+    let error = (outcome == ProactiveOutcome::Failure).then_some("게시판 동기화에 실패했습니다.");
     with_store(store, |store| {
         store
             .proactive_record_task_outcome(&task.task_id, outcome, error)
@@ -698,7 +698,7 @@ async fn cycle(
                         outcome,
                         failures
                             .gt(&0)
-                            .then_some("일부 정보원 동기화가 실패했습니다."),
+                            .then_some("일부 게시판 동기화가 실패했습니다."),
                     )
                     .map(|_| ())
             })?;

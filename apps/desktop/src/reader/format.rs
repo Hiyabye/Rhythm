@@ -59,11 +59,11 @@ pub(crate) fn tenths(bytes: u64, unit: u64) -> String {
 
 pub(crate) fn resource_status(status: &str) -> &'static str {
     match status {
-        "downloaded" => "로컬 저장됨",
-        "pending" => "다운로드 대기",
-        "failed" => "다운로드 실패",
+        "downloaded" => "내려받음",
+        "pending" => "내려받기 대기",
+        "failed" => "내려받기 실패",
         "too_large" => "용량 제한 초과",
-        "unsupported" => "다운로드 미지원",
+        "unsupported" => "내려받을 수 없는 형식",
         _ => "확인 필요",
     }
 }
@@ -163,7 +163,7 @@ mod tests {
         assert_eq!(archive_size(Some(1_310_720)), "1.3 MB");
         assert_eq!(archive_size(Some(1_100_000)), "1.0 MB");
         assert_eq!(archive_size(Some(1024 * 1024 - 1)), "1024.0 KB");
-        assert_eq!(resource_status("downloaded"), "로컬 저장됨");
+        assert_eq!(resource_status("downloaded"), "내려받음");
         assert_eq!(resource_status("too_large"), "용량 제한 초과");
         assert_eq!(resource_status("other"), "확인 필요");
     }

@@ -205,7 +205,7 @@ impl Today {
             .action(
                 Button::new("open-extensions")
                     .outline()
-                    .label("확장 기능 열기")
+                    .label("확장 기능 설정 열기")
                     .child(icon(Name::Arrow).size(px(16.)))
                     .on_click(cx.listener(|_, _: &ClickEvent, _, cx| {
                         cx.emit(TodayEvent::Settings(Pane::Extensions));
@@ -472,7 +472,7 @@ fn personalization_link(cx: &mut Context<Today>) -> Button {
         .small()
         .link()
         .role(Role::Button)
-        .label("관심 분야 설정")
+        .label("관심사 설정 열기")
         .on_click(cx.listener(|_, _: &ClickEvent, _, cx| {
             cx.emit(TodayEvent::Settings(Pane::Personalization));
         }))
@@ -624,7 +624,7 @@ impl Today {
                 pane.section(
                     "week-truncated",
                     footnote(format!(
-                        "오늘 공지가 많아 최근 {PAGE_SIZE}건만 표시합니다. 전체는 받은 소식에서 볼 수 있습니다."
+                        "오늘 공지가 많아 최근 {PAGE_SIZE}개만 표시합니다. 전체는 받은 소식에서 볼 수 있습니다."
                     ), palette),
                 )
             })
@@ -717,7 +717,7 @@ impl Today {
             ),
             DayEntry::More(count) => {
                 let palette = theme::palette(cx);
-                let label = format!("외 {count}건 · 받은 소식에서 모두 보기");
+                let label = format!("외 {count}개 · 받은 소식에서 모두 보기");
                 let note = states::footnote_style(palette)
                     .pl(px(17.))
                     .pr(px(6.))

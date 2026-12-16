@@ -1811,7 +1811,7 @@ fn schema_eleven_upgrade_retries_mislabeled_and_newly_allowed_resources() {
         store
             .connection
             .execute_batch(&format!(
-                "UPDATE resources SET status='too_large',error='파일이 다운로드 크기 제한을 초과했습니다.' WHERE filename='a.png';
+                "UPDATE resources SET status='too_large',error='파일이 내려받기 크기 제한을 넘었습니다.' WHERE filename='a.png';
                  UPDATE resources SET status='unsupported',error='{blocked}' WHERE filename IN ('b.png','d.pdf');
                  UPDATE resources SET status='unsupported',error='안전한 이미지 형식(PNG, JPEG, GIF, WebP)이 아니어서 보관하지 않았습니다.' WHERE filename='c.png';
                  DROP TABLE ai_projectors;

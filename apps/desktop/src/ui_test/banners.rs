@@ -16,7 +16,7 @@ const RESTORE_EXTENSIONS: &str = "RHYTHM_VIEW_TEST_RESTORE_EXTENSIONS";
 const RESTORE_POPULATED: &str = "RHYTHM_VIEW_TEST_RESTORE_POPULATED";
 const RESTORE_ONBOARDED: &str = "RHYTHM_VIEW_TEST_RESTORE_ONBOARDED";
 const SIMPLE_RESTORE: &str = concat!(
-    "공지 1건을 복원하고 무결성을 확인했습니다.",
+    "공지 1개를 복원했습니다.",
     " 이전 데이터는 복구용으로 데이터 폴더에 남아 있습니다.",
 );
 
@@ -214,7 +214,7 @@ async fn restored_harness(cx: &mut TestAppContext, populated: bool) -> Harness {
 async fn restore_report_shows_on_today_and_settings_until_dismissed(cx: &mut TestAppContext) {
     let mut harness = restored_harness(cx, true).await;
     let detail = concat!(
-        "공지 1,000건과 첨부 자료 1개를 복원하고 무결성을 확인했습니다.",
+        "공지 1,000개와 첨부 자료 1개를 복원했습니다.",
         " 백업 당시 내려받지 못한 첨부 자료 1개는 포함되지 않았습니다.",
         " 사용할 수 없는 AI 모델 1개는 다시 설치해 주세요.",
         " 이전 데이터는 복구용으로 데이터 폴더에 남아 있습니다.",
@@ -363,7 +363,7 @@ async fn review_context_sync_completion_reloads_today_picks_and_week(cx: &mut Te
         .until(cx, |window, _| {
             shown(window, "동기화 전 공지 5 관심 없어요")
                 && window
-                    .try_find("외 1건 · 받은 소식에서 모두 보기")
+                    .try_find("외 1개 · 받은 소식에서 모두 보기")
                     .is_some()
         })
         .await;
@@ -376,7 +376,7 @@ async fn review_context_sync_completion_reloads_today_picks_and_week(cx: &mut Te
             harness.read(cx, |window, _| {
                 shown(window, "동기화로 받은 공지 관심 없어요")
                     && window
-                        .try_find("외 2건 · 받은 소식에서 모두 보기")
+                        .try_find("외 2개 · 받은 소식에서 모두 보기")
                         .is_some()
             })
         },

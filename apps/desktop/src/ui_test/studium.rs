@@ -23,7 +23,7 @@ const PA: &str = "/SEAT/roomview5.asp?room_no=11";
 const START: &str = "지금 확인";
 const CANCEL: &str = "확인 취소";
 const AUTOMATIC: &str = "자동 확인 시작";
-const PAUSE: &str = "자동 확인 일시정지";
+const PAUSE: &str = "자동 확인 일시 중지";
 
 struct Gate {
     entered: AtomicBool,

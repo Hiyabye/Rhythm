@@ -27,7 +27,7 @@ const DEFAULT_ZOOM: u16 = 100;
 
 const MAP_HELP: &str = "번호의 상대 위치만 보여 줍니다. 실제 좌석 크기나 모양, 벽, 문은 나타내지 않습니다. 번호 목록도 함께 볼 수 있습니다.";
 const SCROLL_HELP: &str =
-    "배치도를 선택하고 방향키나 스크롤로 이동합니다. 좌석을 누르면 선호 좌석 번호에 넣거나 뺍니다. 확대, 이동, 검색은 새로 조회하지 않습니다.";
+    "배치도를 선택하고 방향키나 스크롤로 이동합니다. 좌석을 누르면 선호 좌석 번호에 넣거나 뺍니다. 확대, 이동, 검색은 새로 확인하지 않습니다.";
 /// How far from a seat's marker-and-number centre a click still picks it,
 /// in source pixels.
 const HIT_RADIUS: f32 = 16.;
@@ -165,7 +165,7 @@ fn layout_issue(data: &SeatData) -> Option<&str> {
         return Some("좌석 번호와 위치를 확인하지 못했습니다. 빈 좌석 수만 참고해 주세요.");
     }
     let Some(layout) = &data.layout else {
-        return Some("이 조회에는 좌석 위치 정보가 없습니다. 번호 목록을 이용해 주세요.");
+        return Some("이 확인 결과에는 좌석 위치 정보가 없습니다. 번호 목록을 이용해 주세요.");
     };
     (!valid_layout(layout, data.total))
         .then_some("좌석 위치를 확인하지 못했습니다. 번호 목록을 이용해 주세요.")
@@ -184,7 +184,7 @@ fn summary(data: &SeatData, room: &str, matches: Option<bool>, stale: bool) -> S
         });
     }
     if stale {
-        line.push_str(" · 이전 조회 기준");
+        line.push_str(" · 이전 확인 기준");
     }
     line
 }
@@ -193,7 +193,7 @@ fn legend(search: bool) -> &'static [&'static str] {
     let labels = &[
         "○ 빈 좌석",
         "× 사용 중",
-        "★ 선호 설정",
+        "★ 선호 좌석",
         "밑줄 검색한 빈 좌석",
     ];
     &labels[..if search { 4 } else { 3 }]
@@ -201,7 +201,7 @@ fn legend(search: bool) -> &'static [&'static str] {
 
 fn source_clock(value: &str, format: ClockFormat) -> String {
     let Ok(at) = value.parse::<Timestamp>() else {
-        return "확인 불가".into();
+        return "확인할 수 없음".into();
     };
     let seoul = clock::KST.to_datetime(at);
     format!(
@@ -525,7 +525,7 @@ impl Render for SeatMap {
                 .when(self.stale, |content| {
                     content.child(warning(
                         "studium-map-stale",
-                        "이전 조회의 위치와 상태입니다. 현재 빈자리 여부는 확인되지 않았습니다.",
+                        "이전 확인의 위치와 상태입니다. 현재 빈자리 여부는 확인되지 않았습니다.",
                         &palette,
                     ))
                 })

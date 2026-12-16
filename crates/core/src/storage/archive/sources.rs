@@ -110,7 +110,7 @@ impl Store {
         definitions: &[SourceDefinition],
     ) -> Result<Vec<SourceInfo>, String> {
         if !valid_id(extension_id) {
-            return Err("확장 정보원 정의를 확인해 주세요.".into());
+            return Err("확장 기능의 게시판 정의를 확인해 주세요.".into());
         }
         let transaction = self
             .connection
@@ -130,7 +130,7 @@ impl Store {
                 || definition.name.trim().is_empty()
                 || !public_url(&definition.url)
             {
-                return Err("정보원 정의를 확인해 주세요.".into());
+                return Err("게시판 정의를 확인해 주세요.".into());
             }
             transaction.execute("INSERT INTO sources(id,name,organization,description,url,family,supported,group_id) VALUES(?1,?2,?3,?4,?5,?6,?7,?8) ON CONFLICT(id) DO UPDATE SET name=excluded.name,organization=excluded.organization,description=excluded.description,url=excluded.url,family=excluded.family,supported=excluded.supported,group_id=excluded.group_id",params![definition.id,definition.name,definition.organization,definition.description,definition.url,definition.family,definition.supported,definition.group]).map_err(|e|e.to_string())?;
             transaction
@@ -294,7 +294,7 @@ impl Store {
                 [id],
                 source_row,
             )
-            .map_err(|_| "등록된 정보원을 찾을 수 없습니다.".into())
+            .map_err(|_| "등록된 게시판을 찾을 수 없습니다.".into())
     }
     /// Whether the extension that owns a source is on. A source that no
     /// extension maps never syncs.
@@ -312,7 +312,7 @@ impl Store {
     pub fn subscribe(&self, id: &str, subscribed: bool) -> Result<(), String> {
         let source = self.source(id)?;
         if subscribed && !source.definition.supported {
-            return Err("아직 지원하지 않는 정보원입니다.".into());
+            return Err("아직 지원하지 않는 게시판입니다.".into());
         }
         let off: bool = self
             .connection

@@ -196,7 +196,7 @@ fn classifier(state: &'static str, processed: u64) -> classification::Status {
 #[test]
 fn model_states_read_in_korean() {
     let cases = [
-        ("pending", "다운로드 대기"),
+        ("pending", "내려받기 대기"),
         ("downloading", "내려받는 중"),
         ("verifying", "파일 확인 중"),
         ("installed", "설치됨"),
@@ -253,15 +253,15 @@ fn the_status_line_counts_this_run() {
     let installed = model("e5", "embedding", "installed", "managed");
     assert_eq!(
         status_detail(Some(&installed), true, &classifier("waiting", 1)),
-        "분류할 공지를 기다리는 중 · 이번 실행에서 1건"
+        "분류할 공지를 기다리는 중 · 이번 실행에서 1개"
     );
     assert_eq!(
         status_detail(Some(&installed), true, &classifier("idle", 12_345)),
-        "대기 중 · 이번 실행에서 12,345건"
+        "대기 중 · 이번 실행에서 12,345개"
     );
     assert_eq!(
         status_detail(None, true, &classifier("idle", 3)),
-        "설치하지 않음 · 이번 실행에서 3건"
+        "설치하지 않음 · 이번 실행에서 3개"
     );
 }
 
@@ -425,7 +425,7 @@ fn model_lines_carry_sizes_and_origin() {
     assert_eq!(download_line(&unknown), "150.0 MB / 0 B");
     assert_eq!(
         offer_line(&entry),
-        "다운로드 609.5 MB · 메모리 약 2048.0 MB"
+        "내려받기 609.5 MB · 메모리 약 2048.0 MB"
     );
 }
 

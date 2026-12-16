@@ -74,7 +74,7 @@ pub(super) fn suppression_reason(
     score: Option<&crate::storage::personalization::PersonalizationNotificationScore>,
 ) -> Option<String> {
     if !source_active {
-        return Some("정보원 구독 또는 확장 기능이 꺼져 있습니다.".to_string());
+        return Some("게시판 구독 또는 확장 기능이 꺼져 있습니다.".to_string());
     }
     if score.is_some_and(|score| eligible(sensitivity, score)) {
         return None;
@@ -164,13 +164,13 @@ pub(super) fn digest_text(items: &[DeliveryItem]) -> Option<(String, String)> {
     let title = if items.len() == 1 {
         "새 소식이 도착했습니다".to_string()
     } else {
-        format!("새 소식 {}건", items.len())
+        format!("새 소식 {}개", items.len())
     };
     let body = if items.len() == 1 {
         format!("{} · {}", first.source_name, first.title)
     } else {
         format!(
-            "{} · {} 외 {}건의 새 소식이 있습니다.",
+            "{} · {} 외 {}개의 새 소식이 있습니다.",
             first.source_name,
             first.title,
             items.len() - 1

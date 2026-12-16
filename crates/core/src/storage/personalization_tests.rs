@@ -718,7 +718,7 @@ fn profile_and_interests_change_ranking_with_grounded_reasons() {
     assert!(scholarship.items[0]
         .reasons
         .iter()
-        .any(|reason| reason.contains("관심 분야 ‘장학’")));
+        .any(|reason| reason.contains("관심사 ‘장학’")));
 
     store.personalization_reset().unwrap();
     save_interest(&store, "AI", 5);
@@ -727,7 +727,7 @@ fn profile_and_interests_change_ranking_with_grounded_reasons() {
     assert!(artificial_intelligence.items[0]
         .reasons
         .iter()
-        .any(|reason| reason.contains("관심 분야 ‘AI’")));
+        .any(|reason| reason.contains("관심사 ‘AI’")));
     assert!(artificial_intelligence.items[0]
         .item
         .title
@@ -753,7 +753,7 @@ fn ranking_uses_full_indexed_body_beyond_the_display_snippet() {
     assert!(recommendations.items[0]
         .reasons
         .iter()
-        .any(|reason| reason.contains("관심 분야 ‘분산 시스템’")));
+        .any(|reason| reason.contains("관심사 ‘분산 시스템’")));
     assert!(!recommendations.items[0]
         .item
         .snippet
@@ -784,7 +784,7 @@ fn an_english_interest_matches_whole_words_only_in_the_indexed_body() {
                     && item
                         .reasons
                         .iter()
-                        .any(|reason| reason.contains(&format!("관심 분야 ‘{name}’")))
+                        .any(|reason| reason.contains(&format!("관심사 ‘{name}’")))
             })
     };
     // Past the snippet, so only the index probe can see it.
@@ -834,7 +834,7 @@ fn a_term_spelled_differently_twice_still_matches_the_indexed_body() {
     assert!(item
         .reasons
         .iter()
-        .any(|reason| reason.contains("관심 분야 ‘AI’")));
+        .any(|reason| reason.contains("관심사 ‘AI’")));
     assert!(
         item.reasons
             .iter()
@@ -878,7 +878,7 @@ fn short_interest_terms_retrieve_old_documents_outside_recent_candidates() {
     assert!(match_item
         .reasons
         .iter()
-        .any(|reason| reason.contains("관심 분야 ‘ML’")));
+        .any(|reason| reason.contains("관심사 ‘ML’")));
 }
 #[test]
 fn explicit_lower_interest_topics_reduce_relevance_and_can_be_corrected() {
@@ -929,7 +929,7 @@ fn korean_english_interest_aliases_match_notice_terms() {
     assert!(english_notice
         .reasons
         .iter()
-        .any(|reason| reason.contains("관심 분야 ‘장학’")));
+        .any(|reason| reason.contains("관심사 ‘장학’")));
 
     store.personalization_reset().unwrap();
     store.connection.execute(
@@ -950,7 +950,7 @@ fn korean_english_interest_aliases_match_notice_terms() {
     assert!(english_notice
         .reasons
         .iter()
-        .any(|reason| reason.contains("관심 분야 ‘분산 시스템’")));
+        .any(|reason| reason.contains("관심사 ‘분산 시스템’")));
 }
 #[test]
 fn explicit_priority_outranks_a_weak_learned_interest() {
@@ -1066,7 +1066,7 @@ fn unsubscribed_sources_are_not_recommended() {
     assert!(organization_match.items[0]
         .reasons
         .iter()
-        .any(|reason| reason.contains("관심 분야 ‘연구소’")));
+        .any(|reason| reason.contains("관심사 ‘연구소’")));
 }
 
 #[test]
@@ -1124,7 +1124,7 @@ fn publication_freshness_collection_recency_and_backfill_are_distinct() {
     assert!(recommendations.items[2]
         .reasons
         .iter()
-        .any(|reason| reason == "최근 보관된 오래된 공지"));
+        .any(|reason| reason == "최근에 받은 오래된 공지"));
 }
 #[test]
 fn recently_updated_historical_documents_are_bounded_candidates() {
@@ -1650,7 +1650,7 @@ fn short_korean_interest_finds_old_category_matches_outside_recent_candidates() 
     assert!(recommendations.items[0]
         .reasons
         .iter()
-        .any(|reason| reason.contains("관심 분야 ‘장학’")));
+        .any(|reason| reason.contains("관심사 ‘장학’")));
 }
 
 #[test]
@@ -1695,7 +1695,7 @@ fn notification_score_outlives_recommendation_limits_and_reuses_ranking_reasons(
     assert_eq!(unmatched_by_limit.score, 24);
     assert_eq!(
         unmatched_by_limit.reasons,
-        vec!["관심 분야 ‘장학’에 맞는 공지".to_string()]
+        vec!["관심사 ‘장학’에 맞는 공지".to_string()]
     );
 
     // The same document scored by both paths keeps identical score-bearing
@@ -1770,7 +1770,7 @@ fn notification_score_exposes_interest_and_feedback_state() {
     assert_eq!(matched.score, 24);
     assert_eq!(
         matched.reasons,
-        vec!["관심 분야 ‘장학’에 맞는 공지".to_string()]
+        vec!["관심사 ‘장학’에 맞는 공지".to_string()]
     );
     assert_eq!(matched.positive_interest_matches, vec!["장학"]);
     assert!(matched.explicit_interest_match);

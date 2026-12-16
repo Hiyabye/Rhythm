@@ -181,7 +181,7 @@ impl PersonalizationPane {
                         .text_size(px(13.))
                         .font_weight(fonts::weight(650))
                         .text_color(palette.text),
-                    format!("학습된 관심사 · 근거 {}건", interest.evidence_count),
+                    format!("학습된 관심사 · 근거 {}개", interest.evidence_count),
                 ))
                 .when_some(interest.evidence_summary.clone(), |body, summary| {
                     body.child(a11y::text_node(div(), summary))
@@ -398,14 +398,14 @@ impl PersonalizationPane {
                     ),
             )
             .row(
-                Row::new("개인화 초기화").control(
+                Row::new("관심사 초기화").control(
                     Button::new("personalization-reset")
                         .track_focus(&self.reset_focus)
                         .outline()
                         .small()
                         .label("초기화")
                         .text_color(palette.danger)
-                        .accessibility_label("개인화 데이터 초기화")
+                        .accessibility_label("관심사 데이터 초기화")
                         .disabled(self.busy)
                         .on_click(
                             cx.listener(|this, _: &ClickEvent, window, cx| this.reset(window, cx)),
@@ -468,8 +468,8 @@ impl Render for PersonalizationPane {
                 .section(
                     "personalization-interests-title",
                     group_heading(
-                        "관심 분야",
-                        Some(Hint::new("관심 분야", INTERESTS_HINT)),
+                        "관심사",
+                        Some(Hint::new("관심사", INTERESTS_HINT)),
                         Some(&self.interests_heading),
                     ),
                 )

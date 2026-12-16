@@ -87,7 +87,7 @@ impl Calendar {
                             .outline()
                             .label("내보내기")
                             .tooltip(
-                                "완료하지 않은 할 일과 남은 eClass 마감을 .ics 파일로 저장합니다.",
+                                "완료하지 않은 할 일과 남은 사이버캠퍼스 마감을 .ics 파일로 저장합니다.",
                             )
                             .disabled(self.busy())
                             .on_click(cx.listener(|this, _, _, cx| this.export(cx))),
@@ -136,7 +136,7 @@ impl Calendar {
                 if self.notices {
                     "학교가 게시한 학사 일정을 표시합니다."
                 } else {
-                    "학사 일정은 서강 공지 확장 기능이 켜져 있을 때 받습니다. 지금 보이는 일정은 마지막으로 받은 것입니다."
+                    "학사 일정은 서강대학교 공지가 켜져 있을 때 받습니다. 지금 보이는 일정은 마지막으로 받은 것입니다."
                 }.into(),
             ),
         ].map(|(layer, label, checked, note)| {

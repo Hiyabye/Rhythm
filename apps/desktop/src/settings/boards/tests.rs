@@ -244,7 +244,7 @@ fn group_counts_and_labels_count_effective_subscriptions() {
     groups[0].enabled = false;
     let refs: Vec<&SourceInfo> = sources.iter().collect();
     let tree = nodes(&groups, &refs, None);
-    assert_eq!(group_count(&tree[0]), "꺼짐 · 게시판 3개");
+    assert_eq!(group_count(&tree[0]), "꺼짐 · 3개");
 }
 
 fn status(mode: Option<SyncMode>, active: &[(&str, SyncMode, u32)]) -> SyncStatus {
@@ -274,7 +274,7 @@ fn the_running_label_names_the_board_and_page() {
             &status(None, &[("cybercampus", SyncMode::Refresh, 3)]),
             &sources
         ),
-        "새로고침 준비 중 · 사이버캠퍼스 · 3쪽"
+        "다시 받을 준비 중 · 사이버캠퍼스 · 3쪽"
     );
     assert_eq!(
         running_label(
@@ -343,7 +343,7 @@ fn feed_labels_cover_health_and_history() {
 #[test]
 fn history_labels_follow_the_collection() {
     let mut source = cybercampus();
-    assert_eq!(history_label(&source), "아직 가져오지 않음");
+    assert_eq!(history_label(&source), "아직 받지 않음");
     source.last_attempt = Some("2026-11-20 03:00:00".into());
     source.next_page = 4;
     assert_eq!(history_label(&source), "이전 공지 4쪽부터 이어받기");
@@ -355,7 +355,7 @@ fn history_labels_follow_the_collection() {
 fn source_statuses_read_in_korean() {
     for (status, label) in [
         (SourceStatus::Idle, "대기"),
-        (SourceStatus::Running, "수집 중"),
+        (SourceStatus::Running, "가져오는 중"),
         (SourceStatus::Completed, "완료"),
         (SourceStatus::Failed, "오류"),
         (SourceStatus::Cancelled, "취소됨"),
@@ -391,15 +391,15 @@ fn feedback_texts_name_the_board() {
     let own = cybercampus();
     assert_eq!(
         subscribe_feedback(&own, false, true),
-        "사이버캠퍼스 구독을 해제했습니다. 보관한 공지는 남습니다."
+        "사이버캠퍼스 구독을 해제했습니다. 받은 공지는 남습니다."
     );
     assert_eq!(
         subscribe_feedback(&own, true, true),
-        "사이버캠퍼스 구독을 시작했습니다. 지금 작업이 끝난 뒤 새로고침하면 가져옵니다."
+        "사이버캠퍼스 구독을 시작했습니다. 진행 중인 작업이 끝난 뒤 지금 받기를 누르면 가져옵니다."
     );
     assert_eq!(
         subscribe_feedback(&own, true, false),
-        "사이버캠퍼스 구독을 시작했습니다. 새로고침하면 가져옵니다."
+        "사이버캠퍼스 구독을 시작했습니다. 지금 받기를 누르면 가져옵니다."
     );
     assert_eq!(
         group_feedback("공과대학", true),

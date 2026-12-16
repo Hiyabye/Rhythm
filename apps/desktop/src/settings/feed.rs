@@ -110,7 +110,7 @@ fn notes(feed: &FeedStatus) -> Option<Notes<'_>> {
 
 fn stale_line(feed: &FeedStatus, clock: ClockFormat) -> String {
     format!(
-        "서버의 공지 피드가 {} 이후 갱신되지 않았습니다.",
+        "{} 이후 새 공지가 들어오지 않았습니다.",
         clock::archive_date(feed.generated_at.as_deref(), Some(clock))
     )
 }
@@ -364,7 +364,7 @@ impl Render for FeedPane {
         div()
             .id("feed-settings")
             .role(Role::Group)
-            .aria_label("공지 피드")
+            .aria_label("공지 받기")
             .v_flex()
             .mb(px(20.))
             .section(
@@ -381,10 +381,10 @@ impl Render for FeedPane {
                             .id("feed-settings-title")
                             .role(Role::Heading)
                             .aria_level(3)
-                            .aria_label("공지 피드")
+                            .aria_label("공지 받기")
                             .text_size(px(13.))
                             .font_weight(fonts::weight(650))
-                            .child("공지 피드"),
+                            .child("공지 받기"),
                     )
                     .child(
                         Button::new("feed-sync")
@@ -395,7 +395,7 @@ impl Render for FeedPane {
                             // The only way this pane starts a sync.
                             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.sync(cx))),
                     )
-                    .child(Hint::new("공지 피드", HINT))
+                    .child(Hint::new("공지 받기", HINT))
                     .child(
                         // `.feed-state`
                         div()
@@ -575,7 +575,7 @@ mod tests {
     fn the_stale_line_names_the_feed_date() {
         assert_eq!(
             stale_line(&feed(), ClockFormat::Twelve),
-            "서버의 공지 피드가 기록 없음 이후 갱신되지 않았습니다."
+            "기록 없음 이후 새 공지가 들어오지 않았습니다."
         );
     }
 }

@@ -126,7 +126,7 @@ fn extension_groups(extensions: &[ExtensionInfo]) -> [(&'static str, Vec<&Extens
                 .any(|(id, _)| *id == extension.id)
     };
     [
-        ("정보원", extensions.iter().filter(source).collect()),
+        ("받아 볼 소식", extensions.iter().filter(source).collect()),
         (
             "기능",
             extensions
@@ -557,7 +557,7 @@ mod tests {
         let ids = |members: Vec<&ExtensionInfo>| -> Vec<&str> {
             members.into_iter().map(|extension| extension.id).collect()
         };
-        assert_eq!(sources_title, "정보원");
+        assert_eq!(sources_title, "받아 볼 소식");
         assert_eq!(ids(sources), ["sogang_notices", "cybercampus", "email"]);
         assert_eq!(features_title, "기능");
         assert_eq!(ids(features), ["search", "ai", "proactive"]);

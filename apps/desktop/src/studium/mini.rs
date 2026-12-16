@@ -384,7 +384,7 @@ fn finish_open(opened: Result<Opened>, cx: &mut App) -> Result<(), String> {
     let window = match opened {
         Ok((window, _)) => window,
         Err(error) => {
-            eprintln!("Studium: 미니 창을 만들지 못했습니다: {error:#}");
+            eprintln!("열람실: 미니 창을 만들지 못했습니다: {error:#}");
             rollback(generation, cx);
             return Err("미니 창을 만들지 못했습니다.".into());
         }
@@ -518,7 +518,7 @@ fn save_geometry(views: &Views, ticket: Ticket, window: &Window, frame: Size<Pix
     // Store, then window state: the order `capture_close` takes them in.
     if views.windows().is_ok_and(|state| state.matches(ticket)) {
         if let Err(error) = store.studium_save_mini_geometry(&geometry) {
-            eprintln!("Studium: 미니 창 위치 저장 실패: {error}");
+            eprintln!("열람실: 미니 창 위치 저장 실패: {error}");
         }
     }
 }
@@ -533,7 +533,7 @@ pub(crate) fn set_on_top(window: &Window, on_top: bool, cx: &mut App) -> Result<
         return Err("미니 창이 열려 있지 않습니다.".into());
     }
     crate::window_level::set_always_on_top(window, on_top).map_err(|error| {
-        eprintln!("Studium: 항상 위 표시 실패: {error}");
+        eprintln!("열람실: 항상 위 표시 실패: {error}");
         "항상 위 표시를 바꾸지 못했습니다.".to_string()
     })?;
     views.windows()?.set_on_top(on_top);

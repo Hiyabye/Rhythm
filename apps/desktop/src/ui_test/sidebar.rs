@@ -146,10 +146,7 @@ async fn icon_sidebar_preserves_entry_semantics_and_keyboard_navigation(cx: &mut
         assert_eq!(today.top() - sidebar.top(), px(48.));
         assert_eq!(today.left() - sidebar.left(), px(8.));
         assert_eq!(sidebar.bottom() - settings.bottom(), px(12.));
-        assert_eq!(
-            window.find("sync-line").label(),
-            Some("아직 가져온 적 없음")
-        );
+        assert_eq!(window.find("sync-line").label(), Some("아직 받지 않음"));
         assert!(focused(window.find("skip-link")));
     });
     for (label, description, _) in &wide {

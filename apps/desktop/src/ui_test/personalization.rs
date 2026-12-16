@@ -46,7 +46,7 @@ async fn an_explicit_interest_survives_reopening_the_settings_pane(cx: &mut Test
         .until(cx, |window, _| shown(window, "연구 관심 수정"))
         .await;
     harness.read(cx, |window, cx| click(window, "일반", cx));
-    harness.read(cx, |window, cx| click(window, "개인화", cx));
+    harness.read(cx, |window, cx| click(window, "관심사", cx));
     harness
         .until(cx, |window, _| shown(window, "연구 관심 수정"))
         .await;
@@ -135,7 +135,7 @@ async fn reset_requires_confirmation_and_clears_interests_and_the_draft(cx: &mut
     harness.read(cx, |window, cx| {
         click_in(window, "page", "관심 주제 추가", cx);
         window.input("미저장 주제", cx);
-        click_in(window, "page", "개인화 데이터 초기화", cx);
+        click_in(window, "page", "관심사 데이터 초기화", cx);
     });
     harness
         .until(cx, |window, _| window.try_find("cancel").is_some())
@@ -150,7 +150,7 @@ async fn reset_requires_confirmation_and_clears_interests_and_the_draft(cx: &mut
     });
     harness
         .until(cx, |window, _| {
-            window.try_find("cancel").is_none() && enabled(window, "개인화 데이터 초기화")
+            window.try_find("cancel").is_none() && enabled(window, "관심사 데이터 초기화")
         })
         .await;
     harness.read(cx, |window, cx| {
@@ -159,7 +159,7 @@ async fn reset_requires_confirmation_and_clears_interests_and_the_draft(cx: &mut
             window.find_by_label("관심 주제 추가").value(),
             Some("미저장 주제")
         );
-        click_in(window, "page", "개인화 데이터 초기화", cx);
+        click_in(window, "page", "관심사 데이터 초기화", cx);
     });
     harness
         .until(cx, |window, _| window.try_find("ok").is_some())

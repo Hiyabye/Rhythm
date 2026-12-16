@@ -173,7 +173,7 @@ pub(crate) fn heading(page: Page, query: &str) -> &'static str {
         Page::Bookmark => "저장한 공지",
         Page::Opportunities => "기회 공지",
         _ if !query.is_empty() => "검색 결과",
-        _ => "보관된 공지",
+        _ => "받은 공지",
     }
 }
 
@@ -187,7 +187,7 @@ pub(crate) fn empty_text(
     if filtered {
         return (
             "조건에 맞는 공지가 없습니다",
-            "검색어나 필터를 바꿔 보세요. 보관한 공지만 검색하므로 인터넷 연결은 필요하지 않습니다.",
+            "검색어나 필터를 바꿔 보세요. 이 기기에 받은 공지만 검색하므로 인터넷 연결은 필요하지 않습니다.",
         );
     }
     match page {
@@ -208,8 +208,8 @@ pub(crate) fn empty_text(
             "공모전·대회, 인턴·채용, 교육·프로그램, 행사·활동으로 분류된 공지가 여기에 모입니다. 마감이 지난 공지는 마감 지난 공지도 보기를 켜면 볼 수 있습니다.",
         ),
         _ => (
-            "아직 보관된 공지가 없습니다",
-            "설정에서 정보원을 구독하고 공개된 공지를 가져오세요. 보관한 본문은 오프라인에서도 읽을 수 있습니다.",
+            "아직 받은 공지가 없습니다",
+            "받아 볼 게시판을 고르면 공지가 여기에 모입니다. 받은 본문은 오프라인에서도 읽을 수 있습니다.",
         ),
     }
 }
@@ -232,7 +232,7 @@ pub(crate) fn count(value: u64) -> String {
 pub(crate) fn read_state(is_read: bool, hidden_unread: usize) -> String {
     let state = if is_read { "읽음" } else { "읽지 않음" };
     if hidden_unread > 0 {
-        format!("{state}, 접힌 같은 공지 {hidden_unread}건 읽지 않음")
+        format!("{state}, 접힌 같은 공지 {hidden_unread}개 읽지 않음")
     } else {
         state.to_owned()
     }
@@ -258,7 +258,7 @@ mod tests {
     fn read_state_names_the_dot_and_hidden_copies() {
         assert_eq!(read_state(true, 0), "읽음");
         assert_eq!(read_state(false, 0), "읽지 않음");
-        assert_eq!(read_state(true, 2), "읽음, 접힌 같은 공지 2건 읽지 않음");
+        assert_eq!(read_state(true, 2), "읽음, 접힌 같은 공지 2개 읽지 않음");
     }
 
     fn at(day: &str, time: Option<&str>, closed: bool) -> ItemDeadline {

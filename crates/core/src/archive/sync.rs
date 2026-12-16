@@ -391,13 +391,13 @@ impl Controller {
                 ids.as_ref()
                     .is_none_or(|ids| ids.contains(&source.definition.id))
             }) else {
-                return Err("동기화할 정보원을 구독해 주세요.".into());
+                return Err("동기화할 게시판을 구독해 주세요.".into());
             };
             if ids
                 .as_ref()
                 .is_some_and(|ids| ids.iter().any(|id| id != &source.definition.id))
             {
-                return Err("지원되는 구독 정보원을 선택해 주세요.".into());
+                return Err("구독한 게시판 중 지원되는 것을 선택해 주세요.".into());
             }
             self.reserve_task(task_id, crate::extensions::CYBERCAMPUS)?;
             Ok(source)
@@ -442,7 +442,7 @@ impl Controller {
                 eprintln!("Archive: 오래된 공지를 휴지통으로 옮기지 못했습니다: {error}");
             }
             let message = match &outcome {
-                Ok(()) => "동기화 작업이 끝났습니다. 정보원별 결과를 확인해 주세요.".into(),
+                Ok(()) => "동기화 작업이 끝났습니다. 게시판별 결과를 확인해 주세요.".into(),
                 Err(error) => error.clone(),
             };
             end.finish(Some(outcome), message);
@@ -541,7 +541,7 @@ impl Controller {
             end.finish(
                 None,
                 result
-                    .map(|_| "첨부 자료 다운로드가 끝났습니다. 저장 상태를 확인해 주세요.".into())
+                    .map(|_| "첨부 자료 내려받기가 끝났습니다. 저장 상태를 확인해 주세요.".into())
                     .unwrap_or_else(|e| e),
             );
         });

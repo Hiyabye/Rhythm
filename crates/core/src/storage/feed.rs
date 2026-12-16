@@ -178,9 +178,9 @@ impl Store {
     ) -> Result<Applied, String> {
         let cursor = self
             .feed_cursor()?
-            .ok_or("피드를 처음 받을 때는 스냅샷이 필요합니다.")?;
+            .ok_or("공지를 처음 받을 때는 전체 목록이 필요합니다.")?;
         if cursor + 1 < from_seq || cursor >= to_seq {
-            return Err("받은 피드가 마지막으로 반영한 내용과 이어지지 않습니다.".into());
+            return Err("받은 공지 목록이 마지막으로 반영한 내용과 이어지지 않습니다.".into());
         }
         let vectors = chunks(vectors)?;
         let transaction = self
@@ -335,7 +335,7 @@ impl Store {
         // recompute catches up, as after a purge from 휴지통.
         if applied.removed > 0 {
             if let Err(error) = self.refresh_learned() {
-                eprintln!("Feed: 개인화 학습 결과를 다시 계산하지 못했습니다: {error}");
+                eprintln!("Feed: 관심사 학습 결과를 다시 계산하지 못했습니다: {error}");
             }
         }
         Ok(applied)

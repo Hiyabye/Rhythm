@@ -513,7 +513,7 @@ fn create_cancellable(
         if let Some((expected_bytes, expected_hash)) = expected {
             if bytes != *expected_bytes || &sha256 != expected_hash {
                 return Err(format!(
-                    "보관된 첨부 자료가 데이터베이스와 일치하지 않습니다: {name}"
+                    "받은 첨부 자료가 데이터베이스와 일치하지 않습니다: {name}"
                 ));
             }
             resource_bytes += bytes;
@@ -669,7 +669,7 @@ fn verify_zip<R: Read + io::Seek>(
             }
         }
         if copied != entry.bytes || crate::sha256_hex(hash.finalize()) != entry.sha256 {
-            return Err(format!("백업 파일 무결성 확인 실패: {}", entry.path));
+            return Err(format!("백업 파일 확인 실패: {}", entry.path));
         }
         if let Some(out) = output {
             out.sync_all()

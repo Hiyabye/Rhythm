@@ -281,7 +281,7 @@ pub(super) fn stale(source: &str, now: Timestamp) -> bool {
 
 pub(super) fn seoul_time(value: Option<&str>, format: ClockFormat) -> String {
     let Some(at) = value.and_then(|at| at.parse::<Timestamp>().ok()) else {
-        return "확인 불가".into();
+        return "확인할 수 없음".into();
     };
     let seoul = clock::KST.to_datetime(at);
     format!(
@@ -308,7 +308,7 @@ pub(super) fn studium_state_label(value: Option<&RoomState>) -> String {
                 format!("빈 좌석 {}석", remaining())
             }
         }
-        Some(RoomStatus::CountOnly) => format!("빈 좌석 {}석 · 번호 확인 불가", remaining()),
+        Some(RoomStatus::CountOnly) => format!("빈 좌석 {}석 · 번호 확인 안 됨", remaining()),
         Some(RoomStatus::Loading) => "확인 중".into(),
         Some(RoomStatus::Failed) => "확인 실패".into(),
         Some(RoomStatus::Cancelled) => "확인 취소됨".into(),
@@ -357,7 +357,7 @@ pub(super) fn cycle_status(value: &Snapshot, notice: &str) -> String {
         (RoomStatus::CountOnly, "수만 확인"),
         (RoomStatus::Failed, "확인 실패"),
         (RoomStatus::Cancelled, "확인 취소"),
-        (RoomStatus::NotChecked, "미조회"),
+        (RoomStatus::NotChecked, "아직 확인하지 않음"),
     ]
     .into_iter()
     .filter_map(|(status, label)| {
@@ -404,7 +404,7 @@ pub(super) fn favorite_availability(
         return "선호 좌석을 저장하면 확인된 빈 번호를 ★로 강조합니다.".into();
     }
     let Some(data) = result else {
-        return "현재 조회로 선호 좌석의 빈자리 여부를 확인하지 못했습니다.".into();
+        return "이번 확인에서 선호 좌석의 빈자리 여부를 알지 못했습니다.".into();
     };
     let Some(numbers) = &data.seat_numbers else {
         return "번호를 확인하지 못해 선호 좌석의 빈자리 여부를 알 수 없습니다.".into();
@@ -420,11 +420,11 @@ pub(super) fn favorite_availability(
         } else {
             format!("{}번", join_numbers(&available))
         };
-        format!("이전 조회 기준 빈 선호 좌석: {label}. 현재 빈자리 여부는 확인되지 않았습니다.")
+        format!("이전 확인 기준 빈 선호 좌석: {label}. 현재 빈자리 여부는 확인되지 않았습니다.")
     } else if available.is_empty() {
-        "이번 조회에서 빈 선호 좌석이 없습니다.".into()
+        "이번 확인에서 빈 선호 좌석이 없습니다.".into()
     } else {
-        format!("이번 조회에서 빈 선호 좌석: {}번", join_numbers(&available))
+        format!("이번 확인에서 빈 선호 좌석: {}번", join_numbers(&available))
     }
 }
 
@@ -434,7 +434,7 @@ pub(super) fn seat_number_line(
     search: Search,
 ) -> (String, Option<usize>) {
     let Some(numbers) = &data.seat_numbers else {
-        return ("확인 불가 · 빈 좌석 수만 확인됨".into(), None);
+        return ("확인할 수 없음 · 빈 좌석 수만 확인됨".into(), None);
     };
     if search == Search::Invalid {
         return ("검색 번호를 확인해 주세요.".into(), None);

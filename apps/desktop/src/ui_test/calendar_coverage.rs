@@ -347,7 +347,7 @@ async fn cached_academic_events_span_days_and_can_be_hidden_without_notices(
     harness.read(cx, |window, _| {
         assert!(value_containing(
             window,
-            "학사 일정은 서강 공지 확장 기능이 켜져 있을 때 받습니다."
+            "학사 일정은 서강대학교 공지가 켜져 있을 때 받습니다."
         ));
         assert_eq!(window.find_by_label(toggle).checked(), Some(true));
         for day in [first, first + 1.days(), last] {

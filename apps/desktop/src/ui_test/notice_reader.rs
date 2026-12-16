@@ -656,7 +656,7 @@ async fn a_feed_notice_with_its_source_off_shows_why_it_has_no_body(cx: &mut Tes
     harness
         .until(cx, |window, _| {
             window
-                .try_find("본문을 받으려면 설정 → 확장 기능에서 이 공지의 정보원을 켜 주세요.")
+                .try_find("본문을 받으려면 설정 → 확장 기능에서 이 공지를 받는 기능을 켜 주세요.")
                 .is_some()
         })
         .await;
@@ -1016,16 +1016,8 @@ async fn a_feed_notice_stores_its_image_and_attachment_after_its_body(cx: &mut T
             window.find_by_label("안내 이미지").role(),
             Some(Role::Image)
         );
-        assert!(resource_has_status(
-            window,
-            "reader-test.png",
-            "로컬 저장됨"
-        ));
-        assert!(resource_has_status(
-            window,
-            "reader-test.pdf",
-            "로컬 저장됨"
-        ));
+        assert!(resource_has_status(window, "reader-test.png", "내려받음"));
+        assert!(resource_has_status(window, "reader-test.pdf", "내려받음"));
         assert!(window.try_find("reader-files-loading").is_none());
         assert!(focused(window.find("reader-title")));
     });
@@ -1045,7 +1037,7 @@ async fn failed_feed_files_show_the_error_and_leave_retry_available(cx: &mut Tes
     harness
         .until(cx, |window, _| {
             window.try_find("reader-files-error").is_some()
-                && resource_has_status(window, "reader-test.pdf", "다운로드 실패")
+                && resource_has_status(window, "reader-test.pdf", "내려받기 실패")
         })
         .await;
     harness.read(cx, |window, _| {
@@ -1074,7 +1066,7 @@ async fn a_double_clicked_retry_starts_one_download(cx: &mut TestAppContext) {
     expect_full_body(&harness, cx).await;
     harness
         .until(cx, |window, _| {
-            resource_has_status(window, "reader-test.pdf", "다운로드 실패")
+            resource_has_status(window, "reader-test.pdf", "내려받기 실패")
                 && enabled(window, PDF_RETRY)
         })
         .await;
@@ -1100,8 +1092,8 @@ async fn a_double_clicked_retry_starts_one_download(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 async fn a_retry_shows_its_progress_on_its_own_row_only(cx: &mut TestAppContext) {
-    const PDF_RETRYING: &str = "reader-test.pdf 자료 다운로드 중…";
-    const IMAGE_RETRYING: &str = "reader-test.png 자료 다운로드 중…";
+    const PDF_RETRYING: &str = "reader-test.pdf 자료 내려받는 중…";
+    const IMAGE_RETRYING: &str = "reader-test.png 자료 내려받는 중…";
     let gate = Arc::new(Notify::new());
     let school = School {
         files: true,
@@ -1113,7 +1105,7 @@ async fn a_retry_shows_its_progress_on_its_own_row_only(cx: &mut TestAppContext)
     expect_full_body(&harness, cx).await;
     harness
         .until(cx, |window, _| {
-            resource_has_status(window, "reader-test.pdf", "다운로드 실패")
+            resource_has_status(window, "reader-test.pdf", "내려받기 실패")
                 && enabled(window, PDF_RETRY)
                 && enabled(window, IMAGE_RETRY)
         })
@@ -1148,7 +1140,7 @@ async fn a_retry_shows_its_progress_on_its_own_row_only(cx: &mut TestAppContext)
         assert!(resource_has_status(
             window,
             "reader-test.pdf",
-            "다운로드 실패"
+            "내려받기 실패"
         ));
     });
     school.assert_requests(&[ROBOTS, BODY, PDF, IMAGE, ROBOTS, PDF]);
@@ -1156,7 +1148,7 @@ async fn a_retry_shows_its_progress_on_its_own_row_only(cx: &mut TestAppContext)
 }
 
 // The file fetch rereads the open version when it ends; an earlier version
-// picked in 보관 이력 while that reread's answer is on its way stays open.
+// picked in 수정 기록 while that reread's answer is on its way stays open.
 #[gpui_kit::test]
 async fn a_version_picked_while_the_files_download_stays_open(cx: &mut TestAppContext) {
     let gate = Arc::new(Notify::new());

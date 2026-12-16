@@ -137,14 +137,14 @@ impl ArchiveList {
             .child(self.row_actions(item, &group, focused, cx))
             .when(!folded.is_empty(), |this| {
                 let label = if expanded {
-                    format!("같은 공지 {}건 접기", folded.len())
+                    format!("같은 공지 {}개 접기", folded.len())
                 } else if hidden_unread > 0 {
                     format!(
-                        "같은 공지 {}건 펼치기 · 읽지 않음 {hidden_unread}건",
+                        "같은 공지 {}개 펼치기 · 읽지 않음 {hidden_unread}개",
                         folded.len()
                     )
                 } else {
-                    format!("같은 공지 {}건 펼치기", folded.len())
+                    format!("같은 공지 {}개 펼치기", folded.len())
                 };
                 this.child(
                     div()
@@ -238,7 +238,7 @@ impl ArchiveList {
                     boards.push(&copy.source_name);
                 }
             }
-            format!("같은 공지 {}건 · {}", copies.len(), boards.join(", "))
+            format!("같은 공지 {}개 · {}", copies.len(), boards.join(", "))
         });
         // The snippet shows where a search matched, so it needs a query. The
         // body's line breaks would stretch the row, so whitespace runs become
@@ -246,8 +246,7 @@ impl ArchiveList {
         let snippet = (self.page == Page::Search && !self.query.is_empty())
             .then(|| collapse_whitespace(&item.snippet))
             .filter(|snippet| !snippet.is_empty());
-        let missing =
-            (item.content_status == "missing_resources").then_some("일부 첨부 자료 미저장");
+        let missing = (item.content_status == "missing_resources").then_some("첨부 자료 일부 없음");
         // The accessible name includes the title and read state. The
         // remaining lines form its description.
         let mut about = vec![item.source_name.clone(), published.clone()];

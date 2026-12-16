@@ -99,7 +99,7 @@ impl Store {
         let mut values: Vec<Value> = Vec::new();
         match (&query.source_id, &query.group_id) {
             (Some(_), Some(_)) => {
-                return Err("정보원과 게시판 그룹을 함께 고를 수 없습니다.".into())
+                return Err("게시판과 게시판 그룹을 함께 고를 수 없습니다.".into())
             }
             (Some(source), None) => {
                 self.source(source)?;

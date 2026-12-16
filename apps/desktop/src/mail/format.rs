@@ -20,7 +20,7 @@ pub(crate) fn folder_name(folder: &MailFolder) -> String {
     match folder.role {
         Some(Role::Inbox) => "받은편지함".into(),
         Some(Role::Sent) => "보낸편지함".into(),
-        Some(Role::Archive) => "보관함".into(),
+        Some(Role::Archive) => "보관 편지함".into(),
         Some(Role::Flagged) => "중요 편지함".into(),
         _ => leaf(folder).into(),
     }
@@ -195,7 +195,7 @@ pub(crate) fn synced_line(account: &MailAccount, clock: ClockFormat) -> String {
     let service = service(&account.preset);
     match &account.synced_at {
         Some(at) => format!(
-            "{service} · 마지막으로 받은 때 {}",
+            "{service} · 마지막 확인 {}",
             clock::archive_date(Some(at), Some(clock))
         ),
         None => format!("{service} · 아직 메일을 받지 않았습니다"),
@@ -228,8 +228,7 @@ pub(crate) fn sync_result(outcome: &SyncOutcome) -> (String, Vec<(i64, String)>)
 }
 
 /// 새로고침 while another sync, explicit or automatic, already runs.
-pub(crate) const ALREADY_RUNNING: &str =
-    "이미 메일을 받고 있습니다. 잠시 뒤 다시 새로고침해 주세요.";
+pub(crate) const ALREADY_RUNNING: &str = "이미 메일을 받고 있습니다. 잠시 뒤 다시 시도해 주세요.";
 
 #[cfg(test)]
 mod tests {
@@ -271,7 +270,7 @@ mod tests {
         );
         assert_eq!(
             folder_name(&folder(Some(Role::Archive), "A", true)),
-            "보관함"
+            "보관 편지함"
         );
         assert_eq!(
             folder_name(&folder(Some(Role::Flagged), "F", true)),

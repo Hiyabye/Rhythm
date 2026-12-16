@@ -525,7 +525,7 @@ impl Notifications {
                         return;
                     }
                     if let Err(error) = window.show_main_window() {
-                        eprintln!("Studium: 알림 창 복원 실패: {error}");
+                        eprintln!("열람실: 알림 창 복원 실패: {error}");
                     }
                 }))
                 .map_err(|_| "좌석 알림 창을 열지 못했습니다.")?;
@@ -557,7 +557,7 @@ fn text(candidate: &AlertCandidate) -> Result<(String, String), String> {
     Ok((
         "원하는 열람실 좌석이 확인됐습니다".into(),
         format!(
-            "{} · 빈 좌석 {}석\n조회 당시 정보입니다. 이동할 때는 현황을 다시 확인해 주세요.",
+            "{} · 빈 좌석 {}석\n확인 당시 정보입니다. 이동할 때는 현황을 다시 확인해 주세요.",
             room.label, candidate.data.remaining
         ),
     ))

@@ -69,7 +69,7 @@ impl Base {
     }
 }
 
-const INVALID_BASE: &str = "공지 피드 주소가 올바르지 않습니다.";
+const INVALID_BASE: &str = "공지 서버 주소가 올바르지 않습니다.";
 
 /// Why a request failed. `Offline` is shown quietly (#46: an unreachable feed
 /// keeps cached data without repeated errors).
@@ -84,12 +84,12 @@ pub enum FetchError {
 impl FetchError {
     pub(crate) fn message(&self) -> String {
         match self {
-            Self::Offline => "공지 피드에 연결하지 못했습니다. 인터넷 연결을 확인해 주세요.".into(),
+            Self::Offline => "공지 서버에 연결하지 못했습니다. 인터넷 연결을 확인해 주세요.".into(),
             Self::RateLimited(_) => {
-                "공지 피드 서버가 요청을 제한했습니다. 잠시 후 다시 시도합니다.".into()
+                "공지 서버가 요청을 제한했습니다. 잠시 후 다시 시도합니다.".into()
             }
             Self::Failed(message) => message.clone(),
-            Self::Cancelled => "공지 피드 동기화를 중단했습니다.".into(),
+            Self::Cancelled => "공지 받기를 중단했습니다.".into(),
         }
     }
 }
@@ -198,7 +198,7 @@ impl Progress {
     }
 }
 
-const CLIENT_FAILED: &str = "공지 피드 HTTPS 연결을 준비하지 못했습니다.";
+const CLIENT_FAILED: &str = "공지 서버 HTTPS 연결을 준비하지 못했습니다.";
 
 /// The client builder of one request, pinned to the public `addresses` just
 /// checked for `host`.
@@ -242,7 +242,7 @@ async fn fetch(
     .collect();
     if addresses.is_empty() || addresses.iter().any(|a| !public_ip(a.ip())) {
         return Err(FetchError::Failed(
-            "공개 인터넷이 아닌 공지 피드 연결을 차단했습니다.".into(),
+            "공개 인터넷이 아닌 공지 서버 연결을 차단했습니다.".into(),
         ));
     }
     let client = client(host, &addresses, user_agent)?
@@ -263,7 +263,7 @@ async fn fetch(
     if !status.is_success() {
         // The Worker never redirects; a move comes only through `moved_to`.
         return Err(FetchError::Failed(format!(
-            "공지 피드를 받지 못했습니다. (HTTP {})",
+            "공지를 받지 못했습니다. (HTTP {})",
             status.as_u16()
         )));
     }
@@ -273,7 +273,7 @@ async fn fetch(
         .is_some_and(|v| v != "identity")
     {
         return Err(FetchError::Failed(
-            "압축된 공지 피드 응답을 거부했습니다.".into(),
+            "압축된 공지 서버 응답을 거부했습니다.".into(),
         ));
     }
     if response.content_length().is_some_and(|n| n > limit) {
@@ -304,7 +304,7 @@ async fn fetch(
 }
 
 fn too_large() -> FetchError {
-    FetchError::Failed("공지 피드 파일이 허용된 크기를 넘었습니다.".into())
+    FetchError::Failed("받은 공지 파일이 허용된 크기를 넘었습니다.".into())
 }
 
 /// Seconds only (the Worker sends `retry-after: 60`); anything else waits the

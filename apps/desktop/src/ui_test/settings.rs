@@ -359,7 +359,7 @@ async fn notification_permission_controls_stay_together_at_640_px(cx: &mut TestA
     let harness = settings(cx, Pane::Notifications, &[extensions::PROACTIVE]).await;
     cx.simulate_window_resize(harness.window, size(px(640.), px(800.)));
     let request = "운영체제 알림 권한 요청";
-    let refresh = "알림 권한 상태 새로고침";
+    let refresh = "알림 권한 상태 다시 확인";
     harness.until(cx, |window, _| shown(window, request)).await;
     harness.read(cx, |window, _| {
         // Settings rows fill the pane horizontally.
