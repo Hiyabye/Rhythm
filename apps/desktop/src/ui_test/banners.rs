@@ -668,7 +668,7 @@ async fn today_retries_failed_picks_from_their_alert(cx: &mut TestAppContext) {
     harness.read(cx, |window, _| {
         assert!(window.try_find("today-context-error").is_none());
         let retry = window.within("today-error").find_by_label(RETRY);
-        assert_eq!(retry.role(), Some(Role::Link));
+        assert_eq!(retry.role(), Some(Role::Button));
     });
     // A retry that fails again keeps the alert and the focused 다시 시도.
     let reads = harness.app.calls_for_test(TestCall::Recommendations);

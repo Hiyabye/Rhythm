@@ -226,6 +226,10 @@ pub(crate) mod text {
     pub(crate) const META: Type = Type::new(12., 400, 1.5);
     pub(crate) const LABEL: Type = Type::new(11., 600, 1.5);
     pub(crate) const PANE_TITLE: Type = Type::display(20., 1.3);
+    /// An empty state's title (`states::empty_state`).
+    pub(crate) const EMPTY_TITLE: Type = Type::new(17., 600, 1.5);
+    /// Footnotes and page notes (`states::footnote`), in the muted color.
+    pub(crate) const FOOTNOTE: Type = Type::new(11., 400, 1.7);
 }
 
 /// Corner radii (`rounded`).
@@ -423,6 +427,8 @@ mod tests {
             text::BODY,
             text::META,
             text::LABEL,
+            text::EMPTY_TITLE,
+            text::FOOTNOTE,
         ] {
             assert_eq!(style.family, None, "{style:?}");
         }

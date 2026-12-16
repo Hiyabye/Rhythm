@@ -334,31 +334,6 @@ pub(crate) fn disclosure(
         .on_press(on_toggle)
 }
 
-/// `.archive-error` (`role="alert"`), announced at once.
-pub(crate) fn error_line(
-    id: &'static str,
-    error: impl Into<SharedString>,
-    palette: &Palette,
-) -> a11y::Live {
-    a11y::alert(id, error)
-        .py(px(10.))
-        .text_size(px(12.))
-        .line_height(relative(1.8))
-        .text_color(palette.danger)
-}
-
-/// The footnote under a pane or a step list (`.footnote`).
-pub(crate) fn footnote(text: impl Into<SharedString>, cx: &App) -> a11y::Node {
-    a11y::text_node(
-        div()
-            .mt(px(12.))
-            .text_size(px(11.5))
-            .line_height(relative(1.7))
-            .text_color(theme::palette(cx).muted),
-        text,
-    )
-}
-
 /// A row's explanation opens from an ⓘ button named "<label> 설명"
 /// that opens a 300 px popover. Escape and an outside
 /// click close it.

@@ -13,7 +13,8 @@ use super::{
     Action, AiPane,
 };
 use crate::a11y::RevealExt as _;
-use crate::settings::widgets::{disclosure, error_line, footnote, group_title, Group, Hint, Row};
+use crate::settings::widgets::{disclosure, group_title, Group, Hint, Row};
+use crate::states::{error_line, footnote};
 use crate::theme::text::Tabular as _;
 use crate::{
     a11y, fonts,
@@ -173,10 +174,10 @@ impl AiPane {
             _ => {}
         }
         if let Some(error) = model.and_then(|model| model.error.clone()) {
-            row = row.control(error_line("ai-model-error", error, palette));
+            row = row.control(error_line("ai-model-error", error, None, palette));
         }
         if model.is_none_or(|model| model.status != "installed") {
-            row = row.control(footnote(REMOTE_FOOTNOTE, cx));
+            row = row.control(footnote(REMOTE_FOOTNOTE, crate::theme::palette(cx)));
         }
         row.into_any_element()
     }
@@ -236,7 +237,7 @@ impl AiPane {
             .text_color(palette.text)
             .child(a11y::text_node(div(), remove_message(model)))
             .when(keep_files, |confirm| {
-                confirm.child(footnote(KEEP_FILES_NOTE, cx).mt(px(4.)))
+                confirm.child(footnote(KEEP_FILES_NOTE, crate::theme::palette(cx)).mt(px(4.)))
             })
             .child(
                 actions()
@@ -331,7 +332,7 @@ impl AiPane {
                     .child(storage.directory.clone()),
             );
         if let Some(error) = storage.error.clone() {
-            folder = folder.control(error_line("ai-storage-error", error, palette));
+            folder = folder.control(error_line("ai-storage-error", error, None, palette));
         }
         folder = folder.control(
             actions()
@@ -475,12 +476,12 @@ impl Render for AiPane {
                 )
             })
             .when_some(self.error.clone(), |pane, error| {
-                pane.section("ai-error", error_line("ai-error", error, &palette))
+                pane.section("ai-error", error_line("ai-error", error, None, &palette))
             })
             .when_some(self.fetch_error.clone(), |pane, error| {
                 pane.section(
                     "ai-fetch-error",
-                    error_line("ai-fetch-error", error, &palette),
+                    error_line("ai-fetch-error", error, None, &palette),
                 )
                 .section(
                     "ai-retry",

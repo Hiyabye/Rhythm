@@ -457,7 +457,7 @@ async fn a_failed_todo_read_never_reads_as_a_free_day_and_retries(cx: &mut TestA
         assert!(has_entry(window, day + 3.days(), "학사 중간시험"));
         assert!(!has_entry(window, day + 1.days(), OPEN_TODO));
         let retry = window.find_by_label(WEEK_RETRY);
-        assert_eq!(retry.role(), Some(Role::Link));
+        assert_eq!(retry.role(), Some(Role::Button));
     });
     harness.app.fail_for_test(TestCall::CalendarTodos, None);
     harness.settle_motion(cx);

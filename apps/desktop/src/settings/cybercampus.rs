@@ -4,8 +4,9 @@ use super::{
     boards::SourcesPane,
     enter_guard::{EnterGuard, Step},
     password_paste,
-    widgets::{detail, error_line, Group, Hint, Row},
+    widgets::{detail, Group, Hint, Row},
 };
+use crate::states::error_line;
 use crate::{a11y::RevealExt as _, backend::Backend, reader::archive_error, theme};
 use gpui_kit::{
     base::Disableable as _,
@@ -395,7 +396,7 @@ impl Render for LoginForm {
             )
             .control(fields)
             .when(validity.hangul, |row| {
-                row.control(error_line("cybercampus-hangul", HANGUL_ERROR, &palette).py_0())
+                row.control(error_line("cybercampus-hangul", HANGUL_ERROR, None, &palette).py_0())
             })
             .when(saved, |row| {
                 row.control(
@@ -422,7 +423,8 @@ impl Render for LoginForm {
                     self.mutation_error.as_ref().or(self.read_error.as_ref()),
                     |group, error| {
                         group.row(
-                            error_line("cybercampus-error", error.clone(), &palette).px(px(14.)),
+                            error_line("cybercampus-error", error.clone(), None, &palette)
+                                .px(px(14.)),
                         )
                     },
                 ),

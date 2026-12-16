@@ -8,15 +8,16 @@ use super::{
     view::{actions, button, help, status},
 };
 use crate::a11y::RevealExt as _;
+use crate::states::{self, error_line, loading_status};
 use crate::theme::text::Tabular as _;
 use crate::{
-    a11y::{self, LiveRegion as _},
+    a11y,
     backend::Backend,
     clock::{self, ClockFormat},
     fonts,
     motion::{self, Enter, EnterExt as _},
     reader::archive_error,
-    settings::widgets::{error_line, sync_select, Choice},
+    settings::widgets::{sync_select, Choice},
     theme::{self, radius, text, Palette},
 };
 use gpui_kit::{
@@ -42,7 +43,7 @@ use std::time::Duration;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Phase {
     Loading,
-    /// The first read failed: 다시 불러오기.
+    /// The first read failed: 다시 시도.
     Reload,
     Disabled,
     Ready,
@@ -681,10 +682,11 @@ impl Render for MiniView {
         let palette = theme::palette(cx);
         let phase = phase(self.loading, self.snapshot.is_some(), self.enabled);
         let body = match phase {
-            Phase::Loading => status("mini-loading", "좌석 현황을 불러오는 중입니다…", palette)
-                .live(accesskit::Live::Polite)
-                .into_any_element(),
-            Phase::Reload => button("mini-reload", "다시 불러오기")
+            Phase::Loading => {
+                loading_status("mini-loading", "좌석 현황을 불러오는 중입니다…", palette)
+                    .into_any_element()
+            }
+            Phase::Reload => button("mini-reload", states::RETRY)
                 .on_click(cx.listener(|this, _, _, cx| this.refresh(true, false, cx)))
                 .into_any_element(),
             Phase::Disabled => status(
@@ -733,7 +735,10 @@ impl Render for MiniView {
                     .when_some(
                         self.error.clone().or_else(|| self.event_error.clone()),
                         |main, error| {
-                            main.section("mini-error", error_line("mini-error", error, palette))
+                            main.section(
+                                "mini-error",
+                                error_line("mini-error", error, None, palette),
+                            )
                         },
                     )
                     .child(a11y::reveal(
