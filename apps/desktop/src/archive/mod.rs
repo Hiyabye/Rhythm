@@ -321,6 +321,11 @@ impl ArchiveList {
         self.heading_focus.clone()
     }
 
+    /// The search field, where ⌘F puts keyboard focus.
+    pub(crate) fn search_focus(&self, cx: &App) -> FocusHandle {
+        self.search.read(cx).focus_handle(cx)
+    }
+
     /// The open button of notice `id`'s row, while the page lists it.
     pub(crate) fn row_focus(&self, id: i64, cx: &App) -> Option<FocusHandle> {
         self.result

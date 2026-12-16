@@ -114,6 +114,11 @@ impl MainWindow {
         {
             self.update_pane_open = false;
         }
+        if self.snapshot.is_some() {
+            // 이동 lists the sidebar's pages.
+            let pages = nav::primary(&self.enabled(), self.trashed());
+            crate::menu::sync(pages, super::banners::updater_configured(cx), cx);
+        }
         if self.setup.is_some() {
             return self.render_setup(window, cx);
         }
