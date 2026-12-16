@@ -10,8 +10,9 @@ use crate::{
 };
 use gpui_kit::{
     accesskit,
-    component::{dialog::DialogButtonProps, WindowExt as _},
-    div, App, KeyBinding, NoAction, ParentElement as _, PathPromptOptions, Styled as _, Window,
+    component::{button::ButtonVariant, dialog::DialogButtonProps, WindowExt as _},
+    div, App, InteractiveElement as _, KeyBinding, NoAction, ParentElement as _, PathPromptOptions,
+    Role, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window,
 };
 use std::{cell::RefCell, future::Future, path::PathBuf, rc::Rc};
 use tokio::sync::oneshot;
@@ -25,50 +26,84 @@ pub(crate) fn init(cx: &mut App) {
     cx.bind_keys([KeyBinding::new("enter", NoAction {}, Some("Dialog"))]);
 }
 
-/// Asks before a consequential action. Only `ok_label` answers yes; 취소, Escape
-/// and a window closed under the modal all answer no, so a caller must never
-/// act on anything but `true`. Keyboard focus starts on 취소.
+/// What confirming does, which sets the confirm button's style.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Kind {
+    Normal,
+    /// Removes something for good: the confirm button takes the danger
+    /// style, the cue macOS alerts give for an irreversible action.
+    Destructive,
+}
+
+impl Kind {
+    fn ok_variant(self) -> ButtonVariant {
+        match self {
+            Kind::Normal => ButtonVariant::Primary,
+            Kind::Destructive => ButtonVariant::Danger,
+        }
+    }
+}
+
+/// Asks before a consequential action. `question` is the dialog's heading
+/// and `detail` the text under it, which names what changes and what is
+/// kept; an empty `detail` leaves the heading alone. Only `ok_label`
+/// answers yes; 취소, Escape and a window closed under the modal all answer
+/// no, so a caller must never act on anything but `true`. Keyboard focus
+/// starts on 취소.
 pub(crate) fn confirm(
-    message: &str,
+    question: &str,
+    detail: &str,
     ok_label: &str,
+    kind: Kind,
     window: &mut Window,
     cx: &mut App,
 ) -> impl Future<Output = bool> + 'static {
-    let answer = confirm_with_error(message, ok_label, window, cx);
+    let answer = confirm_with_error(question, detail, ok_label, kind, window, cx);
     async move { answer.await.unwrap_or(false) }
 }
 
 /// Lets a caller distinguish an interrupted dialog from a negative answer.
 pub(crate) fn confirm_with_error(
-    message: &str,
+    question: &str,
+    detail: &str,
     ok_label: &str,
+    kind: Kind,
     window: &mut Window,
     cx: &mut App,
 ) -> impl Future<Output = Result<bool, oneshot::error::RecvError>> + 'static {
     let (sender, receiver) = oneshot::channel();
     let sender = Rc::new(RefCell::new(Some(sender)));
-    let message = message.to_owned();
+    let question = question.to_owned();
+    let detail = detail.to_owned();
     let ok_label = ok_label.to_owned();
     window.open_alert_dialog(cx, move |alert, _, _| {
         let sender_on_ok = sender.clone();
         let sender_on_close = sender.clone();
         // AlertDialog derives its name and description from plain strings.
-        // Keep the heading and live message as separate accessibility nodes.
-        alert
+        // Keep the heading and the detail as separate accessibility nodes.
+        let alert = alert
             .confirm()
             // Drawn outside the window roots, so the app's font features are
             // set here again, on plain wrappers that add no accessibility node.
-            .title(div().font_features(text::features()).child(a11y::heading(
-                "confirm-title",
-                2,
-                "Rhythm",
-            )))
-            .description(div().font_features(text::features()).child(
-                a11y::label("confirm-message", message.clone()).live(accesskit::Live::Assertive),
-            ))
+            .title(
+                div()
+                    .font_features(text::features())
+                    .child(announced_title(&question, &detail)),
+            );
+        let alert = if detail.is_empty() {
+            alert
+        } else {
+            alert.description(
+                div()
+                    .font_features(text::features())
+                    .child(a11y::label("confirm-message", detail.clone())),
+            )
+        };
+        alert
             .button_props(
                 DialogButtonProps::default()
                     .ok_text(ok_label.clone())
+                    .ok_variant(kind.ok_variant())
                     .cancel_text("취소"),
             )
             // Restore the opener immediately while the exit animation plays.
@@ -91,6 +126,25 @@ pub(crate) fn confirm_with_error(
             })
     });
     receiver
+}
+
+/// The question heading, inside the dialog's one live node. Focus lands on
+/// 취소, so the dialog announces itself: the question and then the detail
+/// in one assertive announcement. Two live nodes would not keep that order,
+/// since accesskit posts the announcements of new nodes in no fixed order.
+fn announced_title(question: &str, detail: &str) -> a11y::Live {
+    let announcement = if detail.is_empty() {
+        question.to_owned()
+    } else {
+        format!("{question} {detail}")
+    };
+    div()
+        .id("confirm-announcement")
+        .test_support()
+        .role(Role::Group)
+        .aria_value(announcement)
+        .child(a11y::heading("confirm-title", 2, question.to_owned()))
+        .live(accesskit::Live::Assertive)
 }
 
 /// Makes the user's Documents folder the working directory on Windows. The
@@ -215,3 +269,41 @@ pub(crate) fn reveal_resource(
 
 #[cfg(windows)]
 const REVEAL_FAILED: &str = "저장 폴더를 열지 못했습니다. 데이터 저장 위치를 확인해 주세요.";
+
+#[cfg(test)]
+mod tests {
+    use super::{announced_title, Kind};
+    use crate::a11y;
+    use gpui_kit::{accesskit, component::button::ButtonVariant, Role};
+
+    fn node_of(element: &impl gpui_kit::Element) -> accesskit::Node {
+        let mut node = accesskit::Node::new(element.a11y_role().expect("a role"));
+        element.write_a11y_info(&mut node);
+        node
+    }
+
+    /// One assertive node says the question and then the detail; the
+    /// heading and the detail themselves stay silent.
+    #[test]
+    fn the_question_and_its_detail_are_announced_once_in_order() {
+        let node = node_of(&announced_title("영구 삭제할까요?", "되돌릴 수 없습니다."));
+        assert_eq!(node.role(), Role::Group);
+        assert_eq!(node.live(), Some(accesskit::Live::Assertive));
+        assert_eq!(node.value(), Some("영구 삭제할까요? 되돌릴 수 없습니다."));
+        assert_eq!(node.label(), None);
+
+        let alone = node_of(&announced_title("할 일을 삭제할까요?", ""));
+        assert_eq!(alone.value(), Some("할 일을 삭제할까요?"));
+
+        let heading = node_of(&a11y::heading("confirm-title", 2, "영구 삭제할까요?"));
+        assert_eq!(heading.live(), None);
+        let detail = node_of(&a11y::label("confirm-message", "되돌릴 수 없습니다."));
+        assert_eq!(detail.live(), None);
+    }
+
+    #[test]
+    fn only_a_destructive_confirmation_takes_the_danger_button() {
+        assert_eq!(Kind::Destructive.ok_variant(), ButtonVariant::Danger);
+        assert_eq!(Kind::Normal.ok_variant(), ButtonVariant::Primary);
+    }
+}

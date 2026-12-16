@@ -265,7 +265,7 @@ async fn the_reader_drills_in_from_the_right_and_the_list_returns_from_the_left(
     // link, drawn from that first frame, on that frame.
     let back = |window: &mut Window| {
         window
-            .try_find_by_label("← 목록으로 돌아가기")
+            .try_find_by_label(crate::states::BACK)
             .map(|back| back.bounds().origin.x)
     };
     harness.read(cx, |window, cx| {
@@ -284,7 +284,7 @@ async fn the_reader_drills_in_from_the_right_and_the_list_returns_from_the_left(
     let resting = harness.read(cx, |window, _| back(window)).unwrap();
     let arriving = arriving.unwrap();
     assert!(arriving > resting, "{arriving:?} then {resting:?}");
-    harness.read(cx, |window, cx| click(window, "← 목록으로 돌아가기", cx));
+    harness.read(cx, |window, cx| click(window, crate::states::BACK, cx));
     let mut returning = None;
     harness
         .until(cx, |window, _| {
@@ -319,7 +319,7 @@ async fn return_from_reader(
     open_row(harness, cx, title).await;
     reader_button(harness, cx, "읽지 않음으로 표시").await;
     harness.settle_motion(cx);
-    harness.read(cx, |window, cx| click(window, "← 목록으로 돌아가기", cx));
+    harness.read(cx, |window, cx| click(window, crate::states::BACK, cx));
     harness
         .until(cx, |window, _| window.try_find("reader-title").is_none())
         .await;
@@ -419,7 +419,7 @@ async fn the_back_control_returns_focus_to_the_row_in_view(cx: &mut TestAppConte
         .until(cx, |window, _| row(window, &last).visible())
         .await;
     open_row(&harness, cx, &last).await;
-    harness.read(cx, |window, cx| click(window, "← 목록으로 돌아가기", cx));
+    harness.read(cx, |window, cx| click(window, crate::states::BACK, cx));
     harness
         .until(cx, |window, _| {
             rows(window).len() == 30 && {

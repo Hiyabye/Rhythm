@@ -1160,3 +1160,60 @@ async fn rows_a_sync_stores_show_before_it_ends(cx: &mut TestAppContext) {
         .await;
     harness.finish(cx).await;
 }
+
+#[gpui_kit::test]
+async fn both_readers_go_back_through_the_same_button(cx: &mut TestAppContext) {
+    const NOTICE: &str = "겨울 계절학기 등록 안내";
+    let (connector, _) = naver(Login::Accept).connector();
+    let harness = Harness::open(
+        cx,
+        Start {
+            page: Page::Inbox,
+            extensions: &[extensions::NOTICES, extensions::EMAIL],
+            notices: &[NOTICE],
+            network: Some(network(connector)),
+            ..Start::default()
+        },
+    )
+    .await;
+    let back = |window: &mut Window, id: &'static str| {
+        let back = window.find(id);
+        (back.role(), back.label().map(str::to_owned))
+    };
+    harness
+        .until(cx, |window, _| row_titles(window) == [NOTICE])
+        .await;
+    harness.settle_motion(cx);
+    harness.read(cx, |window, cx| {
+        let target = row(window, NOTICE);
+        click_on(window, &target, cx);
+    });
+    harness
+        .until(cx, |window, _| window.try_find("reader-back").is_some())
+        .await;
+    harness.settle_motion(cx);
+    let notice = harness.read(cx, |window, _| back(window, "reader-back"));
+
+    seed(&harness, true);
+    go(&harness, cx, Page::Mail);
+    harness
+        .until(cx, |window, _| subjects(window).len() == 4)
+        .await;
+    harness.settle_motion(cx);
+    harness.read(cx, |window, cx| {
+        let report = row(window, REPORT);
+        click_on(window, &report, cx);
+    });
+    harness
+        .until(cx, |window, _| window.try_find("mail-back").is_some())
+        .await;
+    harness.settle_motion(cx);
+    let mail = harness.read(cx, |window, _| back(window, "mail-back"));
+
+    assert_eq!(
+        notice,
+        (Some(Role::Button), Some(crate::states::BACK.to_owned()))
+    );
+    assert_eq!(mail, notice);
+    harness.finish(cx).await;
+}

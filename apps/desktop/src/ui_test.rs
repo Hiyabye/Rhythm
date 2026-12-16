@@ -251,7 +251,7 @@ impl Harness {
     /// stay queryable while the exit animation plays on GPUI's test clock,
     /// so a button sharing its label with the page would be ambiguous.
     pub(crate) async fn until_dialog_closed(&self, cx: &mut TestAppContext) {
-        self.until(cx, |window, _| window.try_find("confirm-message").is_none())
+        self.until(cx, |window, _| window.try_find("confirm-title").is_none())
             .await;
     }
 

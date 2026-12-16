@@ -135,9 +135,9 @@ async fn an_eclass_deadline_prefills_an_unlinked_todo_with_time_and_course(
         assert_eq!(title(window).as_deref(), Some("캘린더"));
         assert_eq!(window.find_by_label("제목").value(), Some(TASK));
         assert_eq!(window.find_by_label("메모 (선택)").value(), Some(COURSE));
-        assert_eq!(window.find_by_label("시").value(), Some("11시"));
+        assert_eq!(window.find_by_label("시").value(), Some("오후 11시"));
+        // 59 is between the five-minute steps and is kept.
         assert_eq!(window.find_by_label("분").value(), Some("59분"));
-        assert_eq!(window.find_by_label("오후").checked(), Some(true));
         assert!(value_containing(
             window,
             "마감이 바뀌어도 이 할 일은 바뀌지 않으니"

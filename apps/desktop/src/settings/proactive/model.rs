@@ -24,7 +24,9 @@ pub(super) const TEST_SENT: &str =
 pub(super) const TEST_NOT_SENT: &str =
     "시험 알림을 요청하지 못했습니다. Windows 알림 상태를 확인해 주세요.";
 pub(super) const HISTORY_CLEARED: &str = "알림 기록을 비웠습니다.";
-pub(super) const CLEAR_WARNING: &str = "알림 기록을 모두 지울까요? 되돌릴 수 없습니다.\n\n보관한 공지, 알림 설정, 같은 공지를 다시 알리지 않는 정보는 남습니다.";
+pub(super) const CLEAR_QUESTION: &str = "알림 기록을 모두 지울까요?";
+pub(super) const CLEAR_DETAIL: &str =
+    "되돌릴 수 없습니다.\n\n받은 공지, 알림 설정, 같은 공지를 다시 알리지 않는 정보는 남습니다.";
 pub(super) const SYNC_HINT: &str = "앱이 켜져 있을 때 사이버캠퍼스의 새 공지와 과제를 확인합니다. 기본 간격은 전원 모드를 따릅니다(절전 60분, 균형 30분, 성능 15분). 학교 공지는 이 설정과 관계없이 30분마다 받습니다.";
 pub(super) const HISTORY_HINT: &str =
     "기록은 이 기기에만 남습니다. 보낸 알림이 실제로 표시됐는지는 알 수 없습니다.";

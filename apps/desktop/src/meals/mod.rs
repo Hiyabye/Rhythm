@@ -8,6 +8,7 @@
 mod format;
 
 use crate::a11y::RevealExt as _;
+use crate::states::{self, empty_state, error_line, loading_status};
 use crate::theme::text::Tabular as _;
 use crate::{
     a11y::{self, Press as _},
@@ -17,7 +18,7 @@ use crate::{
     icon::{icon, Name},
     motion::{self, Enter, EnterExt as _, GlideTargetExt as _},
     reader::archive_error,
-    settings::widgets::{error_line, segmented, Segment},
+    settings::widgets::{segmented, Segment},
     theme::{self, radius, Palette},
 };
 use format::{
@@ -258,23 +259,18 @@ impl MealsPage {
         match week {
             None => parts.push(a11y::reveal(
                 "meals-empty",
-                empty(
-                    Name::Meals,
-                    "이번 주 식단이 아직 없습니다",
-                    "기숙사 게시판에 이번 주 메뉴표가 올라오면 다음 동기화 때 받아 옵니다.".into(),
-                    None,
-                    palette,
-                ),
+                empty_state("meals-empty", Name::Meals, "이번 주 식단이 아직 없습니다")
+                    .line("기숙사 게시판에 이번 주 메뉴표가 올라오면 다음 동기화 때 받아 옵니다."),
             )),
             Some(week) if week.status == MealStatus::Unreadable => parts.push(a11y::reveal(
                 "meals-unreadable",
-                empty(
+                empty_state(
+                    "meals-empty",
                     Name::Warning,
                     "메뉴표를 글자로 읽지 못했습니다",
-                    unreadable(self.show_next),
-                    Some(self.image_button(&week.image_url, cx).into_any_element()),
-                    palette,
-                ),
+                )
+                .line(unreadable(self.show_next))
+                .action(self.image_button(&week.image_url, cx)),
             )),
             Some(week) => {
                 parts.push(a11y::reveal(
@@ -319,16 +315,7 @@ impl MealsPage {
                         .v_flex()
                         .items_start()
                         .gap(px(10.))
-                        .child(
-                            div()
-                                .id("meals-footnote")
-                                .role(Role::Label)
-                                .aria_value(note.clone())
-                                .text_size(px(11.5))
-                                .line_height(relative(1.7))
-                                .text_color(palette.muted)
-                                .child(note),
-                        )
+                        .child(states::footnote(note, palette).mt_0())
                         .child(self.image_button(&week.image_url, cx)),
                 ));
             }
@@ -528,19 +515,16 @@ impl Render for MealsPage {
                 page.section("meals-notice-note", self.note(palette, cx))
             })
             .when_some(error, |page, error| {
-                page.section("meals-error", error_line("meals-error", error, palette))
+                page.section(
+                    "meals-error",
+                    error_line("meals-error", error, None, palette),
+                )
             });
         match &self.result {
             None => {
                 page = page.section(
                     "meals-loading",
-                    div()
-                        .id("meals-loading")
-                        .role(Role::Status)
-                        .aria_label(LOADING)
-                        .text_size(px(12.))
-                        .text_color(palette.secondary)
-                        .child(LOADING),
+                    loading_status("meals-loading", LOADING, palette),
                 )
             }
             Some(Err(_)) => {}
@@ -548,54 +532,4 @@ impl Render for MealsPage {
         }
         page
     }
-}
-
-/// `.empty-state`: an icon, a heading, its explanation and an optional
-/// button.
-fn empty(
-    name: Name,
-    title: &'static str,
-    text: String,
-    button: Option<AnyElement>,
-    palette: &Palette,
-) -> Div {
-    div()
-        .v_flex()
-        .items_center()
-        .justify_center()
-        .min_h(px(430.))
-        .px(px(24.))
-        .pt(px(60.))
-        .pb(px(90.))
-        .child(
-            icon(name)
-                .size(px(30.))
-                .mb(px(16.))
-                .text_color(palette.secondary),
-        )
-        .child(
-            div()
-                .id("meals-empty-title")
-                .test_support()
-                .role(Role::Heading)
-                .aria_level(2)
-                .aria_label(title)
-                .mb(px(8.))
-                .text_size(px(17.))
-                .font_weight(fonts::weight(600))
-                .child(title),
-        )
-        .child(
-            div()
-                .id("meals-empty-text")
-                .role(Role::Label)
-                .aria_value(text.clone())
-                .max_w(px(360.))
-                .text_center()
-                .text_size(px(13.))
-                .line_height(relative(1.7))
-                .text_color(palette.secondary)
-                .child(text),
-        )
-        .children(button.map(|button| div().mt(px(23.)).child(button)))
 }

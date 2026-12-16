@@ -80,6 +80,16 @@ typography:
     fontWeight: 700
     lineHeight: 1.3
     letterSpacing: "-0.015em"
+  empty-title:
+    fontFamily: "Interlude Variable, Interlude, -apple-system, BlinkMacSystemFont, sans-serif"
+    fontSize: "17px"
+    fontWeight: 600
+    lineHeight: 1.5
+  footnote:
+    fontFamily: "Interlude Variable, Interlude, -apple-system, BlinkMacSystemFont, sans-serif"
+    fontSize: "11px"
+    fontWeight: 400
+    lineHeight: 1.7
 rounded:
   bar: "2px"
   row: "6px"
@@ -191,7 +201,7 @@ components:
 
 # Design — Quiet Intelligence
 
-Rhythm is an information-first personal command center, not a chatbot dashboard. The archive is the core; local AI classification is an optional, labeled layer beside it, and recommendations come from deterministic local signals that work without a model or network. Background features are opt-in, except the announce-only automatic update check in builds with the updater key; builds without it show manual update steps. A new profile opens the first-run setup flow (see [First-run setup](#first-run-setup)); an empty archive also shows one card on Today, 아직 받은 공지가 없습니다 with 초기 설정 이어서 하기, which resumes it at the 기능 step instead of explaining the steps. Destructive actions (restore, personalization reset, deleting an interest or learned memory, clearing notification history, deleting a managed model) require a confirmation that names what changes and what is kept. Empty states distinguish a cold start from tailored results; fictional summaries and fabricated activity never fill them. The same UI runs on macOS and Windows; platform wording follows the platform the app was built for. Windows keep the system title bar; where a Linux compositor leaves decorations to the app (GNOME on Wayland, #647), each window draws gpui-component's title bar instead: the window title centered, the desktop's own button layout, and a close button that makes the same decision as the system one (`decorations.rs`). GPUI sizes such a window by its whole surface, shadow margin and title bar included, so a window opens that much larger and its content keeps the size it has under a system frame; the mini window saves only the content size. The minimum size is the content's too: GPUI hands the compositor the minimum for the window inside its shadow margin, so the frame's border and title bar are added to it. Each window resizes from its frame edges and corners (gpui-component's frame). GPUI tells which frame a window gets only once it exists, so the first window of a launch opens at the plain size and minimum and shows that much less content.
+Rhythm is an information-first personal command center, not a chatbot dashboard. The archive is the core; local AI classification is an optional, labeled layer beside it, and recommendations come from deterministic local signals that work without a model or network. Background features are opt-in, except the announce-only automatic update check in builds with the updater key; builds without it show manual update steps. A new profile opens the first-run setup flow (see [First-run setup](#first-run-setup)); an empty archive also shows one card on Today, 아직 받은 공지가 없습니다 with 초기 설정 이어서 하기, which resumes it at the 기능 step instead of explaining the steps. Destructive actions (restore, personalization reset, deleting an interest or learned memory, clearing notification history, deleting a managed model) require a confirmation that names what changes and what is kept. A confirmation leads with its question as the heading (`이 공지를 영구 삭제할까요?`), with what is lost and what is kept in the text under it; an action that removes something for good gets the danger confirm button, while restore and update installs keep the primary one. Keyboard focus starts on 취소, and Return never confirms on its own. Empty states distinguish a cold start from tailored results; fictional summaries and fabricated activity never fill them. The same UI runs on macOS and Windows; platform wording follows the platform the app was built for. Windows keep the system title bar; where a Linux compositor leaves decorations to the app (GNOME on Wayland, #647), each window draws gpui-component's title bar instead: the window title centered, the desktop's own button layout, and a close button that makes the same decision as the system one (`decorations.rs`). GPUI sizes such a window by its whole surface, shadow margin and title bar included, so a window opens that much larger and its content keeps the size it has under a system frame; the mini window saves only the content size. The minimum size is the content's too: GPUI hands the compositor the minimum for the window inside its shadow margin, so the frame's border and title bar are added to it. Each window resizes from its frame edges and corners (gpui-component's frame). GPUI tells which frame a window gets only once it exists, so the first window of a launch opens at the plain size and minimum and shows that much less content.
 
 The visual system is a native macOS app drawn without irony, with Things 3 and Fantastical as the craft bar (standing user decision recorded in `PRODUCT.md`). The YAML frontmatter above is the normative token list; `.impeccable/design.json` carries the matching component snippets, motion and breakpoints. The shell (sidebar, page header, banners), Today and Settings were redesigned in this system. The reader and the reader's AI panel already use the same tokens but keep their earlier geometry and have not been redesigned yet.
 
@@ -326,19 +336,32 @@ Popovers (gpui-component's, framed by `settings/widgets.rs`) sit under their but
 
 Row controls wrap below their title whenever they do not fit.
 
+## Empty, error and loading states
+
+Every page draws these states the same way (`apps/desktop/src/states.rs`), so a state looks alike wherever it appears; each page keeps its own words.
+
+- **Empty state:** the page's 30 px line icon in `--secondary`, a centred heading (`h2`) in the Empty title style, at most one line of body text (13 px, `--secondary`, at most 360 px wide) and at most one action, an outline button with →. A first read that fails takes the same place, with the error as its line (announced as an alert) and **다시 시도**.
+- **Error line:** meta-size text in `--danger`, announced at once, with a small **다시 시도** text button beside it when the failed action can run again. 다시 시도 is the only retry label. There are no bordered error boxes; the window's banner is for errors without a page. A maintenance wait is not an error and stays a neutral status.
+- **Loading line:** `<무엇>을 불러오는 중입니다…` at meta size in `--secondary`, announced politely.
+- **Footnote:** the Footnote style, read as a label.
+- **Section heading:** the Pane heading style with its count beside it in tabular meta numerals and no unit (no 개); the heading is named `<title> <count>`.
+- **Reader header:** both readers (a notice, a mail) go back through the same small ghost button, ← 목록으로 돌아가기, with an `Esc` hint after it, and set their title in the Pane title style.
+
 ## Typography and layout
 
-The app's typeface is [Interlude](https://github.com/avanturation/interlude) 1.3.1 (user decision 2026-12-12, #637): Inter's Latin and Pretendard's Hangul, balanced for interface text. The app embeds five static faces, unmodified (`apps/desktop/assets/fonts/`, registered by `fonts.rs`), and never loads a font from the network: the text family Interlude (optical size 14) in 400, 500, 600 and 700 for all text, and Interlude Display Bold (optical size 32) for the two large titles, the page title and the pane title. Its SIL Open Font License is retained at `assets/licenses/Interlude-OFL.txt` and bundled as an application resource. GPUI cannot pick weights from a variable font, so the app rounds the in-between weights of the tokens up: 550 → 600, 650 and 750 → 700. It does not apply letter spacing yet. Italic text (`<i>`, `<em>` in notices and mail) is drawn upright (user decision 2026-12-15, #739): Interlude has no italic faces, Pretendard's Hangul has none either, and official GPUI does not slant an upright face; the reader still marks the runs italic, so a font with italic faces would show them. Each window's root view sets the app's font features (`theme::text::features`), so all text in the app inherits them: none of the font's contextual alternates and ligatures (`calt`, `clig` off), which would draw `->` as an arrow; text shows exactly the characters it holds. Tabular numerals (`tnum`) are set only on the elements that show the counts, dates and times of the Tabular Count Rule (`theme::text::Tabular`), because Interlude's `tnum` also gives hyphens, parentheses, `+`, `:` and the space tabular widths: in prose, `GPL-3.0-or-later` would open gaps around its hyphens (user decision 2026-12-12, #637). The confirmation dialog, which gpui-component draws outside those views, sets them on its heading and message; its buttons keep the defaults.
+The app's typeface is [Interlude](https://github.com/avanturation/interlude) 1.3.1 (user decision 2026-12-12, #637): Inter's Latin and Pretendard's Hangul, balanced for interface text. The app embeds five static faces, unmodified (`apps/desktop/assets/fonts/`, registered by `fonts.rs`), and never loads a font from the network: the text family Interlude (optical size 14) in 400, 500, 600 and 700 for all text, and Interlude Display Bold (optical size 32) for the large titles: the page title, the pane title and the reader titles. Its SIL Open Font License is retained at `assets/licenses/Interlude-OFL.txt` and bundled as an application resource. GPUI cannot pick weights from a variable font, so the app rounds the in-between weights of the tokens up: 550 → 600, 650 and 750 → 700. It does not apply letter spacing yet. Italic text (`<i>`, `<em>` in notices and mail) is drawn upright (user decision 2026-12-15, #739): Interlude has no italic faces, Pretendard's Hangul has none either, and official GPUI does not slant an upright face; the reader still marks the runs italic, so a font with italic faces would show them. Each window's root view sets the app's font features (`theme::text::features`), so all text in the app inherits them: none of the font's contextual alternates and ligatures (`calt`, `clig` off), which would draw `->` as an arrow; text shows exactly the characters it holds. Tabular numerals (`tnum`) are set only on the elements that show the counts, dates and times of the Tabular Count Rule (`theme::text::Tabular`), because Interlude's `tnum` also gives hyphens, parentheses, `+`, `:` and the space tabular widths: in prose, `GPL-3.0-or-later` would open gaps around its hyphens (user decision 2026-12-12, #637). The confirmation dialog, which gpui-component draws outside those views, sets them on its heading and message; its buttons keep the defaults.
 
 Type sits at macOS system sizes on a 13 px base (line height 1.5). Hierarchy comes from size and weight, not colour or decoration:
 
 - **Page title** (Interlude Display 700, 26 px, line height 1.25, −0.02em): one per view, in the page header and the setup steps.
-- **Pane title** (Interlude Display 700, 20 px, line height 1.3, −0.015em): a settings pane's heading.
-- **Pane heading** (650, 15 px): 나를 위한 소식, 앞으로 7일, with a 12 px secondary note on the same baseline.
+- **Pane title** (Interlude Display 700, 20 px, line height 1.3, −0.015em): a settings pane's heading, and the title of both readers (a notice's, a mail's subject).
+- **Empty title** (600, 17 px): an empty state's heading.
+- **Pane heading** (650, 15 px): 나를 위한 소식, 앞으로 7일 and every section heading, with a 12 px secondary note or tabular count on the same baseline.
 - **Row title** (500, 14 px, line height 1.45; 650 when unread): pick titles (one line, ellipsis).
 - **Body** (400, 13 px): sidebar items, banners, buttons.
 - **Meta** (400, 12 px, tabular numerals): source/date lines, chips, counts.
-- **Label** (600, 11 px): sidebar group headings, weekday names, event meta and footnotes (400).
+- **Label** (600, 11 px): sidebar group headings, weekday names and event meta (400).
+- **Footnote** (400, 11 px, line height 1.7, `--muted`): footnotes and page notes.
 - **Day number** (600, 15 px, tabular numerals) in a 26 px circle.
 
 **The Tabular Count Rule.** Every count, date and time (sidebar badges, the Today subline, sync time, day numbers, meta lines) uses tabular numerals so columns and badges don't shift. Labels with a D-day (과제·마감's `D-1`, 기회's `마감 … · D-9`) stay proportional: Interlude's `tnum` also widens the hyphen, and neither label lines up or changes in place (#642).
@@ -362,7 +385,7 @@ One system-blue accent on neutral greys, with four calendar-style family colours
 - **Lines.** `--line` is the hairline for separators and pane edges. `--line-strong` is for control outlines that must read as edges (secondary buttons, the notice-date marks).
 - **Accent.** `--accent` is the accent as text or icon: sidebar icons, text buttons, the unread dot, focus rings, today's weekday name, pressed chips. `--accent-fill` is the accent as a filled background behind `--accent-text`: primary buttons and today's date circle. They are the same in light mode; in dark mode the fill is deeper (`#2368d4`) so white text on it stays legible, while the text accent is lighter (`#6aa6ff`). `--soft` is the selection tint for the active sidebar row, pressed chips and text selection.
 - **Family colours.** `--family-main` (main academic board), `--family-computing`, `--family-engineering` and `--family-other` (fallback). They appear only as 8 px swatches in the sidebar and pick meta lines and as 3 px event bars in the week pane. AI reference dates use a dotted `--muted` bar instead, and academic calendar events a double `--secondary` bar.
-- **Danger.** `--danger` for error banners (text and border, transparent background) and destructive text.
+- **Danger.** `--danger` for error banners (text and border, transparent background) and destructive text, and the confirm button of a destructive confirmation (영구 삭제, 삭제, 초기화, 기록 비우기): `--danger` text on a 20% `--danger` tint.
 
 **The One Accent Rule.** Blue is the only chromatic UI colour. It marks selection, focus, the unread dot, today's date and primary actions, nothing else.
 

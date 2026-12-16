@@ -13,8 +13,9 @@ use crate::{
     nav::Link,
     preview::{Preview, Subject},
     reader::archive_error,
-    settings::widgets::{disclosure, error_line, footnote, group_title},
+    settings::widgets::disclosure,
     sidebar::link_target,
+    states::{empty_state, error_line, footnote, loading_status, section_heading},
     theme::{self, radius, Palette},
 };
 use gpui_kit::{
@@ -376,27 +377,23 @@ impl Render for TasksPage {
             .v_flex()
             .max_w(px(820.))
             .gap(px(12.))
-            .section("tasks-note", footnote("사이버캠퍼스에서 마지막으로 가져온 과제와 할 일입니다. 제출은 사이버캠퍼스에서 해 주세요. 새로고침하면 최신 상태로 바뀝니다.", cx));
+            .section("tasks-note", footnote("사이버캠퍼스에서 마지막으로 가져온 과제와 할 일입니다. 제출은 사이버캠퍼스에서 해 주세요. 새로고침하면 최신 상태로 바뀝니다.", crate::theme::palette(cx)));
         let tasks = match &self.result {
             None => {
                 return page.section(
                     "tasks-loading",
-                    a11y::live_status("tasks-loading", "과제와 마감을 불러오는 중입니다…")
-                        .pb(px(25.))
-                        .text_size(px(12.))
-                        .text_color(palette.secondary),
+                    loading_status("tasks-loading", "과제와 마감을 불러오는 중입니다…", palette)
+                        .pb(px(25.)),
                 )
             }
             // A failed read is not an empty list.
             Some(Err(error)) => {
                 return page.section(
                     "tasks-error",
-                    error_line("tasks-error", error.clone(), palette),
+                    error_line("tasks-error", error.clone(), None, palette),
                 )
             }
-            Some(Ok(tasks)) if tasks.is_empty() => {
-                return page.section("tasks-empty", empty(palette, cx))
-            }
+            Some(Ok(tasks)) if tasks.is_empty() => return page.section("tasks-empty", empty(cx)),
             Some(Ok(tasks)) => tasks,
         };
         let (upcoming, rest) = split(tasks, self.now);
@@ -445,11 +442,13 @@ impl Render for TasksPage {
         } else if !target_in_history {
             self.focus_from = None;
         }
-        let upcoming_heading = group_title(heading(OPEN, upcoming.len()), None);
+        let upcoming_heading = div().mt(px(14.)).child(
+            section_heading("tasks-upcoming-heading", OPEN).count(upcoming.len().to_string()),
+        );
         let upcoming = if upcoming.is_empty() {
             a11y::text_node(
-                div()
-                    .text_size(px(12.5))
+                theme::text::META
+                    .apply(div())
                     .line_height(relative(1.7))
                     .text_color(palette.secondary),
                 "해야 할 일이 없습니다.",
@@ -493,46 +492,15 @@ impl Render for TasksPage {
     }
 }
 
-fn empty(palette: &Palette, cx: &Context<TasksPage>) -> Div {
-    div()
-        .v_flex()
-        .items_center()
-        .justify_center()
-        .min_h(px(430.))
-        .px(px(24.))
-        .pt(px(60.))
-        .pb(px(90.))
-        .child(
-            icon(Name::Check)
-                .size(px(30.))
-                .mb(px(16.))
-                .text_color(palette.secondary),
-        )
-        .child(
-            a11y::heading("tasks-empty-title", 2, "가져온 과제가 없습니다")
-                .mb(px(8.))
-                .text_size(px(17.))
-                .font_weight(fonts::weight(600)),
-        )
-        .child(a11y::text_node(
-            div()
-                .max_w(px(360.))
-                .text_center()
-                .text_size(px(13.))
-                .line_height(relative(1.7))
-                .text_color(palette.secondary),
-            "사이버캠퍼스에 로그인하고 새로고침을 누르면 이번 학기 과제와 마감을 가져옵니다.",
-        ))
-        .child(
-            div().mt(px(23.)).child(
-                Button::new("tasks-settings")
-                    .outline()
-                    .label("사이버캠퍼스 설정 열기")
-                    .child(icon(Name::Arrow).size(px(16.)))
-                    .on_click(
-                        cx.listener(|_, _: &ClickEvent, _, cx| cx.emit(TasksEvent::Settings)),
-                    ),
-            ),
+fn empty(cx: &Context<TasksPage>) -> impl IntoElement {
+    empty_state("tasks-empty", Name::Check, "가져온 과제가 없습니다")
+        .line("사이버캠퍼스에 로그인하고 새로고침을 누르면 이번 학기 과제와 마감을 가져옵니다.")
+        .action(
+            Button::new("tasks-settings")
+                .outline()
+                .label("사이버캠퍼스 설정 열기")
+                .child(icon(Name::Arrow).size(px(16.)))
+                .on_click(cx.listener(|_, _: &ClickEvent, _, cx| cx.emit(TasksEvent::Settings))),
         )
 }
 

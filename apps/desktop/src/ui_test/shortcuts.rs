@@ -167,7 +167,14 @@ async fn shortcuts_wait_while_a_dialog_is_open(cx: &mut TestAppContext) {
     .await;
     harness.read(cx, |window, cx| {
         // The answer is not needed here.
-        drop(dialog::confirm("계속할까요?", "계속", window, cx));
+        drop(dialog::confirm(
+            "계속할까요?",
+            "",
+            "계속",
+            dialog::Kind::Normal,
+            window,
+            cx,
+        ));
     });
     harness.settle_motion(cx);
     harness.read(cx, |window, _| assert!(shown(window, "계속")));

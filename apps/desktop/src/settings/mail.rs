@@ -15,10 +15,9 @@
 use super::{
     enter_guard::{EnterGuard, Step},
     password_paste,
-    widgets::{
-        error_line, footnote, group_heading, group_title, segmented, Group, Hint, Row, Segment,
-    },
+    widgets::{group_heading, group_title, segmented, Group, Hint, Row, Segment},
 };
+use crate::states::{error_line, footnote};
 use crate::{
     a11y::{self, RevealExt as _},
     backend::Backend,
@@ -346,10 +345,10 @@ impl MailPane {
             .collect();
         let removal = a11y::Removal::new(order, vec![id], window, cx);
         let answer = dialog::confirm(
-            &format!(
-                "{address} 계정을 삭제할까요? 이 기기에 받아 둔 이 계정의 메일과 저장한 비밀번호를 지웁니다. 메일 서비스의 메일은 그대로 남습니다."
-            ),
+            &format!("{address} 계정을 삭제할까요?"),
+            "이 기기에 받아 둔 이 계정의 메일과 저장한 비밀번호를 지웁니다. 메일 서비스의 메일은 그대로 남습니다.",
             "삭제",
+            dialog::Kind::Destructive,
             window,
             cx,
         );
@@ -643,7 +642,7 @@ impl Render for MailPane {
                             ),
                     ),
             )
-            .child(footnote(PRIVACY, cx))
+            .child(footnote(PRIVACY, crate::theme::palette(cx)))
     }
 }
 
@@ -676,9 +675,12 @@ fn motion_error(
     let palette = *theme::palette(cx);
     crate::motion::presence("mail-pane-error-presence", error, window, cx).map(|shown| {
         shown.reveal(
-            div()
-                .pt(px(8.))
-                .child(error_line("mail-pane-error", shown.value.clone(), &palette)),
+            div().pt(px(8.)).child(error_line(
+                "mail-pane-error",
+                shown.value.clone(),
+                None,
+                &palette,
+            )),
             px(0.),
         )
     })

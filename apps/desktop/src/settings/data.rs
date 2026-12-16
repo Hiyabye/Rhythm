@@ -3,9 +3,10 @@
 //! the app version, updater controls or manual steps for a keyless build.
 
 use super::widgets::{
-    disclosure, footnote, group_heading, sync_select, trailing_select, Choice, Group, Hint, Row,
+    disclosure, group_heading, sync_select, trailing_select, Choice, Group, Hint, Row,
 };
 use crate::a11y::RevealExt as _;
+use crate::states::footnote;
 use crate::theme::text::Tabular as _;
 use crate::{a11y, icon::beat, reader::tenths, theme, window::MainWindow};
 use gpui_kit::{
@@ -283,7 +284,10 @@ impl MainWindow {
                                                                 ),
                                                             ),
                                                     )
-                                                    .child(footnote(steps_footnote, cx)),
+                                                    .child(footnote(
+                                                        steps_footnote,
+                                                        crate::theme::palette(cx),
+                                                    )),
                                                 px(0.),
                                             )
                                         })),

@@ -772,10 +772,10 @@ impl ArchiveList {
             "선택한 공지"
         };
         let confirmed = dialog::confirm(
-            &format!(
-                "{what} {count}개를 영구 삭제할까요? 본문, 첨부 자료, AI 결과가 이 기기에서 지워집니다. 학교 사이트에 남아 있어도 다시 가져오지 않습니다."
-            ),
+            &format!("{what} {count}개를 영구 삭제할까요?"),
+            "본문, 첨부 자료, AI 결과가 이 기기에서 지워집니다. 학교 사이트에 남아 있어도 다시 가져오지 않습니다.",
             "영구 삭제",
+            dialog::Kind::Destructive,
             window,
             cx,
         );

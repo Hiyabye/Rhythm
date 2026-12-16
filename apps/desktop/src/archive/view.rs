@@ -8,11 +8,12 @@ use super::{
 };
 use crate::theme::text::Tabular as _;
 use crate::{
-    a11y::{self, LiveRegion as _},
+    a11y,
     icon::{icon, Name},
     motion::{self, EnterExt as _, FlipExt as _},
     nav::{Page, Pane},
-    theme::{self, radius, text, Palette},
+    states::{self, empty_state, error_line, footnote, loading_status, section_heading},
+    theme::{self, radius, Palette},
 };
 use gpui_kit::{
     base::Disableable as _,
@@ -66,7 +67,6 @@ impl ArchiveList {
                     ),
             )
             .child(footnote(
-                palette,
                 format!(
                     "한국어 일부 단어, 영문, 숫자를 검색할 수 있습니다. 띄어 쓴 검색어는 모두 포함된 공지를 찾습니다. 검색어는 외부로 보내지 않습니다.{}",
                     if semantic {
@@ -75,6 +75,7 @@ impl ArchiveList {
                         ""
                     }
                 ),
+                palette,
             ))
     }
 
@@ -376,34 +377,10 @@ impl ArchiveList {
             .border_b_1()
             .border_color(palette.line)
             .child(
-                div()
-                    .h_flex()
-                    .items_baseline()
-                    .gap(px(8.))
-                    .child(
-                        // Include the result count in the heading.
-                        text::HEADLINE
-                            .apply(div())
-                            .id("list-heading")
-                            .test_support()
-                            .track_focus(&self.heading_focus)
-                            .role(Role::Heading)
-                            .aria_level(2)
-                            .aria_label(match &total {
-                                Some(total) => format!("{heading} {total}"),
-                                None => heading.to_owned(),
-                            })
-                            .child(heading),
-                    )
-                    .when_some(total, |this, total| {
-                        this.child(
-                            div()
-                                .text_size(px(12.5))
-                                .text_color(palette.secondary)
-                                .tabular()
-                                .child(total),
-                        )
-                    }),
+                // The heading is named with the result count.
+                section_heading("list-heading", heading)
+                    .focus(&self.heading_focus)
+                    .when_some(total, |heading, total| heading.count(total)),
             )
             .child(
                 div()
@@ -577,8 +554,7 @@ impl ArchiveList {
             )
     }
 
-    fn empty(&self, cx: &mut Context<Self>) -> Div {
-        let palette = theme::palette(cx);
+    fn empty(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let filtered = self.filtered();
         let (title, detail) = format::empty_text(self.page, filtered, self.include_closed);
         let glyph = match self.page {
@@ -596,87 +572,33 @@ impl ArchiveList {
         } else {
             Pane::Extensions
         };
-        empty_state(glyph, palette)
-            .child(empty_title(a11y::heading("empty-title", 3, title)))
-            .child(a11y::text_node(empty_detail(palette), detail))
+        empty_state("empty", glyph, title)
+            .line(detail)
             .when(settings, |this| {
-                this.child(
-                    div().mt(px(23.)).child(
-                        Button::new("empty-settings")
-                            .outline()
-                            .label("정보원 설정하기")
-                            .child(icon(Name::Arrow).size(px(16.)))
-                            .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
-                                cx.emit(ListEvent::Settings(pane))
-                            })),
-                    ),
+                this.action(
+                    Button::new("empty-settings")
+                        .outline()
+                        .label("정보원 설정하기")
+                        .child(icon(Name::Arrow).size(px(16.)))
+                        .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
+                            cx.emit(ListEvent::Settings(pane))
+                        })),
                 )
             })
     }
 
     /// The first read failed, so there is no list to keep showing: the
     /// error takes the empty state's place rather than an empty archive.
-    fn load_error(&self, error: String, cx: &mut Context<Self>) -> Div {
-        let palette = theme::palette(cx);
-        empty_state(Name::Warning, palette)
-            .child(empty_title(a11y::heading(
-                "load-error-title",
-                3,
-                "공지를 불러오지 못했습니다",
-            )))
-            .child(
-                // `.archive-error` (`role="alert"`)
-                empty_detail(palette)
-                    .id("list-error")
-                    .role(Role::Alert)
-                    .aria_label(error.clone())
-                    .test_support()
-                    .live(accesskit::Live::Assertive)
-                    .child(error),
-            )
-            .child(
-                div().mt(px(23.)).child(
-                    Button::new("list-retry")
-                        .outline()
-                        .label("다시 시도")
-                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.refresh(cx))),
-                ),
+    fn load_error(&self, error: String, cx: &mut Context<Self>) -> impl IntoElement {
+        empty_state("load-error", Name::Warning, "공지를 불러오지 못했습니다")
+            // `.archive-error` (`role="alert"`)
+            .error(
+                "list-error",
+                error,
+                states::retry("list-retry")
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.refresh(cx))),
             )
     }
-}
-
-/// `.empty-state.archive-empty`: the page's glyph above a centred title and
-/// detail.
-fn empty_state(glyph: Name, palette: &Palette) -> Div {
-    div()
-        .v_flex()
-        .items_center()
-        .justify_center()
-        .min_h(px(430.))
-        .px(px(24.))
-        .py(px(60.))
-        .child(
-            icon(glyph)
-                .size(px(30.))
-                .mb(px(16.))
-                .text_color(palette.secondary),
-        )
-}
-
-fn empty_title(heading: a11y::Node) -> a11y::Node {
-    heading
-        .mb(px(8.))
-        .text_size(px(17.))
-        .font_weight(crate::fonts::weight(600))
-}
-
-fn empty_detail(palette: &Palette) -> Div {
-    div()
-        .max_w(px(360.))
-        .text_center()
-        .text_size(px(13.))
-        .line_height(relative(1.7))
-        .text_color(palette.secondary)
 }
 
 impl Render for ArchiveList {
@@ -739,20 +661,20 @@ impl Render for ArchiveList {
             .child(a11y::reveal("heading-unit", self.list_heading(cx)))
             .when_some(unclassified, |this, unclassified| {
                 this.child(footnote(
-                    palette,
                     format!("아직 분류되지 않은 공지 {}건은 이 목록에 없습니다.", count(unclassified)),
+                    palette,
                 ))
             })
             .when(self.page == Page::Opportunities, |this| {
                 this.child(footnote(
+                    "AI가 공모전·대회, 인턴·채용, 교육·프로그램, 행사·활동으로 분류한 공지를 마감이 가까운 순서로 보여 줍니다. 마감을 찾지 못한 공지는 그 뒤에 최신순으로 표시합니다. 마감은 본문에서 찾은 날짜라 틀릴 수 있으니 원문에서 확인하세요.",
                     palette,
-                    "AI가 공모전·대회, 인턴·채용, 교육·프로그램, 행사·활동으로 분류한 공지를 마감이 가까운 순서로 보여 줍니다. 마감을 찾지 못한 공지는 그 뒤에 최신순으로 표시합니다. 마감은 본문에서 찾은 날짜라 틀릴 수 있으니 원문에서 확인하세요.".into(),
                 ))
             })
             .when(self.page == Page::Trash, |this| {
                 this.child(footnote(
+                    "휴지통의 공지는 직접 비우기 전까지 이 기기에 보관됩니다. 목록, 검색, 추천, 알림에는 나타나지 않습니다. 영구 삭제한 공지는 학교 사이트에 남아 있어도 다시 가져오지 않습니다.",
                     palette,
-                    "휴지통의 공지는 직접 비우기 전까지 이 기기에 보관됩니다. 목록, 검색, 추천, 알림에는 나타나지 않습니다. 영구 삭제한 공지는 학교 사이트에 남아 있어도 다시 가져오지 않습니다.".into(),
                 ))
             })
             .when(self.selecting && has_rows, |this| {
@@ -762,35 +684,20 @@ impl Render for ArchiveList {
                 // `.archive-error` (`role="alert"`)
                 this.child(a11y::reveal(
                     "error-unit",
-                    div()
-                        .id("list-error")
-                        .role(Role::Alert)
-                        .aria_label(error.clone())
-                        .test_support()
-                        .live(accesskit::Live::Assertive)
-                        .h_flex()
-                        .flex_wrap()
-                        .items_center()
-                        .gap(px(14.))
-                        .py(px(10.))
-                        .text_size(px(12.))
-                        .line_height(relative(1.8))
-                        .text_color(palette.danger)
-                        .child(error)
-                        .child(
-                            Button::new("list-retry")
-                                .link()
-                                .role(Role::Button)
-                                .label("다시 시도")
+                    error_line(
+                        "list-error",
+                        error,
+                        Some(
+                            states::retry("list-retry")
                                 .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.refresh(cx))),
                         ),
+                        palette,
+                    ),
                 ))
             })
             .children(feedback)
             .when(self.loading, |this| {
-                let status = a11y::live_status("list-loading", "로컬 공지를 불러오는 중입니다…")
-                    .text_size(px(12.))
-                    .text_color(palette.secondary);
+                let status = loading_status("list-loading", "공지를 불러오는 중입니다…", palette);
                 // While rows show, a refresh keeps them in place: the
                 // status is still announced but takes no room, so a quick
                 // local query does not push the rows down for a frame.
@@ -864,17 +771,6 @@ fn chip(
         .when(pressed, |this| this.bg(fill).text_color(text))
         .toggled(pressed)
         .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| choose(this, value.clone(), cx)))
-}
-
-fn footnote(palette: &Palette, text: String) -> a11y::Node {
-    a11y::text_node(
-        div()
-            .mt(px(12.))
-            .text_size(px(11.5))
-            .line_height(relative(1.7))
-            .text_color(palette.muted),
-        text,
-    )
 }
 
 #[cfg(test)]
