@@ -35,6 +35,9 @@ pub(super) const EXPLICIT: &str = "explicit";
 /// The 관심 and 관심 없음 rows, in order; each has a quick-add field.
 pub(super) const DIRECTIONS: [(&str, &str); 2] = [(POSITIVE, "관심"), (NEGATIVE, "관심 없음")];
 
+/// The quick-add fields' accessible names, in [`DIRECTIONS`] order.
+pub(super) const QUICK_ADD_LABELS: [&str; 2] = ["관심사 추가", "보고 싶지 않은 주제 추가"];
+
 /// The profile fields: label, placeholder and `maxlength`.
 pub(super) const PROFILE_FIELDS: [(&str, &str, usize); 3] = [
     ("대학교", "대학교", 100),

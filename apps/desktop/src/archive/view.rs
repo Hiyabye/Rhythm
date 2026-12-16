@@ -276,7 +276,7 @@ impl ArchiveList {
         Some(match feed.result.as_deref() {
             Some("update_required") => (
                 true,
-                "새 공지를 받으려면 앱을 업데이트하세요".to_owned(),
+                "새 공지를 받으려면 앱을 업데이트해 주세요".to_owned(),
                 "받은 공지는 그대로 볼 수 있습니다.",
             ),
             Some("offline") => (

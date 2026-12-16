@@ -1,4 +1,4 @@
-//! 개인화's 추천 주제 picker (#351) uses built-in offline topics.
+//! 관심사's 추천 관심사 picker (#351) uses built-in offline topics.
 //! A chosen chip saves an explicit positive interest and its narrower chips
 //! open right after it. Openness comes from the interests, so nothing else
 //! is stored.

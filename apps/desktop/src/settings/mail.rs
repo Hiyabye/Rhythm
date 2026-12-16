@@ -15,7 +15,9 @@
 use super::{
     enter_guard::{EnterGuard, Step},
     password_paste,
-    widgets::{group_heading, group_title, segmented, Group, Hint, Row, Segment},
+    widgets::{
+        group_heading, group_heading_keyed, group_title, segmented, Group, Hint, Row, Segment,
+    },
 };
 use crate::states::{error_line, footnote};
 use crate::{
@@ -608,7 +610,7 @@ impl Render for MailPane {
             .children(error)
             .child(group_title("계정 추가", None))
             .section("mail-add", Group::new("mail-add").row(self.add_form(cx)))
-            .child(group_title("메일 받기", None))
+            .child(group_heading_keyed("동기화", "메일 받기", None, None))
             .section(
                 "mail-sync",
                 Group::new("mail-sync")

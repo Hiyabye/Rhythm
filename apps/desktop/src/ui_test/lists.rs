@@ -673,7 +673,7 @@ async fn an_unreadable_feed_asks_for_an_app_update(cx: &mut TestAppContext) {
     harness.read(cx, |window, _| {
         assert_eq!(
             banner(window).as_deref(),
-            Some("새 공지를 받으려면 앱을 업데이트하세요. 받은 공지는 그대로 볼 수 있습니다.")
+            Some("새 공지를 받으려면 앱을 업데이트해 주세요. 받은 공지는 그대로 볼 수 있습니다.")
         );
         // The notices already received stay listed.
         assert_eq!(row_titles(window), ["기존 공지"]);

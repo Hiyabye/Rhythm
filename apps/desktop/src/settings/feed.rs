@@ -395,7 +395,7 @@ impl Render for FeedPane {
                             // The only way this pane starts a sync.
                             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.sync(cx))),
                     )
-                    .child(Hint::new("공지 받기", HINT))
+                    .child(Hint::new("공지 받기", HINT).key("공지 피드"))
                     .child(
                         // `.feed-state`
                         div()

@@ -48,6 +48,18 @@ pub(crate) fn group_heading(
     focus: Option<&FocusHandle>,
 ) -> Div {
     let title = title.into();
+    group_heading_keyed(&title.clone(), title, hint, focus)
+}
+
+/// [`group_heading`] whose element ID comes from `key`, not the title, so
+/// a renamed title keeps its ID (#742).
+pub(crate) fn group_heading_keyed(
+    key: &str,
+    title: impl Into<SharedString>,
+    hint: Option<Hint>,
+    focus: Option<&FocusHandle>,
+) -> Div {
+    let title = title.into();
     div()
         .h_flex()
         .items_center()
@@ -57,7 +69,7 @@ pub(crate) fn group_heading(
         .ml(px(4.))
         .child(
             div()
-                .id(SharedString::from(format!("group-title-{title}")))
+                .id(SharedString::from(format!("group-title-{key}")))
                 .test_support()
                 .when_some(focus, |heading, focus| heading.track_focus(focus))
                 .role(Role::Heading)
@@ -142,6 +154,8 @@ impl RenderOnce for Group {
 pub(crate) struct Row {
     lead: Option<AnyElement>,
     label: SharedString,
+    /// The element ID's key, when it is not the label.
+    key: Option<SharedString>,
     hint: Option<Hint>,
     /// Each `.row-detail` line, and whether it is an `.error-text` one.
     details: Vec<(SharedString, bool)>,
@@ -154,11 +168,19 @@ impl Row {
         Self {
             lead: None,
             label: label.into(),
+            key: None,
             hint: None,
             details: Vec::new(),
             controls: Vec::new(),
             stacked: false,
         }
+    }
+
+    /// Keys the element ID on `key`, not the label, so a renamed row keeps
+    /// its ID (#742).
+    pub(crate) fn key(mut self, key: impl Into<SharedString>) -> Self {
+        self.key = Some(key.into());
+        self
     }
 
     /// A mark before the label, such as 정보's beat.
@@ -202,7 +224,10 @@ impl RenderOnce for Row {
         // The label and detail lines are named nodes, so VoiceOver reads
         // them beside the controls; the ID keeps them apart between rows.
         let label = div()
-            .id(SharedString::from(format!("row-{}", self.label)))
+            .id(SharedString::from(format!(
+                "row-{}",
+                self.key.as_ref().unwrap_or(&self.label)
+            )))
             .flex_1()
             .min_w_0()
             .v_flex()
@@ -340,6 +365,8 @@ pub(crate) fn disclosure(
 #[derive(IntoElement)]
 pub(crate) struct Hint {
     label: SharedString,
+    /// The element IDs' key, when it is not the label.
+    key: Option<SharedString>,
     text: SharedString,
     code: Option<SharedString>,
 }
@@ -348,9 +375,17 @@ impl Hint {
     pub(crate) fn new(label: impl Into<SharedString>, text: impl Into<SharedString>) -> Self {
         Self {
             label: label.into(),
+            key: None,
             text: text.into(),
             code: None,
         }
+    }
+
+    /// Keys the element IDs on `key`, not the label, so a renamed hint keeps
+    /// them (#742).
+    pub(crate) fn key(mut self, key: impl Into<SharedString>) -> Self {
+        self.key = Some(key.into());
+        self
     }
 
     /// A code-styled line under the text (`.popover-code`), such as a path.
@@ -364,49 +399,46 @@ impl RenderOnce for Hint {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let palette = *theme::palette(cx);
         let name = SharedString::from(format!("{} 설명", self.label));
+        let key = self.key.unwrap_or_else(|| self.label.clone());
         let (text, code) = (self.text, self.code);
-        popover(
-            SharedString::from(format!("hint-{}", self.label)),
-            false,
-            &palette,
-        )
-        .trigger(
-            Button::new(SharedString::from(format!("hint-button-{}", self.label)))
-                .ghost()
-                .xsmall()
-                .compact()
-                .rounded(px(11.))
-                .text_color(palette.muted)
-                .icon(icon(Name::Info).size(px(15.)))
-                .accessibility_label(name),
-        )
-        .content(move |_, _, _| {
-            // A named node, so VoiceOver reads the explanation.
-            let note = match &code {
-                Some(code) => format!("{text} {code}"),
-                None => text.to_string(),
-            };
-            div()
-                .id("hint-text")
-                .role(Role::Note)
-                .aria_label(note)
-                .v_flex()
-                .child(text.clone())
-                .when_some(code.clone(), |content, code| {
-                    content.child(
-                        div()
-                            .mt(px(6.))
-                            .px(px(8.))
-                            .py(px(6.))
-                            .rounded(radius::ROW)
-                            .bg(palette.pane)
-                            .font_family(fonts::MONO)
-                            .text_size(px(11.))
-                            .text_color(palette.secondary)
-                            .child(code),
-                    )
-                })
-        })
+        popover(SharedString::from(format!("hint-{key}")), false, &palette)
+            .trigger(
+                Button::new(SharedString::from(format!("hint-button-{key}")))
+                    .ghost()
+                    .xsmall()
+                    .compact()
+                    .rounded(px(11.))
+                    .text_color(palette.muted)
+                    .icon(icon(Name::Info).size(px(15.)))
+                    .accessibility_label(name),
+            )
+            .content(move |_, _, _| {
+                // A named node, so VoiceOver reads the explanation.
+                let note = match &code {
+                    Some(code) => format!("{text} {code}"),
+                    None => text.to_string(),
+                };
+                div()
+                    .id("hint-text")
+                    .role(Role::Note)
+                    .aria_label(note)
+                    .v_flex()
+                    .child(text.clone())
+                    .when_some(code.clone(), |content, code| {
+                        content.child(
+                            div()
+                                .mt(px(6.))
+                                .px(px(8.))
+                                .py(px(6.))
+                                .rounded(radius::ROW)
+                                .bg(palette.pane)
+                                .font_family(fonts::MONO)
+                                .text_size(px(11.))
+                                .text_color(palette.secondary)
+                                .child(code),
+                        )
+                    })
+            })
     }
 }
 

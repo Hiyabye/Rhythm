@@ -26,7 +26,7 @@ async fn personalization(cx: &mut TestAppContext, seed: Option<Seed<'_>>) -> Har
     )
     .await;
     harness
-        .until(cx, |window, _| enabled(window, "관심 주제 추가"))
+        .until(cx, |window, _| enabled(window, "관심사 추가"))
         .await;
     harness
 }
@@ -323,7 +323,7 @@ fn next_frame(harness: &Harness, cx: &mut TestAppContext) {
 #[gpui_kit::test]
 async fn typing_during_an_interest_save_keeps_the_new_draft(cx: &mut TestAppContext) {
     let harness = personalization(cx, None).await;
-    let add = "관심 주제 추가";
+    let add = "관심사 추가";
     harness.read(cx, |window, cx| {
         click_in(window, "page", add, cx);
         window.input("네트워크", cx);

@@ -434,7 +434,10 @@ impl MainWindow {
         }));
         if offers_import(&snapshot.extensions, &setup.sources_list) {
             let mut row = Row::new("사이버캠퍼스 공지·과제")
-                .hint(Hint::new("사이버캠퍼스 공지·과제", IMPORT_HINT));
+                .key("사이버캠퍼스 가져오기")
+                .hint(
+                    Hint::new("사이버캠퍼스 공지·과제", IMPORT_HINT).key("사이버캠퍼스 가져오기"),
+                );
             if let Some(message) = &setup.sync_message {
                 row = row.detail(message.clone());
             }

@@ -174,7 +174,7 @@ impl SourcesPane {
                         this.start_subscribed(SyncMode::Resources, cx)
                     })),
             )
-            .child(Hint::new("지금 받기", COLLECT_HINT))
+            .child(Hint::new("지금 받기", COLLECT_HINT).key("가져오기"))
             .child(
                 // `.collect-status`: named, not live (it counts pages while
                 // a run goes on).

@@ -988,7 +988,7 @@ async fn the_toolbar_says_when_mail_was_fetched_and_a_result_folds_away(cx: &mut
     harness.read(cx, |window, _| {
         // Today's sync: the time alone, as `HH:MM` or 오전/오후 h:mm.
         let fetched = label_of(window, "mail-fetched").expect("the last-fetched line");
-        assert!(fetched.ends_with("에 받음"), "{fetched}");
+        assert!(fetched.starts_with("마지막 확인 "), "{fetched}");
         assert!(!fetched.contains('월'), "{fetched}");
         assert!(fetched.contains(':'), "{fetched}");
     });

@@ -177,8 +177,14 @@ impl TasksPage {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let label = if open { OPEN } else { HISTORY };
+        // The IDs keep the lists' names from before #742.
+        let id = if open {
+            "해야 할 일"
+        } else {
+            "제출했거나 마감이 지난 항목"
+        };
         div()
-            .id(label)
+            .id(id)
             .test_support()
             .role(Role::List)
             .aria_label(label)

@@ -183,10 +183,10 @@ impl MainWindow {
         let palette = theme::palette(cx);
         let storage = self.snapshot.as_ref().map(|snapshot| &snapshot.storage);
         let local_hint = match storage {
-            Some(storage) => {
-                Hint::new("이 기기의 데이터", LOCAL_DATA_HINT).code(storage.path.clone())
-            }
-            None => Hint::new("이 기기의 데이터", LOCAL_DATA_HINT),
+            Some(storage) => Hint::new("이 기기의 데이터", LOCAL_DATA_HINT)
+                .key("로컬 데이터")
+                .code(storage.path.clone()),
+            None => Hint::new("이 기기의 데이터", LOCAL_DATA_HINT).key("로컬 데이터"),
         };
         let open = self.update_steps_open;
         // Built only while open or folding away.
@@ -218,20 +218,23 @@ impl MainWindow {
                 "data-local",
                 div().mt(px(14.)).child(
                     Group::new("data-local").row(
-                        Row::new("이 기기의 데이터").hint(local_hint).control(
-                            // `.value`
-                            a11y::label(
-                                "local-data-size",
-                                storage.map_or("—".to_owned(), |storage| {
-                                    storage_size(storage.bytes)
-                                }),
-                            )
-                            .flex_shrink_0()
-                            .whitespace_nowrap()
-                            .text_size(px(12.))
-                            .text_color(palette.secondary)
-                            .tabular(),
-                        ),
+                        Row::new("이 기기의 데이터")
+                            .key("로컬 데이터")
+                            .hint(local_hint)
+                            .control(
+                                // `.value`
+                                a11y::label(
+                                    "local-data-size",
+                                    storage.map_or("—".to_owned(), |storage| {
+                                        storage_size(storage.bytes)
+                                    }),
+                                )
+                                .flex_shrink_0()
+                                .whitespace_nowrap()
+                                .text_size(px(12.))
+                                .text_color(palette.secondary)
+                                .tabular(),
+                            ),
                     ),
                 ),
             )

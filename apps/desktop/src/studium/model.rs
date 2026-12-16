@@ -312,7 +312,7 @@ pub(super) fn studium_state_label(value: Option<&RoomState>) -> String {
         Some(RoomStatus::Loading) => "확인 중".into(),
         Some(RoomStatus::Failed) => "확인 실패".into(),
         Some(RoomStatus::Cancelled) => "확인 취소됨".into(),
-        None | Some(RoomStatus::NotChecked) => "아직 확인하지 않았습니다".into(),
+        None | Some(RoomStatus::NotChecked) => "아직 확인하지 않음".into(),
     }
 }
 

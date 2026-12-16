@@ -68,10 +68,7 @@ async fn command_f_opens_search_with_focus_in_its_field(cx: &mut TestAppContext)
     harness.read(cx, |window, cx| {
         assert_eq!(title(window).as_deref(), Some("검색"));
         assert!(search_field_focused(&harness, window, cx));
-        assert_eq!(
-            window.find_by_label("보관된 공지 검색").value(),
-            Some("장학")
-        );
+        assert_eq!(window.find_by_label("받은 공지 검색").value(), Some("장학"));
     });
     harness.finish(cx).await;
 }

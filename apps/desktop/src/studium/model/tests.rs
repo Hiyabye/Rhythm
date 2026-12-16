@@ -287,9 +287,9 @@ fn automatic_and_cycle_status_follow_separate_session_and_job_states() {
 
 #[test]
 fn room_state_labels_keep_zero_unknown_and_failure_distinct() {
-    assert_eq!(studium_state_label(None), "아직 확인하지 않았습니다");
+    assert_eq!(studium_state_label(None), "아직 확인하지 않음");
     for (status, data, expected) in [
-        (RoomStatus::NotChecked, None, "아직 확인하지 않았습니다"),
+        (RoomStatus::NotChecked, None, "아직 확인하지 않음"),
         (RoomStatus::Loading, None, "확인 중"),
         (
             RoomStatus::Ready,

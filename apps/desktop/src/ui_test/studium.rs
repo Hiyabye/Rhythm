@@ -751,8 +751,7 @@ async fn mini_retries_a_failed_local_read_without_starting_a_check(cx: &mut Test
     });
     settle(cx, "the retry loaded the current room", |cx| {
         read_mini(cx, mini, |window, _| {
-            enabled(window, START)
-                && status(window, "mini-current-state", "아직 확인하지 않았습니다")
+            enabled(window, START) && status(window, "mini-current-state", "아직 확인하지 않음")
         })
     })
     .await;

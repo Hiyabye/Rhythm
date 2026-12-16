@@ -13,6 +13,10 @@ pub(crate) fn is_maintenance(error: &str) -> bool {
     error == rhythm_core::operation_gate::MAINTENANCE
 }
 
+/// What the desktop shows for core's missing-notice error, which keeps its
+/// older wording for the agent CLI.
+pub(crate) const NOTICE_MISSING: &str = "공지를 찾을 수 없습니다.";
+
 /// Core's message when it is Korean; storage failures and anything else
 /// become a plain Korean sentence.
 pub(crate) fn archive_error(reason: &str) -> String {
@@ -31,6 +35,9 @@ pub(crate) fn archive_error(reason: &str) -> String {
     }
     if has(&["database is locked", "database is busy"]) {
         return "저장소가 다른 작업을 처리하고 있습니다. 잠시 후 다시 시도해 주세요.".into();
+    }
+    if reason == rhythm_core::storage::NOTICE_MISSING {
+        return NOTICE_MISSING.into();
     }
     if reason.chars().any(|c| ('가'..='힣').contains(&c)) {
         reason.into()
@@ -141,6 +148,11 @@ mod tests {
         assert!(archive_error("database or disk is full").contains("저장 공간이 부족"));
         assert!(archive_error("attempt to write a readonly database").contains("폴더 권한"));
         assert!(archive_error("database is locked").contains("잠시 후"));
+        // Core keeps this wording for the agent CLI; the reader uses D1's.
+        assert_eq!(
+            archive_error(rhythm_core::storage::NOTICE_MISSING),
+            "공지를 찾을 수 없습니다."
+        );
         assert_eq!(
             archive_error("unknown SQLite exception"),
             "작업을 완료하지 못했습니다. 다시 시도해 주세요."

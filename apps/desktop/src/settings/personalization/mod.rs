@@ -1,4 +1,4 @@
-//! 개인화 (#351) includes 프로필, 관심사 (the 추천 주제 picker in
+//! 관심사 (#351) includes 프로필, 관심사 (the 추천 관심사 picker in
 //! `interest_picker.rs`, the 관심 and 관심 없음 chips with their quick-add
 //! fields, and 학습됨), 행동으로 배우기 and 개인화 초기화. A
 //! [`PersonalizationPane`] loads on its own.
