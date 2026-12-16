@@ -140,6 +140,9 @@ pub(crate) struct MainWindow {
     /// Clicks that arrived before the snapshot, routed once it loads, and
     /// those kept while the setup flow shows, routed when it ends.
     pending: Deferred,
+    /// A menu or keyboard move made before the snapshot loaded, or the one
+    /// that opened this window from the tray, made once it loads.
+    pending_go: Option<Go>,
     /// The first-run setup flow, shown in place of the shell while set.
     pub(crate) setup: Option<Setup>,
     /// The notice, day or room of the click that opened this page, for the
@@ -312,6 +315,7 @@ impl MainWindow {
                 }
                 pending
             },
+            pending_go: shortcuts::take_pending(cx),
             setup: None,
             route: None,
             backup: cx.new(BackupPane::new),
@@ -490,6 +494,9 @@ impl MainWindow {
                         this.sync_cli_command(cx);
                         for route in this.pending.take() {
                             this.follow(route, cx);
+                        }
+                        if let Some(target) = this.pending_go.take() {
+                            this.go(target, cx);
                         }
                     }
                     Err(error) => {

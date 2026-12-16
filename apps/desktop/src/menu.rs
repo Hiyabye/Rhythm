@@ -3,6 +3,7 @@
 //! bindings for the window's actions (Ctrl in place of ⌘) without a menu bar.
 
 use crate::{
+    backend::Backend,
     nav::{self, Page},
     window::{go, Go},
 };
@@ -113,28 +114,73 @@ pub(crate) fn install(cx: &mut App) {
 }
 
 /// What the menu bar was last built from: the sidebar's pages, in its
-/// order, and whether 업데이트 확인… shows.
+/// order, and whether 업데이트 확인… shows; and whether a main window built
+/// it (else [`load`] did).
 #[derive(Default, PartialEq)]
 pub(crate) struct MenuPages {
     pub(crate) pages: Vec<Page>,
     pub(crate) updater: bool,
+    from_window: bool,
 }
 
 impl Global for MenuPages {}
 
+/// Builds the menu bar from the profile, before and without a main window:
+/// a hidden start (at login, or `--hidden`) still gets its 이동 pages and
+/// 업데이트 확인…. A main window that has built it meanwhile knows better,
+/// so its bar stays.
+pub(crate) fn load(cx: &mut App) {
+    let Some(backend) = cx.try_global::<Backend>() else {
+        return;
+    };
+    let updater = backend.app.updater().configured();
+    let read = backend.run(|app| async move {
+        let snapshot = app.settings().snapshot().await?;
+        // 휴지통 shows without a source extension only while it holds
+        // notices; a failed count leaves it out until a window counts.
+        let trashed = app
+            .archive()
+            .summary()
+            .await
+            .map_or(0, |summary| summary.trashed);
+        let enabled: Vec<&'static str> = snapshot
+            .extensions
+            .iter()
+            .filter(|extension| extension.enabled)
+            .map(|extension| extension.id)
+            .collect();
+        Ok((enabled, trashed))
+    });
+    cx.spawn(async move |cx| {
+        // A failed read leaves the bar to the first window.
+        if let Ok((enabled, trashed)) = read.await {
+            cx.update(|cx| {
+                if !cx.global::<MenuPages>().from_window {
+                    rebuild(nav::primary(&enabled, trashed), updater, false, cx);
+                }
+            });
+        }
+    })
+    .detach();
+}
+
 /// Rebuilds the menu bar when the sidebar's pages or the updater changed,
 /// so 이동 always lists what the sidebar shows. The main window calls it
-/// on every frame; an unchanged list costs a comparison. The bar itself is
-/// replaced after the frame, outside the window's drawing.
+/// on every frame; an unchanged list costs a comparison.
 pub(crate) fn sync(items: Vec<&'static nav::Item<Page>>, updater: bool, cx: &mut App) {
+    rebuild(items, updater, true, cx);
+}
+
+/// Replaces the bar after the current frame, outside the window's drawing.
+fn rebuild(items: Vec<&'static nav::Item<Page>>, updater: bool, from_window: bool, cx: &mut App) {
     let pages: Vec<Page> = items.iter().map(|item| item.id).collect();
-    if cx
-        .try_global::<MenuPages>()
-        .is_some_and(|last| last.pages == pages && last.updater == updater)
-    {
+    let last = cx.global_mut::<MenuPages>();
+    last.from_window |= from_window;
+    if last.pages == pages && last.updater == updater {
         return;
     }
-    cx.set_global(MenuPages { pages, updater });
+    last.pages = pages;
+    last.updater = updater;
     cx.defer(move |cx| show(&items, updater, cx));
 }
 

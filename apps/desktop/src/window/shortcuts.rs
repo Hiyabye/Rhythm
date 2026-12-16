@@ -38,7 +38,8 @@ pub(super) fn settings_entry() -> Page {
 /// Makes `target`'s move in the main window. It does nothing while a dialog
 /// is open there, while the setup flow shows, or when the move has no target
 /// now (a page past the last, 검색 with its extension off). With the window
-/// closed to the tray, a move to a page opens it there.
+/// closed to the tray, a move to a page opens it there and then makes the
+/// move, focus included.
 pub(crate) fn go(target: Go, cx: &mut App) {
     if target == Go::CheckForUpdates && !updater_configured(cx) {
         return;
@@ -48,10 +49,11 @@ pub(crate) fn go(target: Go, cx: &mut App) {
         .and_then(|main| Some((main.window, main.view.upgrade()?)));
     let Some((handle, view)) = open else {
         if let Some(page) = closed_target(target, cx) {
+            // The window opens on the page, and makes the move itself once
+            // its settings have loaded: the focus it moves and the update
+            // check need the page's controls.
+            cx.set_global(PendingGo(target));
             show_main_on(page, cx);
-            if target == Go::CheckForUpdates {
-                settings::request_update_check(cx);
-            }
         }
         return;
     };
@@ -73,6 +75,18 @@ pub(crate) fn go(target: Go, cx: &mut App) {
     });
 }
 
+/// A move asked for while the main window was closed, for the window that
+/// opens next.
+struct PendingGo(Go);
+
+impl Global for PendingGo {}
+
+/// The move a new main window makes once its settings have loaded.
+pub(super) fn take_pending(cx: &mut App) -> Option<Go> {
+    cx.has_global::<PendingGo>()
+        .then(|| cx.remove_global::<PendingGo>().0)
+}
+
 /// The page a move opens the main window on when it is closed; the menu
 /// lists the pages the window showed last.
 fn closed_target(target: Go, cx: &App) -> Option<Page> {
@@ -88,9 +102,14 @@ fn closed_target(target: Go, cx: &App) -> Option<Page> {
 }
 
 impl MainWindow {
-    /// Makes `target`'s move; `false` when it had nothing to do.
+    /// Makes `target`'s move; `false` when it had nothing to do. Before the
+    /// settings have loaded it waits for them (`load`).
     pub(super) fn go(&mut self, target: Go, cx: &mut Context<Self>) -> bool {
-        if self.setup.is_some() || self.snapshot.is_none() {
+        if self.snapshot.is_none() {
+            self.pending_go = Some(target);
+            return true;
+        }
+        if self.setup.is_some() {
             return false;
         }
         match target {

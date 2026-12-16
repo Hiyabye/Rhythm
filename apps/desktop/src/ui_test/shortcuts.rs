@@ -3,7 +3,7 @@
 //! `secondary` is ⌘ on macOS and Ctrl elsewhere.
 
 use super::*;
-use crate::menu::{About, CheckForUpdates, MenuPages, ShowPage};
+use crate::menu::{About, CheckForUpdates, MenuPages, OpenSearch, ShowPage};
 
 const NOTICES: [&str; 2] = ["2027학년도 1학기 수강신청 안내", "중앙도서관 휴관 안내"];
 
@@ -237,20 +237,87 @@ async fn the_go_menu_follows_the_extensions(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-async fn a_menu_page_opens_the_window_closed_to_the_tray_on_it(cx: &mut TestAppContext) {
+async fn a_menu_item_opens_the_window_closed_to_the_tray_with_its_focus(cx: &mut TestAppContext) {
     let mut harness = Harness::open(
         cx,
         Start {
-            extensions: &[extensions::CALENDAR],
+            extensions: &[extensions::SEARCH, extensions::CALENDAR],
             ..Start::default()
         },
     )
     .await;
+    // 오늘, 검색, 캘린더.
     harness
-        .reopen_with(cx, |cx| cx.dispatch_action(&ShowPage(1)))
+        .reopen_with(cx, |cx| cx.dispatch_action(&ShowPage(2)))
         .await;
     harness
         .until(cx, |window, _| title(window).as_deref() == Some("캘린더"))
+        .await;
+    harness
+        .reopen_with(cx, |cx| cx.dispatch_action(&OpenSearch))
+        .await;
+    harness
+        .until(cx, |window, cx| {
+            title(window).as_deref() == Some("검색") && search_field_focused(&harness, window, cx)
+        })
+        .await;
+    harness
+        .reopen_with(cx, |cx| cx.dispatch_action(&About))
+        .await;
+    harness
+        .until(cx, |window, _| {
+            window.try_find_by_label("정보").is_some_and(focused)
+        })
+        .await;
+    harness.read(cx, |window, _| {
+        assert_eq!(
+            window.find("settings-pane-title").label(),
+            Some("데이터 및 정보")
+        );
+    });
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
+async fn a_hidden_start_builds_the_whole_menu_bar(cx: &mut TestAppContext) {
+    let hidden = Harness::open_hidden(
+        cx,
+        Start {
+            extensions: &[extensions::SEARCH],
+            updater: Some("0.0.0"),
+            ..Start::default()
+        },
+    );
+    // From the profile, with no main window yet.
+    settle(cx, "the menu bar was not built from the profile", |cx| {
+        cx.update(|cx| {
+            let menu = cx.global::<MenuPages>();
+            menu.pages == [Page::Today, Page::Search] && menu.updater
+        })
+    })
+    .await;
+    assert!(cx.update(|cx| cx.windows()).is_empty());
+    #[cfg(target_os = "macos")]
+    {
+        let names: Vec<String> = cx
+            .update(|cx| cx.get_menus())
+            .expect("a menu bar")
+            .iter()
+            .flat_map(|menu| menu.items.iter())
+            .filter_map(|item| match item {
+                gpui_kit::OwnedMenuItem::Action { name, .. } => Some(name.clone()),
+                _ => None,
+            })
+            .collect();
+        assert!(names.iter().any(|name| name == "업데이트 확인…"));
+        assert_eq!(names.iter().filter(|name| *name == "검색").count(), 2);
+    }
+    // 이동 › 검색 opens the window there, ready to type.
+    let harness = hidden.show(cx, |cx| cx.dispatch_action(&OpenSearch)).await;
+    harness
+        .until(cx, |window, cx| {
+            title(window).as_deref() == Some("검색") && search_field_focused(&harness, window, cx)
+        })
         .await;
     harness.finish(cx).await;
 }
