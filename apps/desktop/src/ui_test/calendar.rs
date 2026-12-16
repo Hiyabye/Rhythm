@@ -151,6 +151,10 @@ async fn deleting_a_todo_requires_confirmation(cx: &mut TestAppContext) {
         assert_eq!(title.role(), Some(Role::Heading));
         assert_eq!(title.label(), Some("'실험실 예약' 할 일을 삭제할까요?"));
         assert!(window.try_find("confirm-message").is_none());
+        assert_eq!(
+            window.find("confirm-announcement").value(),
+            Some("'실험실 예약' 할 일을 삭제할까요?")
+        );
         assert!(focused(window.find("cancel")));
     });
     // Return never confirms: on 취소 it answers no.

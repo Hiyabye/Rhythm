@@ -33,7 +33,7 @@ use tokio::sync::oneshot;
 
 const BACKUP_NAME: &str = "Rhythm-backup.rhythm-backup";
 const RESTORE_QUESTION: &str = "이 백업으로 복원할까요?";
-const RESTORE_DETAIL: &str = "지금 데이터는 복구용으로 남겨 둡니다. 복원하면 Rhythm이 종료되고, 직접 다시 열면 복원이 끝납니다.";
+const RESTORE_DETAIL: &str = "지금 데이터를 이 백업으로 바꿉니다. 지금 데이터는 복구용으로 남겨 둡니다. 복원하면 Rhythm이 종료되고, 직접 다시 열면 복원이 끝납니다.";
 const HINT: &str = "설정, 공지, 첨부 자료를 파일 하나에 담습니다. 파일은 암호화되지 않으니 안전한 곳에 보관하세요. AI 모델 파일은 포함하지 않습니다. 복원하면 Rhythm이 종료되고, 직접 다시 열면 복원이 끝납니다.";
 const PREVIEW_NOTE: &str =
     "모델 파일은 포함되지 않습니다. 복원하면 Rhythm이 종료되며, 직접 다시 열어야 복원이 끝납니다.";

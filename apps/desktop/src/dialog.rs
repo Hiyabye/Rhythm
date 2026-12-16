@@ -11,7 +11,8 @@ use crate::{
 use gpui_kit::{
     accesskit,
     component::{button::ButtonVariant, dialog::DialogButtonProps, WindowExt as _},
-    div, App, KeyBinding, NoAction, ParentElement as _, PathPromptOptions, Styled as _, Window,
+    div, App, InteractiveElement as _, KeyBinding, NoAction, ParentElement as _, PathPromptOptions,
+    Role, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window,
 };
 use std::{cell::RefCell, future::Future, path::PathBuf, rc::Rc};
 use tokio::sync::oneshot;
@@ -80,24 +81,23 @@ pub(crate) fn confirm_with_error(
         let sender_on_close = sender.clone();
         // AlertDialog derives its name and description from plain strings.
         // Keep the heading and the detail as separate accessibility nodes.
-        // Focus lands on 취소, so both announce themselves: the question
-        // first, then the detail after it.
         let alert = alert
             .confirm()
             // Drawn outside the window roots, so the app's font features are
             // set here again, on plain wrappers that add no accessibility node.
             .title(
-                div().font_features(text::features()).child(
-                    a11y::heading("confirm-title", 2, question.clone())
-                        .live(accesskit::Live::Assertive),
-                ),
+                div()
+                    .font_features(text::features())
+                    .child(announced_title(&question, &detail)),
             );
         let alert = if detail.is_empty() {
             alert
         } else {
-            alert.description(div().font_features(text::features()).child(
-                a11y::label("confirm-message", detail.clone()).live(accesskit::Live::Polite),
-            ))
+            alert.description(
+                div()
+                    .font_features(text::features())
+                    .child(a11y::label("confirm-message", detail.clone())),
+            )
         };
         alert
             .button_props(
@@ -126,6 +126,25 @@ pub(crate) fn confirm_with_error(
             })
     });
     receiver
+}
+
+/// The question heading, inside the dialog's one live node. Focus lands on
+/// 취소, so the dialog announces itself: the question and then the detail
+/// in one assertive announcement. Two live nodes would not keep that order,
+/// since accesskit posts the announcements of new nodes in no fixed order.
+fn announced_title(question: &str, detail: &str) -> a11y::Live {
+    let announcement = if detail.is_empty() {
+        question.to_owned()
+    } else {
+        format!("{question} {detail}")
+    };
+    div()
+        .id("confirm-announcement")
+        .test_support()
+        .role(Role::Group)
+        .aria_value(announcement)
+        .child(a11y::heading("confirm-title", 2, question.to_owned()))
+        .live(accesskit::Live::Assertive)
 }
 
 /// Makes the user's Documents folder the working directory on Windows. The
@@ -253,8 +272,34 @@ const REVEAL_FAILED: &str = "저장 폴더를 열지 못했습니다. 데이터 
 
 #[cfg(test)]
 mod tests {
-    use super::Kind;
-    use gpui_kit::component::button::ButtonVariant;
+    use super::{announced_title, Kind};
+    use crate::a11y;
+    use gpui_kit::{accesskit, component::button::ButtonVariant, Role};
+
+    fn node_of(element: &impl gpui_kit::Element) -> accesskit::Node {
+        let mut node = accesskit::Node::new(element.a11y_role().expect("a role"));
+        element.write_a11y_info(&mut node);
+        node
+    }
+
+    /// One assertive node says the question and then the detail; the
+    /// heading and the detail themselves stay silent.
+    #[test]
+    fn the_question_and_its_detail_are_announced_once_in_order() {
+        let node = node_of(&announced_title("영구 삭제할까요?", "되돌릴 수 없습니다."));
+        assert_eq!(node.role(), Role::Group);
+        assert_eq!(node.live(), Some(accesskit::Live::Assertive));
+        assert_eq!(node.value(), Some("영구 삭제할까요? 되돌릴 수 없습니다."));
+        assert_eq!(node.label(), None);
+
+        let alone = node_of(&announced_title("할 일을 삭제할까요?", ""));
+        assert_eq!(alone.value(), Some("할 일을 삭제할까요?"));
+
+        let heading = node_of(&a11y::heading("confirm-title", 2, "영구 삭제할까요?"));
+        assert_eq!(heading.live(), None);
+        let detail = node_of(&a11y::label("confirm-message", "되돌릴 수 없습니다."));
+        assert_eq!(detail.live(), None);
+    }
 
     #[test]
     fn only_a_destructive_confirmation_takes_the_danger_button() {
