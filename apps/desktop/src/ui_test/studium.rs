@@ -1435,12 +1435,13 @@ async fn mini_puts_the_count_then_the_check_then_the_other_rooms_within_its_defa
         window.render_frame(cx);
         assert_eq!(window.find("mini-room-row-6").disabled(), Some(true));
     });
+    // Core shows a next check time just before the first check starts, so
+    // wait for that check's requests and its end, not for the time alone.
     settle(cx, "the session's first check completed", |_| {
-        harness
-            .core(async |app| app.studium().snapshot().await)
-            .automatic
-            .next_check_at
-            .is_some()
+        let snapshot = harness.core(async |app| app.studium().snapshot().await);
+        requests.lock().unwrap().len() == 10
+            && !snapshot.running
+            && snapshot.automatic.next_check_at.is_some()
     })
     .await;
     // The display worker's change signal, which this test does not run.
