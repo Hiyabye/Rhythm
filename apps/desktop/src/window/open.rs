@@ -56,7 +56,7 @@ pub(crate) fn show_main_activated(token: Option<String>, cx: &mut App) {
 /// Brings `window` forward with focus. On Wayland it uses the activation
 /// token a click outside Rhythm left, when one waits: GPUI's own request is
 /// tied to the last press inside Rhythm, which the compositor refuses then.
-fn activate(window: &mut Window, cx: &mut App) {
+pub(crate) fn activate(window: &mut Window, cx: &mut App) {
     let token = cx
         .has_global::<ActivationToken>()
         .then(|| cx.remove_global::<ActivationToken>())
