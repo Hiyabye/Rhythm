@@ -1,9 +1,12 @@
 //! Shared operation admission and exclusive maintenance quiescence.
-use std::sync::{
-    atomic::{AtomicBool, Ordering},
-    Arc,
+use std::{
+    future::Future,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
 };
-use tokio::sync::{OwnedRwLockReadGuard, OwnedRwLockWriteGuard, RwLock};
+use tokio::sync::{Notify, OwnedRwLockReadGuard, OwnedRwLockWriteGuard, RwLock};
 
 /// The refusal of work while backup, restore or update maintenance holds the
 /// app. The desktop app compares errors with it exactly to show the wait as a
@@ -18,6 +21,8 @@ pub const EXITING: &str = "앱을 종료하고 있습니다.";
 pub struct AdmissionGate {
     accepting: AtomicBool,
     lock: Arc<RwLock<()>>,
+    /// Woken each time admission reopens.
+    reopened: Notify,
 }
 
 impl Default for AdmissionGate {
@@ -25,6 +30,7 @@ impl Default for AdmissionGate {
         Self {
             accepting: AtomicBool::new(true),
             lock: Arc::new(RwLock::new(())),
+            reopened: Notify::new(),
         }
     }
 }
@@ -59,6 +65,25 @@ impl AdmissionGate {
         let guard = self.lock.clone().try_read_owned().ok()?;
         self.ensure_open().ok()?;
         Some(AdmissionLease { _guard: guard })
+    }
+
+    /// Resolves once admission is open: at once when no maintenance holds
+    /// it, otherwise when maintenance ends. It needs no runtime, and holds
+    /// only the gate.
+    pub fn opened(self: &Arc<Self>) -> impl Future<Output = ()> + Send + 'static {
+        let gate = self.clone();
+        async move {
+            loop {
+                let mut reopened = std::pin::pin!(gate.reopened.notified());
+                // Registered before the check, so a reopening between the
+                // check and the await still wakes it.
+                reopened.as_mut().enable();
+                if gate.accepting.load(Ordering::Acquire) {
+                    return;
+                }
+                reopened.await;
+            }
+        }
     }
 
     /// Close admission before waiting for existing leases to drain. Dropping
@@ -96,6 +121,7 @@ struct Closing(Arc<AdmissionGate>);
 impl Drop for Closing {
     fn drop(&mut self) {
         self.0.accepting.store(true, Ordering::Release);
+        self.0.reopened.notify_waiters();
     }
 }
 
@@ -185,5 +211,36 @@ mod tests {
         assert!(matches!(acquire.await, Err(error) if error.is_cancelled()));
         assert!(gate.shared().await.is_ok());
         drop(lease);
+    }
+
+    #[tokio::test]
+    async fn opened_resolves_when_maintenance_ends_or_is_abandoned() {
+        use std::{future::Future, pin::pin, task::Poll};
+
+        fn ready(future: std::pin::Pin<&mut impl Future<Output = ()>>) -> bool {
+            let waker = std::task::Waker::noop();
+            future.poll(&mut std::task::Context::from_waker(waker)) == Poll::Ready(())
+        }
+
+        let gate = Arc::new(AdmissionGate::default());
+        assert!(ready(pin!(gate.opened())));
+
+        let guard = gate.close().unwrap().acquire().await.unwrap();
+        let mut opened = pin!(gate.opened());
+        assert!(!ready(opened.as_mut()));
+        drop(guard);
+        // Woken by the reopening, and admitted work is not refused.
+        let woken = tokio::time::timeout(std::time::Duration::from_secs(5), opened);
+        woken.await.expect("the reopening wakes the waiter");
+        assert!(gate.shared().await.is_ok());
+
+        let reservation = gate.close().unwrap();
+        let mut opened = pin!(gate.opened());
+        assert!(!ready(opened.as_mut()));
+        drop(reservation);
+        let woken = tokio::time::timeout(std::time::Duration::from_secs(5), opened);
+        woken
+            .await
+            .expect("an abandoned reservation wakes the waiter");
     }
 }

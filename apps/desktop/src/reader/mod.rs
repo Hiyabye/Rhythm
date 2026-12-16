@@ -20,7 +20,7 @@ use crate::{
 };
 pub(crate) use format::{
     archive_error, archive_size, is_maintenance, notice_date_kind, notice_date_mark,
-    notice_date_span, notice_date_time, tenths, MAINTENANCE_WAIT,
+    notice_date_span, notice_date_time, tenths, MAINTENANCE_RETRY, MAINTENANCE_WAIT,
 };
 use gpui_kit::{
     component::{searchable_list::SearchableListItem, select::SelectState},

@@ -162,6 +162,7 @@ impl MainWindow {
                         this.error = Some(crate::window::ShellError {
                             title: "초기 설정을 마치지 못했습니다",
                             message: archive_error(&error).into(),
+                            read: false,
                         });
                     }
                 }

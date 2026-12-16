@@ -94,6 +94,9 @@ pub(super) fn read_update_announcement(cx: &mut App) {
 pub(crate) struct ShellError {
     pub(crate) title: &'static str,
     pub(crate) message: SharedString,
+    /// A settings read, which runs again by itself once maintenance that
+    /// refused it ends. A write waits for the person to redo it.
+    pub(crate) read: bool,
 }
 
 /// How a banner reads: a failure (danger, the warning icon, an alert) or a
@@ -227,14 +230,19 @@ impl MainWindow {
             );
         }
         // Maintenance the person started is a wait, not a failure; the
-        // title still says what to try again.
+        // title still says what to try again, and a read runs again by
+        // itself once maintenance ends.
         if reader::is_maintenance(&error.message) {
+            let wait = match error.read {
+                true => reader::MAINTENANCE_RETRY,
+                false => reader::MAINTENANCE_WAIT,
+            };
             return banner(
                 "shell-error",
                 Tone::Status,
-                format!("{}. {}", error.title, reader::MAINTENANCE_WAIT),
+                format!("{}. {wait}", error.title),
                 ("shell-error-title", error.title.into()),
-                ["shell-error-detail".into(), reader::MAINTENANCE_WAIT.into()],
+                ["shell-error-detail".into(), wait.into()],
                 actions,
                 palette,
             )

@@ -138,7 +138,9 @@ async fn command_bracket_closes_the_reader(cx: &mut TestAppContext) {
         click_on(window, &target, cx);
     });
     harness
-        .until(cx, |window, _| focused(window.find("reader-title")))
+        .until(cx, |window, _| {
+            window.try_find("reader-title").is_some_and(focused)
+        })
         .await;
     harness.press(cx, "secondary-[");
     harness

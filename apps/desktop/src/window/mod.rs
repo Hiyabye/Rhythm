@@ -8,7 +8,8 @@
 //! `open` (opening, focusing and closing the window), `events` (core events
 //! and notification clicks), `context` (the shared archive reads and the
 //! status poll), `pages` (each page's view, the reader, navigation and
-//! focus), `panes` (the settings panes it owns), `banners`, `sidebar_view`
+//! focus), `panes` (the settings panes it owns), `banners`, `maintenance`
+//! (reads refused by maintenance, run again once it ends), `sidebar_view`
 //! and `render`.
 
 use crate::{
@@ -47,6 +48,7 @@ use std::sync::Arc;
 mod banners;
 mod context;
 mod events;
+mod maintenance;
 mod open;
 mod pages;
 mod panes;
@@ -107,6 +109,9 @@ pub(crate) struct MainWindow {
     status_error: Option<SharedString>,
     /// The failed settings read or change the window's banner reports.
     pub(crate) error: Option<ShellError>,
+    /// Waits for the maintenance that refused one of the window's or
+    /// 오늘's reads to end (`maintenance.rs`).
+    maintenance_end: Option<Task<()>>,
     /// The save notice of the last settings change, and a key that changes
     /// with each notice so it animates again.
     pub(crate) notice: Option<SharedString>,
@@ -294,6 +299,7 @@ impl MainWindow {
             context_error: None,
             status_error: None,
             error: None,
+            maintenance_end: None,
             notice: None,
             notice_key: 0,
             proactive: None,
@@ -443,6 +449,7 @@ impl MainWindow {
             Some(Change::Extension(..)) => Some(settings::EXTENSIONS_SAVED),
             _ => None,
         };
+        let read = change.is_none();
         let failed = match &change {
             None => "설정을 불러오지 못했습니다",
             Some(Change::Save(_)) => "설정을 저장하지 못했습니다",
@@ -500,10 +507,15 @@ impl MainWindow {
                         }
                     }
                     Err(error) => {
+                        let maintenance = read && reader::is_maintenance(&error);
                         this.error = Some(ShellError {
                             title: failed,
                             message: reader::archive_error(&error).into(),
-                        })
+                            read,
+                        });
+                        if maintenance {
+                            this.retry_after_maintenance(cx);
+                        }
                     }
                 }
                 cx.notify();
