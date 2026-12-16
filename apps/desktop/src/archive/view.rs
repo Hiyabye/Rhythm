@@ -592,11 +592,10 @@ impl ArchiveList {
     fn load_error(&self, error: String, cx: &mut Context<Self>) -> impl IntoElement {
         empty_state("load-error", Name::Warning, "공지를 불러오지 못했습니다")
             // `.archive-error` (`role="alert"`)
-            .alert("list-error", error)
-            .action(
-                Button::new("list-retry")
-                    .outline()
-                    .label(states::RETRY)
+            .error(
+                "list-error",
+                error,
+                states::retry("list-retry")
                     .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.refresh(cx))),
             )
     }

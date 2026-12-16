@@ -630,15 +630,13 @@ impl Today {
             })
             .when(later_dates.peek().is_some(), |pane| {
                 pane.section("week-later-title",
-                    a11y::heading("week-later-heading", 3, "이후 공지 날짜")
+                    div()
                         .mt_3()
                         .pt_3()
                         .pb_1()
                         .border_t_1()
                         .border_color(palette.line)
-                        .text_size(px(12.))
-                        .font_weight(crate::fonts::weight(650))
-                        .text_color(palette.secondary),
+                        .child(states::section_heading("week-later-heading", "이후 공지 날짜").level(3)),
                 )
                 .section("week-later-dates",
                     div()

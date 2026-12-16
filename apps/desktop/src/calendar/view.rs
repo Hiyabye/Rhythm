@@ -909,5 +909,10 @@ fn small(palette: &Palette, message: impl Into<SharedString>) -> Div {
 }
 
 fn small_style(palette: &Palette) -> Div {
-    footnote_style(palette).text_color(palette.secondary)
+    div()
+        .min_w_0()
+        .max_w_full()
+        .whitespace_normal()
+        .text_size(px(11.5))
+        .text_color(palette.secondary)
 }

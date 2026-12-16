@@ -60,8 +60,9 @@ pub(crate) struct EmptyState {
 
 enum Line {
     Text(SharedString),
-    /// An error that takes the empty state's place, announced at once.
-    Alert(ElementId, SharedString),
+    /// A failed first read in the empty state's place: an error line with
+    /// its 다시 시도.
+    Error(ElementId, SharedString, Box<Button>),
 }
 
 impl EmptyState {
@@ -71,10 +72,15 @@ impl EmptyState {
         self
     }
 
-    /// The line under the title as an alert named `id` (a failed first read
-    /// shown in the empty state's place).
-    pub(crate) fn alert(mut self, id: impl Into<ElementId>, text: impl Into<SharedString>) -> Self {
-        self.line = Some(Line::Alert(id.into(), text.into()));
+    /// The line under the title as an [`error_line`] named `id` with its
+    /// [`retry`] (a failed first read shown in the empty state's place).
+    pub(crate) fn error(
+        mut self,
+        id: impl Into<ElementId>,
+        text: impl Into<SharedString>,
+        retry: Button,
+    ) -> Self {
+        self.line = Some(Line::Error(id.into(), text.into(), Box::new(retry)));
         self
     }
 
@@ -132,9 +138,12 @@ impl RenderOnce for EmptyState {
                     a11y::label(SharedString::from(format!("{id}-text")), line),
                     palette,
                 )),
-                Some(Line::Alert(line_id, line)) => {
-                    state.child(line_style(a11y::alert(line_id, line), palette))
-                }
+                Some(Line::Error(line_id, line, retry)) => state.child(
+                    error_line(line_id, line, Some(*retry), palette)
+                        .justify_center()
+                        .max_w(px(360.))
+                        .text_center(),
+                ),
             })
             .children(self.action.map(|action| div().mt(px(23.)).child(action)))
     }

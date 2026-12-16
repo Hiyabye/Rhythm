@@ -681,11 +681,14 @@ impl Render for MiniView {
         self.keep_focus(window, cx);
         let palette = theme::palette(cx);
         let phase = phase(self.loading, self.snapshot.is_some(), self.enabled);
+        let error = self.error.clone().or_else(|| self.event_error.clone());
         let body = match phase {
             Phase::Loading => {
                 loading_status("mini-loading", "좌석 현황을 불러오는 중입니다…", palette)
                     .into_any_element()
             }
+            // A failed first read: its error line above carries 다시 시도.
+            Phase::Reload if error.is_some() => div().into_any_element(),
             Phase::Reload => button("mini-reload", states::RETRY)
                 .on_click(cx.listener(|this, _, _, cx| this.refresh(true, false, cx)))
                 .into_any_element(),
@@ -732,15 +735,17 @@ impl Render for MiniView {
                             )
                             .child(help("조회한 좌석 현황", palette)),
                     )
-                    .when_some(
-                        self.error.clone().or_else(|| self.event_error.clone()),
-                        |main, error| {
-                            main.section(
-                                "mini-error",
-                                error_line("mini-error", error, None, palette),
+                    .when_some(error, |main, error| {
+                        let retry = (phase == Phase::Reload).then(|| {
+                            states::retry("mini-reload").on_click(
+                                cx.listener(|this, _, _, cx| this.refresh(true, false, cx)),
                             )
-                        },
-                    )
+                        });
+                        main.section(
+                            "mini-error",
+                            error_line("mini-error", error, retry, palette),
+                        )
+                    })
                     .child(a11y::reveal(
                         "mini-actions-unit",
                         actions()

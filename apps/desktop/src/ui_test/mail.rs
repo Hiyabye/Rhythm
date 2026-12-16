@@ -1157,6 +1157,7 @@ async fn both_readers_go_back_through_the_same_button(cx: &mut TestAppContext) {
     harness
         .until(cx, |window, _| row_titles(window) == [NOTICE])
         .await;
+    harness.settle_motion(cx);
     harness.read(cx, |window, cx| {
         let target = row(window, NOTICE);
         click_on(window, &target, cx);
@@ -1164,6 +1165,7 @@ async fn both_readers_go_back_through_the_same_button(cx: &mut TestAppContext) {
     harness
         .until(cx, |window, _| window.try_find("reader-back").is_some())
         .await;
+    harness.settle_motion(cx);
     let notice = harness.read(cx, |window, _| back(window, "reader-back"));
 
     seed(&harness, true);
@@ -1171,6 +1173,7 @@ async fn both_readers_go_back_through_the_same_button(cx: &mut TestAppContext) {
     harness
         .until(cx, |window, _| subjects(window).len() == 4)
         .await;
+    harness.settle_motion(cx);
     harness.read(cx, |window, cx| {
         let report = row(window, REPORT);
         click_on(window, &report, cx);
@@ -1178,6 +1181,7 @@ async fn both_readers_go_back_through_the_same_button(cx: &mut TestAppContext) {
     harness
         .until(cx, |window, _| window.try_find("mail-back").is_some())
         .await;
+    harness.settle_motion(cx);
     let mail = harness.read(cx, |window, _| back(window, "mail-back"));
 
     assert_eq!(
