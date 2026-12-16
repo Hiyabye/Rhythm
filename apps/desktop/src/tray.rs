@@ -184,9 +184,10 @@ fn start_check(cx: &mut App) {
 }
 
 /// The tray's 미니 창 열기: opens the mini window or focuses the open one,
-/// as the page's button does; a refusal is logged.
-fn open_mini(cx: &mut App) {
-    let open = mini::open(cx);
+/// as the page's button does, with the click's activation token (Linux) for
+/// that window alone; a refusal is logged.
+fn open_mini(token: Option<String>, cx: &mut App) {
+    let open = mini::open(token, cx);
     cx.spawn(async move |_| {
         if let Err(error) = open.await {
             eprintln!("Studium: 트레이에서 미니 창을 열지 못했습니다: {error}");
@@ -234,7 +235,7 @@ fn serve(cx: &mut App) {
             } else if id == check {
                 cx.update(start_check);
             } else if id == mini {
-                cx.update(open_mini);
+                cx.update(|cx| open_mini(token, cx));
             }
         }
     })

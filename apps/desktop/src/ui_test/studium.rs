@@ -1274,7 +1274,8 @@ async fn clicking_map_seats_edits_the_favorite_draft_until_it_is_saved(cx: &mut 
 }
 
 /// Runs one check of rooms 5, 6 and 11 through core: a full result, a
-/// count-only one and a failure.
+/// count-only one and a failure. The server then answers one more check of
+/// all three in full (an automatic session's first).
 async fn check_three_rooms(cx: &mut TestAppContext) -> (Harness, Arc<Mutex<Vec<String>>>) {
     let time = source_clock();
     let (network, requests) = script([
@@ -1282,6 +1283,10 @@ async fn check_three_rooms(cx: &mut TestAppContext) -> (Harness, Arc<Mutex<Vec<S
         (LOYOLA, Ok(detail("5", &[84], &time)), None),
         (K, Err("좌석 번호 확인 실패".into()), None),
         (PA, Err(FetchError::http(403, "접근 거절".into())), None),
+        (COMMON, Ok(common(&time)), None),
+        (LOYOLA, Ok(detail("5", &[84], &time)), None),
+        (K, Ok(detail("6", &[1, 2], &time)), None),
+        (PA, Ok(detail("11", &[5, 6], &time)), None),
     ]);
     let harness = open(cx, &["5", "6", "11"], network).await;
     harness.core(async |app| app.studium().start().await);
@@ -1313,8 +1318,8 @@ async fn mini_puts_the_count_then_the_check_then_the_other_rooms_within_its_defa
         let freshness = window.find("mini-freshness");
         let start = window.find_by_label(START);
         let rows = [
-            window.find(("mini-room-row", 0_usize)),
-            window.find(("mini-room-row", 1_usize)),
+            window.find("mini-room-row-6"),
+            window.find("mini-room-row-11"),
         ];
         let automatic = window.find("mini-automatic-switch");
         assert_eq!(count.value(), Some("빈 좌석 1석 / 전체 102석"));
@@ -1334,7 +1339,10 @@ async fn mini_puts_the_count_then_the_check_then_the_other_rooms_within_its_defa
         assert!(rows[0].label().is_some_and(|label| label
             .starts_with("K관 열람실 · 빈 좌석 2석 · 번호 확인 불가 · 방금 전 기준 · 기준 시각 ")));
         assert_eq!(rows[1].label(), Some("PA관 열람실 · 확인 실패"));
-        assert!(window.try_find(("mini-room-row", 2_usize)).is_none());
+        assert!(window.try_find("mini-room-row-5").is_none());
+        // Automatic checks are off: the footer has no status yet.
+        assert!(window.try_find("mini-automatic").is_none());
+        assert_ne!(rows[0].disabled(), Some(true));
         // No heading, room select, close button or duplicate status line.
         for gone in ["Studium 미니 창", "표시할 열람실", "미니 창 닫기"] {
             assert!(
@@ -1347,9 +1355,19 @@ async fn mini_puts_the_count_then_the_check_then_the_other_rooms_within_its_defa
         assert!(window.try_find("mini-current-state").is_none());
     });
 
-    // Pressing a row shows that room above, starting no check.
+    // Choosing a row by keyboard shows that room above, starting no check,
+    // and focus goes to the card instead of the row that takes its place.
     read_mini(cx, mini, |window, cx| {
-        click_on(window, &window.find(("mini-room-row", 0_usize)), cx)
+        window.activate_window();
+        for _ in 0..20 {
+            window.render_frame(cx);
+            if focused(window.find("mini-room-row-6")) {
+                break;
+            }
+            window.press("tab", cx);
+        }
+        assert!(focused(window.find("mini-room-row-6")));
+        window.press("enter", cx);
     });
     settle(cx, "mini shows the count-only room", |cx| {
         read_mini(cx, mini, |window, _| {
@@ -1360,18 +1378,20 @@ async fn mini_puts_the_count_then_the_check_then_the_other_rooms_within_its_defa
     })
     .await;
     read_mini(cx, mini, |window, _| {
+        assert!(focused(window.find("mini-detail")));
+        assert!(!focused(window.find("mini-room-row-5")));
         assert_eq!(
             window.find("mini-remaining").value(),
             Some("빈 좌석 2석 / 전체 311석")
         );
         assert!(status(window, "mini-current-state", "번호 확인 불가"));
         assert!(window
-            .find(("mini-room-row", 0_usize))
+            .find("mini-room-row-5")
             .label()
             .is_some_and(|label| label.starts_with("로욜라 인벤툼 II · 빈 좌석 1석 · ")));
     });
     read_mini(cx, mini, |window, cx| {
-        click_on(window, &window.find(("mini-room-row", 1_usize)), cx)
+        click_on(window, &window.find("mini-room-row-11"), cx)
     });
     settle(cx, "mini shows the failed room without a count", |cx| {
         read_mini(cx, mini, |window, _| {
@@ -1391,6 +1411,67 @@ async fn mini_puts_the_count_then_the_check_then_the_other_rooms_within_its_defa
     assert_eq!(
         *requests.lock().unwrap(),
         ["/robots.txt", COMMON, LOYOLA, K, PA]
+    );
+
+    // With the automatic session on, its status sits in the footer row,
+    // still inside the window.
+    read_mini(cx, mini, |window, cx| {
+        click_on(window, &window.find("mini-automatic-switch"), cx);
+        // While the switch's call runs, the rows say they cannot be used.
+        window.render_frame(cx);
+        assert_eq!(window.find("mini-room-row-6").disabled(), Some(true));
+    });
+    settle(cx, "the session's first check completed", |_| {
+        harness
+            .core(async |app| app.studium().snapshot().await)
+            .automatic
+            .next_check_at
+            .is_some()
+    })
+    .await;
+    // The display worker's change signal, which this test does not run.
+    cx.update(mini::refresh);
+    settle(cx, "the footer shows the next automatic check", |cx| {
+        read_mini(cx, mini, |window, _| {
+            window
+                .try_find("mini-automatic")
+                .and_then(|node| node.label().map(str::to_owned))
+                .is_some_and(|label| label.starts_with("다음 자동 확인 "))
+        })
+    })
+    .await;
+    read_mini(cx, mini, |window, _| {
+        let height = window.viewport_size().height;
+        let footer = window.find("mini-footer");
+        let status = window.within("mini-footer").find("mini-automatic");
+        assert_eq!(status.role(), Some(Role::Status));
+        assert!(footer.bounds().origin.y > window.find("mini-room-row-6").bounds().origin.y);
+        assert!(status.bounds().bottom() <= footer.bounds().bottom());
+        assert!(footer.bounds().bottom() <= height, "the active footer fits");
+    });
+    read_mini(cx, mini, |window, cx| {
+        click_on(window, &window.find("mini-automatic-switch"), cx)
+    });
+    settle(cx, "the automatic session paused", |cx| {
+        read_mini(cx, mini, |window, _| {
+            window.try_find("mini-automatic").is_none()
+        })
+    })
+    .await;
+    assert_eq!(
+        *requests.lock().unwrap(),
+        [
+            "/robots.txt",
+            COMMON,
+            LOYOLA,
+            K,
+            PA,
+            "/robots.txt",
+            COMMON,
+            LOYOLA,
+            K,
+            PA
+        ]
     );
     cx.update(mini::close_current);
     settle(cx, "the mini was closed", |cx| {

@@ -427,7 +427,7 @@ impl StudiumPage {
         }
         self.mini_busy = true;
         self.mini_error = None;
-        let open = mini::open(cx);
+        let open = mini::open(None, cx);
         cx.spawn(async move |this, cx| {
             let result = open.await;
             let _ = this.update(cx, |this, cx| {

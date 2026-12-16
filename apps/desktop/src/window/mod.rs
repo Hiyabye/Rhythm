@@ -70,7 +70,7 @@ use {
 pub(crate) use {
     banners::{set_update_announcement, ShellError},
     events::{apply_event, refresh_studium, studium_updates_closed},
-    open::{activate, close, reveal_main, show_main, show_main_activated},
+    open::{activate_with, close, reveal_main, show_main, show_main_activated},
     panes::{BoardPanes, ProactivePanes},
 };
 

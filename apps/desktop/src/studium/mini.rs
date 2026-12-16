@@ -198,12 +198,26 @@ impl Global for Open {}
 
 /// A mini window that GPUI is still opening (`open_window` builds it on a
 /// later turn of the event loop), with the latest reservation that joined
-/// it instead of opening a second window.
+/// it instead of opening a second window and the activation token of the
+/// latest tray click that asked for it.
+#[derive(Debug, PartialEq, Eq)]
 struct Opening {
     generation: u64,
+    token: Option<String>,
 }
 
 impl Global for Opening {}
+
+impl Opening {
+    /// A later open joins this one: its reservation is the one to finish,
+    /// and its token, if it brought one, raises the new window.
+    fn join(&mut self, generation: u64, token: Option<String>) {
+        self.generation = generation;
+        if token.is_some() {
+            self.token = token;
+        }
+    }
+}
 
 /// What `gpui_kit::open_window` hands back for the mini window.
 type Opened = (AnyWindowHandle, Entity<MiniView>);
@@ -230,8 +244,10 @@ pub(crate) fn check_enabled(cx: &App) -> impl std::future::Future<Output = Resul
 }
 
 /// 미니 창 열기: makes the mini window, or focuses the open one. Refused
-/// while Studium is off or the operation gate is closed.
-pub(crate) fn open(cx: &mut App) -> Task<Result<(), String>> {
+/// while Studium is off or the operation gate is closed. `token` is the
+/// activation token of a click outside Rhythm (the tray's, on Linux), used
+/// only for this window so that Wayland raises it (#647).
+pub(crate) fn open(token: Option<String>, cx: &mut App) -> Task<Result<(), String>> {
     let Some(views) = owner(cx) else {
         return Task::ready(Err("미니 창 상태에 접근하지 못했습니다.".into()));
     };
@@ -252,7 +268,7 @@ pub(crate) fn open(cx: &mut App) -> Task<Result<(), String>> {
     cx.spawn(async move |cx| {
         let (generation, geometry) = reserve.await?;
         let opening = cx.update(|cx| {
-            let result = open_now(generation, geometry.as_ref(), cx);
+            let result = open_now(generation, geometry.as_ref(), token, cx);
             if result.is_err() {
                 rollback(generation, cx);
             }
@@ -276,7 +292,7 @@ pub(crate) fn open_and_close_before_build(cx: &mut App) -> Task<Result<(), Strin
         .windows()
         .and_then(|mut state| state.reserve_open())
         .expect("the open is reserved");
-    let opening = open_now(generation, None, cx)
+    let opening = open_now(generation, None, None, cx)
         .expect("the open starts")
         .expect("no window is open or opening");
     close_current(cx);
@@ -300,6 +316,7 @@ fn rollback(generation: u64, cx: &mut App) {
 fn open_now(
     generation: u64,
     saved: Option<&MiniGeometry>,
+    token: Option<String>,
     cx: &mut App,
 ) -> Result<Option<Task<Result<Opened>>>, String> {
     let views = owner(cx).ok_or("미니 창 상태에 접근하지 못했습니다.")?;
@@ -309,12 +326,15 @@ fn open_now(
         return Err("미니 창 요청이 취소되었습니다.".into());
     }
     if cx.has_global::<Opening>() {
-        cx.global_mut::<Opening>().generation = generation;
+        cx.global_mut::<Opening>().join(generation, token);
         return Ok(None);
     }
     if let Some(open) = cx.try_global::<Open>().map(|open| open.window) {
+        let raise = token.clone();
         if open
-            .update(cx, |_, window, cx| crate::window::activate(window, cx))
+            .update(cx, |_, window, _| {
+                crate::window::activate_with(window, raise)
+            })
             .is_ok()
         {
             cx.activate(true);
@@ -357,7 +377,7 @@ fn open_now(
         app_id: crate::window_app_id(),
         ..Default::default()
     };
-    cx.set_global(Opening { generation });
+    cx.set_global(Opening { generation, token });
     Ok(Some(gpui_kit::open_window(
         options,
         cx,
@@ -380,7 +400,7 @@ fn open_now(
 
 /// Ends an open that `open_now` started.
 fn finish_open(opened: Result<Opened>, cx: &mut App) -> Result<(), String> {
-    let generation = cx.remove_global::<Opening>().generation;
+    let Opening { generation, token } = cx.remove_global::<Opening>();
     let window = match opened {
         Ok((window, _)) => window,
         Err(error) => {
@@ -401,6 +421,13 @@ fn finish_open(opened: Result<Opened>, cx: &mut App) -> Result<(), String> {
         }
         let _ = window.update(cx, |_, window, _| window.remove_window());
         return Err("미니 창 요청이 취소되었습니다.".into());
+    }
+    // A new window from a click outside Rhythm needs that click's token to
+    // come forward on Wayland; without one GPUI's own focus request stands.
+    if token.is_some() {
+        let _ = window.update(cx, |_, window, _| {
+            crate::window::activate_with(window, token)
+        });
     }
     cx.activate(true);
     views.refresh_display();

@@ -7,7 +7,7 @@
 use super::{
     mini,
     model::{freshness, selected, seoul_clock, stale, studium_state_label},
-    view::{actions, button, freshness_line, status},
+    view::{actions, button, freshness_line, source_tooltip, status},
 };
 use crate::a11y::RevealExt as _;
 use crate::states::{self, error_line, loading_status};
@@ -22,7 +22,7 @@ use crate::{
     theme::{self, radius, text, Palette},
 };
 use gpui_kit::{
-    base::Disableable as _,
+    base::{A11yDisabledExt as _, Disableable as _},
     component::{
         button::{Button, ButtonVariants as _},
         checkbox::Checkbox,
@@ -36,7 +36,10 @@ use jiff::Timestamp;
 use rhythm_core::{
     extensions::STUDIUM,
     shell::Event,
-    studium::model::{RoomState, RoomStatus, Snapshot},
+    studium::{
+        model::{RoomState, RoomStatus, Snapshot},
+        rooms,
+    },
 };
 use std::time::Duration;
 
@@ -62,7 +65,7 @@ fn phase(loading: bool, loaded: bool, enabled: bool) -> Phase {
     }
 }
 
-/// The line under the footer while the automatic check runs: the next
+/// The status beside the 자동 확인 switch while the session runs: the next
 /// check's time in Korean time, or what it does now. The switch itself says
 /// when it is off.
 fn automatic_line(value: &Snapshot, format: ClockFormat) -> Option<String> {
@@ -164,6 +167,12 @@ pub(crate) struct MiniView {
     /// Keeps an older settings read from undoing a newer clock event.
     clock_generation: u64,
     start_focus: FocusHandle,
+    /// The card, where focus goes when a pressed room row leaves the list
+    /// because its room now fills the card. Not a tab stop.
+    card_focus: FocusHandle,
+    /// Each catalog room's row, keyed by room so that focus stays with its
+    /// room as rows come and go.
+    row_focus: Vec<(&'static str, FocusHandle)>,
     /// The window's scrolling column, scrolled to what keyboard focus reaches.
     scroll: ScrollHandle,
     cancel_focus: FocusHandle,
@@ -242,6 +251,11 @@ impl MiniView {
             generation: 0,
             clock_generation: 0,
             start_focus: cx.focus_handle(),
+            card_focus: cx.focus_handle(),
+            row_focus: rooms::all()
+                .into_iter()
+                .map(|room| (room.id, cx.focus_handle().tab_stop(true)))
+                .collect(),
             scroll: ScrollHandle::new(),
             cancel_focus: cx.focus_handle(),
             keep_action_focus: false,
@@ -487,6 +501,8 @@ impl MiniView {
         // The answer first: the room, its count and how fresh it is.
         let detail = div()
             .id("mini-detail")
+            .test_support()
+            .track_focus(&self.card_focus)
             .role(Role::Group)
             .aria_label(format!("{label} 좌석 정보"))
             .v_flex()
@@ -575,15 +591,17 @@ impl MiniView {
         // The other selected rooms, each a compact row that shows it above.
         let others: Vec<_> = selected(value)
             .filter(|room| room.id != self.view_room)
-            .enumerate()
-            .map(|(index, room)| {
+            .map(|room| {
                 let state = value.results.iter().find(|state| state.room_id == room.id);
-                self.room_row(index, room.id, room.label, state, palette, cx)
+                self.room_row(room.id, room.label, state, palette, cx)
             })
             .collect();
         let automatic = &value.automatic;
         let footer = actions()
             .id("mini-footer")
+            .test_support()
+            .role(Role::Group)
+            .aria_label("자동 확인과 창")
             .gap_x(px(14.))
             .text_size(px(12.))
             .child(
@@ -597,6 +615,9 @@ impl MiniView {
                         this.act(Action::SetAutomatic(*checked), cx)
                     })),
             )
+            .when_some(automatic_line(value, self.clock), |footer, line| {
+                footer.child(status("mini-automatic", line, palette))
+            })
             // Linux has no window level to set: GNOME on Wayland offers
             // none, so the choice is left out there (#647).
             .when(cfg!(any(target_os = "macos", windows)), |footer| {
@@ -635,9 +656,6 @@ impl MiniView {
                 ))
             })
             .child(a11y::reveal("mini-footer-unit", footer))
-            .when_some(automatic_line(value, self.clock), |content, line| {
-                content.section("mini-automatic", status("mini-automatic", line, palette))
-            })
             .when_some(automatic.error.clone(), |content, error| {
                 content.section(
                     "mini-automatic-error",
@@ -651,13 +669,12 @@ impl MiniView {
     /// check.
     fn room_row(
         &self,
-        index: usize,
         id: &'static str,
         label: &'static str,
         state: Option<&RoomState>,
         palette: &Palette,
         cx: &mut Context<Self>,
-    ) -> a11y::Node {
+    ) -> AnyElement {
         let data = state.and_then(|state| state.result.as_ref());
         let fresh = data.map(|data| freshness(&data.source_time, self.now));
         let old = data.is_some_and(|data| stale(&data.source_time, self.now));
@@ -672,11 +689,19 @@ impl MiniView {
             Some(data) => format!("빈 {}석", data.remaining),
             None => studium_state_label(state),
         };
-        div()
-            .id(("mini-room-row", index))
-            .test_support()
-            .tab_index(0)
-            .role(Role::Button)
+        // `act` refuses while another action runs; the row says so.
+        let disabled = self.busy || !self.enabled;
+        let format = self.clock;
+        let row = div()
+            // Keyed by room, so a row's focus never passes to the room
+            // that takes its place.
+            .id(SharedString::from(format!("mini-room-row-{id}")))
+            .test_support();
+        let row = match self.row_focus.iter().find(|(room, _)| *room == id) {
+            Some((_, focus)) => row.track_focus(focus),
+            None => row.tab_index(0),
+        };
+        row.role(Role::Button)
             .aria_label(name)
             .relative()
             .h_flex()
@@ -685,9 +710,11 @@ impl MiniView {
             .px(px(8.))
             .py(px(6.))
             .rounded(radius::ROW)
-            .cursor_pointer()
+            .when(!disabled, |row| {
+                row.cursor_pointer()
+                    .child(motion::hover_layer("hover", palette.hover, radius::ROW))
+            })
             .focus_visible(|row| a11y::focus_ring(row, palette.accent))
-            .child(motion::hover_layer("hover", palette.hover, radius::ROW))
             .child(div().truncate().child(label))
             .child(
                 div()
@@ -697,21 +724,29 @@ impl MiniView {
                     .text_color(palette.secondary)
                     .tabular()
                     .child(shown)
-                    .when_some(fresh, |values, fresh| {
-                        values.child(
+                    .when_some(data.zip(fresh), |values, (data, fresh)| {
+                        values.child(source_tooltip(
                             div()
+                                .id(SharedString::from(format!("mini-room-fresh-{id}")))
                                 .text_size(px(11.))
                                 .when(old, |line| line.text_color(palette.danger))
                                 .child(fresh),
-                        )
+                            &data.source_time,
+                            format,
+                        ))
                     }),
             )
-            .on_press(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                if this.view_room != id {
-                    this.view_room = id.into();
-                    this.act(Action::SetViewRoom(id), cx);
+            .on_press(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                if this.busy || !this.enabled || this.snapshot.is_none() || this.view_room == id {
+                    return;
                 }
+                this.view_room = id.into();
+                this.act(Action::SetViewRoom(id), cx);
+                // The pressed row leaves the list as its room fills the card.
+                a11y::focus(&this.card_focus, window, cx);
             }))
+            .a11y_disabled(disabled)
+            .into_any_element()
     }
 }
 

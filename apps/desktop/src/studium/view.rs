@@ -745,14 +745,28 @@ pub(super) fn freshness_line(
     palette: &Palette,
 ) -> a11y::Node {
     let line = freshness(source, now);
-    let absolute: SharedString = format!("기준 시각 {}", seoul_clock(Some(source), format)).into();
-    let tooltip = absolute.clone();
-    status(id, line.clone(), palette)
-        .aria_label(format!("{line} · {absolute}"))
-        .aria_description(format!("조회 시각 {}", seoul_clock(checked, format)))
+    let node = status(id, line.clone(), palette)
+        .aria_label(format!("{line} · {}", source_time(source, format)))
+        .aria_description(format!("확인 시각 {}", seoul_clock(checked, format)))
         .when(stale(source, now), |line| line.text_color(palette.danger))
-        .tabular()
-        .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
+        .tabular();
+    source_tooltip(node, source, format)
+}
+
+/// The source time a freshness text stands for: `기준 시각 12. 15. 오후
+/// 3:55:37 한국시간`.
+fn source_time(source: &str, format: ClockFormat) -> SharedString {
+    format!("기준 시각 {}", seoul_clock(Some(source), format)).into()
+}
+
+/// Shows the source time behind a relative freshness text as its tooltip.
+pub(super) fn source_tooltip<E: StatefulInteractiveElement>(
+    element: E,
+    source: &str,
+    format: ClockFormat,
+) -> E {
+    let text = source_time(source, format);
+    element.tooltip(move |window, cx| Tooltip::new(text.clone()).build(window, cx))
 }
 
 /// A warning in the danger color that the clock brings (old seat data),
