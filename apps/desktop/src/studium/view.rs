@@ -26,12 +26,7 @@ impl Render for StudiumPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = *theme::palette(cx);
         // Every part is scrolled into view as keyboard focus reaches it.
-        let mut page = div()
-            .w_full()
-            .max_w(px(860.))
-            .v_flex()
-            .gap(px(28.))
-            .text_size(px(13.));
+        let mut page = div().w_full().v_flex().gap(px(28.)).text_size(px(13.));
         let error = self
             .error
             .as_ref()
