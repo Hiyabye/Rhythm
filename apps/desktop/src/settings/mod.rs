@@ -154,12 +154,12 @@ pub(crate) fn clears_login_item(id: &str, enabled: bool) -> bool {
 }
 
 /// Each pane's icon.
-fn pane_icon(pane: Pane) -> Name {
+pub(crate) fn pane_icon(pane: Pane) -> Name {
     match pane {
         Pane::Extensions => Name::Extensions,
-        Pane::General => Name::Settings,
+        Pane::General => Name::Sliders,
         Pane::Boards => Name::Boards,
-        Pane::Cybercampus => Name::Tasks,
+        Pane::Cybercampus => Name::Campus,
         Pane::Mail => Name::Mail,
         Pane::Personalization => Name::Person,
         Pane::Ai => Name::Cpu,
@@ -172,7 +172,7 @@ fn pane_icon(pane: Pane) -> Name {
 /// The selection indicator gliding between the settings panes.
 const PANE_GLIDE: &str = "settings-pane-glide";
 
-fn pane_label(pane: Pane) -> &'static str {
+pub(crate) fn pane_label(pane: Pane) -> &'static str {
     nav::SETTINGS_PANES
         .iter()
         .find(|item| item.id == pane)
@@ -615,8 +615,8 @@ mod tests {
 
     #[test]
     fn panes_carry_their_icons() {
-        assert_eq!(pane_icon(Pane::General), Name::Settings);
-        assert_eq!(pane_icon(Pane::Cybercampus), Name::Tasks);
+        assert_eq!(pane_icon(Pane::General), Name::Sliders);
+        assert_eq!(pane_icon(Pane::Cybercampus), Name::Campus);
         assert_eq!(pane_icon(Pane::Personalization), Name::Person);
         assert_eq!(pane_icon(Pane::Ai), Name::Cpu);
         assert_eq!(pane_icon(Pane::Data), Name::Database);

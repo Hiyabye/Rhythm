@@ -590,7 +590,11 @@ async fn each_empty_list_page_says_what_it_collects(cx: &mut TestAppContext) {
         ("휴지통", "휴지통이 비어 있습니다"),
     ];
     for (entry_label, empty) in pages {
-        harness.read(cx, |window, cx| open_page(window, entry_label, cx));
+        harness.read(cx, |window, cx| match entry_label {
+            // The sidebar's 검색 field opens it.
+            "검색" => open_search(window, cx),
+            _ => open_page(window, entry_label, cx),
+        });
         harness
             .until(cx, |window, _| {
                 title(window).as_deref() == Some(entry_label)
@@ -755,14 +759,12 @@ async fn a_fresh_feed_shows_no_banner(cx: &mut TestAppContext) {
         },
     )
     .await;
-    // The feed status has reached the window once the sidebar says when the
-    // feed was last checked.
+    // The feed status has reached the window with the counts it is read
+    // with, and a fresh check leaves the sidebar's sync line hidden.
     harness
         .until(cx, |window, _| {
-            window
-                .try_find("sync-line")
-                .and_then(|line| line.label().map(|label| label.starts_with("마지막 확인 ")))
-                .unwrap_or(false)
+            entry(window, "받은 소식").description() == Some("현재 페이지, 읽지 않은 공지 1개")
+                && window.try_find("sync-line").is_none()
                 && row_titles(window) == ["기존 공지"]
         })
         .await;

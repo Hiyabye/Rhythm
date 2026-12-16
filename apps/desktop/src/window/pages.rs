@@ -109,13 +109,22 @@ impl MainWindow {
             self.list = None;
             return;
         }
-        if self
+        if !self
             .list
             .as_ref()
             .is_some_and(|(list, _)| list.read(cx).page() == self.page)
         {
-            return;
+            self.make_list(window, cx);
         }
+        // A query from the sidebar's 검색 field.
+        if let (Page::Search, Some((list, _))) = (self.page, &self.list) {
+            if let Some(query) = self.search_query.take() {
+                list.update(cx, |list, cx| list.search_for(&query, window, cx));
+            }
+        }
+    }
+
+    fn make_list(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let (page, enabled, clock) = (self.page, self.enabled(), self.clock());
         let (scope, category) = (self.scope.clone(), self.scope_category.clone());
         let list = cx.new(|cx| ArchiveList::new(page, scope, category, enabled, clock, window, cx));
@@ -344,6 +353,9 @@ impl MainWindow {
         }
         self.page = page;
         self.notice = None;
+        // The sidebar's tab stop goes back to the current page's entry.
+        self.sidebar_roving = None;
+        self.search_query = None;
         // The error belongs to the page it happened on. Before anything has
         // loaded it stays: its 다시 시도 is the only way to load.
         if self.snapshot.is_some() {
@@ -388,6 +400,7 @@ impl MainWindow {
                 Some((list, _)) => list.read(cx).search_focus(cx),
                 None => self.main_focus.clone(),
             },
+            PageFocus::SidebarSearch => self.sidebar_search.read(cx).focus_handle(cx),
             // A reader opened meanwhile takes focus itself.
             PageFocus::Return { .. } if self.reader.is_some() => return,
             PageFocus::Return { opener, notice } => opener

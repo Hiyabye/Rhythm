@@ -623,6 +623,15 @@ impl ArchiveList {
         cx.notify();
     }
 
+    /// Runs `query` as if typed into the search field and submitted: the
+    /// sidebar's 검색 field hands its query over this way.
+    pub(crate) fn search_for(&mut self, query: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.search.update(cx, |search, cx| {
+            search.set_value(query.to_owned(), window, cx)
+        });
+        self.submit(cx);
+    }
+
     fn submit(&mut self, cx: &mut Context<Self>) {
         self.query = self.search.read(cx).value().trim().to_owned();
         self.offset = 0;

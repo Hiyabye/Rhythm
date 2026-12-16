@@ -45,6 +45,12 @@ pub(crate) enum Name {
     Warning,
     /// The disclosure marker for collapsible sections.
     DisclosureClosed,
+    /// 일반 settings: two sliders.
+    Sliders,
+    /// 사이버캠퍼스: a mortarboard.
+    Campus,
+    /// 열람실: a chair.
+    Seat,
 }
 
 impl Name {
@@ -80,6 +86,9 @@ impl Name {
             Self::Terminal => "M3 4h18v16H3V4Zm4 5 3 3-3 3m5 0h5",
             Self::Warning => "M12 4 2.5 20h19L12 4Zm0 6v4.5m0 3v.1",
             Self::DisclosureClosed => "m9 6 6 6-6 6",
+            Self::Sliders => "M4 7h10m4 0h2M14 7a2 2 0 1 0 4 0 2 2 0 1 0-4 0M4 17h2m4 0h10M6 17a2 2 0 1 0 4 0 2 2 0 1 0-4 0",
+            Self::Campus => "M2 9l10-5 10 5-10 5L2 9Zm4 2v5c0 1.5 2.7 3 6 3s6-1.5 6-3v-5m4-2v6",
+            Self::Seat => "M7 4h10v8H7V4Zm-2 8h14v3H5v-3Zm2 3v5m10-5v5",
         }
     }
 }

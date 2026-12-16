@@ -786,7 +786,7 @@ async fn feed_pages_list_subscribed_boards_while_search_covers_the_archive(
     harness
         .until(cx, |window, _| row_titles(window) == NOTICES[..2])
         .await;
-    harness.read(cx, |window, cx| open_page(window, "검색", cx));
+    harness.read(cx, open_search);
     harness
         .until(cx, |window, _| row_titles(window).len() == 3)
         .await;
