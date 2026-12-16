@@ -617,7 +617,9 @@ impl Calendar {
         let from = Opener::record(window, cx);
         let confirmed = dialog::confirm_with_error(
             &format!("'{}' 할 일을 삭제할까요?", todo.title),
+            "",
             "삭제",
+            dialog::Kind::Destructive,
             window,
             cx,
         );

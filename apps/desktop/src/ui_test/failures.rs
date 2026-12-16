@@ -887,14 +887,9 @@ async fn emptying_a_filtered_trash_names_everything_it_removes(cx: &mut TestAppC
         .until(cx, |window, _| window.try_find("cancel").is_some())
         .await;
     harness.read(cx, |window, cx| {
-        let message = window
-            .find("confirm-message")
-            .value()
-            .unwrap_or_default()
-            .to_owned();
-        assert!(
-            message.starts_with("휴지통의 공지 2개를 영구 삭제할까요?"),
-            "{message}"
+        assert_eq!(
+            window.find("confirm-title").label(),
+            Some("휴지통의 공지 2개를 영구 삭제할까요?")
         );
         window.click("cancel", cx);
     });

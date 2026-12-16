@@ -346,10 +346,10 @@ impl MailPane {
             .collect();
         let removal = a11y::Removal::new(order, vec![id], window, cx);
         let answer = dialog::confirm(
-            &format!(
-                "{address} 계정을 삭제할까요? 이 기기에 받아 둔 이 계정의 메일과 저장한 비밀번호를 지웁니다. 메일 서비스의 메일은 그대로 남습니다."
-            ),
+            &format!("{address} 계정을 삭제할까요?"),
+            "이 기기에 받아 둔 이 계정의 메일과 저장한 비밀번호를 지웁니다. 메일 서비스의 메일은 그대로 남습니다.",
             "삭제",
+            dialog::Kind::Destructive,
             window,
             cx,
         );

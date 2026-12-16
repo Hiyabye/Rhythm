@@ -103,11 +103,10 @@ async fn deleting_an_interest_can_be_cancelled_before_confirming(cx: &mut TestAp
             .until(cx, |window, _| window.try_find(answer).is_some())
             .await;
         harness.read(cx, |window, cx| {
-            assert!(window
-                .find("confirm-message")
-                .value()
-                .unwrap()
-                .starts_with("관심사 '로봇 설계'"));
+            assert_eq!(
+                window.find("confirm-title").label(),
+                Some("관심사 '로봇 설계'을(를) 삭제할까요?")
+            );
             window.click(answer, cx);
         });
         if answer == "cancel" {
