@@ -51,21 +51,75 @@ const fn step(
 /// The core steps frame the steps each chosen extension contributes, in
 /// this order.
 pub(super) const ALL_STEPS: [Step; 9] = [
-    step(StepId::Start, "시작", "Rhythm에 오신 것을 환영합니다", "계정이나 클라우드 없이 학교 소식과 일정을 이 기기에 모읍니다. 여기서 고른 설정은 나중에 설정에서 바꿀 수 있습니다.", None),
-    step(StepId::Extensions, "기능", "사용할 기능 고르기", "켠 기능만 메뉴와 오늘 화면에 나타납니다. 처음에는 모두 꺼져 있으며, 설정 → 확장 기능에서 바꿀 수 있습니다.", None),
-    step(StepId::Boards, "게시판", "받아 볼 게시판", "학교 게시판 공지는 30분마다 받습니다. 구독한 게시판의 공지는 추천과 알림에 쓰입니다.", Some(extensions::NOTICES)),
-    step(StepId::Cybercampus, "사이버캠퍼스", "사이버캠퍼스 연결", "본인 강좌의 공지와 과제·마감을 가져옵니다. 로그인 정보는 운영체제 보안 저장소에만 저장합니다.", Some(extensions::CYBERCAMPUS)),
-    step(StepId::Interests, "관심사", "관심사", "추천 순위에만 쓰이며 이 기기에만 저장됩니다. 비워 두어도 됩니다.", Some("recommendations")),
-    step(StepId::Ai, "AI 분류", "AI 분류", "학교 공지를 주제별로 나누고 비슷한 공지를 묶습니다. 작은 분류 모델을 설치하면 사이버캠퍼스 공지도 나누고, 뜻으로 찾는 검색도 쓸 수 있습니다. 설치하지 않아도 읽기, 검색, 추천은 모두 쓸 수 있습니다.", Some("ai")),
-    step(StepId::Background, "백그라운드", "백그라운드 실행", "처음에는 모두 꺼져 있습니다. 켜도 Rhythm이 실행 중이고 기기가 깨어 있을 때만 동작합니다.", Some(extensions::PROACTIVE)),
-    step(StepId::Notifications, "알림", "알림", "새 공지를 운영체제 알림으로 받습니다. 처음에는 꺼져 있습니다.", Some(extensions::PROACTIVE)),
-    step(StepId::Done, "완료", "준비가 끝났습니다", "지금까지 고른 설정입니다. 설정 → 일반에서 초기 설정을 다시 열 수 있습니다.", None),
+    step(
+        StepId::Start,
+        "시작",
+        "Rhythm에 오신 것을 환영합니다",
+        "학교 소식과 일정을 이 기기에 모읍니다. 계정은 필요 없습니다.",
+        None,
+    ),
+    step(
+        StepId::Extensions,
+        "기능",
+        "사용할 기능 고르기",
+        "켠 기능만 메뉴에 나타납니다.",
+        None,
+    ),
+    step(
+        StepId::Boards,
+        "게시판",
+        "받아 볼 게시판",
+        "구독한 게시판의 새 공지를 받습니다.",
+        Some(extensions::NOTICES),
+    ),
+    step(
+        StepId::Cybercampus,
+        "사이버캠퍼스",
+        "사이버캠퍼스 연결",
+        "수강 과목의 공지와 과제를 가져옵니다. 비밀번호는 운영체제 보안 저장소에만 둡니다.",
+        Some(extensions::CYBERCAMPUS),
+    ),
+    step(
+        StepId::Interests,
+        "관심사",
+        "관심사",
+        "추천 순서에만 쓰입니다. 비워 두어도 됩니다.",
+        Some("recommendations"),
+    ),
+    step(
+        StepId::Ai,
+        "AI 분류",
+        "AI 분류",
+        "공지를 주제별로 나눕니다. 모델이 없어도 읽기, 검색, 추천은 됩니다.",
+        Some("ai"),
+    ),
+    step(
+        StepId::Background,
+        "백그라운드",
+        "백그라운드 실행",
+        "Rhythm이 켜져 있을 때만 동작합니다.",
+        Some(extensions::PROACTIVE),
+    ),
+    step(
+        StepId::Notifications,
+        "알림",
+        "알림",
+        "새 공지를 운영체제 알림으로 받습니다.",
+        Some(extensions::PROACTIVE),
+    ),
+    step(
+        StepId::Done,
+        "완료",
+        "준비가 끝났습니다",
+        "설정 → 일반에서 다시 열 수 있습니다.",
+        None,
+    ),
 ];
 
-pub(super) const AI_FOOTNOTE: &str = "설치는 누를 때만 시작합니다. 앱을 닫아도 다음 실행에서 이어받습니다. 나중에 설정 → AI 분류에서 설치해도 됩니다.";
+pub(super) const AI_FOOTNOTE: &str = "설치는 누를 때만 시작하고, 앱을 닫아도 이어받습니다.";
 pub(super) const AI_LOADING: &str = "모델 정보를 불러오는 중입니다…";
 const NO_EXTENSIONS: &str = "오늘만 표시합니다. 설정 → 확장 기능에서 켤 수 있습니다.";
-pub(super) const IMPORT_HINT: &str = "본인 강좌의 공지와 과제·마감을 지금 가져옵니다. 학교 게시판 공지는 30분마다 자동으로 받습니다.";
+pub(super) const IMPORT_HINT: &str = "수강 과목의 공지와 과제를 지금 가져옵니다.";
 
 /// How often the AI step reads the model state, as the AI pane does.
 pub(super) const AI_POLL: Duration = Duration::from_secs(1);
@@ -208,7 +262,21 @@ impl Requests {
 pub(super) struct SummaryRow {
     pub(super) label: &'static str,
     pub(super) detail: Option<String>,
-    pub(super) value: String,
+    pub(super) value: Option<String>,
+    /// A value that stops the setup from bringing anything in, shown in the
+    /// warning style with a way back (#742 B10).
+    pub(super) warning: bool,
+}
+
+impl SummaryRow {
+    fn value(label: &'static str, value: impl Into<String>) -> Self {
+        Self {
+            label,
+            detail: None,
+            value: Some(value.into()),
+            warning: false,
+        }
+    }
 }
 
 fn on_off(on: bool) -> &'static str {
@@ -220,12 +288,13 @@ fn on_off(on: bool) -> &'static str {
 }
 
 /// The 완료 summary's rows (without 사이버캠퍼스 가져오기, see
-/// [`offers_import`]). `model` is the classification model's status from
-/// the AI step's last read, `proactive` the settings read when the step
-/// opened.
+/// [`offers_import`]). `sources` is the boards read when the step opened
+/// (`None` until it lands or when it failed), `model` the classification
+/// model's status from the AI step's last read, `proactive` the settings
+/// read when the step opened.
 pub(super) fn summary_rows(
     extensions: &[ExtensionInfo],
-    sources: &[SourceInfo],
+    sources: Option<&[SourceInfo]>,
     model: Option<&str>,
     proactive: Option<&ProactiveSettings>,
 ) -> Vec<SummaryRow> {
@@ -239,6 +308,7 @@ pub(super) fn summary_rows(
             .iter()
             .any(|extension| extension.id == id && extension.enabled)
     };
+    // The names say how many; no count beside them.
     let mut rows = vec![SummaryRow {
         label: "켠 기능",
         detail: Some(if chosen.is_empty() {
@@ -246,38 +316,54 @@ pub(super) fn summary_rows(
         } else {
             chosen.join(", ")
         }),
-        value: format!("{}개", count(chosen.len() as u64)),
+        value: None,
+        warning: false,
     }];
     if on(extensions::NOTICES) || on(extensions::CYBERCAMPUS) {
-        rows.push(SummaryRow {
-            label: "구독한 게시판",
-            detail: None,
-            value: format!("{}개", count(sidebar::boards(sources).count() as u64)),
+        // Warn only on a read that found no board, never on a missing one.
+        let boards = sources.map(|sources| sidebar::boards(sources).count() as u64);
+        rows.push(match boards {
+            None => SummaryRow::value("구독한 게시판", "—"),
+            Some(0) => SummaryRow {
+                warning: true,
+                ..SummaryRow::value("구독한 게시판", "없음")
+            },
+            Some(boards) => SummaryRow::value("구독한 게시판", format!("{}개", count(boards))),
         });
     }
     if on("ai") {
-        rows.push(SummaryRow {
-            label: "공지 분류",
-            detail: None,
-            value: model.map_or("나중에 설정", model_state).to_owned(),
-        });
+        rows.push(SummaryRow::value(
+            "공지 분류",
+            model.map_or("나중에 설정", model_state),
+        ));
     }
     if on(extensions::PROACTIVE) {
         let value = |pick: fn(&ProactiveSettings) -> bool| {
             proactive.map_or("—", |settings| on_off(pick(settings)))
         };
-        rows.push(SummaryRow {
-            label: "자동 동기화",
-            detail: None,
-            value: value(|settings| settings.scheduler_enabled).to_owned(),
-        });
-        rows.push(SummaryRow {
-            label: "알림",
-            detail: None,
-            value: value(|settings| settings.notifications_enabled).to_owned(),
-        });
+        rows.push(SummaryRow::value(
+            "자동 동기화",
+            value(|settings| settings.scheduler_enabled),
+        ));
+        rows.push(SummaryRow::value(
+            "알림",
+            value(|settings| settings.notifications_enabled),
+        ));
     }
     rows
+}
+
+/// Where 완료's 게시판 고르기 leads: 게시판 while 서강대학교 공지 is on,
+/// else 사이버캠퍼스.
+pub(super) fn boards_step(extensions: &[ExtensionInfo]) -> StepId {
+    let notices = extensions
+        .iter()
+        .any(|extension| extension.id == extensions::NOTICES && extension.enabled);
+    if notices {
+        StepId::Boards
+    } else {
+        StepId::Cybercampus
+    }
 }
 
 /// Whether 완료 offers 사이버캠퍼스 가져오기: Cybercampus is on and

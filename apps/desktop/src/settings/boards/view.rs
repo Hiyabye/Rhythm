@@ -698,7 +698,7 @@ impl SourcesPane {
                                 node.group.id
                             )))
                             .role(Role::Heading)
-                            .aria_level(3)
+                            .aria_level(2)
                             .aria_label(node.group.name.clone())
                             .min_w_0()
                             .text_size(px(15.))

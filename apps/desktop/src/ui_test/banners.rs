@@ -285,7 +285,7 @@ async fn review_summary_failure_keeps_snapshot_setup_and_restore_report(cx: &mut
             "a successful settings snapshot survives the archive summary failure"
         );
         assert!(shown(window, "Rhythm에 오신 것을 환영합니다"));
-        click_in(window, "setup-flow", "건너뛰기", cx);
+        click_in(window, "setup-flow", "나중에 설정하기", cx);
     });
     harness
         .until(cx, |window, _| context_alert(window, SUMMARY_FAILURE))
@@ -689,7 +689,7 @@ async fn shell_error_names_the_failed_read_and_closes_or_stays_on_its_page(
     harness.read(cx, |window, cx| open_page(window, "설정", cx));
     harness.settle_motion(cx);
     harness.read(cx, |window, _| {
-        assert_eq!(title(window).as_deref(), Some("설정"));
+        assert!(window.try_find("settings-pane-title").is_some());
         assert!(window.try_find("shell-error").is_none());
     });
     harness.app.fail_for_test(TestCall::SettingsSnapshot, None);

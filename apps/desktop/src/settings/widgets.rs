@@ -2,7 +2,7 @@
 //! group titles and groups (`.settings-group-title`, `.settings-group`),
 //! rows (`.settings-row`, `.row-label`, `.row-detail`, `.stacked`), the ⓘ
 //! explanation (`Hint`, a light-dismiss popover named "<title> 설명"), the
-//! segmented control (`.segmented`) and the switch row.
+//! segmented control (`.segmented`).
 
 use crate::{
     a11y::{self, Press as _},
@@ -18,7 +18,6 @@ use gpui_kit::{
         popover::Popover,
         searchable_list::SearchableListItem,
         select::{Select, SelectState},
-        switch::Switch,
         Selectable as _, Sizable as _, StyledExt as _,
     },
     prelude::FluentBuilder as _,
@@ -26,11 +25,11 @@ use gpui_kit::{
 };
 use std::rc::Rc;
 
-/// The pane's heading (`.pane-title`, an `h2` under the page's 설정),
+/// The pane's heading (`.pane-title`), the settings page's `h1` (#742 D7),
 /// focusable but never a tab stop, for a pane opened from elsewhere.
 pub(crate) fn pane_title(title: &'static str, focus: &FocusHandle) -> impl IntoElement {
     theme::text::PANE_TITLE
-        .apply(a11y::heading("settings-pane-title", 2, title).track_focus(focus))
+        .apply(a11y::heading("settings-pane-title", 1, title).track_focus(focus))
         .mt(px(2.))
         .mb(px(18.))
 }
@@ -72,8 +71,9 @@ pub(crate) fn group_heading_keyed(
                 .id(SharedString::from(format!("group-title-{key}")))
                 .test_support()
                 .when_some(focus, |heading, focus| heading.track_focus(focus))
+                // Under the pane title, the settings page's `h1`.
                 .role(Role::Heading)
-                .aria_level(3)
+                .aria_level(2)
                 .aria_label(title.clone())
                 .text_size(px(13.))
                 .font_weight(fonts::weight(650))
@@ -161,6 +161,9 @@ pub(crate) struct Row {
     details: Vec<(SharedString, bool)>,
     controls: Vec<AnyElement>,
     stacked: bool,
+    /// The label and lines drawn faded (`.dimmed`): the row works but has
+    /// little to show yet. Its controls keep their strength.
+    dimmed: bool,
 }
 
 impl Row {
@@ -173,6 +176,7 @@ impl Row {
             details: Vec::new(),
             controls: Vec::new(),
             stacked: false,
+            dimmed: false,
         }
     }
 
@@ -211,6 +215,13 @@ impl Row {
         self
     }
 
+    /// Fades the label and its lines, as for a feature that needs another
+    /// one turned on first (#742 D7).
+    pub(crate) fn dimmed(mut self) -> Self {
+        self.dimmed = true;
+        self
+    }
+
     /// `.settings-row.stacked`: the controls go under the label.
     pub(crate) fn stacked(mut self) -> Self {
         self.stacked = true;
@@ -231,6 +242,7 @@ impl RenderOnce for Row {
             .flex_1()
             .min_w_0()
             .v_flex()
+            .when(self.dimmed, |label| label.opacity(DIMMED))
             .child(
                 div()
                     .h_flex()
@@ -289,6 +301,9 @@ impl RenderOnce for Row {
     }
 }
 
+/// The opacity of a dimmed row's label and lines.
+const DIMMED: f32 = 0.5;
+
 /// A `.row-detail` line.
 pub(super) fn detail(line: SharedString, error: bool, palette: &Palette) -> Div {
     div()
@@ -301,15 +316,6 @@ pub(super) fn detail(line: SharedString, error: bool, palette: &Palette) -> Div 
             palette.secondary
         })
         .child(line)
-}
-
-/// A titled row with its explanation line and switch.
-pub(crate) fn switch_row(
-    title: impl Into<SharedString>,
-    detail: impl Into<SharedString>,
-    switch: Switch,
-) -> Row {
-    Row::new(title).detail(detail).control(switch)
 }
 
 /// A `<details>` summary (`.manual-update-steps>summary`): a fit-content

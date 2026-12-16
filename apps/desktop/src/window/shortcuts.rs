@@ -31,9 +31,28 @@ pub(crate) enum Go {
     CheckForUpdates,
 }
 
-/// Where the sidebar's 설정 entry, ⌘, and 설정… lead.
-pub(super) fn settings_entry() -> Page {
-    Page::Settings(Pane::Extensions)
+/// The settings pane shown last in this run, kept in memory only.
+struct LastPane(Pane);
+
+impl Global for LastPane {}
+
+/// Notes `page` as the one the 설정 entry reopens, if it is a settings pane.
+pub(super) fn remember_pane(page: Page, cx: &mut App) {
+    if let Page::Settings(pane) = page {
+        if cx.try_global::<LastPane>().map(|last| last.0) != Some(pane) {
+            cx.set_global(LastPane(pane));
+        }
+    }
+}
+
+/// Where the sidebar's 설정 entry, ⌘, and 설정… lead: the pane shown last
+/// in this run while `enabled` still shows it, else 일반 (#742 D7).
+pub(super) fn settings_entry(enabled: &[&str], cx: &App) -> Page {
+    let last = cx
+        .try_global::<LastPane>()
+        .map(|last| last.0)
+        .filter(|pane| nav::panes(enabled).iter().any(|item| item.id == *pane));
+    Page::Settings(last.unwrap_or(Pane::General))
 }
 
 /// Makes `target`'s move in the main window. It does nothing while a dialog
@@ -93,7 +112,9 @@ pub(super) fn take_pending(cx: &mut App) -> Option<Go> {
 fn closed_target(target: Go, cx: &App) -> Option<Page> {
     match target {
         Go::Page(index) => menu::page_at(index, cx),
-        Go::Settings => Some(settings_entry()),
+        // Before the settings load, only the core panes are known; the
+        // window makes the move again once they have loaded.
+        Go::Settings => Some(settings_entry(&[], cx)),
         // The window opens where it was, with focus in its 검색 field.
         Go::Search => menu::search_shown(cx).then(|| closed_page(cx)),
         Go::Back => None,
@@ -122,7 +143,10 @@ impl MainWindow {
                 };
                 self.navigate(page, String::new(), String::new(), cx);
             }
-            Go::Settings => self.navigate(settings_entry(), String::new(), String::new(), cx),
+            Go::Settings => {
+                let page = settings_entry(&self.enabled(), cx);
+                self.navigate(page, String::new(), String::new(), cx);
+            }
             Go::Search => return self.open_search(cx),
             Go::Back => return self.back(cx),
             Go::About => self.open_about(cx),

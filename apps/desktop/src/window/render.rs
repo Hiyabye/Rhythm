@@ -185,6 +185,12 @@ impl MainWindow {
         if self.setup.is_some() {
             return self.render_setup(window, cx);
         }
+        // Whichever way a pane opened, the 설정 entry reopens it. Not before
+        // the settings load: a window opening for ⌘, shows a stand-in pane
+        // until then.
+        if self.snapshot.is_some() {
+            super::shortcuts::remember_pane(self.page, cx);
+        }
         self.sync_list(window, cx);
         self.sync_today(window, cx);
         self.sync_tasks_page(cx);
@@ -323,10 +329,12 @@ impl MainWindow {
                     .when(icon_column, |page| page.pt(px(22.)).pb(px(32.)))
                     .when(!icon_column, |page| page.py_6())
                     .gap(PAGE_GAP)
-                    // The reader shows the notice's own title instead.
-                    .when(reader.is_none(), |page| {
-                        page.child(a11y::reveal("header-unit", self.header(cx)))
-                    })
+                    // The reader shows the notice's own title instead, and
+                    // a settings pane its own title (#742 D7).
+                    .when(
+                        reader.is_none() && !matches!(self.page, Page::Settings(_)),
+                        |page| page.child(a11y::reveal("header-unit", self.header(cx))),
+                    )
                     .when_some(error_banner, |page, banner| {
                         page.section("shell-error-unit", banner)
                     })

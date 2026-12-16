@@ -35,6 +35,8 @@ impl Archive<'_> {
     }
 
     pub async fn sources(&self) -> Result<Vec<SourceInfo>, String> {
+        #[cfg(any(test, feature = "test-support"))]
+        self.0.test_call(super::TestCall::ArchiveSources)?;
         let _lease = self.0.operation_gate.shared().await?;
         with_store(&self.0.store, |s| s.sources())
     }

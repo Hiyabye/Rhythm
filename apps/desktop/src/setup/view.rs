@@ -2,8 +2,8 @@
 //! AI model tile and the summary.
 
 use super::model::{
-    offers_import, setup_model, summary_rows, tile, Step, StepId, TileBody, AI_FOOTNOTE,
-    AI_LOADING, IMPORT_HINT,
+    boards_step, offers_import, setup_model, summary_rows, tile, Step, StepId, TileBody,
+    AI_FOOTNOTE, AI_LOADING, IMPORT_HINT,
 };
 use crate::a11y::RevealExt as _;
 use crate::states::{error_line, footnote};
@@ -156,10 +156,11 @@ impl MainWindow {
             .border_color(palette.line)
             .when(!last, |footer| {
                 footer.child(
+                    // It ends the setup, not the step (#742 B10).
                     Button::new("setup-skip")
                         .link()
                         .role(Role::Button)
-                        .label("건너뛰기")
+                        .label("나중에 설정하기")
                         .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.finish_setup(cx))),
                 )
             })
@@ -322,7 +323,7 @@ impl MainWindow {
                             .justify_between()
                             .gap(px(8.))
                             .child(
-                                a11y::heading("setup-model-name", 4, name.clone())
+                                a11y::heading("setup-model-name", 2, name.clone())
                                     .text_size(px(14.))
                                     .font_weight(fonts::weight(650)),
                             )
@@ -390,8 +391,9 @@ impl MainWindow {
                                 .mt_auto()
                                 .pt(px(8.))
                                 .child(
+                                    // Outline, so 다음 stays the step's one primary.
                                     Button::new("setup-ai-install")
-                                        .primary()
+                                        .outline()
                                         .small()
                                         .label(label)
                                         .accessibility_label(format!("{name} {label}"))
@@ -421,18 +423,37 @@ impl MainWindow {
             .map(|model| model.status.as_str());
         let rows = summary_rows(
             &snapshot.extensions,
-            &setup.sources_list,
+            setup.sources_list.as_deref(),
             model,
             setup.proactive_settings.as_ref(),
         );
+        let boards_step = boards_step(&snapshot.extensions);
         let mut group = Group::new("setup-summary").rows(rows.into_iter().map(|row| {
             let mut line = Row::new(row.label);
             if let Some(detail) = row.detail {
                 line = line.detail(detail);
             }
-            line.control(value(row.value, &palette))
+            if let Some(text) = row.value {
+                line = line.control(value(text, row.warning, &palette));
+            }
+            if row.warning {
+                line = line.control(
+                    Button::new("setup-pick-boards")
+                        .link()
+                        .small()
+                        .label("게시판 고르기")
+                        .child(icon(Name::Arrow).size(px(14.)))
+                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                            this.setup_go_to(boards_step, cx)
+                        })),
+                );
+            }
+            line
         }));
-        if offers_import(&snapshot.extensions, &setup.sources_list) {
+        if offers_import(
+            &snapshot.extensions,
+            setup.sources_list.as_deref().unwrap_or_default(),
+        ) {
             let mut row = Row::new("사이버캠퍼스 공지·과제")
                 .key("사이버캠퍼스 가져오기")
                 .hint(
@@ -467,12 +488,24 @@ impl MainWindow {
     }
 }
 
-/// A summary row's value (`.value`).
-fn value(text: String, palette: &Palette) -> impl IntoElement {
-    a11y::label("summary-value", text)
+/// A summary row's value (`.value`), with the warning mark in the danger
+/// color when it is a `warning`.
+fn value(text: String, warning: bool, palette: &Palette) -> impl IntoElement {
+    div()
+        .h_flex()
+        .items_center()
+        .gap(px(4.))
         .flex_shrink_0()
         .text_size(px(13.))
-        .text_color(palette.secondary)
+        .text_color(if warning {
+            palette.danger
+        } else {
+            palette.secondary
+        })
+        .when(warning, |value| {
+            value.child(icon(Name::Warning).size(px(14.)))
+        })
+        .child(a11y::label("summary-value", text))
 }
 
 /// The step indicator (`.setup-steps`): one connected row in which each

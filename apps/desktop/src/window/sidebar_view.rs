@@ -724,6 +724,7 @@ impl MainWindow {
                 self.source_item(entry, tab, icon_column, cx)
             })
             .collect();
+        let settings_page = super::shortcuts::settings_entry(&self.enabled(), cx);
         let settings_entry = self.source_item(
             Entry {
                 id: SETTINGS_ENTRY.into(),
@@ -732,11 +733,7 @@ impl MainWindow {
                 lead: Lead::Icon(Name::Settings),
                 badge: None,
                 active: settings,
-                action: Action::Open(
-                    super::shortcuts::settings_entry(),
-                    String::new(),
-                    String::new(),
-                ),
+                action: Action::Open(settings_page, String::new(), String::new()),
                 indent: Indent::Page,
                 disclosure: None,
             },

@@ -1202,10 +1202,10 @@ async fn a_failed_setup_finish_reads_in_korean(cx: &mut TestAppContext) {
         Some("database or disk is full"),
     );
     harness
-        .until(cx, |window, _| enabled(window, "건너뛰기"))
+        .until(cx, |window, _| enabled(window, "나중에 설정하기"))
         .await;
     harness.read(cx, |window, cx| {
-        click_in(window, "setup-flow", "건너뛰기", cx)
+        click_in(window, "setup-flow", "나중에 설정하기", cx)
     });
     harness
         .until(cx, |window, _| window.try_find("setup-error").is_some())
