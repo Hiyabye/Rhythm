@@ -213,6 +213,33 @@ pub(crate) fn page_at(index: usize, cx: &App) -> Option<Page> {
 #[cfg(target_os = "macos")]
 fn show(items: &[&nav::Item<Page>], updater: bool, cx: &mut App) {
     cx.set_menus(menus(items, updater));
+    register_window_menu();
+}
+
+/// The window menu's title.
+#[cfg(any(test, target_os = "macos"))]
+const WINDOW_MENU: &str = "윈도우";
+
+/// Makes 윈도우 AppKit's Window menu, so macOS lists the open windows in it.
+/// GPUI does this only for a menu titled "Window" (#768), and builds a new
+/// menu bar on every `set_menus`, so this follows each one.
+#[cfg(target_os = "macos")]
+fn register_window_menu() {
+    use objc2::MainThreadMarker;
+    use objc2_app_kit::NSApplication;
+    // GPUI builds menus on its UI thread, the AppKit main thread.
+    let Some(mtm) = MainThreadMarker::new() else {
+        return;
+    };
+    let app = NSApplication::sharedApplication(mtm);
+    let Some(bar) = app.mainMenu() else {
+        return;
+    };
+    let menu = (0..bar.numberOfItems())
+        .filter_map(|index| bar.itemAtIndex(index))
+        .find(|item| item.title().to_string() == WINDOW_MENU)
+        .and_then(|item| item.submenu());
+    app.setWindowsMenu(menu.as_deref());
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -275,7 +302,7 @@ fn menus(items: &[&nav::Item<Page>], updater: bool) -> Vec<Menu> {
             disabled: false,
         },
         Menu {
-            name: "윈도우".into(),
+            name: WINDOW_MENU.into(),
             items: vec![
                 MenuItem::action("최소화", Minimize),
                 MenuItem::action("전체 화면", ToggleFullScreen),
