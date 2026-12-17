@@ -7,7 +7,7 @@ use crate::{
     clock::{self, ClockFormat},
     nav::{self, Link, Page, Pane},
 };
-use jiff::{civil::Date, tz::TimeZone, SignedDuration, ZonedDateTime};
+use jiff::{civil::Date, SignedDuration, ZonedDateTime};
 use rhythm_core::{
     archive::model::{ArchiveSummary, SourceGroup, SourceInfo, SyncStatus},
     extensions,
@@ -203,19 +203,24 @@ pub(crate) enum SyncLine {
     },
 }
 
-/// A check older than this is stale; the feed syncs every 30 minutes while
-/// the app runs.
+/// A feed check older than this is stale; the feed syncs every 30 minutes
+/// while the app runs. Cybercampus's own check is stale after twice the
+/// scheduler's interval, never sooner than this.
 const STALE_AFTER: SignedDuration = SignedDuration::from_hours(2);
 
 /// What the sync line says: the running Cybercampus job or feed sync, else
-/// a failed last check (the feed's, or Cybercampus's), else a last check
-/// older than [`STALE_AFTER`] or none at all. Only boards whose extension
-/// is on count, and `feed` is `None` while 서강대학교 공지 is off.
+/// a failed last check (the feed's, or Cybercampus's), else a stale check of
+/// one source, named (the feed's first), else a source never checked. Only
+/// boards whose extension is on count, and `feed` is `None` while
+/// 서강대학교 공지 is off. Cybercampus is stale only while the scheduler
+/// checks it by itself every `cybercampus_interval` minutes (#769): checked
+/// by hand, it is as fresh as the user made it.
 pub(crate) fn sync_line(
     job: Option<&SyncStatus>,
     feed: Option<&FeedStatus>,
     sources: &[SourceInfo],
     enabled: &[&str],
+    cybercampus_interval: Option<u32>,
     now: &ZonedDateTime,
     format: ClockFormat,
 ) -> Option<SyncLine> {
@@ -260,24 +265,35 @@ pub(crate) fn sync_line(
     if cybercampus.is_some_and(|board| board.last_error.is_some()) {
         return attention(FAILED.into(), Pane::Cybercampus, true);
     }
-    let pane = if public {
-        Pane::Boards
-    } else {
-        Pane::Cybercampus
+    let stale = |checked: &str, after: SignedDuration| {
+        clock::local_time(checked, now.time_zone())
+            .is_some_and(|at| now.datetime().duration_since(at) > after)
+    };
+    let stale_line = |source: &str, checked: &str, pane| {
+        attention(
+            format!("{source} 확인 {}", checked_label(checked, now, format)),
+            pane,
+            true,
+        )
     };
     let feed_checked = feed.and_then(|feed| feed.checked_at.as_deref());
-    match last_checked(&listed, feed_checked) {
-        Some(checked) => {
-            let at = clock::local_time(checked, now.time_zone())?;
-            (now.datetime().duration_since(at) > STALE_AFTER).then(|| SyncLine::Attention {
-                text: format!("마지막 확인 {}", checked_label(checked, now, format)),
-                pane,
-                warning: true,
-            })
-        }
-        None if !listed.is_empty() => attention(NEVER.into(), pane, false),
-        None => None,
+    if let Some(checked) = feed_checked.filter(|checked| public && stale(checked, STALE_AFTER)) {
+        return stale_line("공지", checked, Pane::Boards);
     }
+    let cybercampus_checked = cybercampus.and_then(|board| board.last_success.as_deref());
+    if let (Some(checked), Some(minutes)) = (cybercampus_checked, cybercampus_interval) {
+        let after = STALE_AFTER.max(SignedDuration::from_mins(2 * i64::from(minutes)));
+        if stale(checked, after) {
+            return stale_line("사이버캠퍼스", checked, Pane::Cybercampus);
+        }
+    }
+    if public && feed_checked.is_none() {
+        return attention(NEVER.into(), Pane::Boards, false);
+    }
+    if cybercampus.is_some() && cybercampus_checked.is_none() {
+        return attention(NEVER.into(), Pane::Cybercampus, false);
+    }
+    None
 }
 
 const RUNNING: &str = "가져오는 중…";
@@ -287,26 +303,6 @@ const NEVER: &str = "아직 받지 않음";
 /// The sync line when the archive context could not be read: the counts
 /// beside the pages may be old (#742 SHELL-17).
 pub(crate) const CONTEXT_FAILED: &str = "목록을 새로 읽지 못했습니다 · 다시 시도";
-
-/// The newest of the checks behind the subscribed boards: the feed's last
-/// successful sync for public boards, Cybercampus's own last run.
-pub(crate) fn last_checked<'a>(
-    sources: &'a [SourceInfo],
-    feed_checked: Option<&'a str>,
-) -> Option<&'a str> {
-    let mut checks: Vec<&str> = boards(sources)
-        .filter(|item| is_cybercampus(item))
-        .filter_map(|item| item.last_success.as_deref())
-        .collect();
-    if boards(sources).any(|item| !is_cybercampus(item)) {
-        checks.extend(feed_checked);
-    }
-    checks
-        .into_iter()
-        .filter_map(|value| clock::local_time(value, &TimeZone::UTC).map(|at| (at, value)))
-        .max_by_key(|(at, _)| *at)
-        .map(|(_, value)| value)
-}
 
 /// `11월 29일`, or `오늘 오후 3:05` for today.
 pub(crate) fn checked_label(value: &str, now: &ZonedDateTime, format: ClockFormat) -> String {
@@ -425,7 +421,7 @@ pub(crate) fn link_target(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use jiff::tz::Offset;
+    use jiff::tz::{Offset, TimeZone};
     use rhythm_core::{
         archive::model::{SourceDefinition, SourceStatus},
         storage::cybercampus::CybercampusTask,
@@ -712,7 +708,7 @@ mod tests {
         );
         let both = [extensions::NOTICES, extensions::CYBERCAMPUS];
         let line = |job, feed: Option<&FeedStatus>, sources: &[SourceInfo], enabled: &[&str]| {
-            sync_line(job, feed, sources, enabled, &now, ClockFormat::Twelve)
+            sync_line(job, feed, sources, enabled, None, &now, ClockFormat::Twelve)
         };
         let attention = |text: &str, pane, warning| {
             Some(SyncLine::Attention {
@@ -729,7 +725,7 @@ mod tests {
         let old = feed(Some("2026-11-29T12:30:00+09:00"), Some("ok"), false);
         assert_eq!(
             line(None, Some(&old), &sources, &both),
-            attention("마지막 확인 오늘 오후 12:30", Pane::Boards, true)
+            attention("공지 확인 오늘 오후 12:30", Pane::Boards, true)
         );
         // Failed, and never checked.
         let failed = feed(Some("2026-11-29T14:30:00+09:00"), Some("offline"), false);
@@ -824,17 +820,11 @@ mod tests {
     }
 
     #[test]
-    fn the_last_check_is_the_newest_behind_subscribed_boards() {
-        let mut cyber = source(
-            "cybercampus",
-            "cybercampus",
-            "사이버캠퍼스",
-            None,
-            extensions::CYBERCAMPUS,
-            true,
-            0,
-        );
-        cyber.last_success = Some("2026-11-29 03:00:00".into());
+    fn each_source_is_judged_by_its_own_last_check() {
+        let now = jiff::civil::date(2026, 11, 29)
+            .at(15, 0, 0, 0)
+            .to_zoned_datetime(TimeZone::fixed(Offset::constant(9)))
+            .unwrap();
         let main = source(
             "main",
             "main",
@@ -844,16 +834,72 @@ mod tests {
             true,
             0,
         );
-        let feed = Some("2026-11-29T12:30:00+09:00");
-        // 12:30 KST is 03:30 UTC, after Cybercampus's 03:00 UTC.
-        assert_eq!(last_checked(&[cyber.clone(), main.clone()], feed), feed);
+        let mut cyber = source(
+            "cybercampus",
+            "cybercampus",
+            "사이버캠퍼스",
+            None,
+            extensions::CYBERCAMPUS,
+            true,
+            0,
+        );
+        let both = [extensions::NOTICES, extensions::CYBERCAMPUS];
+        let sources = |cyber: &SourceInfo| [main.clone(), cyber.clone()];
+        let line = |feed: &FeedStatus, sources: &[SourceInfo], interval| {
+            sync_line(
+                None,
+                Some(feed),
+                sources,
+                &both,
+                interval,
+                &now,
+                ClockFormat::Twelve,
+            )
+        };
+        let attention = |text: &str, pane, warning| {
+            Some(SyncLine::Attention {
+                text: text.into(),
+                pane,
+                warning,
+            })
+        };
+        // The feed checked three hours ago (12:00 KST), Cybercampus 1.5 h ago
+        // (13:30 KST, stored as UTC): a fresh Cybercampus no longer hides
+        // the stale feed.
+        let old = feed(Some("2026-11-29T12:00:00+09:00"), Some("ok"), false);
+        let fresh = feed(Some("2026-11-29T14:30:00+09:00"), Some("ok"), false);
+        cyber.last_success = Some("2026-11-29 04:30:00".into());
+        let stale_feed = attention("공지 확인 오늘 오후 12:00", Pane::Boards, true);
+        assert_eq!(line(&old, &sources(&cyber), Some(30)), stale_feed);
+        assert_eq!(line(&old, &sources(&cyber), None), stale_feed);
+        assert_eq!(line(&fresh, &sources(&cyber), Some(30)), None);
+        // Cybercampus three hours ago: stale only while the scheduler checks
+        // it, after twice its interval (at least two hours).
+        cyber.last_success = Some("2026-11-29 03:00:00".into());
+        let stale_cyber = attention("사이버캠퍼스 확인 오늘 오후 12:00", Pane::Cybercampus, true);
+        assert_eq!(line(&fresh, &sources(&cyber), Some(30)), stale_cyber);
+        assert_eq!(line(&fresh, &sources(&cyber), Some(60)), stale_cyber);
+        assert_eq!(line(&fresh, &sources(&cyber), Some(120)), None);
+        assert_eq!(line(&fresh, &sources(&cyber), None), None);
+        // Both stale: the feed first.
+        assert_eq!(line(&old, &sources(&cyber), Some(30)), stale_feed);
         // Without a public board the feed's check does not count.
         assert_eq!(
-            last_checked(std::slice::from_ref(&cyber), feed),
-            Some("2026-11-29 03:00:00")
+            line(&old, std::slice::from_ref(&cyber), Some(30)),
+            stale_cyber
         );
-        assert_eq!(last_checked(std::slice::from_ref(&main), None), None);
-        assert_eq!(last_checked(&[], feed), None);
+        // Cybercampus never fetched, beside a fresh feed.
+        cyber.last_success = None;
+        assert_eq!(
+            line(&fresh, &sources(&cyber), None),
+            attention("아직 받지 않음", Pane::Cybercampus, false)
+        );
+        // A failure still comes before a stale check.
+        cyber.last_error = Some("로그인 실패".into());
+        assert_eq!(
+            line(&old, &sources(&cyber), Some(30)),
+            attention("가져오지 못함", Pane::Cybercampus, true)
+        );
     }
 
     #[test]

@@ -23,6 +23,23 @@ impl Proactive<'_> {
             .await
     }
 
+    /// How often the scheduler checks an app-collected source (Cybercampus)
+    /// by itself, in minutes: `None` while it does not, with the scheduler
+    /// off or paused or the source's task off (#769).
+    pub async fn source_check_interval(&self, source_id: &str) -> Result<Option<u32>, String> {
+        let task_id = crate::proactive::scheduler::source_task_id(source_id);
+        self.with_on(move |s, _| {
+            let prefs = s.proactive_effective_settings()?;
+            if !prefs.scheduler_enabled || prefs.scheduler_paused {
+                return Ok(None);
+            }
+            Ok(s.proactive_task(&task_id)?
+                .filter(|task| task.enabled)
+                .map(|task| task.interval_minutes))
+        })
+        .await
+    }
+
     /// Saves the notification and scheduler settings. The lifecycle ones keep
     /// their stored values: they have their own commands.
     pub async fn save(&self, settings: ProactiveSettings) -> Result<ProactiveSnapshot, String> {

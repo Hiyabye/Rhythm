@@ -1304,6 +1304,31 @@ async fn the_feed_and_scheduler_loops_run_only_while_their_extensions_are_on() {
     assert!(!app.proactive.running());
 }
 
+/// Before `App::start` nothing runs the scheduler, not even the end of a
+/// backup's maintenance or the resume after a cancelled one (#774).
+#[tokio::test]
+async fn maintenance_does_not_start_the_scheduler_before_the_app_starts() {
+    let directory = tempfile::tempdir().unwrap();
+    let app = open(directory.path()).unwrap();
+    app.settings()
+        .set_extension(crate::extensions::PROACTIVE, true)
+        .await
+        .unwrap();
+    assert!(!app.proactive.running());
+    drop(app.exclusive_maintenance().await.unwrap());
+    assert!(!app.proactive.running(), "started by the maintenance guard");
+    tokio::time::timeout(
+        Duration::from_secs(5),
+        app.proactive.clone().resume_after_quiesce(),
+    )
+    .await
+    .expect("nothing to wait for");
+    assert!(!app.proactive.running(), "started by the resume step");
+    app.start(None);
+    assert!(app.proactive.running());
+    app.shutdown().await;
+}
+
 /// A maintenance call dropped before it quiesced the scheduler still runs
 /// its resume step, which must not wait for a loop nobody asked to stop.
 #[tokio::test]
@@ -1504,6 +1529,80 @@ async fn proactive_opens_only_while_its_extension_is_on_and_keeps_lifecycle_sett
     let app = open(directory.path()).unwrap();
     let reopened = app.proactive().snapshot().await.unwrap();
     assert!(reopened.settings.notifications_enabled && !reopened.settings.launch_at_login);
+    app.shutdown().await;
+}
+
+#[tokio::test]
+async fn source_check_interval_follows_the_scheduler_and_the_sources_task() {
+    use crate::{extensions::PROACTIVE, storage::proactive::ProactiveTaskInput};
+    let directory = tempfile::tempdir().unwrap();
+    let app = open(directory.path()).unwrap();
+    let proactive = app.proactive();
+    assert_eq!(
+        proactive
+            .source_check_interval("cybercampus")
+            .await
+            .unwrap_err(),
+        "알림·백그라운드 확장 기능이 꺼져 있습니다."
+    );
+    app.settings().set_extension(PROACTIVE, true).await.unwrap();
+    let save_task = |enabled| {
+        crate::storage::with_store(&app.store, |s| {
+            s.proactive_save_task(&ProactiveTaskInput {
+                task_id: "source:cybercampus".into(),
+                interval_minutes: 60,
+                enabled,
+            })
+            .map(|_| ())
+        })
+        .unwrap()
+    };
+    save_task(true);
+    // The scheduler is off on a new profile.
+    assert_eq!(
+        proactive
+            .source_check_interval("cybercampus")
+            .await
+            .unwrap(),
+        None
+    );
+    let mut settings = crate::storage::with_store(&app.store, |s| s.proactive_settings()).unwrap();
+    settings.scheduler_enabled = true;
+    proactive.save(settings.clone()).await.unwrap();
+    assert_eq!(
+        proactive
+            .source_check_interval("cybercampus")
+            .await
+            .unwrap(),
+        Some(60)
+    );
+    // Another source has no task.
+    assert_eq!(
+        proactive
+            .source_check_interval("sogang-academic")
+            .await
+            .unwrap(),
+        None
+    );
+    settings.scheduler_paused = true;
+    proactive.save(settings.clone()).await.unwrap();
+    assert_eq!(
+        proactive
+            .source_check_interval("cybercampus")
+            .await
+            .unwrap(),
+        None
+    );
+    settings.scheduler_paused = false;
+    proactive.save(settings).await.unwrap();
+    save_task(false);
+    assert_eq!(
+        proactive
+            .source_check_interval("cybercampus")
+            .await
+            .unwrap(),
+        None
+    );
     app.shutdown().await;
 }
 

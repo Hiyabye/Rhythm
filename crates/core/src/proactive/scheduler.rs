@@ -57,6 +57,9 @@ pub struct Scheduler {
     pending_mail: Arc<AtomicBool>,
     accepting_callbacks: Arc<AtomicBool>,
     callback_gate: Arc<Mutex<()>>,
+    /// Set by [`App::start`](crate::app::App::start): until then no path
+    /// starts the loop, a maintenance guard's drop included (#774).
+    live: AtomicBool,
 }
 struct Control {
     sender: watch::Sender<bool>,
@@ -97,14 +100,22 @@ impl Scheduler {
             pending_mail: Arc::new(AtomicBool::new(false)),
             accepting_callbacks,
             callback_gate,
+            live: AtomicBool::new(false),
         }
+    }
+
+    /// Lets [`Self::start`] run the loop from now on; the app calls it once,
+    /// as it starts.
+    pub(crate) fn go_live(&self) {
+        self.live.store(true, Ordering::Release);
     }
 
     /// Runs the loop exactly while an extension that owns it (`proactive`) is
     /// on: starts it when it should run and is not, stops it when it should
     /// not run. The choice is read under the control lock, so whichever call
     /// comes last leaves the loop matching the store. Returns a loop it
-    /// stopped, for the caller to join. Nothing starts after [`Self::shutdown`].
+    /// stopped, for the caller to join. Nothing starts before
+    /// [`Self::go_live`] or after [`Self::shutdown`].
     pub fn start(&self) -> Result<Option<JoinHandle<()>>, String> {
         let mut control = self
             .control
@@ -113,7 +124,8 @@ impl Scheduler {
         let running = control.task_done.as_mut().is_some_and(|done| {
             matches!(done.try_recv(), Err(oneshot::error::TryRecvError::Empty))
         });
-        let wanted = self.accepting_callbacks.load(Ordering::Acquire)
+        let wanted = self.live.load(Ordering::Acquire)
+            && self.accepting_callbacks.load(Ordering::Acquire)
             && with_store(&self.store, |s| {
                 crate::extensions::runs(s, crate::extensions::Loop::Scheduler)
             })?;
@@ -467,7 +479,7 @@ pub(super) fn reconcile_tasks(
     for source in sources.into_iter().filter(|source| {
         source.definition.supported && archive::app_collected(&source.definition.id)
     }) {
-        let task_id = format!("source:{}", source.definition.id);
+        let task_id = source_task_id(&source.definition.id);
         let enabled = prefs.scheduler_enabled
             && extension_enabled.contains(&source.definition.id)
             && active.contains(&source.definition.id);
@@ -491,6 +503,11 @@ pub(super) fn reconcile_tasks(
 
 fn stop_requested(stop: &watch::Receiver<bool>) -> bool {
     *stop.borrow()
+}
+
+/// The persisted task that checks an app-collected source.
+pub(crate) fn source_task_id(source_id: &str) -> String {
+    format!("source:{source_id}")
 }
 
 fn task_is_active(prefs: &ProactiveSettings, extension_enabled: bool, subscribed: bool) -> bool {
