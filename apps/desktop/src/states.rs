@@ -267,7 +267,7 @@ impl SectionHeading {
 
     /// The section's explanation, an ⓘ named `<title> 설명` after the count.
     pub(crate) fn hint(mut self, text: impl Into<SharedString>) -> Self {
-        self.hint = Some(Hint::new(self.title.clone(), text));
+        self.hint = Some(Hint::new(self.title.clone(), text).leading());
         self
     }
 }
