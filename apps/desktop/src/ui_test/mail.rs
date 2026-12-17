@@ -1030,9 +1030,12 @@ async fn the_toolbar_says_when_mail_was_fetched_and_a_result_folds_away(cx: &mut
         assert!(window.try_find("mail-fetched").is_none());
     });
     harness.read(cx, |window, cx| click_in(window, "page", "지금 받기", cx));
+    // The notice shows at once; the last-fetched line follows the accounts'
+    // reread after it (#781).
     harness
         .until(cx, |window, _| {
             label_of(window, "mail-sync-result").as_deref() == Some("새 메일 5통")
+                && label_of(window, "mail-fetched").is_some()
         })
         .await;
     harness.read(cx, |window, _| {
