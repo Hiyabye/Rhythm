@@ -1304,6 +1304,31 @@ async fn the_feed_and_scheduler_loops_run_only_while_their_extensions_are_on() {
     assert!(!app.proactive.running());
 }
 
+/// Before `App::start` nothing runs the scheduler, not even the end of a
+/// backup's maintenance or the resume after a cancelled one (#774).
+#[tokio::test]
+async fn maintenance_does_not_start_the_scheduler_before_the_app_starts() {
+    let directory = tempfile::tempdir().unwrap();
+    let app = open(directory.path()).unwrap();
+    app.settings()
+        .set_extension(crate::extensions::PROACTIVE, true)
+        .await
+        .unwrap();
+    assert!(!app.proactive.running());
+    drop(app.exclusive_maintenance().await.unwrap());
+    assert!(!app.proactive.running(), "started by the maintenance guard");
+    tokio::time::timeout(
+        Duration::from_secs(5),
+        app.proactive.clone().resume_after_quiesce(),
+    )
+    .await
+    .expect("nothing to wait for");
+    assert!(!app.proactive.running(), "started by the resume step");
+    app.start(None);
+    assert!(app.proactive.running());
+    app.shutdown().await;
+}
+
 /// A maintenance call dropped before it quiesced the scheduler still runs
 /// its resume step, which must not wait for a loop nobody asked to stop.
 #[tokio::test]
