@@ -85,14 +85,14 @@ fn feed_error(error: rhythm_feed::Error) -> Failure {
         // Keep the mirror; only a newer app can read the feed.
         rhythm_feed::Error::UnsupportedFormat(_) => Failure {
             result: FeedResult::UpdateRequired,
-            message: "공지 피드 형식이 바뀌었습니다. 앱을 업데이트하세요.".into(),
+            message: "공지 형식이 바뀌었습니다. 앱을 업데이트해 주세요.".into(),
             wait: None,
         },
         rhythm_feed::Error::BadSignature => {
-            Failure::failed("공지 피드의 서명을 확인하지 못해 반영하지 않았습니다.")
+            Failure::failed("받은 공지의 서명을 확인하지 못해 반영하지 않았습니다.")
         }
         rhythm_feed::Error::Invalid(_) => {
-            Failure::failed("공지 피드 파일이 올바르지 않아 반영하지 않았습니다.")
+            Failure::failed("받은 공지 파일이 올바르지 않아 반영하지 않았습니다.")
         }
     }
 }
@@ -159,7 +159,7 @@ async fn download(
 ) -> Result<Vec<u8>, Failure> {
     if file.size > transport::FILE_LIMIT {
         return Err(Failure::failed(
-            "공지 피드 파일이 허용된 크기를 넘었습니다.",
+            "받은 공지 파일이 허용된 크기를 넘었습니다.",
         ));
     }
     let bytes = transport
@@ -198,7 +198,7 @@ async fn manifest(
         }
     }
     Err(Failure::failed(
-        "공지 피드 주소가 너무 여러 번 바뀌어 따라가지 않았습니다.",
+        "공지 서버 주소가 너무 여러 번 바뀌어 따라가지 않았습니다.",
     ))
 }
 
@@ -427,7 +427,7 @@ impl Controller {
         let running = match self.active.begin() {
             Ok(running) => running,
             Err(Busy::Running) => return Ok(false),
-            Err(Busy::Unavailable) => return Err("공지 피드 상태를 확인하지 못했습니다.".into()),
+            Err(Busy::Unavailable) => return Err("공지 받기 상태를 확인하지 못했습니다.".into()),
         };
         // Turning the extension off cancels under the Store lock, and only a
         // sync that has already begun: a check made before `begin` could let

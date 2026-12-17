@@ -75,7 +75,7 @@ async fn the_first_tab_reaches_the_skip_link_and_enter_moves_into_the_page(
 }
 
 #[gpui_kit::test]
-async fn tab_and_shift_tab_walk_the_sidebar_in_its_order(cx: &mut TestAppContext) {
+async fn the_sidebar_is_one_tab_stop_walked_with_the_arrow_keys(cx: &mut TestAppContext) {
     let harness = Harness::open(
         cx,
         Start {
@@ -86,20 +86,49 @@ async fn tab_and_shift_tab_walk_the_sidebar_in_its_order(cx: &mut TestAppContext
         },
     )
     .await;
-    let order = ["오늘", "검색", "보관함", "캘린더", "설정"];
+    // The skip link, the 검색 field, then the current page's entry only.
     harness.press(cx, "tab");
-    for label in order {
-        harness.press(cx, "tab");
+    harness.press(cx, "tab");
+    harness.read(cx, |window, cx| {
+        assert!(sidebar_search_focused(&harness, window, cx))
+    });
+    harness.press(cx, "tab");
+    harness.read(cx, |window, _| assert!(focused(entry(window, "오늘"))));
+    harness.press(cx, "tab");
+    harness.read(cx, |window, _| {
+        for label in ["오늘", "보관함", "캘린더", "설정"] {
+            assert!(!focused(entry(window, label)), "Tab left {label} out");
+        }
+    });
+    harness.press(cx, "shift-tab");
+    harness.read(cx, |window, _| assert!(focused(entry(window, "오늘"))));
+    // ↑/↓ walk the entries in order and stop at the ends; Home and End jump.
+    let order = ["오늘", "보관함", "캘린더", "설정"];
+    for label in &order[1..] {
+        harness.press(cx, "down");
         harness.read(cx, |window, _| {
-            assert!(focused(entry(window, label)), "Tab reaches {label}");
+            assert!(focused(entry(window, label)), "↓ reaches {label}")
         });
     }
-    for label in order.iter().rev().skip(1) {
-        harness.press(cx, "shift-tab");
-        harness.read(cx, |window, _| {
-            assert!(focused(entry(window, label)), "Shift-Tab reaches {label}");
-        });
-    }
+    harness.press(cx, "down");
+    harness.read(cx, |window, _| assert!(focused(entry(window, "설정"))));
+    harness.press(cx, "home");
+    harness.read(cx, |window, _| assert!(focused(entry(window, "오늘"))));
+    harness.press(cx, "up");
+    harness.read(cx, |window, _| assert!(focused(entry(window, "오늘"))));
+    harness.press(cx, "end");
+    harness.read(cx, |window, _| assert!(focused(entry(window, "설정"))));
+    harness.press(cx, "up");
+    harness.read(cx, |window, _| assert!(focused(entry(window, "캘린더"))));
+    // The tab stop moved with focus: Tab leaves and Shift-Tab comes back to
+    // 캘린더, and the page has not changed.
+    harness.press(cx, "tab");
+    harness.press(cx, "shift-tab");
+    harness.read(cx, |window, _| {
+        assert!(focused(entry(window, "캘린더")));
+        assert_eq!(title(window).as_deref(), Some("오늘"));
+    });
+    harness.press(cx, "shift-tab");
     harness.press(cx, "shift-tab");
     harness.read(cx, |window, _| assert!(focused(window.find("skip-link"))));
     harness.finish(cx).await;
@@ -110,41 +139,41 @@ async fn the_open_page_s_entry_is_marked_current(cx: &mut TestAppContext) {
     let harness = Harness::open(
         cx,
         Start {
-            page: Page::Search,
-            extensions: &[extensions::SEARCH],
+            page: Page::Bookmark,
+            extensions: &[extensions::SAVED],
             notices: &[],
             ..Start::default()
         },
     )
     .await;
     harness.read(cx, |window, _| {
-        let search = entry(window, "검색");
-        assert_eq!(search.description(), Some(a11y::CURRENT));
-        assert_eq!(search.selected(), Some(true));
+        let saved = entry(window, "보관함");
+        assert_eq!(saved.description(), Some(a11y::CURRENT));
+        assert_eq!(saved.selected(), Some(true));
         let today = entry(window, "오늘");
         assert_eq!(today.description(), None);
         assert_eq!(today.selected(), Some(false));
-        assert_eq!(title(window).as_deref(), Some("검색"));
+        assert_eq!(title(window).as_deref(), Some("보관함"));
     });
     harness.finish(cx).await;
 }
 
 #[gpui_kit::test]
-async fn enter_on_a_sidebar_entry_opens_its_page_with_focus_on_the_page(cx: &mut TestAppContext) {
+async fn return_on_a_sidebar_entry_opens_its_page_with_focus_on_the_page(cx: &mut TestAppContext) {
     let harness = Harness::open(
         cx,
         Start {
             page: Page::Today,
-            extensions: &[extensions::SEARCH, extensions::SAVED],
+            extensions: &[extensions::SAVED, extensions::CALENDAR],
             notices: &[],
             ..Start::default()
         },
     )
     .await;
-    // The skip link, 오늘, 검색, 보관함.
-    for _ in 0..4 {
-        harness.press(cx, "tab");
-    }
+    // The skip link, then 오늘; ↓ to 보관함.
+    harness.press(cx, "tab");
+    harness.press(cx, "tab");
+    harness.press(cx, "down");
     harness.read(cx, |window, _| assert!(focused(entry(window, "보관함"))));
     harness.press(cx, "enter");
     harness
@@ -155,6 +184,9 @@ async fn enter_on_a_sidebar_entry_opens_its_page_with_focus_on_the_page(cx: &mut
         assert_eq!(entry(window, "보관함").description(), Some(a11y::CURRENT));
         assert_eq!(entry(window, "오늘").description(), None);
     });
+    // The tab stop is now the open page's entry.
+    harness.press(cx, "shift-tab");
+    harness.read(cx, |window, _| assert!(focused(entry(window, "보관함"))));
     harness.finish(cx).await;
 }
 

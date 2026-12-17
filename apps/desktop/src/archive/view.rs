@@ -8,11 +8,12 @@ use super::{
 };
 use crate::theme::text::Tabular as _;
 use crate::{
-    a11y::{self, LiveRegion as _},
+    a11y,
     icon::{icon, Name},
     motion::{self, EnterExt as _, FlipExt as _},
     nav::{Page, Pane},
-    theme::{self, radius, text, Palette},
+    states::{self, empty_state, error_line, footnote, loading_status, section_heading},
+    theme::{self, radius, Palette},
 };
 use gpui_kit::{
     base::Disableable as _,
@@ -31,7 +32,7 @@ use rhythm_core::{archive::model::SourceInfo, extensions};
 impl ArchiveList {
     fn search_form(&self, cx: &mut Context<Self>) -> Div {
         let palette = theme::palette(cx);
-        let semantic = self.result.semantic && self.sort == Sort::Relevance;
+        let semantic = self.result.semantic && self.effective_sort() == Sort::Relevance;
         div()
             .v_flex()
             .child(
@@ -53,7 +54,8 @@ impl ArchiveList {
                         div().flex_1().min_w_0().child(
                             Input::new(&self.search)
                                 .appearance(false)
-                                .aria_label("보관된 공지 검색"),
+                                .cleanable(true)
+                                .aria_label("받은 공지 검색"),
                         ),
                     )
                     .child(
@@ -65,17 +67,14 @@ impl ArchiveList {
                             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.submit(cx))),
                     ),
             )
-            .child(footnote(
-                palette,
-                format!(
-                    "한국어 일부 단어, 영문, 숫자를 검색할 수 있습니다. 띄어 쓴 검색어는 모두 포함된 공지를 찾습니다. 검색어는 외부로 보내지 않습니다.{}",
-                    if semantic {
-                        " 관련도순에서는 이 기기의 분류 모델로 뜻이 비슷한 공지도 함께 찾습니다."
-                    } else {
-                        ""
-                    }
-                ),
-            ))
+            // How search works is the page title's ⓘ; only meaning matches
+            // that took part in this list are said here.
+            .when(semantic, |form| {
+                form.child(footnote(
+                    "관련도순에서는 이 기기의 분류 모델로 뜻이 비슷한 공지도 함께 찾습니다.",
+                    palette,
+                ))
+            })
     }
 
     fn toolbar(&self, cx: &mut Context<Self>) -> Div {
@@ -95,26 +94,26 @@ impl ArchiveList {
             .items_end()
             .gap(px(12.))
             .child(label(
-                "정보원",
+                "게시판",
                 Select::new(&self.scope_filter.state)
                     .small()
                     .w(px(220.))
                     .menu_width(px(300.))
-                    .placeholder("모든 정보원")
-                    .search_placeholder("정보원 찾기")
+                    .placeholder("모든 게시판")
+                    .search_placeholder("게시판 찾기")
                     .cleanable(true)
-                    .accessibility_label("정보원")
+                    .accessibility_label("게시판")
                     .into_any_element(),
             ))
             .child(label(
-                "게시판 분류",
+                "말머리",
                 Select::new(&self.category_filter.state)
                     .small()
                     .w(px(160.))
                     .menu_width(px(240.))
-                    .placeholder("모든 분류")
+                    .placeholder("모든 말머리")
                     .cleanable(true)
-                    .accessibility_label("게시판 분류")
+                    .accessibility_label("말머리")
                     .into_any_element(),
             ))
             .when(self.page != Page::Opportunities, |this| {
@@ -275,8 +274,8 @@ impl ArchiveList {
         Some(match feed.result.as_deref() {
             Some("update_required") => (
                 true,
-                "공지 피드를 받으려면 앱을 업데이트하세요".to_owned(),
-                "공지 피드 형식이 바뀌어 이 버전에서는 새 공지를 받을 수 없습니다. 받은 공지는 그대로 볼 수 있습니다.",
+                "새 공지를 받으려면 앱을 업데이트해 주세요".to_owned(),
+                "받은 공지는 그대로 볼 수 있습니다.",
             ),
             Some("offline") => (
                 false,
@@ -285,8 +284,8 @@ impl ArchiveList {
             ),
             _ => (
                 false,
-                format!("공지 피드가 {when} 이후 갱신되지 않았습니다"),
-                "서버에서 3시간 넘게 새 피드를 만들지 못했습니다. 받은 공지는 그대로 볼 수 있고, 갱신되면 자동으로 받습니다.",
+                format!("{when} 이후 새 공지가 들어오지 않았습니다"),
+                "받은 공지는 그대로 볼 수 있고, 새 공지가 생기면 자동으로 받습니다.",
             ),
         })
     }
@@ -351,7 +350,7 @@ impl ArchiveList {
                 Button::new("feed-status")
                     .link()
                     .role(Role::Button)
-                    .label("상태 보기")
+                    .label("게시판 설정 열기")
                     .on_click(cx.listener(|_, _: &ClickEvent, _, cx| {
                         cx.emit(ListEvent::Settings(Pane::Boards))
                     })),
@@ -362,6 +361,10 @@ impl ArchiveList {
         let palette = theme::palette(cx);
         let has_rows = !self.result.items.is_empty();
         let can_empty = self.page == Page::Trash && (self.trashed > 0 || self.result.total > 0);
+        let heading = format::heading(self.page, &self.query);
+        // Until a read succeeds there is no count to show, only a placeholder
+        // page's 0.
+        let total = self.loaded.then(|| count(self.result.total));
         // `.collection-heading.archive-list-heading`
         div()
             .h_flex()
@@ -372,33 +375,10 @@ impl ArchiveList {
             .border_b_1()
             .border_color(palette.line)
             .child(
-                div()
-                    .h_flex()
-                    .items_baseline()
-                    .gap(px(8.))
-                    .child(
-                        // Include the result count in the heading.
-                        text::HEADLINE
-                            .apply(div())
-                            .id("list-heading")
-                            .test_support()
-                            .track_focus(&self.heading_focus)
-                            .role(Role::Heading)
-                            .aria_level(2)
-                            .aria_label(format!(
-                                "{} {}",
-                                format::heading(self.page, &self.query),
-                                count(self.result.total)
-                            ))
-                            .child(format::heading(self.page, &self.query)),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(12.5))
-                            .text_color(palette.secondary)
-                            .tabular()
-                            .child(count(self.result.total)),
-                    ),
+                // The heading is named with the result count.
+                section_heading("list-heading", heading)
+                    .focus(&self.heading_focus)
+                    .when_some(total, |heading, total| heading.count(total)),
             )
             .child(
                 div()
@@ -443,7 +423,7 @@ impl ArchiveList {
                         Button::new("list-refresh")
                             .link()
                             .role(Role::Button)
-                            .label("목록 새로고침")
+                            .label("목록 다시 확인")
                             .disabled(self.loading)
                             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.refresh(cx))),
                     ),
@@ -572,10 +552,13 @@ impl ArchiveList {
             )
     }
 
-    fn empty(&self, cx: &mut Context<Self>) -> Div {
-        let palette = theme::palette(cx);
+    fn empty(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let filtered = self.filtered();
-        let (title, detail) = format::empty_text(self.page, filtered, self.include_closed);
+        // That every word must occur explains an empty result only when the
+        // query alone narrowed the list.
+        let all_terms = !self.narrowed() && self.query.split_whitespace().nth(1).is_some();
+        let (title, detail) =
+            format::empty_text(self.page, filtered, all_terms, self.include_closed);
         let glyph = match self.page {
             Page::Trash => Name::Trash,
             Page::Bookmark => Name::Bookmark,
@@ -591,48 +574,36 @@ impl ArchiveList {
         } else {
             Pane::Extensions
         };
-        // `.empty-state.archive-empty`
-        div()
-            .v_flex()
-            .items_center()
-            .justify_center()
-            .min_h(px(430.))
-            .px(px(24.))
-            .py(px(60.))
-            .child(
-                icon(glyph)
-                    .size(px(30.))
-                    .mb(px(16.))
-                    .text_color(palette.secondary),
-            )
-            .child(
-                a11y::heading("empty-title", 3, title)
-                    .mb(px(8.))
-                    .text_size(px(17.))
-                    .font_weight(crate::fonts::weight(600)),
-            )
-            .child(a11y::text_node(
-                div()
-                    .max_w(px(360.))
-                    .text_center()
-                    .text_size(px(13.))
-                    .line_height(relative(1.7))
-                    .text_color(palette.secondary),
-                detail,
-            ))
+        empty_state("empty", glyph, title)
+            .line(detail)
             .when(settings, |this| {
-                this.child(
-                    div().mt(px(23.)).child(
-                        Button::new("empty-settings")
-                            .outline()
-                            .label("정보원 설정하기")
-                            .child(icon(Name::Arrow).size(px(16.)))
-                            .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
-                                cx.emit(ListEvent::Settings(pane))
-                            })),
-                    ),
+                this.action(
+                    Button::new("empty-settings")
+                        .outline()
+                        .label(if pane == Pane::Boards {
+                            "게시판 설정 열기"
+                        } else {
+                            "확장 기능 설정 열기"
+                        })
+                        .child(icon(Name::Arrow).size(px(16.)))
+                        .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
+                            cx.emit(ListEvent::Settings(pane))
+                        })),
                 )
             })
+    }
+
+    /// The first read failed, so there is no list to keep showing: the
+    /// error takes the empty state's place rather than an empty archive.
+    fn load_error(&self, error: String, cx: &mut Context<Self>) -> impl IntoElement {
+        empty_state("load-error", Name::Warning, "공지를 불러오지 못했습니다")
+            // `.archive-error` (`role="alert"`)
+            .error(
+                "list-error",
+                error,
+                states::retry("list-retry")
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.refresh(cx))),
+            )
     }
 }
 
@@ -677,6 +648,11 @@ impl Render for ArchiveList {
             })
             .map(|counts| counts.unclassified);
         let has_rows = !self.result.items.is_empty();
+        // A failed page read before any read succeeded shows in the empty
+        // state's place; any other error is a line above the rows, if any.
+        let first_failure = self.read_failed && !self.loaded;
+        let first_error = self.error.clone().filter(|_| first_failure);
+        let later_error = self.error.clone().filter(|_| !first_failure);
         // Reveal reads focus containment from the previous frame. Keep the
         // unit keys stable when feedback, loading, or the bulk bar comes
         // and goes, so a focused row's unit cannot turn into pagination.
@@ -691,58 +667,39 @@ impl Render for ArchiveList {
             .child(a11y::reveal("heading-unit", self.list_heading(cx)))
             .when_some(unclassified, |this, unclassified| {
                 this.child(footnote(
+                    format!(
+                        "아직 분류되지 않은 공지 {}개는 이 목록에 없습니다.",
+                        count(unclassified)
+                    ),
                     palette,
-                    format!("아직 분류되지 않은 공지 {}건은 이 목록에 없습니다.", count(unclassified)),
                 ))
             })
+            // The rest of the page's explanation is the page title's ⓘ.
             .when(self.page == Page::Opportunities, |this| {
-                this.child(footnote(
-                    palette,
-                    "AI가 공모전·대회, 인턴·채용, 교육·프로그램, 행사·활동으로 분류한 공지를 마감이 가까운 순서로 보여 줍니다. 마감을 찾지 못한 공지는 그 뒤에 최신순으로 표시합니다. 마감은 본문에서 찾은 날짜라 틀릴 수 있으니 원문에서 확인하세요.".into(),
-                ))
-            })
-            .when(self.page == Page::Trash, |this| {
-                this.child(footnote(
-                    palette,
-                    "휴지통의 공지는 직접 비우기 전까지 이 기기에 보관됩니다. 목록, 검색, 추천, 알림에는 나타나지 않습니다. 영구 삭제한 공지는 학교 사이트에 남아 있어도 다시 가져오지 않습니다.".into(),
-                ))
+                this.child(footnote(format::OPPORTUNITIES_CAVEAT, palette))
             })
             .when(self.selecting && has_rows, |this| {
                 this.child(a11y::reveal("bulk-unit", self.bulk_bar(cx)))
             })
-            .when_some(self.error.clone(), |this, error| {
+            .when_some(later_error, |this, error| {
                 // `.archive-error` (`role="alert"`)
                 this.child(a11y::reveal(
                     "error-unit",
-                    div()
-                        .id("list-error")
-                        .role(Role::Alert)
-                        .aria_label(error.clone())
-                        .test_support()
-                        .live(accesskit::Live::Assertive)
-                        .h_flex()
-                        .flex_wrap()
-                        .items_center()
-                        .gap(px(14.))
-                        .py(px(10.))
-                        .text_size(px(12.))
-                        .line_height(relative(1.8))
-                        .text_color(palette.danger)
-                        .child(error)
-                        .child(
-                            Button::new("list-retry")
-                                .link()
-                                .role(Role::Button)
-                                .label("다시 시도")
-                                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.refresh(cx))),
+                    error_line(
+                        "list-error",
+                        error,
+                        Some(
+                            states::retry("list-retry").on_click(
+                                cx.listener(|this, _: &ClickEvent, _, cx| this.refresh(cx)),
+                            ),
                         ),
+                        palette,
+                    ),
                 ))
             })
             .children(feedback)
             .when(self.loading, |this| {
-                let status = a11y::live_status("list-loading", "로컬 공지를 불러오는 중입니다…")
-                    .text_size(px(12.))
-                    .text_color(palette.secondary);
+                let status = loading_status("list-loading", "공지를 불러오는 중입니다…", palette);
                 // While rows show, a refresh keeps them in place: the
                 // status is still announced but takes no room, so a quick
                 // local query does not push the rows down for a frame.
@@ -780,6 +737,8 @@ impl Render for ArchiveList {
                                     .flip("pagination-flip"),
                             ),
                     ))
+                } else if let Some(error) = first_error.filter(|_| !self.loading) {
+                    this.child(a11y::reveal("empty-unit", self.load_error(error, cx)))
                 } else if !self.loading && self.error.is_none() {
                     this.child(a11y::reveal("empty-unit", self.empty(cx)))
                 } else {
@@ -787,6 +746,13 @@ impl Render for ArchiveList {
                 }
             })
     }
+}
+
+/// DESIGN.md's `chip-pressed`: the background and text of a pressed chip,
+/// the soft fill with accent text in both themes (the ghost button's own
+/// selected tint barely shows in dark).
+fn chip_pressed(palette: &Palette) -> (Rgba, Rgba) {
+    (palette.soft, palette.accent)
 }
 
 /// A board or AI-category chip (`.chip` with `aria-pressed`).
@@ -798,35 +764,30 @@ fn chip(
     cx: &mut Context<ArchiveList>,
     choose: impl Fn(&mut ArchiveList, String, &mut Context<ArchiveList>) + 'static,
 ) -> Button {
+    let (fill, text) = chip_pressed(theme::palette(cx));
     Button::new(id)
         .small()
         .ghost()
         .label(label)
         .selected(pressed)
+        .when(pressed, |this| this.bg(fill).text_color(text))
         .toggled(pressed)
         .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| choose(this, value.clone(), cx)))
-}
-
-fn footnote(palette: &Palette, text: String) -> a11y::Node {
-    a11y::text_node(
-        div()
-            .mt(px(12.))
-            .text_size(px(11.5))
-            .line_height(relative(1.7))
-            .text_color(palette.muted),
-        text,
-    )
 }
 
 #[cfg(test)]
 mod tests {
     // Not `super::*`, which brings GPUI's `test` attribute.
-    use super::Sort;
+    use super::{chip_pressed, Sort};
     use crate::{
         nav::Page,
+        theme,
         ui_test::{Harness, Start},
     };
-    use gpui_kit::{test::TestQueryExt as _, Role};
+    use gpui_kit::{
+        test::{TestQueryExt as _, TestWindowExt as _},
+        Role,
+    };
     use rhythm_core::extensions;
 
     const NOTE: &str = "검색어는 없지만 뜻이 비슷한 공지";
@@ -866,6 +827,8 @@ mod tests {
         harness.read(cx, |window, cx| {
             assert!(!footnote(window));
             list.update(cx, |list, cx| {
+                // Relevance applies to a submitted query only.
+                list.query = "장학".into();
                 let meaning = list
                     .result
                     .items
@@ -903,5 +866,103 @@ mod tests {
         harness.read(cx, |window, _| assert!(!footnote(window)));
         drop((list, view));
         harness.finish(cx).await;
+    }
+
+    /// A query of several words that found nothing says every word must
+    /// occur only when nothing else narrowed the list; with a filter too,
+    /// the line points at both.
+    #[gpui_kit::test]
+    async fn the_all_terms_line_shows_only_when_the_query_alone_narrows(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        let harness = Harness::open(
+            cx,
+            Start {
+                page: Page::Search,
+                extensions: &[extensions::NOTICES, extensions::SEARCH],
+                notices: &["장학금 신청 안내"],
+                ..Start::default()
+            },
+        )
+        .await;
+        harness
+            .until(cx, |window, _| {
+                window
+                    .try_find_by_label("장학금 신청 안내 읽지 않음")
+                    .is_some()
+            })
+            .await;
+        let view = harness.view.upgrade().expect("the main window is open");
+        let list = harness.read(cx, |_, cx| view.read(cx).archive_list().unwrap().clone());
+        let line = |window: &mut gpui_kit::Window| {
+            window
+                .try_find("empty-text")
+                .and_then(|line| line.label().or(line.value()).map(str::to_owned))
+        };
+        // The seeded notice's board, as the 게시판 select would set it.
+        let board = harness.core(async |app| {
+            app.archive()
+                .sources()
+                .await?
+                .into_iter()
+                .find(|source| source.subscribed)
+                .map(|source| source.definition.id)
+                .ok_or_else(|| "the seeded board is subscribed".to_owned())
+        });
+        let search = |source: &str, cx: &mut gpui_kit::TestAppContext| {
+            let source = source.to_owned();
+            harness.read(cx, |_, cx| {
+                list.update(cx, |list, cx| {
+                    list.query = "장학금 등록금".into();
+                    list.source = source;
+                    list.offset = 0;
+                    list.fetch(cx);
+                })
+            });
+        };
+        search(&board, cx);
+        harness
+            .until(cx, |window, _| {
+                line(window).as_deref() == Some("검색어나 필터를 바꿔 보세요.")
+            })
+            .await;
+        search("", cx);
+        harness
+            .until(cx, |window, _| {
+                line(window).as_deref() == Some("띄어 쓴 검색어는 모두 포함된 공지만 찾습니다.")
+            })
+            .await;
+        drop((list, view));
+        harness.finish(cx).await;
+    }
+
+    /// WCAG contrast of two opaque colors.
+    fn contrast(a: gpui_kit::Rgba, b: gpui_kit::Rgba) -> f32 {
+        let luminance = |color: gpui_kit::Rgba| {
+            let linear = |c: f32| {
+                if c <= 0.04045 {
+                    c / 12.92
+                } else {
+                    ((c + 0.055) / 1.055).powf(2.4)
+                }
+            };
+            0.2126 * linear(color.r) + 0.7152 * linear(color.g) + 0.0722 * linear(color.b)
+        };
+        let (light, dark) = {
+            let (a, b) = (luminance(a), luminance(b));
+            (a.max(b), a.min(b))
+        };
+        (light + 0.05) / (dark + 0.05)
+    }
+
+    /// A pressed chip is DESIGN.md's `chip-pressed` in both themes: the soft
+    /// fill and accent text, legible as the design requires.
+    #[test]
+    fn a_pressed_chip_takes_the_chip_pressed_colors_in_both_themes() {
+        for palette in [&theme::LIGHT, &theme::DARK] {
+            let (fill, text) = chip_pressed(palette);
+            assert!(fill == palette.soft && text == palette.accent);
+            assert!(contrast(text, fill) >= 4.5, "{}", contrast(text, fill));
+        }
     }
 }

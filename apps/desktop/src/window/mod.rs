@@ -8,7 +8,8 @@
 //! `open` (opening, focusing and closing the window), `events` (core events
 //! and notification clicks), `context` (the shared archive reads and the
 //! status poll), `pages` (each page's view, the reader, navigation and
-//! focus), `panes` (the settings panes it owns), `banners`, `sidebar_view`
+//! focus), `panes` (the settings panes it owns), `banners`, `maintenance`
+//! (reads refused by maintenance, run again once it ends), `sidebar_view`
 //! and `render`.
 
 use crate::{
@@ -47,10 +48,12 @@ use std::sync::Arc;
 mod banners;
 mod context;
 mod events;
+mod maintenance;
 mod open;
 mod pages;
 mod panes;
 mod render;
+mod shortcuts;
 mod sidebar_view;
 
 #[cfg(test)]
@@ -61,17 +64,20 @@ pub(crate) use context::TestArchiveContextRead;
 pub(crate) use open::open_for_screenshot;
 #[cfg(test)]
 pub(crate) use open::{main_window, open_on};
-pub(crate) use {
-    banners::set_update_announcement,
-    events::{apply_event, refresh_studium, studium_updates_closed},
-    open::{activate, close, reveal_main, show_main, show_main_activated},
-    panes::{BoardPanes, ProactivePanes},
-};
+#[cfg(test)]
+pub(crate) use sidebar_view::SEARCH_FIELD;
 use {
     banners::{
         read_update_announcement, updater_configured, RestoreAnnouncement, UpdateAnnouncement,
     },
     events::{ActivationsRead, PendingRoute},
+};
+pub(crate) use {
+    banners::{set_update_announcement, ShellError},
+    events::{apply_event, refresh_studium, studium_updates_closed},
+    open::{activate, activate_with, close, reveal_main, show_main, show_main_activated},
+    panes::{BoardPanes, ProactivePanes},
+    shortcuts::{go, Go},
 };
 
 pub(crate) struct MainWindow {
@@ -87,9 +93,14 @@ pub(crate) struct MainWindow {
     groups: Vec<SourceGroup>,
     courses: Vec<CybercampusCourse>,
     tasks: Arc<[CybercampusTask]>,
+    /// Whether the last context read failed to read the tasks.
+    tasks_failed: bool,
     /// The last poll of the Cybercampus job and the notice feed.
     sync: Option<SyncStatus>,
     feed: Option<FeedStatus>,
+    /// How often the scheduler checks Cybercampus by itself, in minutes;
+    /// `None` while it does not (#769).
+    cybercampus_interval: Option<u32>,
     /// What 받은 소식 is scoped to: "", a board or a `group:` scope, and a
     /// category (a Cybercampus course), set by a sidebar entry or the list.
     scope: String,
@@ -101,7 +112,11 @@ pub(crate) struct MainWindow {
     /// A successful status read clears this without losing an error from
     /// the other archive reads.
     status_error: Option<SharedString>,
-    pub(crate) error: Option<SharedString>,
+    /// The failed settings read or change the window's banner reports.
+    pub(crate) error: Option<ShellError>,
+    /// Waits for the maintenance that refused one of the window's or
+    /// 오늘's reads to end (`maintenance.rs`).
+    maintenance_end: Option<Task<()>>,
     /// The save notice of the last settings change, and a key that changes
     /// with each notice so it animates again.
     pub(crate) notice: Option<SharedString>,
@@ -135,6 +150,9 @@ pub(crate) struct MainWindow {
     /// Clicks that arrived before the snapshot, routed once it loads, and
     /// those kept while the setup flow shows, routed when it ends.
     pending: Deferred,
+    /// A menu or keyboard move made before the snapshot loaded, or the one
+    /// that opened this window from the tray, made once it loads.
+    pending_go: Option<Go>,
     /// The first-run setup flow, shown in place of the shell while set.
     pub(crate) setup: Option<Setup>,
     /// The notice, day or room of the click that opened this page, for the
@@ -164,8 +182,28 @@ pub(crate) struct MainWindow {
     scroll: ScrollHandle,
     /// The sidebar's entry list, scrolled to the entry keyboard focus reaches.
     sidebar_scroll: ScrollHandle,
-    /// The sidebar entries' tab stops, by entry id.
+    /// The sidebar entries' focus handles, by entry id. One of them is the
+    /// sidebar's tab stop: the entry the arrow keys last moved to
+    /// (`sidebar_roving`, until a page change), else the current page's.
     sidebar_focus: a11y::Handles<ElementId>,
+    sidebar_roving: Option<ElementId>,
+    /// The entries in keyboard order as last drawn, and those under 받은 소식.
+    sidebar_order: Vec<ElementId>,
+    sidebar_nested: Vec<ElementId>,
+    /// The sync line's slot as last drawn, which the status poll compares
+    /// with: a check that ages past two hours changes it with no new data.
+    last_sync_line: Option<sidebar_view::StatusLine>,
+    /// The sidebar's 검색 field.
+    sidebar_search: Entity<gpui_kit::component::input::InputState>,
+    _sidebar_search: Subscription,
+    /// A query from the 검색 field for 검색's list, once it is made.
+    search_query: Option<String>,
+    /// Whether the sidebar was last drawn as the icon column.
+    icon_column: bool,
+    /// The unread mail in the inboxes, 메일's badge.
+    mail_unread: u64,
+    /// The window title last set: the page's name and the product.
+    title: String,
     /// The skip link's tab stop, the window's first.
     skip_focus: FocusHandle,
     /// The page column: focusable, never a tab
@@ -203,6 +241,24 @@ impl MainWindow {
     #[cfg(test)]
     pub(crate) fn reader_for_test(&self) -> Option<Entity<NoticeReader>> {
         self.reader.as_ref().map(|(reader, _)| reader.clone())
+    }
+
+    /// The sidebar's 검색 field's focus handle.
+    #[cfg(test)]
+    pub(crate) fn sidebar_search_focus(&self, cx: &App) -> FocusHandle {
+        self.sidebar_search.read(cx).focus_handle(cx)
+    }
+
+    /// The window title last set (the test platform cannot read it back).
+    #[cfg(test)]
+    pub(crate) fn title_for_test(&self) -> &str {
+        &self.title
+    }
+
+    /// 오늘 while it is the page.
+    #[cfg(test)]
+    pub(crate) fn today_for_test(&self) -> Option<Entity<Today>> {
+        self.today.as_ref().map(|(today, _)| today.clone())
     }
 
     /// The 메일 page while it shows.
@@ -253,15 +309,14 @@ impl MainWindow {
             }
         });
         let scroll = ScrollHandle::new();
+        let (sidebar_search, sidebar_search_subscription) = Self::search_field(window, cx);
         let calendar = cx.new(|cx| Calendar::new(scroll.clone(), cx));
         let calendar_subscription = cx.subscribe_in(
             &calendar,
             window,
             |this, _, event, window, cx| match event {
                 CalendarEvent::Open(id) => this.open_row(*id, a11y::Opener::record(window, cx), cx),
-                CalendarEvent::Tasks => {
-                    this.navigate(Page::Tasks, String::new(), String::new(), cx)
-                }
+                CalendarEvent::Tasks(key) => this.reveal_task(key.clone(), cx),
             },
         );
         let mut this = Self {
@@ -272,8 +327,10 @@ impl MainWindow {
             groups: Vec::new(),
             courses: Vec::new(),
             tasks: Arc::default(),
+            tasks_failed: false,
             sync: None,
             feed: None,
+            cybercampus_interval: None,
             scope: String::new(),
             scope_category: String::new(),
             context_generation: 0,
@@ -281,6 +338,7 @@ impl MainWindow {
             context_error: None,
             status_error: None,
             error: None,
+            maintenance_end: None,
             notice: None,
             notice_key: 0,
             proactive: None,
@@ -302,6 +360,7 @@ impl MainWindow {
                 }
                 pending
             },
+            pending_go: shortcuts::take_pending(cx),
             setup: None,
             route: None,
             backup: cx.new(BackupPane::new),
@@ -318,6 +377,16 @@ impl MainWindow {
             scroll,
             sidebar_scroll: ScrollHandle::new(),
             sidebar_focus: a11y::Handles::default(),
+            sidebar_roving: None,
+            sidebar_order: Vec::new(),
+            sidebar_nested: Vec::new(),
+            last_sync_line: None,
+            sidebar_search,
+            _sidebar_search: sidebar_search_subscription,
+            search_query: None,
+            icon_column: false,
+            mail_unread: 0,
+            title: String::new(),
             // Its negative index sorts it before every other tab stop (GPUI
             // orders tab stops by index, then by paint order).
             skip_focus: cx.focus_handle().tab_index(-1).tab_stop(true),
@@ -429,6 +498,12 @@ impl MainWindow {
             Some(Change::Extension(..)) => Some(settings::EXTENSIONS_SAVED),
             _ => None,
         };
+        let read = change.is_none();
+        let failed = match &change {
+            None => "설정을 불러오지 못했습니다",
+            Some(Change::Save(_)) => "설정을 저장하지 못했습니다",
+            Some(Change::Extension(..)) => "확장 기능을 바꾸지 못했습니다",
+        };
         if change.is_some() {
             self.notice = None;
             self.error = None;
@@ -476,8 +551,21 @@ impl MainWindow {
                         for route in this.pending.take() {
                             this.follow(route, cx);
                         }
+                        if let Some(target) = this.pending_go.take() {
+                            this.go(target, cx);
+                        }
                     }
-                    Err(error) => this.error = Some(reader::archive_error(&error).into()),
+                    Err(error) => {
+                        let maintenance = read && reader::is_maintenance(&error);
+                        this.error = Some(ShellError {
+                            title: failed,
+                            message: reader::archive_error(&error).into(),
+                            read,
+                        });
+                        if maintenance {
+                            this.retry_after_maintenance(cx);
+                        }
+                    }
                 }
                 cx.notify();
             });
@@ -499,6 +587,11 @@ enum PageFocus {
     PaneTitle,
     /// The 정보 heading, after 업데이트 보기 opens 데이터 및 정보.
     About,
+    /// 검색's query field, after ⌘F in the icon column or a query from
+    /// the sidebar's field.
+    SearchField,
+    /// The sidebar's 검색 field, after ⌘F.
+    SidebarSearch,
     /// After the reader closed: the element that opened it, else notice
     /// `notice`'s row, else the page's heading.
     Return { opener: a11y::Opener, notice: i64 },

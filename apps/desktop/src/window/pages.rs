@@ -12,7 +12,7 @@ use crate::{
     reader::{NoticeReader, ReaderEvent},
     sidebar,
     studium::{StudiumEvent, StudiumPage},
-    tasks::{TasksEvent, TasksPage},
+    tasks::{TaskKey, TasksEvent, TasksPage},
     today::{Today, TodayEvent},
 };
 use gpui_kit::*;
@@ -38,20 +38,7 @@ impl MainWindow {
             reader
         });
         let subscription = cx.subscribe(&reader, |this, _, event, cx| match event {
-            ReaderEvent::Close => {
-                this.reader = None;
-                this.route = None;
-                this.focus_to = Some(match this.reader_return.take() {
-                    Some((opener, notice)) => PageFocus::Return { opener, notice },
-                    None => PageFocus::Main,
-                });
-                // Back where the row was; a reader opened by a notification
-                // starts its page at the top.
-                this.scroll
-                    .set_offset(this.page_offset.take().unwrap_or_default());
-                this.refresh_after_reader_write(cx);
-                cx.notify();
-            }
+            ReaderEvent::Close => this.close_reader(cx),
             ReaderEvent::Open(id) => {
                 this.route = None;
                 // Its button goes with this reader: focus returns to the
@@ -74,6 +61,23 @@ impl MainWindow {
             .update(cx, |calendar, _| calendar.settle_month());
         // A notice starts at its top.
         self.scroll.set_offset(point(px(0.), px(0.)));
+    }
+
+    /// Closes the reader (목록으로 돌아가기, Escape, ⌘[): focus returns to
+    /// what opened it and the page to where it was scrolled.
+    pub(super) fn close_reader(&mut self, cx: &mut Context<Self>) {
+        self.reader = None;
+        self.route = None;
+        self.focus_to = Some(match self.reader_return.take() {
+            Some((opener, notice)) => PageFocus::Return { opener, notice },
+            None => PageFocus::Main,
+        });
+        // Back where the row was; a reader opened by a notification
+        // starts its page at the top.
+        self.scroll
+            .set_offset(self.page_offset.take().unwrap_or_default());
+        self.refresh_after_reader_write(cx);
+        cx.notify();
     }
 
     /// Rereads the sidebar, list and calendar when a reader write finishes,
@@ -105,13 +109,22 @@ impl MainWindow {
             self.list = None;
             return;
         }
-        if self
+        if !self
             .list
             .as_ref()
             .is_some_and(|(list, _)| list.read(cx).page() == self.page)
         {
-            return;
+            self.make_list(window, cx);
         }
+        // A query from the sidebar's 검색 field.
+        if let (Page::Search, Some((list, _))) = (self.page, &self.list) {
+            if let Some(query) = self.search_query.take() {
+                list.update(cx, |list, cx| list.search_for(&query, window, cx));
+            }
+        }
+    }
+
+    fn make_list(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let (page, enabled, clock) = (self.page, self.enabled(), self.clock());
         let (scope, category) = (self.scope.clone(), self.scope_category.clone());
         let list = cx.new(|cx| ArchiveList::new(page, scope, category, enabled, clock, window, cx));
@@ -150,17 +163,7 @@ impl MainWindow {
                     TodayEvent::Open(id) => {
                         this.open_row(*id, a11y::Opener::record(window, cx), cx)
                     }
-                    TodayEvent::Tasks(key) => {
-                        if this.reachable(Page::Tasks) {
-                            this.navigate(Page::Tasks, String::new(), String::new(), cx);
-                            this.sync_tasks_page(cx);
-                            if let Some((page, _)) = &this.tasks_page {
-                                page.update(cx, |page, cx| {
-                                    page.reveal_task(key.clone(), this.main_focus.clone(), cx);
-                                });
-                            }
-                        }
-                    }
+                    TodayEvent::Tasks(key) => this.reveal_task(key.clone(), cx),
                     TodayEvent::Inbox => {
                         if nav::shown(Page::Inbox, &this.enabled(), this.trashed()) {
                             this.navigate(Page::Inbox, String::new(), String::new(), cx);
@@ -171,6 +174,7 @@ impl MainWindow {
                     TodayEvent::Settings(pane) => this.open_settings(*pane, cx),
                     TodayEvent::Setup => this.resume_setup(cx),
                     TodayEvent::RetryContext => this.refresh_context(cx),
+                    TodayEvent::Refused => this.retry_after_maintenance(cx),
                 });
             // The wide agenda is a sibling of the page scroll, so repaint
             // the window when its data changes.
@@ -183,9 +187,9 @@ impl MainWindow {
             .summary
             .as_ref()
             .is_some_and(|summary| summary.documents == 0);
-        let tasks = self
-            .show_tasks(enabled.contains(&extensions::CYBERCAMPUS))
-            .then(|| self.tasks.clone());
+        let show_tasks = self.show_tasks(enabled.contains(&extensions::CYBERCAMPUS));
+        let tasks = show_tasks.then(|| self.tasks.clone());
+        let tasks_failed = show_tasks && self.tasks_failed;
         today.update(cx, |today, cx| {
             today.set_context_error(
                 self.context_error
@@ -194,6 +198,7 @@ impl MainWindow {
                     .cloned(),
                 cx,
             );
+            today.set_tasks_failed(tasks_failed, cx);
             today.update_context(
                 &enabled,
                 archive_empty,
@@ -300,9 +305,15 @@ impl MainWindow {
         page.update(cx, |page, cx| page.set_context(notices, clock, cx));
     }
 
+    /// The 메일 page stays while `email` is on, so leaving and coming back
+    /// keeps its folder, search and open message; it is made when first
+    /// shown.
     pub(super) fn sync_mail(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.page != Page::Mail || self.snapshot.is_none() || self.reader.is_some() {
+        if self.snapshot.is_some() && !self.enabled().contains(&extensions::EMAIL) {
             self.mail = None;
+            return;
+        }
+        if self.page != Page::Mail || self.snapshot.is_none() || self.reader.is_some() {
             return;
         }
         let clock = self.clock();
@@ -334,11 +345,22 @@ impl MainWindow {
         if page != Page::Meals {
             self.meals = None;
         }
-        if page != Page::Mail {
-            self.mail = None;
+        if page == Page::Mail && self.page != Page::Mail {
+            // Back on a kept page: whatever synced meanwhile shows.
+            if let Some((mail, _)) = &self.mail {
+                mail.update(cx, |mail, cx| mail.tick(cx));
+            }
         }
         self.page = page;
         self.notice = None;
+        // The sidebar's tab stop goes back to the current page's entry.
+        self.sidebar_roving = None;
+        self.search_query = None;
+        // The error belongs to the page it happened on. Before anything has
+        // loaded it stays: its 다시 시도 is the only way to load.
+        if self.snapshot.is_some() {
+            self.error = None;
+        }
         self.scope = scope;
         self.scope_category = category;
         self.route = None;
@@ -358,7 +380,7 @@ impl MainWindow {
 
     /// A settings pane opened from elsewhere, with focus on
     /// its title.
-    pub(super) fn open_settings(&mut self, pane: Pane, cx: &mut Context<Self>) {
+    pub(crate) fn open_settings(&mut self, pane: Pane, cx: &mut Context<Self>) {
         self.navigate(Page::Settings(pane), String::new(), String::new(), cx);
         self.focus_to = Some(PageFocus::PaneTitle);
     }
@@ -373,6 +395,12 @@ impl MainWindow {
             PageFocus::Main => self.main_focus.clone(),
             PageFocus::PaneTitle => self.pane_title_focus.clone(),
             PageFocus::About => self.about_focus.clone(),
+            // `sync_list` has made 검색's list by now.
+            PageFocus::SearchField => match &self.list {
+                Some((list, _)) => list.read(cx).search_focus(cx),
+                None => self.main_focus.clone(),
+            },
+            PageFocus::SidebarSearch => self.sidebar_search.read(cx).focus_handle(cx),
             // A reader opened meanwhile takes focus itself.
             PageFocus::Return { .. } if self.reader.is_some() => return,
             PageFocus::Return { opener, notice } => opener
@@ -417,6 +445,21 @@ impl MainWindow {
 
     pub(super) fn trashed(&self) -> u64 {
         self.summary.as_ref().map_or(0, |summary| summary.trashed)
+    }
+
+    /// Opens 과제·마감 with the task's row focused and scrolled into view,
+    /// from a deadline on 오늘 or in the calendar.
+    pub(super) fn reveal_task(&mut self, key: TaskKey, cx: &mut Context<Self>) {
+        if !self.reachable(Page::Tasks) {
+            return;
+        }
+        self.navigate(Page::Tasks, String::new(), String::new(), cx);
+        self.sync_tasks_page(cx);
+        if let Some((page, _)) = &self.tasks_page {
+            page.update(cx, |page, cx| {
+                page.reveal_task(key, self.main_focus.clone(), cx);
+            });
+        }
     }
 
     /// Whether `page` can stay open: its extension is on (or 휴지통 still

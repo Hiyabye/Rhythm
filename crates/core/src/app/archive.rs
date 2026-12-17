@@ -35,6 +35,8 @@ impl Archive<'_> {
     }
 
     pub async fn sources(&self) -> Result<Vec<SourceInfo>, String> {
+        #[cfg(any(test, feature = "test-support"))]
+        self.0.test_call(super::TestCall::ArchiveSources)?;
         let _lease = self.0.operation_gate.shared().await?;
         with_store(&self.0.store, |s| s.sources())
     }
@@ -46,7 +48,7 @@ impl Archive<'_> {
         let _lease = app.operation_gate.shared().await?;
         with_store(&app.store, |s| {
             if !s.source_extension_enabled(id)? {
-                return Err("이 정보원의 확장 기능을 먼저 켜 주세요.".into());
+                return Err("이 공지를 받는 확장 기능을 먼저 켜 주세요.".into());
             }
             s.subscribe(id, subscribed)?;
             // Under the store lock, as job admission, so a running job and this
@@ -71,7 +73,7 @@ impl Archive<'_> {
         let _lease = self.0.operation_gate.shared().await?;
         with_store(&self.0.store, |s| {
             if !s.enabled(crate::extensions::NOTICES)? {
-                return Err("이 정보원의 확장 기능을 먼저 켜 주세요.".into());
+                return Err("이 공지를 받는 확장 기능을 먼저 켜 주세요.".into());
             }
             s.set_source_group(id, enabled)?;
             Ok(SubscribeResult {
@@ -97,7 +99,7 @@ impl Archive<'_> {
         let _lease = self.0.operation_gate.shared().await?;
         tokio::task::spawn_blocking(move || with_store(&store, |s| s.archive_query(&query)))
             .await
-            .map_err(|_| "로컬 검색 작업을 완료하지 못했습니다.")?
+            .map_err(|_| "공지 목록을 불러오지 못했습니다.")?
     }
 
     /// Relevance-ordered search. When the local embedding model can embed the
@@ -128,7 +130,7 @@ impl Archive<'_> {
             })
         })
         .await
-        .map_err(|_| "로컬 검색 작업을 완료하지 못했습니다.")?
+        .map_err(|_| "공지 목록을 불러오지 못했습니다.")?
     }
 
     pub async fn document(
@@ -273,7 +275,7 @@ impl Archive<'_> {
         let app = self.0;
         let _lease = app.operation_gate.shared().await?;
         let (resource, _) = sync::local_resource(&app.store, &app.data_root, id).await?;
-        let local = resource.local_path.ok_or("로컬 자료 경로가 없습니다.")?;
+        let local = resource.local_path.ok_or("이 자료는 이 기기에 없습니다.")?;
         #[cfg(windows)]
         return crate::archive::windows_reveal::resource_path(&app.data_root, &local);
         #[cfg(not(windows))]
@@ -303,7 +305,7 @@ fn collected_ids(ids: Option<Vec<String>>) -> Result<Vec<String>, String> {
         None => Ok(vec![catalog::CYBERCAMPUS_SOURCE_ID.to_string()]),
         Some(ids) if ids.iter().all(|id| app_collected(id)) => Ok(ids),
         Some(_) => Err(
-            "학교 게시판 공지는 공지 피드로 받습니다. 공지 피드의 지금 받기를 눌러 주세요.".into(),
+            "학교 게시판 공지는 자동으로 받습니다. 설정 → 게시판의 지금 받기를 눌러 주세요.".into(),
         ),
     }
 }
@@ -318,9 +320,9 @@ pub struct LocalImage {
 impl LocalImage {
     fn check(bytes: Vec<u8>) -> Result<Self, String> {
         if bytes.len() > IMAGE_LIMIT {
-            return Err("이 자료는 지원되는 로컬 이미지가 아닙니다.".into());
+            return Err("이 자료는 표시할 수 있는 이미지가 아닙니다.".into());
         }
-        let mime = sync::image_mime(&bytes).ok_or("안전한 로컬 이미지 형식이 아닙니다.")?;
+        let mime = sync::image_mime(&bytes).ok_or("안전한 이미지 형식이 아닙니다.")?;
         Ok(LocalImage { bytes, mime })
     }
 }
@@ -340,7 +342,9 @@ mod tests {
             vec!["sogang-academic".to_string()],
             vec!["cybercampus".into(), "computing-updates".into()],
         ] {
-            assert!(collected_ids(Some(ids)).unwrap_err().contains("공지 피드"));
+            assert!(collected_ids(Some(ids))
+                .unwrap_err()
+                .contains("설정 → 게시판"));
         }
     }
 

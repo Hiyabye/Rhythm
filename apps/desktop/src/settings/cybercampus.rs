@@ -4,8 +4,9 @@ use super::{
     boards::SourcesPane,
     enter_guard::{EnterGuard, Step},
     password_paste,
-    widgets::{detail, error_line, Group, Hint, Row},
+    widgets::{detail, Group, Hint, Row},
 };
+use crate::states::error_line;
 use crate::{a11y::RevealExt as _, backend::Backend, reader::archive_error, theme};
 use gpui_kit::{
     base::Disableable as _,
@@ -20,10 +21,11 @@ use gpui_kit::{
 use rhythm_core::archive::cybercampus::Status;
 
 const TITLE: &str = "사이버캠퍼스 로그인";
-const HINT: &str = "학번과 SAINT 비밀번호로 이번 학기 강좌의 공지와 과제·마감을 가져옵니다. 비밀번호는 운영체제 보안 저장소에만 저장하고 백업에는 넣지 않습니다. 제출이나 게시는 하지 않지만, 가져온 공지는 eClass에 읽은 것으로 기록됩니다.";
+const HINT: &str = "학번과 SAINT 비밀번호로 이번 학기 강좌의 공지와 과제·마감을 가져옵니다. 비밀번호는 운영체제 보안 저장소에만 저장하고 백업에는 넣지 않습니다. 제출이나 게시는 하지 않지만, 받은 공지는 사이버캠퍼스에 읽은 것으로 기록됩니다.";
 const HANGUL_ERROR: &str = "비밀번호에 한글이 들어 있습니다. 영문 입력으로 바꿔 입력해 주세요.";
-const SAVED: &str = "로그인 정보를 저장했습니다. 강의 공지를 구독하고 새로고침하면 가져옵니다.";
-const FORGOTTEN: &str = "로그인 정보를 삭제했습니다. 보관한 공지와 과제는 남습니다.";
+const SAVED: &str =
+    "로그인 정보를 저장했습니다. 강의 공지를 구독하고 지금 받기를 누르면 가져옵니다.";
+const FORGOTTEN: &str = "로그인 정보를 삭제했습니다. 받은 공지와 과제는 남습니다.";
 
 fn saved_id(status: Option<&Status>) -> Option<&str> {
     status?.id.as_deref().filter(|id| !id.is_empty())
@@ -33,7 +35,7 @@ fn status_detail(status: Option<&Status>) -> Option<(String, bool)> {
     let status = status?;
     if status.rejected {
         return Some((
-            "eClass가 로그인을 거부했습니다. 다시 저장할 때까지 시도하지 않습니다.".into(),
+            "사이버캠퍼스가 로그인을 거부했습니다. 비밀번호를 확인하고 다시 저장해 주세요.".into(),
             true,
         ));
     }
@@ -45,6 +47,21 @@ fn status_detail(status: Option<&Status>) -> Option<(String, bool)> {
         None => "저장된 로그인 없음".into(),
     };
     Some((text, false))
+}
+
+/// The synced courses, only while a login is saved: an earlier login's
+/// courses stay stored after it is deleted, and listed under "저장된 로그인
+/// 없음" they read as a contradiction.
+fn course_names(status: Option<&Status>) -> Option<String> {
+    let status = status.filter(|status| saved_id(Some(status)).is_some())?;
+    (!status.courses.is_empty()).then(|| {
+        status
+            .courses
+            .iter()
+            .map(|course| course.name.as_str())
+            .collect::<Vec<_>>()
+            .join(" · ")
+    })
 }
 
 fn save_label(busy: bool, saved: bool) -> &'static str {
@@ -196,6 +213,11 @@ impl LoginForm {
         this
     }
 
+    /// Whether a login is saved, as last read; false until the first read.
+    pub(super) fn saved(&self) -> bool {
+        saved_id(self.status.as_ref()).is_some()
+    }
+
     fn locked(&self, cx: &App) -> bool {
         self.sources
             .upgrade()
@@ -323,7 +345,7 @@ impl Render for LoginForm {
             &self.id.read(cx).value(),
             self.password.read(cx).text().chars(),
         );
-        let saved = saved_id(self.status.as_ref()).is_some();
+        let saved = self.saved();
         let fields = div()
             .h_flex()
             .items_center()
@@ -375,7 +397,7 @@ impl Render for LoginForm {
             )
             .control(fields)
             .when(validity.hangul, |row| {
-                row.control(error_line("cybercampus-hangul", HANGUL_ERROR, &palette).py_0())
+                row.control(error_line("cybercampus-hangul", HANGUL_ERROR, None, &palette).py_0())
             })
             .when(saved, |row| {
                 row.control(
@@ -389,20 +411,9 @@ impl Render for LoginForm {
                     ),
                 )
             })
-            .when_some(
-                self.status
-                    .as_ref()
-                    .filter(|status| !status.courses.is_empty()),
-                |row, status| {
-                    let names = status
-                        .courses
-                        .iter()
-                        .map(|course| course.name.as_str())
-                        .collect::<Vec<_>>()
-                        .join(" · ");
-                    row.control(detail(names.into(), false, &palette))
-                },
-            );
+            .when_some(course_names(self.status.as_ref()), |row, names| {
+                row.control(detail(names.into(), false, &palette))
+            });
         div()
             .id("cybercampus-login")
             .role(Role::Group)
@@ -413,7 +424,8 @@ impl Render for LoginForm {
                     self.mutation_error.as_ref().or(self.read_error.as_ref()),
                     |group, error| {
                         group.row(
-                            error_line("cybercampus-error", error.clone(), &palette).px(px(14.)),
+                            error_line("cybercampus-error", error.clone(), None, &palette)
+                                .px(px(14.)),
                         )
                     },
                 ),
@@ -423,7 +435,9 @@ impl Render for LoginForm {
 
 #[cfg(test)]
 mod tests {
-    use super::{contains_hangul, save_label, status_detail, validity, LoginMutation, Status};
+    use super::{
+        contains_hangul, course_names, save_label, status_detail, validity, LoginMutation, Status,
+    };
     use rhythm_core::storage::cybercampus::CybercampusCourse;
 
     #[test]
@@ -478,10 +492,38 @@ mod tests {
         assert_eq!(
             status_detail(Some(&status)),
             Some((
-                "eClass가 로그인을 거부했습니다. 다시 저장할 때까지 시도하지 않습니다.".into(),
+                "사이버캠퍼스가 로그인을 거부했습니다. 비밀번호를 확인하고 다시 저장해 주세요."
+                    .into(),
                 true,
             ))
         );
+    }
+
+    #[test]
+    fn courses_are_listed_only_while_a_login_is_saved() {
+        let course = |name: &str| CybercampusCourse {
+            course_key: name.into(),
+            name: name.into(),
+            year: 2026,
+            term: "2".into(),
+            unread: 0,
+        };
+        let mut status = Status {
+            id: None,
+            rejected: false,
+            courses: vec![course("자료구조"), course("운영체제")],
+        };
+        assert_eq!(course_names(None), None);
+        assert_eq!(course_names(Some(&status)), None);
+        status.id = Some(String::new());
+        assert_eq!(course_names(Some(&status)), None);
+        status.id = Some("20260001".into());
+        assert_eq!(
+            course_names(Some(&status)).as_deref(),
+            Some("자료구조 · 운영체제")
+        );
+        status.courses.clear();
+        assert_eq!(course_names(Some(&status)), None);
     }
 
     #[test]

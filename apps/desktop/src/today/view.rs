@@ -7,13 +7,13 @@ use super::{
 use crate::a11y::RevealExt as _;
 use crate::theme::text::Tabular as _;
 use crate::{
-    a11y::{self, LiveRegion as _, Press as _},
+    a11y::{self, Press as _},
     archive::PAGE_SIZE,
     calendar::{
         entry::{EntryKind, EntryRow},
         format::{
             calendar_event_key, calendar_event_meta, keyed_notice_dates, notice_date_meta,
-            task_time, timed_mark,
+            task_meta, task_time, timed_mark,
         },
     },
     clock::ClockFormat,
@@ -21,8 +21,9 @@ use crate::{
     motion::{self, Enter, EnterExt as _, FlipExt as _, HoverOpacityExt as _},
     nav::{self, Link, Page, Pane},
     preview::{Preview, Subject},
-    reader::notice_date_mark,
+    reader::{self, notice_date_mark},
     sidebar::link_target,
+    states::{self, empty_state, error_line, footnote, loading_status},
     theme::{self, radius, spacing, text, Palette},
 };
 use gpui_kit::{
@@ -40,7 +41,7 @@ use rhythm_core::storage::{
     personalization::{PersonalizationRecommendations, PersonalizedRecommendation},
 };
 
-const WEEK_LOADING: &str = "오늘 공지를 불러오는 중입니다…";
+const WEEK_LOADING: &str = "일정을 불러오는 중입니다…";
 
 impl Render for Today {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -53,6 +54,7 @@ impl Render for Today {
         if !self.recommendations && !self.week {
             return self.blank(cx).into_any_element();
         }
+        let maintenance = self.maintenance();
         // Every part is scrolled into view as keyboard focus reaches it.
         div()
             .v_flex()
@@ -61,33 +63,78 @@ impl Render for Today {
             .when(self.archive_empty, |this| {
                 this.section("today-first-run", first_run(palette, cx))
             })
-            .when_some(self.context_error.clone(), |this, error| {
+            // Maintenance refuses every read: one neutral status stands in
+            // for the page's failure alerts, whose retries would fail again.
+            // Refused reads run again by themselves once it ends, and 다시
+            // 시도 stays for trying earlier; a refused 관심 표시 alone waits
+            // for the person.
+            .when(maintenance, |this| {
+                let wait = match self.read_refused() {
+                    true => reader::MAINTENANCE_RETRY,
+                    false => reader::MAINTENANCE_WAIT,
+                };
                 this.section(
-                    "today-context-error-unit",
-                    a11y::alert("today-context-error", error)
+                    "today-maintenance-unit",
+                    a11y::live_status("today-maintenance", wait)
                         .h_flex()
                         .flex_wrap()
                         .items_center()
                         .gap_3()
-                        .text_color(palette.danger)
+                        .text_color(palette.secondary)
                         .child(
-                            Button::new("today-context-retry")
-                                .link()
-                                .small()
-                                .label("다시 시도")
-                                .on_click(cx.listener(|_, _: &ClickEvent, _, cx| {
+                            states::retry("today-maintenance-retry").on_click(cx.listener(
+                                |_, _: &ClickEvent, _, cx| {
+                                    // Rereads the context, then the picks and
+                                    // the week with it.
                                     cx.emit(TodayEvent::RetryContext);
-                                })),
+                                },
+                            )),
                         ),
                 )
             })
-            .when(self.recommendations, |this| {
-                this.when_some(self.error.clone(), |this, error| {
+            .when_some(
+                self.context_error.clone().filter(|_| !maintenance),
+                |this, error| {
                     this.section(
-                        "today-error-unit",
-                        a11y::alert("today-error", error).text_color(palette.danger),
+                        "today-context-error-unit",
+                        error_line(
+                            "today-context-error",
+                            error,
+                            Some(states::retry("today-context-retry").on_click(cx.listener(
+                                |_, _: &ClickEvent, _, cx| {
+                                    cx.emit(TodayEvent::RetryContext);
+                                },
+                            ))),
+                            palette,
+                        )
+                        .py_0(),
                     )
-                })
+                },
+            )
+            .when(self.recommendations, |this| {
+                this.when_some(
+                    self.error.clone().filter(|_| !maintenance),
+                    |this, error| {
+                        this.section(
+                            "today-error-unit",
+                            error_line(
+                                "today-error",
+                                error,
+                                Some(
+                                    states::retry("today-retry")
+                                        // Apart from the context alert's 다시 시도.
+                                        .accessibility_label("나를 위한 소식 다시 시도")
+                                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                                            this.load(None, cx);
+                                            cx.notify();
+                                        })),
+                                ),
+                                palette,
+                            )
+                            .py_0(),
+                        )
+                    },
+                )
                 .when_some(self.picks.as_ref(), |this, picks| {
                     if picks.items.is_empty() {
                         this.when(self.error.is_none(), |this| {
@@ -98,9 +145,10 @@ impl Render for Today {
                     }
                 })
             })
-            .when(self.week && week_width(window).is_none(), |page| {
-                page.section("today-week", self.week_pane(cx))
-            })
+            .when(
+                self.week && self.side_week_width(window).is_none(),
+                |page| page.section("today-week", self.week_pane(cx)),
+            )
             .into_any_element()
     }
 }
@@ -111,12 +159,19 @@ fn week_width(window: &Window) -> Option<Pixels> {
 }
 
 impl Today {
+    /// The width of the week pane beside the page, or `None` when the week
+    /// belongs in the page: in a narrow window, and without the picks, which
+    /// would leave the page empty.
+    fn side_week_width(&self, window: &Window) -> Option<Pixels> {
+        week_width(window).filter(|_| self.week && self.recommendations)
+    }
+
     pub(crate) fn wide_week(
         &self,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<a11y::RevealScope> {
-        let width = week_width(window).filter(|_| self.week)?;
+        let width = self.side_week_width(window)?;
         let palette = theme::palette(cx);
         Some(a11y::reveal_scope(
             "week-scope",
@@ -150,39 +205,14 @@ impl Today {
             .map_or("other", |source| source.definition.family.as_str())
     }
 
-    fn blank(&self, cx: &mut Context<Self>) -> Div {
-        let palette = theme::palette(cx);
-        div()
-            .v_flex()
-            .items_center()
-            .justify_center()
-            .min_h(px(430.))
-            .px_6()
-            .text_center()
-            .section(
-                "today-blank-mark",
-                div()
-                    .mb_4()
-                    .text_color(palette.secondary)
-                    .child(icon(Name::Extensions).size(px(30.))),
-            )
-            .section(
-                "today-blank-title",
-                text::HEADLINE
-                    .apply(a11y::heading("today-blank-heading", 2, "오늘을 채울 확장 기능을 켜 보세요"))
-                    .track_focus(&self.heading_focus)
-                    .mb_2(),
-            )
-            .section("today-blank-note", a11y::text_node(
-                div().max_w(px(360.)).text_color(palette.secondary),
-                "Rhythm은 필요한 기능만 켜서 씁니다. 학교 공지나 사이버캠퍼스를 연결하고, 나를 위한 소식이나 앞으로 7일을 켜면 이곳에 나타납니다.",
-            ))
-            .section(
-                "today-blank-action",
+    fn blank(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        empty_state("today-blank", Name::Extensions, "오늘을 채울 확장 기능을 켜 보세요")
+            .focus(&self.heading_focus)
+            .line("Rhythm은 필요한 기능만 켜서 씁니다. 학교 공지나 사이버캠퍼스를 연결하고, 나를 위한 소식이나 앞으로 7일을 켜면 이곳에 나타납니다.")
+            .action(
                 Button::new("open-extensions")
-                    .mt_6()
                     .outline()
-                    .label("확장 기능 열기")
+                    .label("확장 기능 설정 열기")
                     .child(icon(Name::Arrow).size(px(16.)))
                     .on_click(cx.listener(|_, _: &ClickEvent, _, cx| {
                         cx.emit(TodayEvent::Settings(Pane::Extensions));
@@ -449,7 +479,7 @@ fn personalization_link(cx: &mut Context<Today>) -> Button {
         .small()
         .link()
         .role(Role::Button)
-        .label("관심 분야 설정")
+        .label("관심사 설정 열기")
         .on_click(cx.listener(|_, _: &ClickEvent, _, cx| {
             cx.emit(TodayEvent::Settings(Pane::Personalization));
         }))
@@ -501,6 +531,9 @@ impl Today {
         let clock = self.clock.unwrap_or(ClockFormat::Twelve);
         let tasks = self.tasks.as_deref().unwrap_or_default();
         let mut later_dates = data.later_dates(last).peekable();
+        // A day is free only when every layer loaded.
+        let failed = self.tasks_failed || current.is_some_and(|data| data.failed);
+        let maintenance = self.maintenance();
 
         div()
             .v_flex()
@@ -524,21 +557,36 @@ impl Today {
                         format::range_note(today, last),
                     )),
             )
+            // 오늘 shows maintenance once, as a status, above the picks.
+            .when(failed && !maintenance, |pane| {
+                pane.section(
+                    "week-error-unit",
+                    error_line(
+                        "week-error",
+                        "일부 일정을 불러오지 못했습니다.",
+                        Some(
+                            states::retry("week-retry")
+                                // Apart from the page's other 다시 시도.
+                                .accessibility_label("앞으로 7일 다시 시도")
+                                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                                    this.retry_week(cx);
+                                })),
+                        ),
+                        palette,
+                    )
+                    .py_0()
+                    .mt_2(),
+                )
+            })
             .when(current.is_none(), |pane| {
                 pane.section(
                     "week-loading",
-                    week_note(palette, WEEK_LOADING)
-                        .id("week-loading")
-                        .role(Role::Status)
-                        .aria_label(WEEK_LOADING)
-                        .test_support()
-                        .live(accesskit::Live::Polite)
-                        .mt_2(),
+                    loading_status("week-loading", WEEK_LOADING, palette).mt_2(),
                 )
             })
             .children(days.into_iter().map(|day| {
                 let items = data.items(day, &now, tasks, self.calendar);
-                let empty = current.is_some() && items.is_empty();
+                let empty = current.is_some() && !failed && items.is_empty();
                 let id = SharedString::from(format!("week-day-{day}"));
                 let link = Link::Day(day.to_string());
                 let linked = link_target(&link, &self.enabled, &[]).is_some();
@@ -582,23 +630,20 @@ impl Today {
             .when(data.truncated(&now), |pane| {
                 pane.section(
                     "week-truncated",
-                    a11y::text_node(week_note_style(palette), format!(
-                        "오늘 공지가 많아 최근 {PAGE_SIZE}건만 표시합니다. 전체는 받은 소식에서 볼 수 있습니다."
-                    ))
-                    .mt_3(),
+                    footnote(format!(
+                        "오늘 공지가 많아 최근 {PAGE_SIZE}개만 표시합니다. 전체는 받은 소식에서 볼 수 있습니다."
+                    ), palette),
                 )
             })
             .when(later_dates.peek().is_some(), |pane| {
                 pane.section("week-later-title",
-                    a11y::heading("week-later-heading", 3, "이후 공지 날짜")
+                    div()
                         .mt_3()
                         .pt_3()
                         .pb_1()
                         .border_t_1()
                         .border_color(palette.line)
-                        .text_size(px(12.))
-                        .font_weight(crate::fonts::weight(650))
-                        .text_color(palette.secondary),
+                        .child(states::section_heading("week-later-heading", "이후 공지 날짜").level(3)),
                 )
                 .section("week-later-dates",
                     div()
@@ -612,7 +657,7 @@ impl Today {
                         })),
                 )
             })
-            .section("week-note", a11y::text_node(week_note_style(palette), data.footnote(self.tasks.is_some(), self.calendar, self.week_all_deadlines)).mt_3())
+            .section("week-note", footnote(data.footnote(self.tasks.is_some(), self.calendar, self.week_all_deadlines), palette))
     }
 
     fn week_entry(
@@ -632,7 +677,7 @@ impl Today {
                     kind: EntryKind::Task,
                     mark: Some(timed_mark("마감", task_time(task), clock)),
                     title: &task.title,
-                    meta: format::task_meta(task, state),
+                    meta: task_meta(task, state),
                     unread: false,
                 },
                 TodayEvent::Tasks(task.into()),
@@ -679,8 +724,8 @@ impl Today {
             ),
             DayEntry::More(count) => {
                 let palette = theme::palette(cx);
-                let label = format!("외 {count}건 · 받은 소식에서 모두 보기");
-                let note = week_note_style(palette)
+                let label = format!("외 {count}개 · 받은 소식에서 모두 보기");
+                let note = states::footnote_style(palette)
                     .pl(px(17.))
                     .pr(px(6.))
                     .pt(px(2.))
@@ -845,18 +890,4 @@ impl Today {
             )
         }
     }
-}
-
-fn week_note(palette: &Palette, message: impl Into<SharedString>) -> Div {
-    week_note_style(palette).child(message.into())
-}
-
-fn week_note_style(palette: &Palette) -> Div {
-    div()
-        .min_w_0()
-        .max_w_full()
-        .whitespace_normal()
-        .text_size(px(11.))
-        .line_height(relative(1.6))
-        .text_color(palette.muted)
 }

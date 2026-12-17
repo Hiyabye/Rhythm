@@ -2,7 +2,7 @@
 use super::model::{
     aliases_invalid, chip_name, clears_quick_add, closes_editor, confirm_failed, delete_warning,
     parse_aliases, same_profile, within, DIRECTIONS, POLARITIES, PRIORITIES, PROFILE_FIELDS,
-    RESET_WARNING,
+    RESET_DETAIL, RESET_QUESTION,
 };
 use super::{PersonalInterest, PersonalizationProfile};
 
@@ -54,15 +54,22 @@ fn field_limits_count_utf16_units_as_maxlength_does() {
 fn delete_and_reset_ask_with_their_warnings() {
     assert_eq!(
         delete_warning(&interest("장학금", "explicit")),
-        "관심사 '장학금'을(를) 삭제할까요? 추천에 더 이상 쓰지 않습니다. 보관한 공지는 남습니다."
+        (
+            "관심사 '장학금'을(를) 삭제할까요?".to_owned(),
+            "추천에 더 이상 쓰지 않습니다. 받은 공지는 남습니다."
+        )
     );
     assert_eq!(
         delete_warning(&interest("해커톤", "learned")),
-        "학습된 관심사 '해커톤'을(를) 삭제할까요?\n\n지난 기록만으로는 다시 생기지 않습니다. 보관한 공지와 피드백은 남습니다."
+        (
+            "학습된 관심사 '해커톤'을(를) 삭제할까요?".to_owned(),
+            "지난 기록만으로는 다시 생기지 않습니다. 받은 공지와 관심 표시는 남습니다."
+        )
     );
+    assert_eq!(RESET_QUESTION, "관심사 데이터를 초기화할까요?");
     assert_eq!(
-        RESET_WARNING,
-        "개인화 프로필, 관심사, 학습된 기억, 공지별 피드백을 모두 지울까요? 되돌릴 수 없습니다.\n\n보관한 공지, 읽음·저장 상태, 공지 분류는 남습니다."
+        RESET_DETAIL,
+        "프로필, 관심사, 학습된 기억, 공지별 관심 표시를 모두 지웁니다. 되돌릴 수 없습니다.\n\n받은 공지, 읽음·저장 상태, 공지 분류는 남습니다."
     );
     let failed = confirm_failed("channel closed", "삭제하지");
     assert!(failed.ends_with(" 확인 창을 열지 못해 삭제하지 않았습니다."));

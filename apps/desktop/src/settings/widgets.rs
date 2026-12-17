@@ -2,13 +2,13 @@
 //! group titles and groups (`.settings-group-title`, `.settings-group`),
 //! rows (`.settings-row`, `.row-label`, `.row-detail`, `.stacked`), the ⓘ
 //! explanation (`Hint`, a light-dismiss popover named "<title> 설명"), the
-//! segmented control (`.segmented`) and the switch row.
+//! segmented control (`.segmented`).
 
 use crate::{
     a11y::{self, Press as _},
     fonts,
     icon::{icon, Name},
-    motion::{self, GlideTargetExt as _},
+    motion::{self, GlideTargetExt as _, HoverTextColorExt as _},
     theme::{self, radius, Palette},
 };
 use gpui_kit::{
@@ -18,7 +18,6 @@ use gpui_kit::{
         popover::Popover,
         searchable_list::SearchableListItem,
         select::{Select, SelectState},
-        switch::Switch,
         Selectable as _, Sizable as _, StyledExt as _,
     },
     prelude::FluentBuilder as _,
@@ -26,11 +25,11 @@ use gpui_kit::{
 };
 use std::rc::Rc;
 
-/// The pane's heading (`.pane-title`, an `h2` under the page's 설정),
+/// The pane's heading (`.pane-title`), the settings page's `h1` (#742 D7),
 /// focusable but never a tab stop, for a pane opened from elsewhere.
 pub(crate) fn pane_title(title: &'static str, focus: &FocusHandle) -> impl IntoElement {
     theme::text::PANE_TITLE
-        .apply(a11y::heading("settings-pane-title", 2, title).track_focus(focus))
+        .apply(a11y::heading("settings-pane-title", 1, title).track_focus(focus))
         .mt(px(2.))
         .mb(px(18.))
 }
@@ -48,6 +47,18 @@ pub(crate) fn group_heading(
     focus: Option<&FocusHandle>,
 ) -> Div {
     let title = title.into();
+    group_heading_keyed(&title.clone(), title, hint, focus)
+}
+
+/// [`group_heading`] whose element ID comes from `key`, not the title, so
+/// a renamed title keeps its ID (#742).
+pub(crate) fn group_heading_keyed(
+    key: &str,
+    title: impl Into<SharedString>,
+    hint: Option<Hint>,
+    focus: Option<&FocusHandle>,
+) -> Div {
+    let title = title.into();
     div()
         .h_flex()
         .items_center()
@@ -57,11 +68,12 @@ pub(crate) fn group_heading(
         .ml(px(4.))
         .child(
             div()
-                .id(SharedString::from(format!("group-title-{title}")))
+                .id(SharedString::from(format!("group-title-{key}")))
                 .test_support()
                 .when_some(focus, |heading, focus| heading.track_focus(focus))
+                // Under the pane title, the settings page's `h1`.
                 .role(Role::Heading)
-                .aria_level(3)
+                .aria_level(2)
                 .aria_label(title.clone())
                 .text_size(px(13.))
                 .font_weight(fonts::weight(650))
@@ -142,11 +154,16 @@ impl RenderOnce for Group {
 pub(crate) struct Row {
     lead: Option<AnyElement>,
     label: SharedString,
+    /// The element ID's key, when it is not the label.
+    key: Option<SharedString>,
     hint: Option<Hint>,
     /// Each `.row-detail` line, and whether it is an `.error-text` one.
     details: Vec<(SharedString, bool)>,
     controls: Vec<AnyElement>,
     stacked: bool,
+    /// The label and lines drawn faded (`.dimmed`): the row works but has
+    /// little to show yet. Its controls keep their strength.
+    dimmed: bool,
 }
 
 impl Row {
@@ -154,11 +171,20 @@ impl Row {
         Self {
             lead: None,
             label: label.into(),
+            key: None,
             hint: None,
             details: Vec::new(),
             controls: Vec::new(),
             stacked: false,
+            dimmed: false,
         }
+    }
+
+    /// Keys the element ID on `key`, not the label, so a renamed row keeps
+    /// its ID (#742).
+    pub(crate) fn key(mut self, key: impl Into<SharedString>) -> Self {
+        self.key = Some(key.into());
+        self
     }
 
     /// A mark before the label, such as 정보's beat.
@@ -189,6 +215,13 @@ impl Row {
         self
     }
 
+    /// Fades the label and its lines, as for a feature that needs another
+    /// one turned on first (#742 D7).
+    pub(crate) fn dimmed(mut self) -> Self {
+        self.dimmed = true;
+        self
+    }
+
     /// `.settings-row.stacked`: the controls go under the label.
     pub(crate) fn stacked(mut self) -> Self {
         self.stacked = true;
@@ -202,10 +235,14 @@ impl RenderOnce for Row {
         // The label and detail lines are named nodes, so VoiceOver reads
         // them beside the controls; the ID keeps them apart between rows.
         let label = div()
-            .id(SharedString::from(format!("row-{}", self.label)))
+            .id(SharedString::from(format!(
+                "row-{}",
+                self.key.as_ref().unwrap_or(&self.label)
+            )))
             .flex_1()
             .min_w_0()
             .v_flex()
+            .when(self.dimmed, |label| label.opacity(DIMMED))
             .child(
                 div()
                     .h_flex()
@@ -264,6 +301,9 @@ impl RenderOnce for Row {
     }
 }
 
+/// The opacity of a dimmed row's label and lines.
+const DIMMED: f32 = 0.5;
+
 /// A `.row-detail` line.
 pub(super) fn detail(line: SharedString, error: bool, palette: &Palette) -> Div {
     div()
@@ -278,18 +318,10 @@ pub(super) fn detail(line: SharedString, error: bool, palette: &Palette) -> Div 
         .child(line)
 }
 
-/// A titled row with its explanation line and switch.
-pub(crate) fn switch_row(
-    title: impl Into<SharedString>,
-    detail: impl Into<SharedString>,
-    switch: Switch,
-) -> Row {
-    Row::new(title).detail(detail).control(switch)
-}
-
 /// A `<details>` summary (`.manual-update-steps>summary`): a fit-content
-/// toggle with the disclosure marker, `secondary` until hovered. A caller
-/// may restyle it, as 고급 does for `.advanced>summary`.
+/// toggle with the disclosure marker, `secondary` until hovered (an eased
+/// `motion` hover). A caller may restyle it, as 고급 does for
+/// `.advanced>summary`.
 pub(crate) fn disclosure(
     id: &'static str,
     label: impl Into<SharedString>,
@@ -299,73 +331,77 @@ pub(crate) fn disclosure(
 ) -> Stateful<Div> {
     let palette = theme::palette(cx);
     let label = label.into();
+    let group = SharedString::from(format!("disclosure-{id}"));
     div()
         .id(id)
         .tab_index(0)
         .role(Role::Button)
         .aria_label(label.clone())
         .aria_expanded(open)
+        .relative()
         .h_flex()
         .items_center()
-        .gap(px(4.))
         .py(px(2.))
         .rounded(px(4.))
         .cursor_pointer()
         .text_size(px(12.))
         .text_color(palette.secondary)
-        .hover(|summary| summary.text_color(palette.text))
         .focus_visible(|summary| a11y::focus_ring(summary, palette.accent).text_color(palette.text))
-        .child(motion::turning(
-            "disclosure-marker",
-            icon(Name::DisclosureClosed).size(px(10.)),
-            open,
-        ))
-        .child(label)
+        // No fill: the layer only tracks the pointer for the eased text color.
+        .child(motion::hover_layer("hover", transparent_black(), px(4.)).group(group.clone()))
+        .child(
+            div()
+                .h_flex()
+                .items_center()
+                .gap(px(4.))
+                .child(motion::turning(
+                    "disclosure-marker",
+                    icon(Name::DisclosureClosed).size(px(10.)),
+                    open,
+                ))
+                .child(label)
+                .hover_text_color(group, palette.text),
+        )
         .on_press(on_toggle)
 }
 
-/// `.archive-error` (`role="alert"`), announced at once.
-pub(crate) fn error_line(
-    id: &'static str,
-    error: impl Into<SharedString>,
-    palette: &Palette,
-) -> a11y::Live {
-    a11y::alert(id, error)
-        .py(px(10.))
-        .text_size(px(12.))
-        .line_height(relative(1.8))
-        .text_color(palette.danger)
-}
-
-/// The footnote under a pane or a step list (`.footnote`).
-pub(crate) fn footnote(text: impl Into<SharedString>, cx: &App) -> a11y::Node {
-    a11y::text_node(
-        div()
-            .mt(px(12.))
-            .text_size(px(11.5))
-            .line_height(relative(1.7))
-            .text_color(theme::palette(cx).muted),
-        text,
-    )
-}
-
 /// A row's explanation opens from an ⓘ button named "<label> 설명"
-/// that opens a 300 px popover. Escape and an outside
-/// click close it.
+/// that opens a 300 px popover, centred under it or, `leading`, opening to
+/// its right. Escape and an outside click close it.
 #[derive(IntoElement)]
 pub(crate) struct Hint {
     label: SharedString,
+    /// The element IDs' key, when it is not the label.
+    key: Option<SharedString>,
     text: SharedString,
     code: Option<SharedString>,
+    leading: bool,
 }
 
 impl Hint {
     pub(crate) fn new(label: impl Into<SharedString>, text: impl Into<SharedString>) -> Self {
         Self {
             label: label.into(),
+            key: None,
             text: text.into(),
             code: None,
+            leading: false,
         }
+    }
+
+    /// Opens the popover to the right, its left edge under the button: for
+    /// the ⓘ beside a page or section title, where a centred popover would
+    /// hang over the sidebar (#766).
+    pub(crate) fn leading(mut self) -> Self {
+        self.leading = true;
+        self
+    }
+
+    /// Keys the element IDs on `key`, not the label, so a renamed hint keeps
+    /// them (#742).
+    pub(crate) fn key(mut self, key: impl Into<SharedString>) -> Self {
+        self.key = Some(key.into());
+        self
     }
 
     /// A code-styled line under the text (`.popover-code`), such as a path.
@@ -379,49 +415,48 @@ impl RenderOnce for Hint {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let palette = *theme::palette(cx);
         let name = SharedString::from(format!("{} 설명", self.label));
+        let key = self.key.unwrap_or_else(|| self.label.clone());
         let (text, code) = (self.text, self.code);
-        popover(
-            SharedString::from(format!("hint-{}", self.label)),
-            false,
-            &palette,
-        )
-        .trigger(
-            Button::new(SharedString::from(format!("hint-button-{}", self.label)))
-                .ghost()
-                .xsmall()
-                .compact()
-                .rounded(px(11.))
-                .text_color(palette.muted)
-                .icon(icon(Name::Info).size(px(15.)))
-                .accessibility_label(name),
-        )
-        .content(move |_, _, _| {
-            // A named node, so VoiceOver reads the explanation.
-            let note = match &code {
-                Some(code) => format!("{text} {code}"),
-                None => text.to_string(),
-            };
-            div()
-                .id("hint-text")
-                .role(Role::Note)
-                .aria_label(note)
-                .v_flex()
-                .child(text.clone())
-                .when_some(code.clone(), |content, code| {
-                    content.child(
-                        div()
-                            .mt(px(6.))
-                            .px(px(8.))
-                            .py(px(6.))
-                            .rounded(radius::ROW)
-                            .bg(palette.pane)
-                            .font_family(fonts::MONO)
-                            .text_size(px(11.))
-                            .text_color(palette.secondary)
-                            .child(code),
-                    )
-                })
-        })
+        popover(SharedString::from(format!("hint-{key}")), false, &palette)
+            .when(self.leading, |popover| popover.anchor(Anchor::TopLeft))
+            .trigger(
+                Button::new(SharedString::from(format!("hint-button-{key}")))
+                    .ghost()
+                    .xsmall()
+                    .compact()
+                    .rounded(px(11.))
+                    .text_color(palette.muted)
+                    .icon(icon(Name::Info).size(px(15.)))
+                    .accessibility_label(name),
+            )
+            .content(move |_, _, _| {
+                // A named node, so VoiceOver reads the explanation.
+                let note = match &code {
+                    Some(code) => format!("{text} {code}"),
+                    None => text.to_string(),
+                };
+                div()
+                    .id("hint-text")
+                    .test_support()
+                    .role(Role::Note)
+                    .aria_label(note)
+                    .v_flex()
+                    .child(text.clone())
+                    .when_some(code.clone(), |content, code| {
+                        content.child(
+                            div()
+                                .mt(px(6.))
+                                .px(px(8.))
+                                .py(px(6.))
+                                .rounded(radius::ROW)
+                                .bg(palette.pane)
+                                .font_family(fonts::MONO)
+                                .text_size(px(11.))
+                                .text_color(palette.secondary)
+                                .child(code),
+                        )
+                    })
+            })
     }
 }
 

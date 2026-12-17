@@ -1,37 +1,60 @@
 //! The tray's 열람실 현황 rows and tooltip.
 
+use super::model::freshness;
 use crate::clock::{self, ClockFormat, KST};
 use jiff::Timestamp;
 use rhythm_core::studium::model::{RoomStatus, Snapshot};
 
-/// What the tray shows: one row per selected room and the tooltip. Empty
-/// rows (Studium off) clear the submenu and leave the tooltip the product name.
+/// What the tray shows: one row per selected room, the tooltip, and whether
+/// a check runs (지금 확인 is then disabled). Empty rows (Studium off) clear
+/// the submenu with its actions and leave the tooltip the product name.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Summary {
     pub(crate) rows: Vec<String>,
     pub(crate) tooltip: String,
+    pub(crate) running: bool,
 }
 
 impl Summary {
     pub(crate) fn of(snapshot: Option<&Snapshot>, now: i64, format: ClockFormat) -> Self {
         let rows = snapshot
-            .map(|snapshot| summary_rows(snapshot, now, format))
+            .map(|snapshot| summary_rows(snapshot, now, Time::Absolute(format)))
             .unwrap_or_default();
-        let tooltip = tray_tooltip(crate::PRODUCT_NAME, &rows);
-        Self { rows, tooltip }
+        // The tooltip says how fresh the first room is; the rows keep the
+        // absolute time, which does not change from minute to minute.
+        let relative = snapshot
+            .map(|snapshot| summary_rows(snapshot, now, Time::Relative))
+            .unwrap_or_default();
+        let tooltip = tray_tooltip(crate::PRODUCT_NAME, &relative);
+        let running = snapshot.is_some_and(|snapshot| snapshot.running);
+        Self {
+            rows,
+            tooltip,
+            running,
+        }
     }
 }
 
-/// Whether the tray must be replaced: only when the rows or the tooltip
-/// change, since replacing the menu closes it while it is open.
-pub(crate) fn changed(applied: Option<&Summary>, next: &Summary) -> bool {
-    applied != Some(next)
+/// Whether the tray's menu must be replaced: only when the rows or the
+/// running state change, since replacing the menu closes it while it is
+/// open. The tooltip is set on its own.
+pub(crate) fn menu_changed(applied: Option<&Summary>, next: &Summary) -> bool {
+    applied.is_none_or(|applied| applied.rows != next.rows || applied.running != next.running)
+}
+
+/// How a row gives the source time.
+#[derive(Clone, Copy)]
+pub(crate) enum Time {
+    /// `12/15 오후 3:05`, in the clock setting.
+    Absolute(ClockFormat),
+    /// `2분 전 기준`, as the 열람실 page and the mini window say it.
+    Relative,
 }
 
 /// Per selected room, in catalog order: the count and the source time (with
 /// 오래됨 when it is over five minutes old or a minute ahead), or 미조회,
 /// 확인 중, 조회 실패, 취소됨.
-pub(crate) fn summary_rows(snapshot: &Snapshot, now: i64, format: ClockFormat) -> Vec<String> {
+pub(crate) fn summary_rows(snapshot: &Snapshot, now: i64, time: Time) -> Vec<String> {
     snapshot
         .preferences
         .room_ids
@@ -50,27 +73,39 @@ pub(crate) fn summary_rows(snapshot: &Snapshot, now: i64, format: ClockFormat) -
                             let stale = source.as_ref().is_none_or(|time| {
                                 !(-60..=300).contains(&now.saturating_sub(time.as_second()))
                             });
-                            let time = source.map_or_else(
-                                || "기준 시각 미확인".into(),
-                                |time| seoul_minute(time, format),
-                            );
+                            let (marker, time) = match time {
+                                Time::Absolute(format) => (
+                                    if stale { "오래됨 · " } else { "" },
+                                    source.map_or_else(
+                                        || "기준 시각 확인 안 됨".into(),
+                                        |source| seoul_minute(source, format),
+                                    ),
+                                ),
+                                // `freshness` marks old times itself.
+                                Time::Relative => (
+                                    "",
+                                    freshness(
+                                        &data.source_time,
+                                        Timestamp::from_second(now).unwrap_or_default(),
+                                    ),
+                                ),
+                            };
                             format!(
-                                "{}빈 {}석 · {time}{}",
-                                if stale { "오래됨 · " } else { "" },
+                                "{marker}빈 {}석 · {time}{}",
                                 data.remaining,
                                 if value.status == RoomStatus::CountOnly {
-                                    " · 번호 미확인"
+                                    " · 번호 확인 안 됨"
                                 } else {
                                     ""
                                 }
                             )
                         }
-                        None => "미조회".into(),
+                        None => "아직 확인하지 않음".into(),
                     }
                 }
-                Some(value) if value.status == RoomStatus::Failed => "조회 실패".into(),
+                Some(value) if value.status == RoomStatus::Failed => "확인 실패".into(),
                 Some(value) if value.status == RoomStatus::Cancelled => "취소됨".into(),
-                _ => "미조회".into(),
+                _ => "아직 확인하지 않음".into(),
             };
             Some(format!("{} · {status}", room.label))
         })
@@ -80,15 +115,11 @@ pub(crate) fn summary_rows(snapshot: &Snapshot, now: i64, format: ClockFormat) -
 /// `11/10 00:00` or `11/10 오전 12:00` in Korean time.
 fn seoul_minute(time: Timestamp, format: ClockFormat) -> String {
     let local = KST.to_datetime(time);
-    match format {
-        ClockFormat::TwentyFour => local.strftime("%m/%d %H:%M").to_string(),
-        ClockFormat::Twelve => format!(
-            "{} {} {}",
-            local.strftime("%m/%d"),
-            clock::half(local.time()),
-            local.strftime("%I:%M")
-        ),
-    }
+    format!(
+        "{} {}",
+        local.strftime("%-m/%-d"),
+        clock::time(local.time(), false, format)
+    )
 }
 
 /// `<product> · <first row>[ 외 N개 열람실]`, cut to 120 UTF-16 units (the
@@ -182,17 +213,17 @@ mod tests {
         let rows = summary_rows(
             &fixture(),
             at("2026-11-09T15:00:00Z"),
-            ClockFormat::TwentyFour,
+            Time::Absolute(ClockFormat::TwentyFour),
         );
         assert_eq!(
             rows,
             [
                 "로욜라 인벤툼 I · 빈 0석 · 11/10 00:00",
                 "로욜라 인벤툼 II · 빈 0석 · 11/10 00:00",
-                "K관 열람실 · 빈 0석 · 11/10 00:00 · 번호 미확인",
-                "PA관 열람실 · 조회 실패",
+                "K관 열람실 · 빈 0석 · 11/10 00:00 · 번호 확인 안 됨",
+                "PA관 열람실 · 확인 실패",
                 "J관 일반열람실 · 확인 중",
-                "J관 노트북전용실 · 미조회",
+                "J관 노트북전용실 · 아직 확인하지 않음",
                 "MA관 열람실 · 취소됨",
             ]
         );
@@ -203,10 +234,17 @@ mod tests {
         let mut snapshot = fixture();
         snapshot.preferences.room_ids = vec!["11".into(), "5".into()];
         snapshot.results[1].result = None;
-        let rows = summary_rows(&snapshot, at("2026-11-09T15:00:00Z"), ClockFormat::Twelve);
+        let rows = summary_rows(
+            &snapshot,
+            at("2026-11-09T15:00:00Z"),
+            Time::Absolute(ClockFormat::Twelve),
+        );
         assert_eq!(
             rows,
-            ["PA관 열람실 · 조회 실패", "로욜라 인벤툼 II · 미조회"]
+            [
+                "PA관 열람실 · 확인 실패",
+                "로욜라 인벤툼 II · 아직 확인하지 않음"
+            ]
         );
     }
 
@@ -216,24 +254,24 @@ mod tests {
         let rows = summary_rows(
             &snapshot,
             at("2026-11-09T15:05:01Z"),
-            ClockFormat::TwentyFour,
+            Time::Absolute(ClockFormat::TwentyFour),
         );
         assert_eq!(rows[0], "로욜라 인벤툼 I · 오래됨 · 빈 0석 · 11/10 00:00");
         assert_eq!(
             rows[2],
-            "K관 열람실 · 오래됨 · 빈 0석 · 11/10 00:00 · 번호 미확인"
+            "K관 열람실 · 오래됨 · 빈 0석 · 11/10 00:00 · 번호 확인 안 됨"
         );
         // Five minutes old is still fresh; more than a minute ahead is not.
         let fresh = summary_rows(
             &snapshot,
             at("2026-11-09T15:05:00Z"),
-            ClockFormat::TwentyFour,
+            Time::Absolute(ClockFormat::TwentyFour),
         );
         assert!(!fresh[0].contains("오래됨"));
         let ahead = summary_rows(
             &snapshot,
             at("2026-11-09T14:58:59Z"),
-            ClockFormat::TwentyFour,
+            Time::Absolute(ClockFormat::TwentyFour),
         );
         assert!(ahead[0].contains("오래됨"));
         let mut unreadable = snapshot;
@@ -242,9 +280,9 @@ mod tests {
             summary_rows(
                 &unreadable,
                 at("2026-11-09T15:00:00Z"),
-                ClockFormat::TwentyFour
+                Time::Absolute(ClockFormat::TwentyFour)
             )[0],
-            "로욜라 인벤툼 I · 오래됨 · 빈 0석 · 기준 시각 미확인"
+            "로욜라 인벤툼 I · 오래됨 · 빈 0석 · 기준 시각 확인 안 됨"
         );
     }
 
@@ -253,43 +291,43 @@ mod tests {
         let mut snapshot = fixture();
         let midnight = at("2026-11-09T15:00:00Z");
         assert_eq!(
-            summary_rows(&snapshot, midnight, ClockFormat::Twelve)[0],
+            summary_rows(&snapshot, midnight, Time::Absolute(ClockFormat::Twelve))[0],
             "로욜라 인벤툼 I · 빈 0석 · 11/10 오전 12:00"
         );
         assert_eq!(
-            summary_rows(&snapshot, midnight, ClockFormat::TwentyFour)[0],
+            summary_rows(&snapshot, midnight, Time::Absolute(ClockFormat::TwentyFour))[0],
             "로욜라 인벤툼 I · 빈 0석 · 11/10 00:00"
         );
         snapshot.results[0].result.as_mut().unwrap().source_time = "2026-11-09T03:00:00Z".into();
         let noon = at("2026-11-09T03:00:00Z");
         assert_eq!(
-            summary_rows(&snapshot, noon, ClockFormat::Twelve)[0],
-            "로욜라 인벤툼 I · 빈 0석 · 11/09 오후 12:00"
+            summary_rows(&snapshot, noon, Time::Absolute(ClockFormat::Twelve))[0],
+            "로욜라 인벤툼 I · 빈 0석 · 11/9 오후 12:00"
         );
         assert_eq!(
-            summary_rows(&snapshot, noon, ClockFormat::TwentyFour)[0],
-            "로욜라 인벤툼 I · 빈 0석 · 11/09 12:00"
+            summary_rows(&snapshot, noon, Time::Absolute(ClockFormat::TwentyFour))[0],
+            "로욜라 인벤툼 I · 빈 0석 · 11/9 12:00"
         );
     }
 
     #[test]
-    fn source_times_keep_a_padded_twelve_hour_hour() {
+    fn source_times_drop_the_leading_zero_as_clock_rs_does() {
         let mut snapshot = fixture();
         snapshot.results[0].result.as_mut().unwrap().source_time = "2026-12-31T15:05:59.9Z".into();
         let now = at("2026-12-31T15:06:00Z");
         assert_eq!(
-            summary_rows(&snapshot, now, ClockFormat::Twelve)[0],
-            "로욜라 인벤툼 I · 빈 0석 · 01/01 오전 12:05"
+            summary_rows(&snapshot, now, Time::Absolute(ClockFormat::Twelve))[0],
+            "로욜라 인벤툼 I · 빈 0석 · 1/1 오전 12:05"
         );
         snapshot.results[0].result.as_mut().unwrap().source_time =
             "2026-12-31T00:05:00+00:00".into();
         let now = at("2026-12-31T00:06:00Z");
         assert_eq!(
-            summary_rows(&snapshot, now, ClockFormat::Twelve)[0],
-            "로욜라 인벤툼 I · 빈 0석 · 12/31 오전 09:05"
+            summary_rows(&snapshot, now, Time::Absolute(ClockFormat::Twelve))[0],
+            "로욜라 인벤툼 I · 빈 0석 · 12/31 오전 9:05"
         );
         assert_eq!(
-            summary_rows(&snapshot, now, ClockFormat::TwentyFour)[0],
+            summary_rows(&snapshot, now, Time::Absolute(ClockFormat::TwentyFour))[0],
             "로욜라 인벤툼 I · 빈 0석 · 12/31 09:05"
         );
     }
@@ -299,19 +337,25 @@ mod tests {
         assert_eq!(tray_tooltip("Rhythm", &[]), "Rhythm");
         assert_eq!(tray_tooltip("Rhythm Validation", &[]), "Rhythm Validation");
         assert_eq!(
-            tray_tooltip("Rhythm Validation", &["PA관 열람실 · 미조회".into()]),
-            "Rhythm Validation · PA관 열람실 · 미조회"
+            tray_tooltip(
+                "Rhythm Validation",
+                &["PA관 열람실 · 아직 확인하지 않음".into()]
+            ),
+            "Rhythm Validation · PA관 열람실 · 아직 확인하지 않음"
         );
         assert_eq!(
-            tray_tooltip("Rhythm", &["PA관 열람실 · 미조회".into()]),
-            "Rhythm · PA관 열람실 · 미조회"
+            tray_tooltip("Rhythm", &["PA관 열람실 · 아직 확인하지 않음".into()]),
+            "Rhythm · PA관 열람실 · 아직 확인하지 않음"
         );
         assert_eq!(
             tray_tooltip(
                 "Rhythm",
-                &["PA관 열람실 · 미조회".into(), "K관 열람실 · 확인 중".into()]
+                &[
+                    "PA관 열람실 · 아직 확인하지 않음".into(),
+                    "K관 열람실 · 확인 중".into()
+                ]
             ),
-            "Rhythm · PA관 열람실 · 미조회 외 1개 열람실"
+            "Rhythm · PA관 열람실 · 아직 확인하지 않음 외 1개 열람실"
         );
         let rows = vec!["열람실😀".repeat(50); 7];
         let tooltip = tray_tooltip("Rhythm", &rows);
@@ -326,33 +370,59 @@ mod tests {
             Summary::of(None, 0, ClockFormat::Twelve),
             Summary {
                 rows: Vec::new(),
-                tooltip: crate::PRODUCT_NAME.into()
+                tooltip: crate::PRODUCT_NAME.into(),
+                running: false,
             }
         );
     }
 
     #[test]
-    fn the_tray_is_replaced_only_when_rows_or_the_tooltip_change() {
-        let snapshot = fixture();
+    fn the_menu_is_replaced_only_when_rows_or_the_running_state_change() {
+        let mut snapshot = fixture();
         let now = at("2026-11-09T15:00:00Z");
         let first = Summary::of(Some(&snapshot), now, ClockFormat::TwentyFour);
-        assert!(changed(None, &first));
-        assert!(!changed(
-            Some(&first),
-            &Summary::of(Some(&snapshot), now + 30, ClockFormat::TwentyFour)
-        ));
+        assert!(first.running);
+        assert!(menu_changed(None, &first));
+        // The minutes passing change only the tooltip, so an open menu stays.
+        let later = Summary::of(Some(&snapshot), now + 120, ClockFormat::TwentyFour);
+        assert!(!menu_changed(Some(&first), &later));
+        assert_ne!(first.tooltip, later.tooltip);
         // Ageing past five minutes adds 오래됨; the clock setting changes the time.
-        assert!(changed(
+        assert!(menu_changed(
             Some(&first),
             &Summary::of(Some(&snapshot), now + 301, ClockFormat::TwentyFour)
         ));
-        assert!(changed(
+        assert!(menu_changed(
             Some(&first),
             &Summary::of(Some(&snapshot), now, ClockFormat::Twelve)
         ));
-        assert!(changed(
+        assert!(menu_changed(
             Some(&first),
             &Summary::of(None, now, ClockFormat::TwentyFour)
         ));
+        snapshot.running = false;
+        assert!(menu_changed(
+            Some(&first),
+            &Summary::of(Some(&snapshot), now, ClockFormat::TwentyFour)
+        ));
+    }
+
+    #[test]
+    fn the_tooltip_says_how_fresh_the_first_room_is() {
+        let snapshot = fixture();
+        let now = at("2026-11-09T15:00:00Z");
+        assert_eq!(
+            Summary::of(Some(&snapshot), now + 125, ClockFormat::TwentyFour).tooltip,
+            "Rhythm Validation · 로욜라 인벤툼 I · 빈 0석 · 2분 전 기준 외 6개 열람실"
+        );
+        assert_eq!(
+            Summary::of(Some(&snapshot), now + 14 * 60, ClockFormat::Twelve).tooltip,
+            "Rhythm Validation · 로욜라 인벤툼 I · 빈 0석 · 오래된 정보 · 14분 전 기준 외 6개 열람실"
+        );
+        // The rows keep the absolute time in the clock setting.
+        assert_eq!(
+            Summary::of(Some(&snapshot), now + 125, ClockFormat::Twelve).rows[0],
+            "로욜라 인벤툼 I · 빈 0석 · 11/10 오전 12:00"
+        );
     }
 }

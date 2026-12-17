@@ -187,13 +187,179 @@ async fn quiet_hours_can_be_enabled_and_disabled_without_enabling_notifications(
     harness.finish(cx).await;
 }
 
+/// The 방해 금지 시간 fields name the hour with 오전/오후 in one select and
+/// keep a stored minute between the five-minute steps through a change and
+/// a reopen.
+#[gpui_kit::test]
+async fn quiet_hours_keep_an_off_step_minute_through_an_hour_change_and_reopen(
+    cx: &mut TestAppContext,
+) {
+    let seed = |store: &Store, _: &str| {
+        let mut settings = store.proactive_settings()?;
+        settings.quiet_hours.start = "22:07".into();
+        settings.quiet_hours.end = "07:00".into();
+        store.proactive_save_settings(&settings).map(drop)
+    };
+    let harness = Harness::open(
+        cx,
+        Start {
+            page: Page::Settings(Pane::Notifications),
+            extensions: &[extensions::PROACTIVE],
+            seed: Some(&seed),
+            ..Start::default()
+        },
+    )
+    .await;
+    // Start, then end: the queries list elements top to bottom, left to right.
+    let fields = |window: &Window| {
+        let value = |label: &str| {
+            window
+                .find_all_by_label(label)
+                .iter()
+                .map(|node| node.value().unwrap_or_default().to_owned())
+                .collect::<Vec<_>>()
+        };
+        (value("시"), value("분"))
+    };
+    let shows = |window: &Window, start_hour: &str| {
+        fields(window)
+            == (
+                vec![start_hour.to_owned(), "오전 7시".to_owned()],
+                vec!["07분".to_owned(), "00분".to_owned()],
+            )
+    };
+    harness
+        .until(cx, |window, _| shows(window, "오후 10시"))
+        .await;
+    harness.read(cx, |window, cx| {
+        assert!(!shown(window, "오전"));
+        assert!(!shown(window, "오후"));
+        for label in ["시", "분"] {
+            for node in window.find_all_by_label(label) {
+                assert_eq!(node.role(), Some(Role::ComboBox));
+            }
+        }
+        click_nth_in(window, "page", "시", 0, cx);
+    });
+    harness.press(cx, "down");
+    harness.press(cx, "enter");
+    harness
+        .until(cx, |window, _| {
+            shows(window, "오후 11시") && window.find("quiet-hours").disabled() != Some(true)
+        })
+        .await;
+    let read = harness.core(async |app| app.proactive().snapshot().await);
+    assert_eq!(read.settings.quiet_hours.start, "23:07");
+    assert_eq!(read.settings.quiet_hours.end, "07:00");
+    // The pane reads the stored settings again when it opens.
+    let open_pane = |harness: &Harness, cx: &mut TestAppContext, pane: &str| {
+        harness.read(cx, |window, cx| {
+            let button = window
+                .find_all_by_label(pane)
+                .into_iter()
+                .find(|node| node.role() == Some(Role::Button))
+                .expect("the pane button");
+            click_on(window, &button, cx);
+        });
+        harness.settle_motion(cx);
+    };
+    open_pane(&harness, cx, "일반");
+    harness.read(cx, |window, _| {
+        assert_eq!(window.find("settings-pane-title").label(), Some("일반"));
+        assert!(window.try_find("quiet-hours").is_none());
+        assert!(window.find_all_by_label("시").is_empty());
+        assert!(window.find_all_by_label("분").is_empty());
+    });
+    open_pane(&harness, cx, "알림·백그라운드");
+    harness
+        .until(cx, |window, _| shows(window, "오후 11시"))
+        .await;
+    harness.read(cx, |window, _| {
+        assert_eq!(
+            window.find("settings-pane-title").label(),
+            Some("알림·백그라운드")
+        );
+    });
+    harness.finish(cx).await;
+}
+
+/// Clicks the `n`th control named `label` (top to bottom, left to right),
+/// scrolling the given column when necessary, as `click_in` does.
+fn click_nth_in(window: &mut Window, column: &'static str, label: &str, n: usize, cx: &mut App) {
+    use gpui_kit::{point, ScrollDelta};
+
+    window.render_frame(cx);
+    let mut target = window.find_all_by_label(label).remove(n);
+    let bounds = window.find(column).bounds();
+    let y = target.bounds().center().y;
+    if !target.visible() || y < bounds.origin.y || y >= bounds.origin.y + bounds.size.height {
+        let offset = bounds.center().y - y;
+        window.scroll(column, ScrollDelta::Pixels(point(px(0.), offset)), cx);
+        window.render_frame(cx);
+        target = window.find_all_by_label(label).remove(n);
+    }
+    click_on(window, &target, cx);
+}
+
+/// Voice control users say what they see (WCAG 2.5.3, label in name), so
+/// each switch's name starts with its row's visible label.
+#[gpui_kit::test]
+async fn background_switches_are_named_by_their_visible_labels(cx: &mut TestAppContext) {
+    let harness = settings(cx, Pane::Notifications, &[extensions::PROACTIVE]).await;
+    harness
+        .until(cx, |window, _| {
+            window.try_find("scheduler-paused").is_some()
+                && window.try_find("notifications-enabled").is_some()
+        })
+        .await;
+    harness.read(cx, |window, _| {
+        for (id, visible, name) in [
+            (
+                "close-to-background",
+                "창을 닫아도 계속 실행",
+                "창을 닫아도 계속 실행",
+            ),
+            (
+                "launch-at-login",
+                "로그인 시 자동 시작",
+                "로그인 시 자동 시작",
+            ),
+            ("start-hidden", "로그인 후 창 숨기기", "로그인 후 창 숨기기"),
+            (
+                "scheduler-enabled",
+                "새 공지 자동 확인",
+                "새 공지 자동 확인",
+            ),
+            (
+                "scheduler-paused",
+                "일시 중지",
+                "일시 중지 (새 공지 자동 확인)",
+            ),
+            ("notifications-enabled", "알림", "알림 활성화"),
+            ("quiet-hours", "방해 금지 시간", "방해 금지 시간"),
+        ] {
+            let switch = window.find(id);
+            assert_eq!(switch.role(), Some(Role::Switch), "{id}");
+            assert_eq!(switch.label(), Some(name), "{id}");
+            assert!(
+                window
+                    .find_all_by_role(Role::Label)
+                    .iter()
+                    .any(|label| label.value() == Some(visible)),
+                "the row label {visible} is shown"
+            );
+        }
+    });
+    harness.finish(cx).await;
+}
+
 #[cfg(target_os = "macos")]
 #[gpui_kit::test]
 async fn notification_permission_controls_stay_together_at_640_px(cx: &mut TestAppContext) {
     let harness = settings(cx, Pane::Notifications, &[extensions::PROACTIVE]).await;
     cx.simulate_window_resize(harness.window, size(px(640.), px(800.)));
     let request = "운영체제 알림 권한 요청";
-    let refresh = "알림 권한 상태 새로고침";
+    let refresh = "알림 권한 상태 다시 확인";
     harness.until(cx, |window, _| shown(window, request)).await;
     harness.read(cx, |window, _| {
         // Settings rows fill the pane horizontally.
@@ -456,4 +622,176 @@ async fn the_agent_pane_shows_and_copies_the_full_command(cx: &mut TestAppContex
     harness.finish(cx).await;
     // The only test that writes a launcher; other tests only remove theirs.
     let _ = std::fs::remove_dir_all(crate::cli::path_command::test_folder());
+}
+
+/// 확장 기능's group titles, as their headings name them, top to bottom.
+pub(super) fn extension_group_titles(window: &mut Window, column: &'static str) -> Vec<String> {
+    const GROUPS: [&str; 4] = ["받아 볼 소식", "오늘 화면", "페이지", "연결과 자동화"];
+    let mut found: Vec<_> = window
+        .within(column)
+        .find_all_by_role(Role::Heading)
+        .into_iter()
+        .filter_map(|heading| {
+            let label = heading.label()?.to_owned();
+            GROUPS
+                .contains(&label.as_str())
+                .then(|| (heading.bounds().top(), label))
+        })
+        .collect();
+    found.sort_by(|a, b| a.0.partial_cmp(&b.0).expect("finite bounds"));
+    found.into_iter().map(|(_, label)| label).collect()
+}
+
+/// The lines an extension's row shows: its name, then its detail lines.
+fn extension_lines(window: &mut Window, id: &str) -> Vec<String> {
+    window
+        .within(gpui_kit::SharedString::from(format!("extension-{id}")))
+        .find_all_by_role(Role::Label)
+        .into_iter()
+        .filter_map(|label| label.value().map(str::to_owned))
+        .collect()
+}
+
+/// #742 D7: four groups in order; the features that need a source say so
+/// until one is on.
+#[gpui_kit::test]
+async fn extensions_are_grouped_and_source_features_wait_for_a_source(cx: &mut TestAppContext) {
+    use crate::settings::NEEDS_SOURCE;
+    let harness = settings(cx, Pane::Extensions, &[]).await;
+    const DEPENDENT: [&str; 5] = ["search", "saved", "recommendations", "week", "ai"];
+    harness.read(cx, |window, _| {
+        assert_eq!(
+            extension_group_titles(window, "page"),
+            ["받아 볼 소식", "오늘 화면", "페이지", "연결과 자동화"]
+        );
+        for id in DEPENDENT {
+            assert!(
+                extension_lines(window, id).contains(&NEEDS_SOURCE.to_owned()),
+                "{id} waits for a source"
+            );
+            // Dimmed, not locked: it still switches.
+            assert!(enabled(
+                window,
+                &format!("{} 사용 설정", extension_name(id))
+            ));
+        }
+        for id in ["calendar", "studium", "meals", "proactive", "cli", "email"] {
+            assert!(
+                !extension_lines(window, id).contains(&NEEDS_SOURCE.to_owned()),
+                "{id} needs no source"
+            );
+        }
+        // Mail's and the agent's promises are in their ⓘ.
+        assert!(shown(window, "메일 설명"));
+        assert!(shown(window, "AI 에이전트 연결 설명"));
+        assert_eq!(
+            extension_lines(window, "search"),
+            ["검색", NEEDS_SOURCE],
+            "검색 has no line of its own"
+        );
+    });
+    harness.read(cx, |window, cx| {
+        click_in(window, "page", "사이버캠퍼스 사용 설정", cx)
+    });
+    harness
+        .until(cx, |window, _| {
+            window.find_by_label("사이버캠퍼스 사용 설정").checked() == Some(true)
+                && enabled(window, "사이버캠퍼스 사용 설정")
+        })
+        .await;
+    harness.read(cx, |window, _| {
+        for id in DEPENDENT {
+            assert!(
+                !extension_lines(window, id).contains(&NEEDS_SOURCE.to_owned()),
+                "{id} has its source"
+            );
+        }
+        assert_eq!(extension_lines(window, "search"), ["검색"]);
+        assert_eq!(
+            extension_lines(window, "recommendations"),
+            ["나를 위한 소식", "오늘 화면의 추천 공지"]
+        );
+    });
+    harness.finish(cx).await;
+}
+
+fn extension_name(id: &str) -> &'static str {
+    rhythm_core::extensions::declaration(id)
+        .expect("a built-in extension")
+        .display_name
+}
+
+/// #742 B18: an extension that owns a pane links to it while it is on.
+#[gpui_kit::test]
+async fn an_extension_links_to_its_pane_while_on(cx: &mut TestAppContext) {
+    let harness = settings(cx, Pane::Extensions, &[extensions::RECOMMENDATIONS]).await;
+    harness.read(cx, |window, _| {
+        assert_eq!(
+            window.find_by_label("관심사 설정 열기").role(),
+            Some(Role::Link)
+        );
+        // Off, or without a pane of its own: no link.
+        assert!(!shown(window, "AI 분류 설정 열기"));
+        assert!(!shown(window, "게시판 설정 열기"));
+        assert!(window
+            .within("extension-search")
+            .find_all_by_role(Role::Button)
+            .is_empty());
+    });
+    harness.read(cx, |window, cx| {
+        click_in(window, "page", "AI 분류 사용 설정", cx)
+    });
+    harness
+        .until(cx, |window, _| shown(window, "AI 분류 설정 열기"))
+        .await;
+    harness.read(cx, |window, cx| {
+        click_in(window, "page", "관심사 설정 열기", cx)
+    });
+    harness
+        .until(cx, |window, _| {
+            window
+                .try_find("settings-pane-title")
+                .is_some_and(|title| title.label() == Some("관심사"))
+        })
+        .await;
+    harness.read(cx, |window, _| {
+        assert!(focused(window.find("settings-pane-title")));
+    });
+    harness.finish(cx).await;
+}
+
+/// #742 D12-11: 식단 on without 서강대학교 공지 says where menus come from
+/// and offers to turn that on.
+#[gpui_kit::test]
+async fn meals_without_notices_offers_to_turn_them_on(cx: &mut TestAppContext) {
+    use crate::settings::MEALS_NEED_NOTICES;
+    let harness = settings(cx, Pane::Extensions, &[extensions::MEALS]).await;
+    harness.read(cx, |window, _| {
+        assert_eq!(
+            extension_lines(window, "meals"),
+            ["식단", MEALS_NEED_NOTICES]
+        );
+        assert!(enabled(window, "서강대학교 공지 켜기"));
+    });
+    harness.read(cx, |window, cx| {
+        click_in(window, "page", "서강대학교 공지 켜기", cx)
+    });
+    harness
+        .until(cx, |window, _| {
+            window.find_by_label("서강대학교 공지 사용 설정").checked() == Some(true)
+                && !shown(window, "서강대학교 공지 켜기")
+        })
+        .await;
+    harness.read(cx, |window, _| {
+        assert_eq!(
+            extension_lines(window, "meals"),
+            ["식단", "벨라르미노 학사 식당 메뉴"]
+        );
+    });
+    assert!(harness
+        .core(async |app| app.settings().snapshot().await)
+        .extensions
+        .iter()
+        .any(|extension| extension.id == extensions::NOTICES && extension.enabled));
+    harness.finish(cx).await;
 }

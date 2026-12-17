@@ -16,8 +16,9 @@ use super::{
 use crate::settings::{
     cybercampus::{LoginEvent, LoginForm},
     interest_picker::Entering,
-    widgets::{disclosure, error_line, footnote, group_title, popover, Hint},
+    widgets::{disclosure, group_title, popover, Hint},
 };
+use crate::states::{error_line, footnote};
 use crate::{
     a11y::{self, Press as _, RevealExt as _},
     archive::organization_label,
@@ -139,7 +140,8 @@ impl SourcesPane {
     fn collect_bar(&self, sources: &[&SourceInfo], look: Look, cx: &mut Context<Self>) -> Div {
         let palette = look.palette;
         let count = subscribed(sources).len();
-        let none = count == 0;
+        // Both jobs sign in to eClass with the saved login.
+        let blocked = look.locked || count == 0 || !self.login_saved;
         let running = self.status.as_ref().filter(|status| status.running);
         let line = match running {
             Some(status) => Some(running_label(status, sources)),
@@ -156,8 +158,8 @@ impl SourcesPane {
                 Button::new("collect-refresh")
                     .primary()
                     .small()
-                    .label("새로고침")
-                    .disabled(look.locked || none)
+                    .label("지금 받기")
+                    .disabled(blocked)
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                         this.start_subscribed(SyncMode::Refresh, cx)
                     })),
@@ -167,12 +169,12 @@ impl SourcesPane {
                     .outline()
                     .small()
                     .label("자료 모두 내려받기")
-                    .disabled(look.locked || none)
+                    .disabled(blocked)
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                         this.start_subscribed(SyncMode::Resources, cx)
                     })),
             )
-            .child(Hint::new("가져오기", COLLECT_HINT))
+            .child(Hint::new("지금 받기", COLLECT_HINT).key("가져오기"))
             .child(
                 // `.collect-status`: named, not live (it counts pages while
                 // a run goes on).
@@ -199,7 +201,7 @@ impl SourcesPane {
                         .link()
                         .role(Role::Button)
                         .label("중단")
-                        .accessibility_label("가져오기 중단")
+                        .accessibility_label("받기 중단")
                         .disabled(self.busy)
                         .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.cancel(cx))),
                 )
@@ -696,7 +698,7 @@ impl SourcesPane {
                                 node.group.id
                             )))
                             .role(Role::Heading)
-                            .aria_level(3)
+                            .aria_level(2)
                             .aria_label(node.group.name.clone())
                             .min_w_0()
                             .text_size(px(15.))
@@ -776,7 +778,7 @@ fn status_body(source: &SourceInfo, look: Look, pane: &WeakEntity<SourcesPane>) 
             Some(feed) => body
                 .child(a11y::text_node(div(), feed_label(feed)))
                 .child(facts(
-                    vec![("서버 마지막 수집", date(&feed.last_success_at))],
+                    vec![("서버가 마지막으로 가져온 때", date(&feed.last_success_at))],
                     &palette,
                 )),
             None => body.child(a11y::text_node(div(), NOT_RECEIVED)),
@@ -840,7 +842,7 @@ fn status_body(source: &SourceInfo, look: Look, pane: &WeakEntity<SourcesPane>) 
                         Button::new(SharedString::from(format!("board-refresh-{id}")))
                             .outline()
                             .small()
-                            .label("새로고침")
+                            .label("지금 받기")
                             .disabled(look.locked)
                             .on_click(start(SyncMode::Refresh)),
                     )
@@ -901,7 +903,7 @@ fn skipped(body: Div, source: &SourceInfo, look: Look, pane: &WeakEntity<Sources
         a11y::heading(
             "skipped-title",
             4,
-            format!("가져오지 못한 공지 {}건", source.skipped_count),
+            format!("가져오지 못한 공지 {}개", source.skipped_count),
         )
         .mt(px(10.))
         .font_weight(fonts::weight(650))
@@ -956,17 +958,7 @@ fn skipped(body: Div, source: &SourceInfo, look: Look, pane: &WeakEntity<Sources
             })),
     )
     .when(source.skipped_count > shown as u64, |body| {
-        body.child(
-            // `.footnote`
-            a11y::text_node(
-                div()
-                    .mt(px(12.))
-                    .text_size(px(11.5))
-                    .line_height(relative(1.7))
-                    .text_color(palette.muted),
-                format!("최근 {shown}건만 표시합니다."),
-            ),
-        )
+        body.child(footnote(format!("최근 {shown}개만 표시합니다."), &palette))
     })
 }
 
@@ -1082,6 +1074,17 @@ impl Render for SourcesPane {
                                 cx.emit(BoardsEvent::Notice(event.0.clone()));
                             })
                             .detach();
+                            // Redraws only on a change: the form observes
+                            // this pane, so an unconditional notify would
+                            // bounce between the two for ever.
+                            cx.observe(&login, |this, login, cx| {
+                                let saved = login.read(cx).saved();
+                                if this.login_saved != saved {
+                                    this.login_saved = saved;
+                                    cx.notify();
+                                }
+                            })
+                            .detach();
                             login
                         })
                         .clone();
@@ -1120,7 +1123,11 @@ impl Render for SourcesPane {
                 div()
                     .w_full()
                     .v_flex()
-                    .child(footnote(UNSUPPORTED_NOTE, cx).mt(px(8.)).mx(px(4.)))
+                    .child(
+                        footnote(UNSUPPORTED_NOTE, crate::theme::palette(cx))
+                            .mt(px(8.))
+                            .mx(px(4.)),
+                    )
                     .children(body),
                 px(0.),
             )
@@ -1133,11 +1140,14 @@ impl Render for SourcesPane {
                 self.extension
             )))
             .role(Role::Group)
-            .aria_label("정보원 관리")
+            .aria_label("구독 관리")
             .v_flex()
             .when_some(collect_bar, |pane, bar| pane.section("source-collect", bar))
             .when_some(self.error.clone(), |pane, error| {
-                pane.section("source-error", error_line("source-error", error, &palette))
+                pane.section(
+                    "source-error",
+                    error_line("source-error", error, None, &palette),
+                )
             })
             .when_some(filter, |pane, state| {
                 pane.section(
@@ -1185,7 +1195,7 @@ impl Render for SourcesPane {
                         .mt(px(26.))
                         .child(disclosure(
                             "board-unsupported",
-                            format!("미지원 게시판 {unsupported_count}개"),
+                            format!("지원하지 않는 게시판 {unsupported_count}개"),
                             unsupported_open,
                             cx.listener(|this, _: &ClickEvent, _, cx| {
                                 this.unsupported_open = !this.unsupported_open;

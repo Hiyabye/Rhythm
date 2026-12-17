@@ -550,7 +550,7 @@ fn a_missing_resource_file_is_named_when_it_blocks_a_backup() {
     fs::write(resources.join("ab/gone.png"), b"other bytes").unwrap();
     assert_eq!(
         create(&archive, &db, &resources, "now".into(), 6, 0).unwrap_err(),
-        "보관된 첨부 자료가 데이터베이스와 일치하지 않습니다: resources/ab/gone.png"
+        "받은 첨부 자료가 데이터베이스와 일치하지 않습니다: resources/ab/gone.png"
     );
     assert!(!archive.exists());
 }

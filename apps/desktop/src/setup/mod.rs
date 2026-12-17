@@ -2,7 +2,7 @@
 //! or after 설정 › 일반 › 초기 설정 [다시 실행], it replaces the whole main
 //! window, sidebar included. Its steps are the core ones framing those of
 //! the enabled extensions; each control saves through the same path as its
-//! settings pane, so leaving midway loses nothing. 건너뛰기 and 시작하기
+//! settings pane, so leaving midway loses nothing. 나중에 설정하기 and 시작하기
 //! call `complete_onboarding`, which a rerun never undoes.
 //!
 //! The state lives in [`Setup`], held by the window; the window renders it
@@ -67,8 +67,9 @@ pub(crate) struct Setup {
     ai_poll: Option<Task<()>>,
     /// Counts the AI step's visits; a read from an earlier one is dropped.
     ai_visit: u64,
-    /// The summary's reads and 사이버캠퍼스 가져오기.
-    sources_list: Vec<SourceInfo>,
+    /// The summary's reads and 사이버캠퍼스 가져오기. The boards are
+    /// `None` until this visit's read lands, and after it failed.
+    sources_list: Option<Vec<SourceInfo>>,
     proactive_settings: Option<ProactiveSettings>,
     summary_error: Option<SharedString>,
     sync_message: Option<SharedString>,
@@ -104,7 +105,7 @@ impl Setup {
             requests: Requests::default(),
             ai_poll: None,
             ai_visit: 0,
-            sources_list: Vec::new(),
+            sources_list: None,
             proactive_settings: None,
             summary_error: None,
             sync_message: None,
@@ -133,7 +134,7 @@ impl MainWindow {
         }
     }
 
-    /// 건너뛰기 and 시작하기: marks the setup done, then 오늘
+    /// 나중에 설정하기 and 시작하기: marks the setup done, then 오늘
     /// in the normal shell, and the clicks kept meanwhile.
     fn finish_setup(&mut self, cx: &mut Context<Self>) {
         let Some(setup) = self.setup.as_mut().filter(|setup| !setup.finishing) else {
@@ -159,7 +160,11 @@ impl MainWindow {
                         if let Some(setup) = this.setup.as_mut() {
                             setup.finishing = false;
                         }
-                        this.error = Some(archive_error(&error).into());
+                        this.error = Some(crate::window::ShellError {
+                            title: "초기 설정을 마치지 못했습니다",
+                            message: archive_error(&error).into(),
+                            read: false,
+                        });
                     }
                 }
                 cx.notify();
@@ -196,6 +201,14 @@ impl MainWindow {
         setup.focus_heading = true;
         setup.scroll.set_offset(Point::default());
         cx.notify();
+    }
+
+    /// Moves to step `id`, if it shows.
+    fn setup_go_to(&mut self, id: StepId, cx: &mut Context<Self>) {
+        let index = self.setup_steps().iter().position(|step| step.id == id);
+        if let Some(index) = index {
+            self.setup_go(index, cx);
+        }
     }
 
     /// Before each frame: makes the shown step's pane (a step entered anew
@@ -369,6 +382,8 @@ impl MainWindow {
             return;
         };
         setup.summary_error = None;
+        // A list from an earlier visit may be out of date.
+        setup.sources_list = None;
         let proactive = self.enabled().contains(&extensions::PROACTIVE);
         let task = cx.global::<Backend>().run(move |app| async move {
             let sources = app.archive().sources().await?;
@@ -386,7 +401,7 @@ impl MainWindow {
                 };
                 let pending = match result {
                     Ok((sources, mut proactive)) => {
-                        setup.sources_list = sources;
+                        setup.sources_list = Some(sources);
                         let pending = proactive
                             .as_mut()
                             .and_then(|snapshot| snapshot.pending_activation.take());

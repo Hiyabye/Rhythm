@@ -7,8 +7,9 @@
 //! lives and the `sogang_notices` extension is on (core refuses the status
 //! while it is off). Only 지금 받기 syncs, on its click.
 
-use super::widgets::{error_line, Hint};
+use super::widgets::Hint;
 use crate::a11y::RevealExt as _;
+use crate::states::error_line;
 use crate::theme::text::Tabular as _;
 use crate::{
     a11y,
@@ -109,7 +110,7 @@ fn notes(feed: &FeedStatus) -> Option<Notes<'_>> {
 
 fn stale_line(feed: &FeedStatus, clock: ClockFormat) -> String {
     format!(
-        "서버의 공지 피드가 {} 이후 갱신되지 않았습니다.",
+        "{} 이후 새 공지가 들어오지 않았습니다.",
         clock::archive_date(feed.generated_at.as_deref(), Some(clock))
     )
 }
@@ -261,7 +262,12 @@ impl FeedPane {
             div()
                 .v_flex()
                 .when_some(notes.error, |body, error| {
-                    body.child(error_line("feed-result-error", error.to_owned(), palette))
+                    body.child(error_line(
+                        "feed-result-error",
+                        error.to_owned(),
+                        None,
+                        palette,
+                    ))
                 })
                 .when(notes.offline, |body| body.child(footnote_line(OFFLINE, cx)))
                 .when(notes.stale, |body| {
@@ -342,7 +348,7 @@ impl FeedPane {
 
 /// `.footnote`, without the top margin of a pane's closing note.
 fn footnote_line(text: impl Into<SharedString>, cx: &App) -> a11y::Node {
-    super::widgets::footnote(text, cx).mt(px(4.))
+    crate::states::footnote(text, crate::theme::palette(cx)).mt(px(4.))
 }
 
 impl Render for FeedPane {
@@ -358,7 +364,7 @@ impl Render for FeedPane {
         div()
             .id("feed-settings")
             .role(Role::Group)
-            .aria_label("공지 피드")
+            .aria_label("공지 받기")
             .v_flex()
             .mb(px(20.))
             .section(
@@ -374,11 +380,11 @@ impl Render for FeedPane {
                         div()
                             .id("feed-settings-title")
                             .role(Role::Heading)
-                            .aria_level(3)
-                            .aria_label("공지 피드")
+                            .aria_level(2)
+                            .aria_label("공지 받기")
                             .text_size(px(13.))
                             .font_weight(fonts::weight(650))
-                            .child("공지 피드"),
+                            .child("공지 받기"),
                     )
                     .child(
                         Button::new("feed-sync")
@@ -389,7 +395,7 @@ impl Render for FeedPane {
                             // The only way this pane starts a sync.
                             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.sync(cx))),
                     )
-                    .child(Hint::new("공지 피드", HINT))
+                    .child(Hint::new("공지 받기", HINT).key("공지 피드"))
                     .child(
                         // `.feed-state`
                         div()
@@ -415,7 +421,10 @@ impl Render for FeedPane {
                     ),
             )
             .when_some(error, |pane, error| {
-                pane.section("feed-error", error_line("feed-error", error, &palette))
+                pane.section(
+                    "feed-error",
+                    error_line("feed-error", error, None, &palette),
+                )
             })
             .when_some(notes, |pane, notes| pane.section("feed-notes", notes))
     }
@@ -566,7 +575,7 @@ mod tests {
     fn the_stale_line_names_the_feed_date() {
         assert_eq!(
             stale_line(&feed(), ClockFormat::Twelve),
-            "서버의 공지 피드가 기록 없음 이후 갱신되지 않았습니다."
+            "기록 없음 이후 새 공지가 들어오지 않았습니다."
         );
     }
 }

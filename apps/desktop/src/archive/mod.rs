@@ -19,7 +19,7 @@ use crate::{
     reader::archive_error,
 };
 pub(crate) use format::PAGE_SIZE;
-pub(crate) use format::{count, group_scope, organization_label, scope_group};
+pub(crate) use format::{count, group_scope, organization_label, page_hint, scope_group};
 use gpui_kit::{
     component::{
         input::{InputEvent, InputState},
@@ -74,7 +74,7 @@ pub(crate) enum ListEvent {
     Changed,
     /// A page change, which starts at the top of the list.
     Paged,
-    /// 정보원 설정하기 or the feed banner's 상태 보기.
+    /// The empty list's settings button or the feed banner's 게시판 설정 열기.
     Settings(Pane),
     /// The scope (board, `group:` scope or "") and category changed here.
     Scope(String, String),
@@ -144,6 +144,9 @@ pub(crate) struct ArchiveList {
     sort: Sort,
     offset: u32,
     result: ArchivePage,
+    /// Whether a page read has succeeded: until then `result` is a
+    /// placeholder, whose 0 must not be shown as a count.
+    loaded: bool,
     /// The side 이전 or 다음 asked the next rows to enter from, until they
     /// arrive; any other fetch drops it.
     page_turn: Option<f32>,
@@ -161,6 +164,9 @@ pub(crate) struct ArchiveList {
     feed: Option<FeedStatus>,
     loading: bool,
     error: Option<String>,
+    /// Whether `error` is the page read's: only that one, before any read
+    /// succeeded, takes the empty state's place.
+    read_failed: bool,
     feedback: Option<String>,
     saving: HashSet<i64>,
     /// Bulk selection covers the rows on the current page only.
@@ -202,18 +208,28 @@ impl ArchiveList {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let search = cx.new(|cx| InputState::new(window, cx).placeholder("제목과 본문에서 검색"));
+        let search =
+            cx.new(|cx| InputState::new(window, cx).placeholder(format::SEARCH_PLACEHOLDER));
         let scope = cx.new(|cx| {
             SelectState::new(SearchableVec::new(Vec::new()), None, window, cx).searchable(true)
         });
         let categories = cx.new(|cx| SelectState::new(Vec::new(), None, window, cx));
         let sorts = cx.new(|cx| SelectState::new(Vec::new(), None, window, cx));
         let subscriptions = vec![
-            cx.subscribe(&search, |this, _, event: &InputEvent, cx| {
-                if matches!(event, InputEvent::PressEnter { .. }) {
-                    this.submit(cx);
-                }
-            }),
+            cx.subscribe(
+                &search,
+                |this, search, event: &InputEvent, cx| match event {
+                    InputEvent::PressEnter { .. } => this.submit(cx),
+                    // Clearing the field (its ✕ or by deleting the text) brings
+                    // back the whole list.
+                    InputEvent::Change
+                        if !this.query.is_empty() && search.read(cx).value().trim().is_empty() =>
+                    {
+                        this.submit(cx)
+                    }
+                    _ => {}
+                },
+            ),
             cx.subscribe(&scope, |this, _, event: &SelectEvent<Grouped>, cx| {
                 let SelectEvent::Confirm(value) = event;
                 this.choose_scope(value.clone().unwrap_or_default(), cx);
@@ -259,6 +275,7 @@ impl ArchiveList {
             },
             offset: 0,
             result: empty_page(),
+            loaded: false,
             page_turn: None,
             rows_entrance: (0, Enter::fade(motion::ENTRY_FADE)),
             trashed: 0,
@@ -271,6 +288,7 @@ impl ArchiveList {
             feed: None,
             loading: true,
             error: None,
+            read_failed: false,
             feedback: None,
             saving: HashSet::new(),
             selecting: false,
@@ -311,6 +329,11 @@ impl ArchiveList {
     /// The heading focus falls back to on this page.
     pub(crate) fn heading_focus(&self) -> FocusHandle {
         self.heading_focus.clone()
+    }
+
+    /// The search field, where ⌘F puts keyboard focus.
+    pub(crate) fn search_focus(&self, cx: &App) -> FocusHandle {
+        self.search.read(cx).focus_handle(cx)
     }
 
     /// The open button of notice `id`'s row, while the page lists it.
@@ -392,11 +415,25 @@ impl ArchiveList {
 
     /// Whether a search term or filter narrows the list.
     fn filtered(&self) -> bool {
-        !self.query.is_empty()
-            || !self.source.is_empty()
+        !self.query.is_empty() || self.narrowed()
+    }
+
+    /// Whether anything besides the query narrows the list.
+    fn narrowed(&self) -> bool {
+        !self.source.is_empty()
             || !self.category.is_empty()
             || (self.ai_on() && !self.ai_category.is_empty())
             || self.unread
+    }
+
+    /// The order the list is read in: relevance needs a query, so without
+    /// one 검색 lists newest first, and its select says so.
+    fn effective_sort(&self) -> Sort {
+        if self.sort == Sort::Relevance && self.query.is_empty() {
+            Sort::Newest
+        } else {
+            self.sort
+        }
     }
 
     fn archive_query(&self) -> (ArchiveQuery, bool) {
@@ -420,14 +457,13 @@ impl ArchiveList {
             unread_only: self.unread,
             subscribed_only: self.feed_page(),
             trashed: self.page == Page::Trash,
-            ascending: self.sort == Sort::Oldest,
+            ascending: self.effective_sort() == Sort::Oldest,
             opportunities: self.page == Page::Opportunities,
             include_closed: self.page == Page::Opportunities && self.include_closed,
             offset: self.offset,
             limit: Some(PAGE_SIZE),
         };
-        let ranked =
-            self.page == Page::Search && self.sort == Sort::Relevance && !self.query.is_empty();
+        let ranked = self.page == Page::Search && self.effective_sort() == Sort::Relevance;
         (query, ranked)
     }
 
@@ -437,6 +473,7 @@ impl ArchiveList {
         let generation = self.generation;
         self.loading = true;
         self.error = None;
+        self.read_failed = false;
         self.page_turn = None;
         let (query, ranked) = self.archive_query();
         let requested = query.offset;
@@ -491,6 +528,7 @@ impl ArchiveList {
                             return;
                         }
                         this.loading = false;
+                        this.loaded = true;
                         let visible: HashSet<i64> = page.items.iter().map(|item| item.id).collect();
                         this.chosen.retain(|id| visible.contains(id));
                         // A course scope keeps its category while the course
@@ -531,6 +569,7 @@ impl ArchiveList {
                     Err(error) => {
                         this.loading = false;
                         this.error = Some(archive_error(&error));
+                        this.read_failed = true;
                         // The rows stay as they were.
                         this.drop_removal();
                     }
@@ -569,12 +608,18 @@ impl ArchiveList {
                         this.groups = groups;
                         this.trashed = trashed;
                     }
-                    Err(error) => this.error = Some(archive_error(&error)),
+                    Err(error) => this.fail(error),
                 }
                 cx.notify();
             });
         })
         .detach();
+    }
+
+    /// Shows the error of anything but the page read.
+    fn fail(&mut self, error: String) {
+        self.error = Some(archive_error(&error));
+        self.read_failed = false;
     }
 
     /// The feed's status from the window's poll, which decides 받은 소식's
@@ -590,6 +635,15 @@ impl ArchiveList {
     pub(crate) fn set_link_sources(&mut self, sources: Arc<[SourceInfo]>, cx: &mut Context<Self>) {
         self.link_sources = sources;
         cx.notify();
+    }
+
+    /// Runs `query` as if typed into the search field and submitted: the
+    /// sidebar's 검색 field hands its query over this way.
+    pub(crate) fn search_for(&mut self, query: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.search.update(cx, |search, cx| {
+            search.set_value(query.to_owned(), window, cx)
+        });
+        self.submit(cx);
     }
 
     fn submit(&mut self, cx: &mut Context<Self>) {
@@ -650,14 +704,14 @@ impl ArchiveList {
                             if saved {
                                 "보관함에 저장했습니다."
                             } else {
-                                "보관함에서 해제했습니다."
+                                "저장을 해제했습니다."
                             }
                             .into(),
                         );
                         this.refresh(cx);
                         cx.emit(ListEvent::Changed);
                     }
-                    Err(error) => this.error = Some(archive_error(&error)),
+                    Err(error) => this.fail(error),
                 }
                 cx.notify();
             });
@@ -741,10 +795,10 @@ impl ArchiveList {
             "선택한 공지"
         };
         let confirmed = dialog::confirm(
-            &format!(
-                "{what} {count}개를 영구 삭제할까요? 본문, 첨부 자료, AI 결과가 이 기기에서 지워집니다. 학교 사이트에 남아 있어도 다시 가져오지 않습니다."
-            ),
+            &format!("{what} {count}개를 영구 삭제할까요?"),
+            "본문, 첨부 자료, AI 분류 결과가 이 기기에서 지워집니다. 학교 사이트에 남아 있어도 다시 받지 않습니다.",
             "영구 삭제",
+            dialog::Kind::Destructive,
             window,
             cx,
         );
@@ -805,7 +859,7 @@ impl ArchiveList {
                     }
                     Err(error) => {
                         this.drop_removal();
-                        this.error = Some(archive_error(&error));
+                        this.fail(error);
                     }
                 }
                 cx.notify();
@@ -885,7 +939,8 @@ impl ArchiveList {
 
     fn sort_options(&self) -> Vec<Choice> {
         let mut options = Vec::new();
-        if self.page == Page::Search {
+        // Offered only with a query, the only time it applies.
+        if self.page == Page::Search && !self.query.is_empty() {
             options.push(Choice::new("relevance", "관련도순"));
         }
         options.push(Choice::new("newest", "게시일 최신순"));
@@ -928,7 +983,7 @@ impl ArchiveList {
                 .update(cx, |state, cx| state.set_items(items, window, cx));
             self.sort_filter.shown = sorts;
         }
-        let sort = match self.sort {
+        let sort = match self.effective_sort() {
             Sort::Relevance => "relevance",
             Sort::Newest => "newest",
             Sort::Oldest => "oldest",

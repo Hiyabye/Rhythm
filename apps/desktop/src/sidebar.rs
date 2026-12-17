@@ -1,30 +1,42 @@
 //! Sidebar and page header details: each source extension's boards, the count
-//! beside each page, the scope a board entry opens 받은 소식 on, and the
-//! sync line's last check.
+//! beside each page, the scope a board entry opens 받은 소식 on, and what
+//! the sync line says.
 
 use crate::{
     archive::{group_scope, organization_label, scope_group},
     clock::{self, ClockFormat},
     nav::{self, Link, Page, Pane},
 };
-use jiff::{civil::Date, tz::TimeZone, ZonedDateTime};
+use jiff::{civil::Date, SignedDuration, ZonedDateTime};
 use rhythm_core::{
-    archive::model::{ArchiveSummary, SourceGroup, SourceInfo},
+    archive::model::{ArchiveSummary, SourceGroup, SourceInfo, SyncStatus},
     extensions,
+    mail::session::Role,
+    storage::{feed::FeedStatus, mail::MailAccount},
 };
 
-/// The source extensions, each with its own sidebar section and the
-/// settings pane its 구독한 게시판 없음 entry opens.
+/// The source extensions, in the order their rows nest under 받은 소식, each
+/// with the settings pane that its row without boards opens.
 pub(crate) const SOURCE_EXTENSIONS: [(&str, Pane); 2] = [
     (extensions::NOTICES, Pane::Boards),
     (extensions::CYBERCAMPUS, Pane::Cybercampus),
 ];
 
+/// The row of a source extension without a subscribed board: the next step,
+/// shown with the → of a move inside the app (#742 SHELL-19).
+pub(crate) fn no_boards_label(pane: Pane) -> &'static str {
+    match pane {
+        Pane::Cybercampus => "사이버캠퍼스 연결하기",
+        _ => "게시판 고르기",
+    }
+}
+
 /// The Cybercampus board, whose courses are listed as their own entries.
 const CYBERCAMPUS_FAMILY: &str = "cybercampus";
 
-/// One source extension's entries: a feed per settings group holding a
-/// subscribed board, then the other boards under their organization.
+/// One source extension's rows under 받은 소식: a feed per settings group
+/// holding a subscribed board, then the other boards under their
+/// organization.
 pub(crate) struct Section<'a> {
     pub(crate) extension: &'static str,
     pub(crate) pane: Pane,
@@ -113,26 +125,22 @@ pub(crate) fn is_cybercampus(board: &SourceInfo) -> bool {
     board.definition.family == CYBERCAMPUS_FAMILY
 }
 
-/// The count beside a page, when it is not zero.
+/// The count beside a page, when it is not zero. Only a number that is a
+/// to-do gets a badge (#742 D5): the unread notices of the subscribed boards
+/// on 받은 소식, today's deadlines on 기회, the open tasks on 과제·마감 and
+/// the unread mail in the inboxes on 메일.
 pub(crate) fn nav_count(
     page: Page,
     summary: Option<&ArchiveSummary>,
     open_tasks: u64,
+    mail_unread: u64,
 ) -> Option<u64> {
     let count = match page {
         Page::Tasks => open_tasks,
-        page => {
-            let summary = summary?;
-            match page {
-                Page::Today => summary.new_since_sync,
-                Page::Inbox => summary.unread,
-                Page::Search => summary.unread_all,
-                Page::Opportunities => summary.due_today,
-                Page::Bookmark => summary.saved,
-                Page::Trash => summary.trashed,
-                _ => 0,
-            }
-        }
+        Page::Mail => mail_unread,
+        Page::Inbox => summary.map_or(0, |summary| summary.unread),
+        Page::Opportunities => summary.map_or(0, |summary| summary.due_today),
+        _ => 0,
     };
     (count > 0).then_some(count)
 }
@@ -140,11 +148,9 @@ pub(crate) fn nav_count(
 /// What a page's count counts, read with it.
 pub(crate) fn count_label(page: Page) -> &'static str {
     match page {
-        Page::Today => "최근 동기화로 새 공지",
         Page::Opportunities => "오늘 마감",
-        Page::Bookmark => "저장한 공지",
         Page::Tasks => "남은 과제",
-        Page::Trash => "휴지통의 공지",
+        Page::Mail => "읽지 않은 메일",
         _ => UNREAD,
     }
 }
@@ -157,25 +163,146 @@ pub(crate) fn count_description(label: &str, count: u64) -> String {
     format!("{label} {count}개")
 }
 
-/// The newest of the checks behind the subscribed boards: the feed's last
-/// successful sync for public boards, Cybercampus's own last run.
-pub(crate) fn last_checked<'a>(
-    sources: &'a [SourceInfo],
-    feed_checked: Option<&'a str>,
-) -> Option<&'a str> {
-    let mut checks: Vec<&str> = boards(sources)
-        .filter(|item| is_cybercampus(item))
-        .filter_map(|item| item.last_success.as_deref())
-        .collect();
-    if boards(sources).any(|item| !is_cybercampus(item)) {
-        checks.extend(feed_checked);
+/// The largest count a badge shows in full.
+const BADGE_MAX: u64 = 999;
+
+/// A badge's text: the count, or `999+` above that. The spoken form keeps
+/// the exact count.
+pub(crate) fn badge_text(count: u64) -> String {
+    if count > BADGE_MAX {
+        format!("{BADGE_MAX}+")
+    } else {
+        crate::archive::count(count)
     }
-    checks
-        .into_iter()
-        .filter_map(|value| clock::local_time(value, &TimeZone::UTC).map(|at| (at, value)))
-        .max_by_key(|(at, _)| *at)
-        .map(|(_, value)| value)
 }
+
+/// The unread mail in every account's inbox, 메일's badge.
+pub(crate) fn inbox_unread(accounts: &[MailAccount]) -> u64 {
+    accounts
+        .iter()
+        .flat_map(|account| &account.folders)
+        .filter(|folder| folder.role == Some(Role::Inbox))
+        .map(|folder| u64::from(folder.unread))
+        .sum()
+}
+
+/// What the sidebar's sync line has to say (#742 D5). It is hidden while
+/// the subscribed boards were checked lately without an error.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum SyncLine {
+    /// A sync runs: `가져오는 중…` with its page or board count, and core's
+    /// own message for the spoken description.
+    Running { text: String, message: String },
+    /// The last check failed, is old or never happened: a link to the pane
+    /// that shows the source's state; `warning` marks a failure or an old
+    /// check.
+    Attention {
+        text: String,
+        pane: Pane,
+        warning: bool,
+    },
+}
+
+/// A feed check older than this is stale; the feed syncs every 30 minutes
+/// while the app runs. Cybercampus's own check is stale after twice the
+/// scheduler's interval, never sooner than this.
+const STALE_AFTER: SignedDuration = SignedDuration::from_hours(2);
+
+/// What the sync line says: the running Cybercampus job or feed sync, else
+/// a failed last check (the feed's, or Cybercampus's), else a stale check of
+/// one source, named (the feed's first), else a source never checked. Only
+/// boards whose extension is on count, and `feed` is `None` while
+/// 서강대학교 공지 is off. Cybercampus is stale only while the scheduler
+/// checks it by itself every `cybercampus_interval` minutes (#769): checked
+/// by hand, it is as fresh as the user made it.
+pub(crate) fn sync_line(
+    job: Option<&SyncStatus>,
+    feed: Option<&FeedStatus>,
+    sources: &[SourceInfo],
+    enabled: &[&str],
+    cybercampus_interval: Option<u32>,
+    now: &ZonedDateTime,
+    format: ClockFormat,
+) -> Option<SyncLine> {
+    if let Some(job) = job.filter(|job| job.running) {
+        let detail = match job.active.as_slice() {
+            [one] if one.page > 0 => format!(" · {}쪽", one.page),
+            [_, _, ..] => format!(" · 게시판 {}개", job.active.len()),
+            _ => String::new(),
+        };
+        return Some(SyncLine::Running {
+            text: format!("{RUNNING}{detail}"),
+            message: job.message.clone(),
+        });
+    }
+    if feed.is_some_and(|feed| feed.running) {
+        return Some(SyncLine::Running {
+            text: RUNNING.into(),
+            message: String::new(),
+        });
+    }
+    let listed: Vec<SourceInfo> = boards(sources)
+        .filter(|board| {
+            board
+                .extension
+                .as_deref()
+                .is_some_and(|extension| enabled.contains(&extension))
+        })
+        .cloned()
+        .collect();
+    let public = listed.iter().any(|board| !is_cybercampus(board));
+    let cybercampus = listed.iter().find(|board| is_cybercampus(board));
+    let attention = |text: String, pane, warning| {
+        Some(SyncLine::Attention {
+            text,
+            pane,
+            warning,
+        })
+    };
+    if public && feed.is_some_and(|feed| feed.result.as_deref().is_some_and(|r| r != "ok")) {
+        return attention(FAILED.into(), Pane::Boards, true);
+    }
+    if cybercampus.is_some_and(|board| board.last_error.is_some()) {
+        return attention(FAILED.into(), Pane::Cybercampus, true);
+    }
+    let stale = |checked: &str, after: SignedDuration| {
+        clock::local_time(checked, now.time_zone())
+            .is_some_and(|at| now.datetime().duration_since(at) > after)
+    };
+    let stale_line = |source: &str, checked: &str, pane| {
+        attention(
+            format!("{source} 확인 {}", checked_label(checked, now, format)),
+            pane,
+            true,
+        )
+    };
+    let feed_checked = feed.and_then(|feed| feed.checked_at.as_deref());
+    if let Some(checked) = feed_checked.filter(|checked| public && stale(checked, STALE_AFTER)) {
+        return stale_line("공지", checked, Pane::Boards);
+    }
+    let cybercampus_checked = cybercampus.and_then(|board| board.last_success.as_deref());
+    if let (Some(checked), Some(minutes)) = (cybercampus_checked, cybercampus_interval) {
+        let after = STALE_AFTER.max(SignedDuration::from_mins(2 * i64::from(minutes)));
+        if stale(checked, after) {
+            return stale_line("사이버캠퍼스", checked, Pane::Cybercampus);
+        }
+    }
+    if public && feed_checked.is_none() {
+        return attention(NEVER.into(), Pane::Boards, false);
+    }
+    if cybercampus.is_some() && cybercampus_checked.is_none() {
+        return attention(NEVER.into(), Pane::Cybercampus, false);
+    }
+    None
+}
+
+const RUNNING: &str = "가져오는 중…";
+const FAILED: &str = "가져오지 못함";
+const NEVER: &str = "아직 받지 않음";
+
+/// The sync line when the archive context could not be read: the counts
+/// beside the pages may be old (#742 SHELL-17).
+pub(crate) const CONTEXT_FAILED: &str = "목록을 새로 읽지 못했습니다 · 다시 시도";
 
 /// `11월 29일`, or `오늘 오후 3:05` for today.
 pub(crate) fn checked_label(value: &str, now: &ZonedDateTime, format: ClockFormat) -> String {
@@ -294,7 +421,7 @@ pub(crate) fn link_target(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use jiff::tz::Offset;
+    use jiff::tz::{Offset, TimeZone};
     use rhythm_core::{
         archive::model::{SourceDefinition, SourceStatus},
         storage::cybercampus::CybercampusTask,
@@ -446,45 +573,205 @@ mod tests {
     }
 
     #[test]
-    fn counts_follow_the_summary_and_hide_zero() {
+    fn only_to_do_counts_get_a_badge() {
         let summary = ArchiveSummary {
             documents: 10,
             unread: 3,
             unread_all: 7,
-            saved: 0,
+            saved: 2,
             new_since_sync: 2,
             resource_bytes: 0,
             trashed: 4,
             due_today: 1,
         };
-        let count = |page| nav_count(page, Some(&summary), 5);
-        assert_eq!(count(Page::Today), Some(2));
+        let count = |page| nav_count(page, Some(&summary), 5, 6);
         assert_eq!(count(Page::Inbox), Some(3));
-        assert_eq!(count(Page::Search), Some(7));
         assert_eq!(count(Page::Opportunities), Some(1));
-        assert_eq!(count(Page::Bookmark), None);
-        assert_eq!(count(Page::Trash), Some(4));
         assert_eq!(count(Page::Tasks), Some(5));
-        assert_eq!(count(Page::Calendar), None);
-        assert_eq!(nav_count(Page::Inbox, None, 0), None);
-        assert_eq!(nav_count(Page::Tasks, None, 0), None);
+        assert_eq!(count(Page::Mail), Some(6));
+        // Counts that ask for nothing: none beside 검색, 보관함, 휴지통 or 오늘.
+        for page in [
+            Page::Today,
+            Page::Search,
+            Page::Bookmark,
+            Page::Trash,
+            Page::Calendar,
+            Page::Studium,
+            Page::Meals,
+        ] {
+            assert_eq!(count(page), None, "{page:?}");
+        }
+        assert_eq!(nav_count(Page::Inbox, None, 0, 0), None);
+        assert_eq!(nav_count(Page::Tasks, None, 0, 0), None);
+        assert_eq!(nav_count(Page::Mail, None, 0, 0), None);
     }
 
     #[test]
     fn counts_are_read_with_what_they_count() {
         assert_eq!(
-            count_description(count_label(Page::Today), 2),
-            "최근 동기화로 새 공지 2개"
+            count_description(count_label(Page::Inbox), 3),
+            "읽지 않은 공지 3개"
         );
         assert_eq!(
-            count_description(count_label(Page::Search), 7),
-            "읽지 않은 공지 7개"
+            count_description(count_label(Page::Opportunities), 1),
+            "오늘 마감 1개"
         );
         assert_eq!(
             count_description(count_label(Page::Tasks), 5),
             "남은 과제 5개"
         );
+        assert_eq!(
+            count_description(count_label(Page::Mail), 6),
+            "읽지 않은 메일 6개"
+        );
         assert_eq!(count_description(UNREAD, 1200), "읽지 않은 공지 1200개");
+    }
+
+    #[test]
+    fn badges_stop_at_999() {
+        assert_eq!(badge_text(1), "1");
+        assert_eq!(badge_text(999), "999");
+        assert_eq!(badge_text(1000), "999+");
+        assert_eq!(badge_text(12_345), "999+");
+    }
+
+    #[test]
+    fn the_mail_badge_counts_unread_inbox_mail_of_every_account() {
+        use rhythm_core::storage::mail::{MailAccount, MailFolder};
+        let folder = |role, unread| MailFolder {
+            id: 0,
+            name: String::new(),
+            display_name: String::new(),
+            delimiter: None,
+            role,
+            selectable: true,
+            synced: true,
+            messages: 10,
+            unread,
+        };
+        let account = |folders| MailAccount {
+            id: 0,
+            preset: "naver".into(),
+            address: String::new(),
+            created_at: String::new(),
+            checked_at: None,
+            synced_at: None,
+            last_error: None,
+            folders,
+        };
+        let accounts = [
+            account(vec![
+                folder(Some(Role::Inbox), 2),
+                folder(Some(Role::Sent), 4),
+            ]),
+            account(vec![folder(Some(Role::Inbox), 3), folder(None, 7)]),
+        ];
+        assert_eq!(inbox_unread(&accounts), 5);
+        assert_eq!(inbox_unread(&[]), 0);
+    }
+
+    fn feed(checked: Option<&str>, result: Option<&str>, running: bool) -> FeedStatus {
+        FeedStatus {
+            running,
+            generated_at: None,
+            checked_at: checked.map(Into::into),
+            stale: false,
+            result: result.map(Into::into),
+            error: None,
+            failing_boards: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn the_sync_line_speaks_only_when_there_is_something_to_say() {
+        let now = jiff::civil::date(2026, 11, 29)
+            .at(15, 0, 0, 0)
+            .to_zoned_datetime(TimeZone::fixed(Offset::constant(9)))
+            .unwrap();
+        let main = source(
+            "main",
+            "main",
+            "서강대학교",
+            None,
+            extensions::NOTICES,
+            true,
+            0,
+        );
+        let mut cyber = source(
+            "cybercampus",
+            "cybercampus",
+            "사이버캠퍼스",
+            None,
+            extensions::CYBERCAMPUS,
+            true,
+            0,
+        );
+        let both = [extensions::NOTICES, extensions::CYBERCAMPUS];
+        let line = |job, feed: Option<&FeedStatus>, sources: &[SourceInfo], enabled: &[&str]| {
+            sync_line(job, feed, sources, enabled, None, &now, ClockFormat::Twelve)
+        };
+        let attention = |text: &str, pane, warning| {
+            Some(SyncLine::Attention {
+                text: text.into(),
+                pane,
+                warning,
+            })
+        };
+        let sources = [main.clone()];
+        // Fresh: checked at 14:30 KST.
+        let fresh = feed(Some("2026-11-29T14:30:00+09:00"), Some("ok"), false);
+        assert_eq!(line(None, Some(&fresh), &sources, &both), None);
+        // Stale: checked over two hours ago.
+        let old = feed(Some("2026-11-29T12:30:00+09:00"), Some("ok"), false);
+        assert_eq!(
+            line(None, Some(&old), &sources, &both),
+            attention("공지 확인 오늘 오후 12:30", Pane::Boards, true)
+        );
+        // Failed, and never checked.
+        let failed = feed(Some("2026-11-29T14:30:00+09:00"), Some("offline"), false);
+        assert_eq!(
+            line(None, Some(&failed), &sources, &both),
+            attention("가져오지 못함", Pane::Boards, true)
+        );
+        assert_eq!(
+            line(None, Some(&feed(None, None, false)), &sources, &both),
+            attention("아직 받지 않음", Pane::Boards, false)
+        );
+        // Running: the feed, or the Cybercampus job with its page.
+        assert_eq!(
+            line(None, Some(&feed(None, None, true)), &sources, &both),
+            Some(SyncLine::Running {
+                text: "가져오는 중…".into(),
+                message: String::new(),
+            })
+        );
+        let job = SyncStatus {
+            running: true,
+            mode: None,
+            message: "동기화를 준비하고 있습니다.".into(),
+            active: vec![rhythm_core::archive::model::ActiveSource {
+                source_id: "cybercampus".into(),
+                mode: rhythm_core::archive::model::SyncMode::Incremental,
+                page: 3,
+                message: String::new(),
+            }],
+        };
+        assert_eq!(
+            line(Some(&job), Some(&fresh), &sources, &both),
+            Some(SyncLine::Running {
+                text: "가져오는 중… · 3쪽".into(),
+                message: "동기화를 준비하고 있습니다.".into(),
+            })
+        );
+        // A failed Cybercampus run leads to its pane.
+        cyber.last_error = Some("로그인 실패".into());
+        assert_eq!(
+            line(None, None, std::slice::from_ref(&cyber), &both),
+            attention("가져오지 못함", Pane::Cybercampus, true)
+        );
+        // Boards whose extension is off, or no boards at all: nothing.
+        assert_eq!(line(None, None, &sources, &[extensions::CYBERCAMPUS]), None);
+        assert_eq!(line(None, None, &[], &both), None);
     }
 
     fn task(
@@ -533,17 +820,11 @@ mod tests {
     }
 
     #[test]
-    fn the_last_check_is_the_newest_behind_subscribed_boards() {
-        let mut cyber = source(
-            "cybercampus",
-            "cybercampus",
-            "사이버캠퍼스",
-            None,
-            extensions::CYBERCAMPUS,
-            true,
-            0,
-        );
-        cyber.last_success = Some("2026-11-29 03:00:00".into());
+    fn each_source_is_judged_by_its_own_last_check() {
+        let now = jiff::civil::date(2026, 11, 29)
+            .at(15, 0, 0, 0)
+            .to_zoned_datetime(TimeZone::fixed(Offset::constant(9)))
+            .unwrap();
         let main = source(
             "main",
             "main",
@@ -553,16 +834,72 @@ mod tests {
             true,
             0,
         );
-        let feed = Some("2026-11-29T12:30:00+09:00");
-        // 12:30 KST is 03:30 UTC, after Cybercampus's 03:00 UTC.
-        assert_eq!(last_checked(&[cyber.clone(), main.clone()], feed), feed);
+        let mut cyber = source(
+            "cybercampus",
+            "cybercampus",
+            "사이버캠퍼스",
+            None,
+            extensions::CYBERCAMPUS,
+            true,
+            0,
+        );
+        let both = [extensions::NOTICES, extensions::CYBERCAMPUS];
+        let sources = |cyber: &SourceInfo| [main.clone(), cyber.clone()];
+        let line = |feed: &FeedStatus, sources: &[SourceInfo], interval| {
+            sync_line(
+                None,
+                Some(feed),
+                sources,
+                &both,
+                interval,
+                &now,
+                ClockFormat::Twelve,
+            )
+        };
+        let attention = |text: &str, pane, warning| {
+            Some(SyncLine::Attention {
+                text: text.into(),
+                pane,
+                warning,
+            })
+        };
+        // The feed checked three hours ago (12:00 KST), Cybercampus 1.5 h ago
+        // (13:30 KST, stored as UTC): a fresh Cybercampus no longer hides
+        // the stale feed.
+        let old = feed(Some("2026-11-29T12:00:00+09:00"), Some("ok"), false);
+        let fresh = feed(Some("2026-11-29T14:30:00+09:00"), Some("ok"), false);
+        cyber.last_success = Some("2026-11-29 04:30:00".into());
+        let stale_feed = attention("공지 확인 오늘 오후 12:00", Pane::Boards, true);
+        assert_eq!(line(&old, &sources(&cyber), Some(30)), stale_feed);
+        assert_eq!(line(&old, &sources(&cyber), None), stale_feed);
+        assert_eq!(line(&fresh, &sources(&cyber), Some(30)), None);
+        // Cybercampus three hours ago: stale only while the scheduler checks
+        // it, after twice its interval (at least two hours).
+        cyber.last_success = Some("2026-11-29 03:00:00".into());
+        let stale_cyber = attention("사이버캠퍼스 확인 오늘 오후 12:00", Pane::Cybercampus, true);
+        assert_eq!(line(&fresh, &sources(&cyber), Some(30)), stale_cyber);
+        assert_eq!(line(&fresh, &sources(&cyber), Some(60)), stale_cyber);
+        assert_eq!(line(&fresh, &sources(&cyber), Some(120)), None);
+        assert_eq!(line(&fresh, &sources(&cyber), None), None);
+        // Both stale: the feed first.
+        assert_eq!(line(&old, &sources(&cyber), Some(30)), stale_feed);
         // Without a public board the feed's check does not count.
         assert_eq!(
-            last_checked(std::slice::from_ref(&cyber), feed),
-            Some("2026-11-29 03:00:00")
+            line(&old, std::slice::from_ref(&cyber), Some(30)),
+            stale_cyber
         );
-        assert_eq!(last_checked(std::slice::from_ref(&main), None), None);
-        assert_eq!(last_checked(&[], feed), None);
+        // Cybercampus never fetched, beside a fresh feed.
+        cyber.last_success = None;
+        assert_eq!(
+            line(&fresh, &sources(&cyber), None),
+            attention("아직 받지 않음", Pane::Cybercampus, false)
+        );
+        // A failure still comes before a stale check.
+        cyber.last_error = Some("로그인 실패".into());
+        assert_eq!(
+            line(&old, &sources(&cyber), Some(30)),
+            attention("가져오지 못함", Pane::Cybercampus, true)
+        );
     }
 
     #[test]

@@ -32,17 +32,17 @@ pub(super) fn pick_date(value: Option<&str>, today: &ZonedDateTime) -> String {
 
 pub(super) fn note(has_preferences: bool) -> &'static str {
     if has_preferences {
-        "관심 설정과 저장·피드백을 반영한 추천"
+        "관심사와 저장·관심 표시를 반영한 추천"
     } else {
-        "최근 공지 · 개인화 시작 전"
+        "최근 공지 · 관심사 설정 전"
     }
 }
 
 pub(super) fn empty_message(sources_on: bool, has_preferences: bool) -> &'static str {
     match (sources_on, has_preferences) {
-        (false, _) => "정보원 확장 기능이 꺼져 있어 새 추천은 표시하지 않습니다. 보관한 공지는 그대로 남아 있습니다.",
-        (true, true) => "관심 분야와 맞는 소식을 아직 찾지 못했습니다.",
-        (true, false) => "개인화 전에는 최근 공지를 표시합니다. 관심사를 설정하면 추천에 반영됩니다.",
+        (false, _) => "공지를 받는 확장 기능이 꺼져 있어 새 추천은 표시하지 않습니다. 받은 공지는 그대로 남아 있습니다.",
+        (true, true) => "관심사와 맞는 소식을 아직 찾지 못했습니다.",
+        (true, false) => "관심사를 정하기 전에는 최근 공지를 표시합니다. 관심사를 설정하면 추천에 반영됩니다.",
     }
 }
 
@@ -102,6 +102,11 @@ pub(super) struct WeekData {
     pub(super) notices: Vec<DocumentItem>,
     pub(super) todos: Vec<CalendarTodo>,
     pub(super) dates: Option<CalendarNoticeDates>,
+    /// Whether a layer (or the whole read) failed, so a day without
+    /// entries may not be free.
+    pub(super) failed: bool,
+    /// Whether maintenance refused a layer: a wait, not a failure.
+    pub(super) maintenance: bool,
 }
 
 pub(super) enum DayEntry<'a> {
@@ -229,13 +234,6 @@ pub(super) fn week_deadlines(
         .collect()
 }
 
-pub(super) fn task_meta(task: &CybercampusTask, state: DeadlineState) -> String {
-    match state {
-        DeadlineState::OnTime => task.course_name.clone(),
-        DeadlineState::Late => format!("{} · 지각 제출 가능", task.course_name),
-    }
-}
-
 fn week_footnote(show_tasks: bool, calendar: bool, events: bool, all_deadlines: bool) -> String {
     let mut text = String::from("오늘 게시된 공지");
     if show_tasks {
@@ -264,6 +262,7 @@ fn week_footnote(show_tasks: bool, calendar: bool, events: bool, all_deadlines: 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::calendar::format::task_meta;
     use jiff::tz::{Offset, TimeZone};
 
     fn seoul() -> TimeZone {
@@ -300,27 +299,27 @@ mod tests {
 
     #[test]
     fn notes_follow_preferences() {
-        assert_eq!(note(true), "관심 설정과 저장·피드백을 반영한 추천");
-        assert_eq!(note(false), "최근 공지 · 개인화 시작 전");
+        assert_eq!(note(true), "관심사와 저장·관심 표시를 반영한 추천");
+        assert_eq!(note(false), "최근 공지 · 관심사 설정 전");
     }
 
     #[test]
     fn empty_messages_follow_sources_and_preferences() {
         assert_eq!(
             empty_message(false, false),
-            "정보원 확장 기능이 꺼져 있어 새 추천은 표시하지 않습니다. 보관한 공지는 그대로 남아 있습니다."
+            "공지를 받는 확장 기능이 꺼져 있어 새 추천은 표시하지 않습니다. 받은 공지는 그대로 남아 있습니다."
         );
         assert_eq!(
             empty_message(false, true),
-            "정보원 확장 기능이 꺼져 있어 새 추천은 표시하지 않습니다. 보관한 공지는 그대로 남아 있습니다."
+            "공지를 받는 확장 기능이 꺼져 있어 새 추천은 표시하지 않습니다. 받은 공지는 그대로 남아 있습니다."
         );
         assert_eq!(
             empty_message(true, true),
-            "관심 분야와 맞는 소식을 아직 찾지 못했습니다."
+            "관심사와 맞는 소식을 아직 찾지 못했습니다."
         );
         assert_eq!(
             empty_message(true, false),
-            "개인화 전에는 최근 공지를 표시합니다. 관심사를 설정하면 추천에 반영됩니다."
+            "관심사를 정하기 전에는 최근 공지를 표시합니다. 관심사를 설정하면 추천에 반영됩니다."
         );
     }
 
@@ -490,6 +489,8 @@ mod tests {
                     end_day: "2026-11-30".into(),
                 }],
             }),
+            failed: false,
+            maintenance: false,
         };
         let entries = |calendar| {
             data.items(today, &now, &tasks, calendar)

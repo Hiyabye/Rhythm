@@ -4,7 +4,7 @@ use super::{
     format::{
         calendar_event_key, calendar_event_meta, calendar_event_todo, day_label,
         keyed_notice_dates, month_weeks, notice_date_meta, reminder_label, reminder_options,
-        shift_month, task_time, task_todo, timed_mark, WEEKDAYS,
+        shift_month, task_meta, task_time, task_todo, timed_mark, WEEKDAYS,
     },
     notice_date_todo, Calendar, CalendarEvent, Form, Layer, TodoPrefill,
 };
@@ -17,6 +17,8 @@ use crate::{
     motion::{self, Enter, EnterExt as _, GlideTargetExt as _},
     preview::{Preview, Subject},
     reader::notice_date_mark,
+    settings::widgets::Hint,
+    states::{error_line, footnote_style},
     theme::{self, radius, Palette},
 };
 use gpui_kit::{
@@ -32,7 +34,7 @@ use gpui_kit::{
     prelude::FluentBuilder as _,
     *,
 };
-use jiff::{civil::Date, ToSpan as _, ZonedDateTime};
+use jiff::{civil::Date, ToSpan as _};
 use rhythm_core::storage::calendar::CalendarTodo;
 
 const CELL_LIMIT: usize = 3;
@@ -75,7 +77,7 @@ impl Calendar {
                             .label("오늘")
                             .accessibility_label("오늘로 이동")
                             .on_click(cx.listener(|this, _, window, cx| {
-                                this.select(ZonedDateTime::now().date(), cx);
+                                this.select(clock::local_now().date(), cx);
                                 this.grid_focus.focus(window, cx);
                             })),
                     )
@@ -86,7 +88,7 @@ impl Calendar {
                             .outline()
                             .label("내보내기")
                             .tooltip(
-                                "완료하지 않은 할 일과 남은 eClass 마감을 .ics 파일로 저장합니다.",
+                                "완료하지 않은 할 일과 남은 사이버캠퍼스 마감을 .ics 파일로 저장합니다.",
                             )
                             .disabled(self.busy())
                             .on_click(cx.listener(|this, _, _, cx| this.export(cx))),
@@ -114,36 +116,37 @@ impl Calendar {
             }))
     }
 
+    /// The two layer checkboxes. 모든 공지의 마감 표시 explains itself in its
+    /// ⓘ and, while on, keeps in view that found dates can be wrong (the
+    /// month grid names them without 원문 확인); 학사 일정 표시 shows a line
+    /// only while 서강대학교 공지 is off, when what it shows is no longer
+    /// kept current.
     fn layer_options(&self, cx: &mut Context<Self>) -> impl IntoIterator<Item = a11y::Reveal> {
         let palette = theme::palette(cx);
-        let deadline_note = if self.dates.all_deadlines {
-            "저장한 공지의 날짜와 모든 공지의 마감을 표시합니다."
-        } else {
-            "저장한 공지의 본문에서 찾은 날짜를 표시합니다."
-        };
         [
             (
                 Layer::AllDeadlines,
                 "모든 공지의 마감 표시",
                 self.dates.all_deadlines,
-                format!("{deadline_note} 찾은 날짜는 틀릴 수 있으니 원문에서 확인하세요."),
+                Some("끄면 저장한 공지의 본문에서 찾은 날짜만, 켜면 모든 공지의 마감도 함께 표시합니다."),
+                self.dates.all_deadlines.then_some("찾은 날짜는 틀릴 수 있으니 원문에서 확인하세요."),
             ),
             (
                 Layer::Academic,
                 "학사 일정 표시",
                 self.dates.academic,
-                if self.notices {
-                    "학교가 게시한 학사 일정을 표시합니다."
-                } else {
-                    "학사 일정은 서강 공지 확장 기능이 켜져 있을 때 받습니다. 지금 보이는 일정은 마지막으로 받은 것입니다."
-                }.into(),
+                None,
+                (!self.notices).then_some(
+                    "학사 일정은 서강대학교 공지가 켜져 있을 때 받습니다. 지금 보이는 일정은 마지막으로 받은 것입니다.",
+                ),
             ),
-        ].map(|(layer, label, checked, note)| {
+        ].map(|(layer, label, checked, hint, note)| {
             let option = div().h_flex().w_full().min_w_0().flex_wrap().items_center().gap_x_3().gap_y_1()
-                .child(Checkbox::new(label).label(label).checked(checked).disabled(self.busy())
-                    .flex_none()
-                    .on_click(cx.listener(move |this, checked, _, cx| this.set_layer(layer, *checked, cx))))
-                .child(a11y::text_node(footnote_style(palette), note));
+                .child(div().h_flex().flex_none().items_center().gap(px(2.))
+                    .child(Checkbox::new(label).label(label).checked(checked).disabled(self.busy())
+                        .on_click(cx.listener(move |this, checked, _, cx| this.set_layer(layer, *checked, cx))))
+                    .children(hint.map(|hint| Hint::new(label, hint))))
+                .children(note.map(|note| a11y::text_node(footnote_style(palette), note)));
             a11y::reveal(label, option)
         })
     }
@@ -239,7 +242,7 @@ impl Calendar {
         let entries = items
             .tasks
             .iter()
-            .map(|task| (EntryKind::Task, &task.title, false))
+            .map(|(task, _)| (EntryKind::Task, &task.title, false))
             .chain(
                 items
                     .todos
@@ -352,7 +355,7 @@ impl Calendar {
                     }))
                     .when(items.len() > CELL_LIMIT, |content| {
                         content.child(
-                            footnote(palette, format!("+{}", items.len() - CELL_LIMIT))
+                            small(palette, format!("+{}", items.len() - CELL_LIMIT))
                                 .px_1()
                                 .tabular(),
                         )
@@ -436,7 +439,7 @@ impl Calendar {
             .when_some(self.feedback.clone(), |panel, message| {
                 panel.section(
                     "day-feedback",
-                    footnote(palette, message.clone())
+                    small(palette, message.clone())
                         .id("calendar-feedback")
                         .role(Role::Status)
                         .aria_label(message)
@@ -452,12 +455,7 @@ impl Calendar {
                 |panel, error| {
                     panel.section(
                         "day-error",
-                        a11y::alert("calendar-error", error)
-                            .min_w_0()
-                            .max_w_full()
-                            .whitespace_normal()
-                            .text_size(px(12.))
-                            .text_color(palette.danger),
+                        error_line("calendar-error", error, None, palette).py_0(),
                     )
                 },
             );
@@ -471,7 +469,7 @@ impl Calendar {
         let tasks = items
             .tasks
             .iter()
-            .map(|task| {
+            .map(|&(task, state)| {
                 let id = SharedString::from(format!(
                     "task-{}-{}-{}",
                     task.course_key, task.category, task.item_id
@@ -484,10 +482,10 @@ impl Calendar {
                             kind: EntryKind::Task,
                             mark: Some(timed_mark("마감", task_time(task), self.clock)),
                             title: &task.title,
-                            meta: format!("{} · 과제·마감에서 보기", task.course_name),
+                            meta: task_meta(task, state),
                             unread: false,
                         },
-                        open: Some(CalendarEvent::Tasks),
+                        open: Some(CalendarEvent::Tasks(task.into())),
                         preview: Some(Subject::task(task)),
                         prefill: task_todo(task),
                     },
@@ -578,7 +576,7 @@ impl Calendar {
                 .children(notices)
                 .when(items.len() == 0 && !adding && !self.loading, |list| {
                     list.child(
-                        a11y::text_node(footnote_style(palette), "일정 없음")
+                        a11y::text_node(small_style(palette), "일정 없음")
                             .px(px(6.))
                             .py_2(),
                     )
@@ -713,14 +711,14 @@ impl Calendar {
                                     .text_color(palette.secondary)
                                     .child(icon(Name::Bell).size(px(12.)))
                                     .child(
-                                        footnote(palette, format!("알림 {label}"))
+                                        small(palette, format!("알림 {label}"))
                                             .flex_1()
                                             .text_size(px(11.)),
                                     ),
                             )
                         })
                         .when(!todo.memo.is_empty(), |body| {
-                            body.child(footnote(palette, todo.memo.clone()))
+                            body.child(small(palette, todo.memo.clone()))
                         }),
                 )
                 .child(buttons),
@@ -799,10 +797,7 @@ fn source_row(
         .entry
         .render("calendar-source", palette, open.as_ref())
         .when_some(row.open, |button, event| {
-            button.on_press(cx.listener(move |_, _, _, cx| match event {
-                CalendarEvent::Open(id) => cx.emit(CalendarEvent::Open(id)),
-                CalendarEvent::Tasks => cx.emit(CalendarEvent::Tasks),
-            }))
+            button.on_press(cx.listener(move |_, _, _, cx| cx.emit(event.clone())))
         });
     let entry = match (row.preview, &open) {
         (Some(subject), Some(focus)) => Preview::new(
@@ -874,10 +869,16 @@ fn render_form(
                 row.child(field("날짜", picker, palette).flex_none())
             })
             .child(field("시간 (선택)", form.time.clone(), palette).flex_none())
-            .child(field("알림", Select::new(&form.reminder.state).small().w(px(138.))
-                .accessibility_label("알림").disabled(busy), palette).flex_none()))
+            .child(div().v_flex().gap_1().flex_none()
+                .child(div().h_flex().items_center().gap(px(2.)).child(small(palette, "알림"))
+                    // Negative margins keep the ⓘ from pushing this select
+                    // below the 날짜 and 시간 fields beside it.
+                    .child(div().my(px(-5.)).child(Hint::new("알림", "앱이 꺼져 있던 사이의 알림은 할 일 시간 전이면 다음 실행 때 보냅니다."))))
+                .child(Select::new(&form.reminder.state).small().w(px(138.))
+                    .accessibility_label("알림").disabled(busy))))
+        // Reminders are not guaranteed: when they go out stays visible.
         .when(form.draft.reminder_minutes.is_some(), |form| {
-            form.section("todo-reminder-note", a11y::text_node(footnote_style(palette), "알림·백그라운드에서 알림을 켜 두고 Rhythm이 열려 있는 동안 보냅니다. 앱이 꺼져 있던 사이의 알림은 할 일 시간 전이면 다음 실행 때 보냅니다."))
+            form.section("todo-reminder-note", a11y::text_node(footnote_style(palette), "알림·백그라운드에서 알림을 켜 두고 Rhythm이 열려 있는 동안 보냅니다."))
         })
         .section("todo-memo", field("메모 (선택)", a11y::multi_line(Textarea::new(&form.memo).aria_label("메모 (선택)").disabled(busy)), palette))
         .section("todo-actions", div().h_flex().justify_end().gap(px(6.))
@@ -896,7 +897,7 @@ fn field(label: &'static str, control: impl IntoElement, palette: &Palette) -> D
     div()
         .v_flex()
         .gap_1()
-        .child(footnote(palette, label))
+        .child(small(palette, label))
         .child(control)
 }
 
@@ -909,11 +910,13 @@ fn text_button(label: &'static str, accessible: String) -> Button {
         .accessibility_label(accessible)
 }
 
-fn footnote(palette: &Palette, message: impl Into<SharedString>) -> Div {
-    footnote_style(palette).child(message.into())
+/// Small secondary text: field labels, a cell's overflow count, a todo's
+/// reminder and memo, the day's feedback.
+fn small(palette: &Palette, message: impl Into<SharedString>) -> Div {
+    small_style(palette).child(message.into())
 }
 
-fn footnote_style(palette: &Palette) -> Div {
+fn small_style(palette: &Palette) -> Div {
     div()
         .min_w_0()
         .max_w_full()

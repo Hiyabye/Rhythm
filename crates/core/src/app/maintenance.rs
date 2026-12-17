@@ -3,7 +3,7 @@
 
 use super::{App, StudiumViews};
 use crate::{intelligence, operation_gate};
-use std::sync::Arc;
+use std::{future::Future, sync::Arc};
 use tokio::runtime::Handle;
 
 impl App {
@@ -70,6 +70,15 @@ impl App {
         guard.classifier_guard = Some(self.classifier.quiesce().await);
         Ok(guard)
     }
+
+    /// Resolves once no backup, restore or update maintenance holds the app:
+    /// at once when none does, otherwise when it ends (its guard drops, or
+    /// it is cancelled before it holds the app). A restore or update that
+    /// goes ahead keeps the app until exit, so this never resolves after
+    /// one. The future needs no runtime and does not keep the app alive.
+    pub fn maintenance_ended(&self) -> impl Future<Output = ()> + Send + 'static {
+        self.operation_gate.opened()
+    }
 }
 
 pub struct MaintenanceGuard {
@@ -111,11 +120,11 @@ impl Drop for MaintenanceGuard {
             eprintln!("Proactive: 유지보수 후 스케줄러를 다시 시작하지 못했습니다: {error}");
         }
         if let Err(error) = self.studium_notifications.start() {
-            eprintln!("Studium: 유지보수 후 알림 수신을 다시 시작하지 못했습니다: {error}");
+            eprintln!("열람실: 유지보수 후 알림 수신을 다시 시작하지 못했습니다: {error}");
         }
         if let Some(views) = &self.views {
             if let Err(error) = views.clone().start() {
-                eprintln!("Studium: 표시 재개 실패: {error}");
+                eprintln!("열람실: 표시 재개 실패: {error}");
             }
         }
     }

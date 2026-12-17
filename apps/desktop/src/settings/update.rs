@@ -6,7 +6,7 @@ use super::{
 use crate::{
     a11y,
     backend::Backend,
-    dialog, progress, theme,
+    dialog, progress, states, theme,
     updater::{self, Pending},
     window::set_update_announcement,
 };
@@ -29,7 +29,9 @@ const AUTO: &str = "자동으로 업데이트 확인";
 const AUTO_HINT: &str = "앱이 켜져 있으면 하루에 한 번 새 버전을 확인합니다. 내려받기와 설치는 직접 선택할 때만 진행합니다.";
 const INSTALL: &str = "설치 및 다시 시작";
 const CONFIRM_STAGED: &str = "업데이트를 설치하고 앱을 다시 시작할까요?";
-const CONFIRM_DOWNLOADED: &str = "업데이트를 내려받았습니다. 지금 설치하고 앱을 다시 시작할까요? 취소해도 앱을 종료하기 전까지는 설치할 수 있습니다.";
+const CONFIRM_DOWNLOADED: &str = "업데이트를 지금 설치하고 앱을 다시 시작할까요?";
+const DOWNLOADED_DETAIL: &str =
+    "업데이트를 내려받았습니다. 취소해도 앱을 종료하기 전까지는 설치할 수 있습니다.";
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 enum Phase {
@@ -116,30 +118,17 @@ fn error_box(
     busy: bool,
     on_retry: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     cx: &App,
-) -> Div {
-    let palette = theme::palette(cx);
-    div()
-        .mt(px(8.))
-        .p(px(10.))
-        .border_1()
-        .border_color(palette.danger)
-        .rounded(px(6.))
-        .child(
-            a11y::alert(
-                "update-error",
-                format!("업데이트를 완료하지 못했습니다\n{message}"),
-            )
-            .text_size(px(12.))
-            .text_color(palette.danger),
-        )
-        .child(
-            Button::new("update-retry")
-                .ghost()
-                .small()
-                .label("다시 시도")
+) -> a11y::Live {
+    states::error_line(
+        "update-error",
+        format!("업데이트를 완료하지 못했습니다\n{message}"),
+        Some(
+            states::retry("update-retry")
                 .disabled(busy)
                 .on_click(on_retry),
-        )
+        ),
+        theme::palette(cx),
+    )
 }
 
 /// The setup row saves through the same preference as Settings. Errors keep
@@ -239,6 +228,9 @@ pub(super) struct UpdatePane {
     pending: Option<Arc<Pending>>,
     phase: Phase,
     error: Option<UpdateError>,
+    /// 업데이트 확인… in the app menu asked for a check, which starts once
+    /// the pane has read the updater's state.
+    check_requested: bool,
 }
 
 // The window can close to the tray while a package is staged. Keep its view
@@ -264,6 +256,19 @@ pub(super) fn pane(opened: bool, cx: &mut App) -> Option<Entity<UpdatePane>> {
     Some(view)
 }
 
+/// 업데이트 확인… in the app menu: the same check as the pane's 업데이트
+/// 확인 button, as soon as the pane knows the updater's state. Nothing
+/// starts while another update action runs or a package waits to install;
+/// the pane shows that state instead.
+pub(crate) fn request_check(cx: &mut App) {
+    if let Some(view) = pane(false, cx) {
+        view.update(cx, |this, cx| {
+            this.check_requested = true;
+            this.run_requested_check(cx);
+        });
+    }
+}
+
 pub(crate) fn available(info: UpdateInfo, cx: &mut App) {
     if let Some(view) = cx
         .try_global::<UpdateSettings>()
@@ -283,6 +288,21 @@ pub(crate) fn available(info: UpdateInfo, cx: &mut App) {
 }
 
 impl UpdatePane {
+    fn run_requested_check(&mut self, cx: &mut Context<Self>) {
+        if !self.check_requested {
+            return;
+        }
+        match self.phase {
+            Phase::Idle if self.enabled.is_some() => {
+                self.check_requested = false;
+                self.check(cx);
+            }
+            // Waits for the first read, which opening the pane starts.
+            Phase::Idle | Phase::Refreshing => {}
+            _ => self.check_requested = false,
+        }
+    }
+
     fn fail(&mut self, action: UpdateAction, message: String) {
         self.error = Some(UpdateError { action, message });
     }
@@ -325,9 +345,13 @@ impl UpdatePane {
                             this.available = state.available;
                         }
                     }
-                    Err(error) => this.fail(UpdateAction::Load, error),
+                    Err(error) => {
+                        this.check_requested = false;
+                        this.fail(UpdateAction::Load, error);
+                    }
                 }
                 this.phase = Phase::Idle;
+                this.run_requested_check(cx);
                 cx.notify();
             });
         })
@@ -403,7 +427,14 @@ impl UpdatePane {
         if self.phase != Phase::Idle || self.pending.is_none() {
             return;
         }
-        let answer = dialog::confirm(CONFIRM_STAGED, INSTALL, window, cx);
+        let answer = dialog::confirm(
+            CONFIRM_STAGED,
+            "",
+            INSTALL,
+            dialog::Kind::Normal,
+            window,
+            cx,
+        );
         self.confirm_install(answer, cx);
     }
 
@@ -449,7 +480,14 @@ impl UpdatePane {
                         this.pending = Some(pending);
                         this.phase = Phase::Idle;
                         if let Ok(answer) = window.update(cx, |_, window, cx| {
-                            dialog::confirm(CONFIRM_DOWNLOADED, INSTALL, window, cx)
+                            dialog::confirm(
+                                CONFIRM_DOWNLOADED,
+                                DOWNLOADED_DETAIL,
+                                INSTALL,
+                                dialog::Kind::Normal,
+                                window,
+                                cx,
+                            )
                         }) {
                             this.confirm_install(answer, cx);
                         }
@@ -512,10 +550,10 @@ impl UpdatePane {
                 total: Some(total),
             })) if total > 0 => {
                 let percent = (downloaded as f64 / total as f64 * 100.).round();
-                format!("다운로드 중 · {percent:.0}%")
+                format!("내려받는 중 · {percent:.0}%")
             }
             Phase::Downloading(Some(Progress::Verifying)) => "서명 확인 중…".into(),
-            Phase::Downloading(_) => "다운로드 중…".into(),
+            Phase::Downloading(_) => "내려받는 중…".into(),
             Phase::Restarting => "앱을 다시 시작합니다…".into(),
             _ if self.pending.is_some() => "업데이트를 설치할 준비가 됐습니다.".into(),
             _ => return None,
@@ -533,11 +571,11 @@ impl UpdatePane {
         } else if self.pending.is_some() {
             INSTALL
         } else {
-            "다운로드 및 설치"
+            "내려받기 및 설치"
         };
         let progress = match self.phase {
             Phase::Downloading(None | Some(Progress::Downloading { .. })) => {
-                let bar = progress::Progress::new("update-progress", "업데이트 다운로드");
+                let bar = progress::Progress::new("update-progress", "업데이트 내려받기");
                 Some(match self.phase {
                     Phase::Downloading(Some(Progress::Downloading {
                         downloaded,

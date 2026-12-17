@@ -1,13 +1,14 @@
 //! Drawing the 메일 page: the toolbar (search and 새로고침), the folder
 //! column, the message list and the reader.
 
-use super::{format, step, Focus, MailEvent, MailPage};
+use super::{format, step, Focus, MailEvent, MailPage, Read};
 use crate::{
     a11y::{self, Press as _},
     clock, dialog, fonts,
     icon::{icon, Name},
     motion::{self, Enter, EnterExt as _, FlipExt as _, GlideTargetExt as _},
     reader::{archive_error, archive_size, stored_body, OnLink},
+    states::{self, empty_state, error_line, footnote, loading_status, section_heading},
     theme::{self, radius, text::Tabular as _, Palette},
 };
 use gpui_kit::{
@@ -30,8 +31,9 @@ const FOLDER_COLUMN: Pixels = px(200.);
 /// Below this page width the folder column goes above the list.
 const STACKED_WIDTH: Pixels = px(720.);
 const LOADING: &str = "메일을 불러오는 중입니다…";
-const ATTACHMENT_NOTE: &str =
-    "첨부 파일은 메일 서비스에서 내려받을 수 있습니다. Rhythm은 첨부 파일을 받거나 열지 않습니다.";
+const ATTACHMENT_NOTE: &str = "첨부 파일은 메일 서비스에서 내려받을 수 있습니다.";
+/// The attachments heading's ⓘ (DESIGN.md's Title-Only Rule).
+const ATTACHMENT_HINT: &str = "Rhythm은 첨부 파일을 받거나 열지 않습니다.";
 const HEADERS_ONLY_NOTE: &str =
     "이 메일은 머리글만 저장했습니다. 본문과 첨부 파일은 메일 서비스에서 확인해 주세요.";
 const BODY_LABEL: &str = "메일 본문";
@@ -57,9 +59,10 @@ impl MailPage {
         enter
     }
 
-    fn toolbar(&self, cx: &mut Context<Self>) -> Div {
+    fn toolbar(&self, accounts: &[MailAccount], cx: &mut Context<Self>) -> Div {
         let palette = theme::palette(cx);
         let searching = self.query.is_some();
+        let fetched = format::fetched_line(accounts, self.clock);
         div()
             .h_flex()
             .flex_wrap()
@@ -110,6 +113,12 @@ impl MailPage {
                         )
                     }),
             )
+            .children(fetched.map(|line| {
+                a11y::label("mail-fetched", line)
+                    .text_size(px(12.))
+                    .text_color(palette.secondary)
+                    .tabular()
+            }))
             .child(
                 Button::new("mail-refresh")
                     .outline()
@@ -118,9 +127,9 @@ impl MailPage {
                     .label(if self.syncing {
                         "받는 중…"
                     } else {
-                        "새로고침"
+                        "지금 받기"
                     })
-                    .accessibility_label("새로고침")
+                    .accessibility_label("지금 받기")
                     .loading(self.syncing)
                     .disabled(self.syncing)
                     .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.refresh(cx))),
@@ -238,7 +247,7 @@ impl MailPage {
                         column.child(
                             a11y::label(
                                 ("mail-account-empty", account.id as u64),
-                                "아직 받은 메일함이 없습니다. 새로고침을 눌러 주세요.",
+                                "아직 받은 메일함이 없습니다. 지금 받기를 눌러 주세요.",
                             )
                             .px(px(10.))
                             .text_size(px(12.))
@@ -260,8 +269,7 @@ impl MailPage {
     }
 
     /// The list's heading, focusable but never a tab stop.
-    fn list_heading(&self, accounts: &[MailAccount], cx: &mut Context<Self>) -> a11y::Node {
-        let palette = theme::palette(cx);
+    fn list_heading(&self, accounts: &[MailAccount]) -> Div {
         let title = self.heading_text(accounts);
         let count = (!self.list.loading).then_some(self.list.items.len());
         let label = match count {
@@ -271,18 +279,11 @@ impl MailPage {
             Some(count) => format!("{title}, {count}통"),
             None => title.clone(),
         };
-        div()
-            .id("mail-list-heading")
-            .test_support()
-            .track_focus(&self.heading_focus)
-            .role(Role::Heading)
-            .aria_level(2)
-            .aria_label(label)
-            .pb(px(6.))
-            .text_size(px(14.))
-            .font_weight(fonts::weight(650))
-            .focus_visible(|heading| a11y::focus_ring(heading, palette.accent))
-            .child(title)
+        div().pb(px(6.)).child(
+            section_heading("mail-list-heading", title)
+                .label(label)
+                .focus(&self.heading_focus),
+        )
     }
 
     fn list(&mut self, accounts: &[MailAccount], cx: &mut Context<Self>) -> Div {
@@ -302,23 +303,28 @@ impl MailPage {
             })
             .collect();
         let empty = rows.is_empty() && !self.list.loading && self.error.is_none();
-        let (empty_title, empty_text) = if self.query.is_some() {
-            (
+        // Only a query of several words that found nothing says that every
+        // word must occur; the field's placeholder says it stays local.
+        let (empty_title, empty_text) = match &self.query {
+            Some(query) => (
                 "검색 결과가 없습니다",
-                "띄어 쓴 검색어는 모두 들어 있는 메일을 찾습니다. 검색어는 외부로 보내지 않습니다.",
-            )
-        } else {
-            (
+                query
+                    .split_whitespace()
+                    .nth(1)
+                    .is_some()
+                    .then_some("띄어 쓴 검색어는 모두 들어 있는 메일을 찾습니다."),
+            ),
+            None => (
                 "이 메일함에 받은 메일이 없습니다",
-                "최근 90일 동안 받은 메일만 이 기기에 보관합니다. 새로고침을 누르면 새 메일을 받아 옵니다.",
-            )
+                Some("최근 90일 동안 받은 메일만 이 기기에 둡니다. 지금 받기를 누르면 새 메일을 받습니다."),
+            ),
         };
         div()
             .v_flex()
             .min_w_0()
             .child(a11y::reveal(
                 "mail-heading-unit",
-                self.list_heading(accounts, cx),
+                self.list_heading(accounts),
             ))
             .when(self.list.capped && !self.list.loading, |list| {
                 list.child(
@@ -335,12 +341,7 @@ impl MailPage {
                 )
             })
             .when(self.list.loading && rows.is_empty(), |list| {
-                list.child(
-                    a11y::live_status("mail-list-loading", LOADING)
-                        .py(px(10.))
-                        .text_size(px(12.))
-                        .text_color(palette.secondary),
-                )
+                list.child(loading_status("mail-list-loading", LOADING, &palette).py(px(10.)))
             })
             .when(!rows.is_empty(), |list| {
                 list.child(motion::flip_list(
@@ -364,9 +365,9 @@ impl MailPage {
                                 .outline()
                                 .label("더 보기")
                                 .loading(self.list.loading)
-                                .disabled(self.list.loading)
+                                .disabled(self.list.loading || self.list.reloading)
                                 .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                                    this.load_list(true, cx)
+                                    this.load_list(Read::More, cx)
                                 })),
                         ),
                     )
@@ -377,16 +378,15 @@ impl MailPage {
                 list.child(a11y::reveal(
                     "mail-empty-unit",
                     empty_state(
+                        "mail-empty",
                         if self.query.is_some() {
                             Name::Search
                         } else {
                             Name::Mail
                         },
                         empty_title,
-                        empty_text,
-                        None,
-                        &palette,
-                    ),
+                    )
+                    .when_some(empty_text, |state, text| state.line(text)),
                 ))
             })
     }
@@ -543,12 +543,13 @@ impl MailPage {
 
     fn reader(&self, cx: &mut Context<Self>) -> AnyElement {
         let palette = *theme::palette(cx);
-        let back = Button::new("mail-back")
-            .track_focus(&self.back_focus)
-            .ghost()
-            .small()
-            .label("목록으로 돌아가기")
-            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.close_message(cx)));
+        let back = states::reader_back(
+            Button::new("mail-back").track_focus(&self.back_focus),
+            cx.listener(|this, _: &ClickEvent, _, cx| {
+                this.close_message(cx);
+            }),
+            &palette,
+        );
         let Some((message, document)) = self.open.as_ref().and_then(|open| open.message.as_ref())
         else {
             return div()
@@ -557,11 +558,7 @@ impl MailPage {
                 .gap(px(12.))
                 .items_start()
                 .child(back)
-                .child(
-                    a11y::live_status("mail-reader-loading", LOADING)
-                        .text_size(px(12.))
-                        .text_color(palette.secondary),
-                )
+                .child(loading_status("mail-reader-loading", LOADING, &palette))
                 .into_any_element();
         };
         let item = &message.item;
@@ -585,23 +582,22 @@ impl MailPage {
                 )
                 .child(div().flex_1().min_w_0().child(value))
         };
-        let date = item.sent_at.as_deref().unwrap_or(&item.received_at);
+        // The time the list shows and sorts by (#742).
+        let date = item.received_at.as_str();
         div()
             .id("mail-reader")
             .v_flex()
             .gap(px(14.))
-            .child(div().h_flex().child(back))
+            .child(back)
             .child(
-                div()
+                states::READER_TITLE
+                    .apply(div())
                     .id("mail-subject")
                     .test_support()
                     .track_focus(&self.reader_focus)
                     .role(Role::Heading)
                     .aria_level(2)
                     .aria_label(format::subject(item).to_owned())
-                    .text_size(px(20.))
-                    .line_height(relative(1.4))
-                    .font_weight(fonts::weight(650))
                     .focus_visible(|heading| a11y::focus_ring(heading, palette.accent))
                     .child(format::subject(item).to_owned()),
             )
@@ -651,22 +647,16 @@ impl MailPage {
     }
 
     /// The page when no account has been added: what to do and a way there.
-    fn no_accounts(&self, cx: &mut Context<Self>) -> Div {
-        let palette = *theme::palette(cx);
-        empty_state(
-            Name::Mail,
-            "추가한 메일 계정이 없습니다",
-            "설정 › 메일에서 네이버, 다음, Gmail, 서강대학교 메일 계정을 추가하면 이 기기에서 읽을 수 있습니다.",
-            Some(
+    fn no_accounts(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        empty_state("mail-empty", Name::Mail, "추가한 메일 계정이 없습니다")
+            .line("설정 › 메일에서 네이버, 다음, Gmail, 서강대학교 메일 계정을 추가하면 이 기기에서 읽을 수 있습니다.")
+            .action(
                 Button::new("mail-settings")
                     .outline()
                     .label("메일 설정 열기")
                     .child(icon(Name::Arrow).size(px(16.)))
-                    .on_click(cx.listener(|_, _: &ClickEvent, _, cx| cx.emit(MailEvent::Settings)))
-                    .into_any_element(),
-            ),
-            &palette,
-        )
+                    .on_click(cx.listener(|_, _: &ClickEvent, _, cx| cx.emit(MailEvent::Settings))),
+            )
     }
 }
 
@@ -707,9 +697,10 @@ fn attachments(message: &MailMessage, palette: &Palette) -> Div {
         .border_t_1()
         .border_color(palette.line)
         .child(
-            a11y::heading("mail-attachments-title", 3, format!("첨부 파일 {count}개"))
-                .text_size(px(13.))
-                .font_weight(fonts::weight(650)),
+            section_heading("mail-attachments-title", "첨부 파일")
+                .level(3)
+                .count(count.to_string())
+                .hint(ATTACHMENT_HINT),
         )
         .child(
             div()
@@ -749,52 +740,7 @@ fn attachments(message: &MailMessage, palette: &Palette) -> Div {
                         )
                 })),
         )
-        .child(a11y::text_node(
-            div()
-                .text_size(px(11.5))
-                .line_height(relative(1.7))
-                .text_color(palette.muted),
-            ATTACHMENT_NOTE,
-        ))
-}
-
-/// `.empty-state`: an icon, a heading, its explanation and an optional
-/// button.
-fn empty_state(
-    name: Name,
-    title: &'static str,
-    text: &'static str,
-    button: Option<AnyElement>,
-    palette: &Palette,
-) -> Div {
-    div()
-        .v_flex()
-        .items_center()
-        .justify_center()
-        .px(px(24.))
-        .pt(px(60.))
-        .pb(px(80.))
-        .child(
-            icon(name)
-                .size(px(30.))
-                .mb(px(16.))
-                .text_color(palette.secondary),
-        )
-        .child(
-            a11y::heading("mail-empty-title", 2, title)
-                .mb(px(8.))
-                .text_size(px(17.))
-                .font_weight(fonts::weight(600)),
-        )
-        .child(
-            a11y::label("mail-empty-text", text)
-                .max_w(px(380.))
-                .text_center()
-                .text_size(px(13.))
-                .line_height(relative(1.7))
-                .text_color(palette.secondary),
-        )
-        .children(button.map(|button| div().mt(px(23.)).child(button)))
+        .child(footnote(ATTACHMENT_NOTE, palette).mt_0())
 }
 
 impl Render for MailPage {
@@ -806,12 +752,21 @@ impl Render for MailPage {
 impl MailPage {
     fn render_page(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let palette = *theme::palette(cx);
+        if std::mem::take(&mut self.clear_field) {
+            self.search
+                .update(cx, |field, cx| field.set_value("", window, cx));
+        }
         if self.open.is_none() {
             self.row_focus.prune(window);
         }
         self.folder_focus.prune(window);
         // The sync's result grows in and folds away with the rows below it.
-        let result = (self.sync_notice.clone(), self.sync_errors.clone());
+        let errors: Vec<String> = self
+            .sync_errors
+            .iter()
+            .map(|(_, line)| line.clone())
+            .collect();
+        let result = (self.sync_notice.clone(), errors);
         let shown = (result.0.is_some() || !result.1.is_empty()).then_some(result);
         let sync = motion::presence("mail-sync-presence", shown, window, cx).map(|shown| {
             let (notice, errors) = shown.value.clone();
@@ -828,10 +783,7 @@ impl MailPage {
                         )
                     })
                     .children(errors.into_iter().enumerate().map(|(index, error)| {
-                        a11y::alert(("mail-sync-error", index), error)
-                            .text_size(px(12.))
-                            .line_height(relative(1.6))
-                            .text_color(palette.danger)
+                        error_line(("mail-sync-error", index), error, None, &palette).py_0()
                     })),
                 px(0.),
             )
@@ -840,10 +792,7 @@ impl MailPage {
             motion::presence("mail-error-presence", self.error.clone(), window, cx).map(|shown| {
                 shown.reveal(
                     div().pb(px(4.)).child(
-                        a11y::alert("mail-error", shown.value.clone())
-                            .text_size(px(12.))
-                            .line_height(relative(1.8))
-                            .text_color(palette.danger),
+                        error_line("mail-error", shown.value.clone(), None, &palette).py_0(),
                     ),
                     px(0.),
                 )
@@ -851,16 +800,12 @@ impl MailPage {
         let accounts = match &self.accounts {
             None => {
                 return div()
-                    .child(
-                        a11y::live_status("mail-loading", LOADING)
-                            .text_size(px(12.))
-                            .text_color(palette.secondary),
-                    )
+                    .child(loading_status("mail-loading", LOADING, &palette))
                     .into_any_element();
             }
             Some(Err(failure)) => {
                 return div()
-                    .child(a11y::alert("mail-error", failure.clone()).text_color(palette.danger))
+                    .child(error_line("mail-error", failure.clone(), None, &palette))
                     .into_any_element();
             }
             Some(Ok(accounts)) if accounts.is_empty() => {
@@ -899,7 +844,10 @@ impl MailPage {
                     }
                 }))
             })
-            .child(a11y::reveal("mail-toolbar-unit", self.toolbar(cx)))
+            .child(a11y::reveal(
+                "mail-toolbar-unit",
+                self.toolbar(&accounts, cx),
+            ))
             .children(sync.map(|sync| a11y::reveal("mail-sync-unit", sync)))
             .children(error.map(|error| a11y::reveal("mail-error-unit", error)))
             .child(

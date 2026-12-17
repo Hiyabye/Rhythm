@@ -143,7 +143,7 @@ async fn the_reader_board_links_to_its_subscribed_inbox(cx: &mut TestAppContext)
         })
         .await;
 
-    harness.read(cx, |window, cx| open_page(window, "검색", cx));
+    harness.read(cx, open_search);
     harness
         .until(cx, |window, _| row_titles(window) == [notice])
         .await;
@@ -217,6 +217,16 @@ async fn a_single_reader_date_links_to_its_calendar_day(cx: &mut TestAppContext)
             };
             assert!(date_row(window, range));
             assert!(!shown(window, range));
+            // How dates are found is the section's ⓘ; that they can be wrong
+            // stays in view.
+            assert_eq!(
+                window.find_by_label("공지 속 날짜 설명").role(),
+                Some(Role::Button)
+            );
+            assert!(window.find_all_by_role(Role::Label).iter().any(|node| {
+                node.value()
+                    == Some("찾은 날짜는 틀릴 수 있으니 원문에서 날짜와 의미를 확인하세요.")
+            }));
             assert_eq!(shown(window, "신청 마감 할 일로 추가"), calendar_on);
             if calendar_on {
                 assert_eq!(window.find_by_label(when).role(), Some(Role::Link));
@@ -265,7 +275,7 @@ async fn the_reader_drills_in_from_the_right_and_the_list_returns_from_the_left(
     // link, drawn from that first frame, on that frame.
     let back = |window: &mut Window| {
         window
-            .try_find_by_label("← 목록으로 돌아가기")
+            .try_find_by_label(crate::states::BACK)
             .map(|back| back.bounds().origin.x)
     };
     harness.read(cx, |window, cx| {
@@ -284,7 +294,7 @@ async fn the_reader_drills_in_from_the_right_and_the_list_returns_from_the_left(
     let resting = harness.read(cx, |window, _| back(window)).unwrap();
     let arriving = arriving.unwrap();
     assert!(arriving > resting, "{arriving:?} then {resting:?}");
-    harness.read(cx, |window, cx| click(window, "← 목록으로 돌아가기", cx));
+    harness.read(cx, |window, cx| click(window, crate::states::BACK, cx));
     let mut returning = None;
     harness
         .until(cx, |window, _| {
@@ -319,7 +329,7 @@ async fn return_from_reader(
     open_row(harness, cx, title).await;
     reader_button(harness, cx, "읽지 않음으로 표시").await;
     harness.settle_motion(cx);
-    harness.read(cx, |window, cx| click(window, "← 목록으로 돌아가기", cx));
+    harness.read(cx, |window, cx| click(window, crate::states::BACK, cx));
     harness
         .until(cx, |window, _| window.try_find("reader-title").is_none())
         .await;
@@ -419,7 +429,7 @@ async fn the_back_control_returns_focus_to_the_row_in_view(cx: &mut TestAppConte
         .until(cx, |window, _| row(window, &last).visible())
         .await;
     open_row(&harness, cx, &last).await;
-    harness.read(cx, |window, cx| click(window, "← 목록으로 돌아가기", cx));
+    harness.read(cx, |window, cx| click(window, crate::states::BACK, cx));
     harness
         .until(cx, |window, _| {
             rows(window).len() == 30 && {
@@ -609,9 +619,7 @@ async fn a_notice_moved_to_the_trash_in_the_reader_leaves_the_list(cx: &mut Test
         .await;
     harness.read(cx, |window, _| {
         assert!(window
-            .try_find_by_label(
-                "휴지통에 있는 공지입니다. 목록, 검색, 추천과 알림에 나타나지 않습니다."
-            )
+            .try_find_by_label("휴지통에 있는 공지입니다.")
             .is_some());
     });
     // Its row is gone, so focus falls back to the list's heading.
@@ -656,7 +664,7 @@ async fn a_feed_notice_with_its_source_off_shows_why_it_has_no_body(cx: &mut Tes
     harness
         .until(cx, |window, _| {
             window
-                .try_find("본문을 받으려면 설정 → 확장 기능에서 이 공지의 정보원을 켜 주세요.")
+                .try_find("본문을 받으려면 설정 → 확장 기능에서 이 공지를 받는 기능을 켜 주세요.")
                 .is_some()
         })
         .await;
@@ -737,6 +745,8 @@ struct School {
     board_config: Arc<OnceLock<u64>>,
     body_gate: Option<Arc<Notify>>,
     image_gate: Option<Arc<Notify>>,
+    /// Holds every PDF request after the first, which is a retry's.
+    retry_gate: Option<Arc<Notify>>,
     fail_first_body: bool,
     revised: bool,
     files: bool,
@@ -755,6 +765,11 @@ impl School {
                     requests.push(url.to_owned());
                     requests.iter().filter(|seen| seen.as_str() == url).count()
                 };
+                if url == PDF && attempt > 1 {
+                    if let Some(gate) = &school.retry_gate {
+                        wait_for_reply(gate).await?;
+                    }
+                }
                 assert_eq!(
                     request.access,
                     if url == IMAGE {
@@ -1009,17 +1024,13 @@ async fn a_feed_notice_stores_its_image_and_attachment_after_its_body(cx: &mut T
             window.find_by_label("안내 이미지").role(),
             Some(Role::Image)
         );
-        assert!(resource_has_status(
-            window,
-            "reader-test.png",
-            "로컬 저장됨"
-        ));
-        assert!(resource_has_status(
-            window,
-            "reader-test.pdf",
-            "로컬 저장됨"
-        ));
+        assert!(resource_has_status(window, "reader-test.png", "내려받음"));
+        assert!(resource_has_status(window, "reader-test.pdf", "내려받음"));
         assert!(window.try_find("reader-files-loading").is_none());
+        assert_eq!(
+            window.find_by_label("첨부 자료 및 이미지 설명").role(),
+            Some(Role::Button)
+        );
         assert!(focused(window.find("reader-title")));
     });
     school.assert_requests(&[ROBOTS, BODY, PDF, IMAGE]);
@@ -1038,7 +1049,7 @@ async fn failed_feed_files_show_the_error_and_leave_retry_available(cx: &mut Tes
     harness
         .until(cx, |window, _| {
             window.try_find("reader-files-error").is_some()
-                && resource_has_status(window, "reader-test.pdf", "다운로드 실패")
+                && resource_has_status(window, "reader-test.pdf", "내려받기 실패")
         })
         .await;
     harness.read(cx, |window, _| {
@@ -1067,7 +1078,7 @@ async fn a_double_clicked_retry_starts_one_download(cx: &mut TestAppContext) {
     expect_full_body(&harness, cx).await;
     harness
         .until(cx, |window, _| {
-            resource_has_status(window, "reader-test.pdf", "다운로드 실패")
+            resource_has_status(window, "reader-test.pdf", "내려받기 실패")
                 && enabled(window, PDF_RETRY)
         })
         .await;
@@ -1091,8 +1102,65 @@ async fn a_double_clicked_retry_starts_one_download(cx: &mut TestAppContext) {
     harness.finish(cx).await;
 }
 
+#[gpui_kit::test]
+async fn a_retry_shows_its_progress_on_its_own_row_only(cx: &mut TestAppContext) {
+    const PDF_RETRYING: &str = "reader-test.pdf 자료 내려받는 중…";
+    const IMAGE_RETRYING: &str = "reader-test.png 자료 내려받는 중…";
+    let gate = Arc::new(Notify::new());
+    let school = School {
+        files: true,
+        fail_files: true,
+        retry_gate: Some(gate.clone()),
+        ..School::default()
+    };
+    let harness = open_feed_notice(cx, &school).await;
+    expect_full_body(&harness, cx).await;
+    harness
+        .until(cx, |window, _| {
+            resource_has_status(window, "reader-test.pdf", "내려받기 실패")
+                && enabled(window, PDF_RETRY)
+                && enabled(window, IMAGE_RETRY)
+        })
+        .await;
+    harness.read(cx, |window, cx| {
+        let retry = window.find_by_label(PDF_RETRY);
+        click_on(window, &retry, cx);
+    });
+    harness
+        .until(cx, |window, _| {
+            school.requests.lock().unwrap().len() >= 6 && shown(window, PDF_RETRYING)
+        })
+        .await;
+    harness.read(cx, |window, _| {
+        // One job runs at a time, so the other row waits without claiming it.
+        assert_eq!(window.find_by_label(PDF_RETRYING).disabled(), Some(true));
+        assert_eq!(window.find_by_label(IMAGE_RETRY).disabled(), Some(true));
+        assert!(!shown(window, IMAGE_RETRYING));
+        assert!(!shown(window, PDF_RETRY));
+    });
+    school.assert_requests(&[ROBOTS, BODY, PDF, IMAGE, ROBOTS, PDF]);
+    // The retry fails too, and its row goes back to 다시 내려받기.
+    gate.notify_one();
+    harness
+        .until(cx, |window, _| {
+            enabled(window, PDF_RETRY) && enabled(window, IMAGE_RETRY)
+        })
+        .await;
+    harness.read(cx, |window, _| {
+        assert!(!shown(window, PDF_RETRYING));
+        assert!(!shown(window, IMAGE_RETRYING));
+        assert!(resource_has_status(
+            window,
+            "reader-test.pdf",
+            "내려받기 실패"
+        ));
+    });
+    school.assert_requests(&[ROBOTS, BODY, PDF, IMAGE, ROBOTS, PDF]);
+    harness.finish(cx).await;
+}
+
 // The file fetch rereads the open version when it ends; an earlier version
-// picked in 보관 이력 while that reread's answer is on its way stays open.
+// picked in 수정 기록 while that reread's answer is on its way stays open.
 #[gpui_kit::test]
 async fn a_version_picked_while_the_files_download_stays_open(cx: &mut TestAppContext) {
     let gate = Arc::new(Notify::new());

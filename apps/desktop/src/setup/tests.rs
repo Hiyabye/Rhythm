@@ -1,7 +1,8 @@
 // Not `super::*`, which brings GPUI's `test` attribute.
 use super::model::{
-    direction, model_state, offers_import, opens, position, setup_model, steps, summary_rows, tile,
-    Requests, StepId, SummaryRow, Tile, TileBody, ALL_STEPS,
+    boards_step, direction, model_state, offers_import, opens, position, setup_model, steps,
+    summary_rows, tile, Requests, StepId, SummaryRow, Tile, TileBody, AI_FOOTNOTE, ALL_STEPS,
+    IMPORT_HINT,
 };
 use rhythm_core::{
     archive::model::{SourceDefinition, SourceInfo, SourceStatus},
@@ -82,15 +83,60 @@ fn a_step_slides_in_from_the_side_moved_towards() {
 #[test]
 fn each_step_has_its_label_title_and_line() {
     let expected = [
-        (StepId::Start, "시작", "Rhythm에 오신 것을 환영합니다", "계정이나 클라우드 없이 학교 소식과 일정을 이 기기에 모읍니다. 여기서 고른 설정은 나중에 설정에서 바꿀 수 있습니다."),
-        (StepId::Extensions, "기능", "사용할 기능 고르기", "켠 기능만 메뉴와 오늘 화면에 나타납니다. 처음에는 모두 꺼져 있으며, 설정 → 확장 기능에서 바꿀 수 있습니다."),
-        (StepId::Boards, "게시판", "받아 볼 게시판", "학교 게시판 공지는 공지 피드로 받습니다. 구독한 게시판의 공지는 추천과 알림에 쓰입니다."),
-        (StepId::Cybercampus, "사이버캠퍼스", "사이버캠퍼스 연결", "본인 강좌의 공지와 과제·마감을 가져옵니다. 로그인 정보는 운영체제 보안 저장소에만 저장합니다."),
-        (StepId::Interests, "관심사", "관심사", "추천 순위에만 쓰이며 이 기기에만 저장됩니다. 비워 두어도 됩니다."),
-        (StepId::Ai, "AI", "공지 분류", "학교 공지를 주제별로 나누고 비슷한 공지를 묶습니다. 작은 분류 모델을 설치하면 사이버캠퍼스 공지도 나누고, 뜻으로 찾는 검색도 쓸 수 있습니다. 설치하지 않아도 읽기, 검색, 추천은 모두 쓸 수 있습니다."),
-        (StepId::Background, "백그라운드", "백그라운드 실행", "처음에는 모두 꺼져 있습니다. 켜도 Rhythm이 실행 중이고 기기가 깨어 있을 때만 동작합니다."),
-        (StepId::Notifications, "알림", "알림", "새 공지를 운영체제 알림으로 받습니다. 처음에는 꺼져 있습니다."),
-        (StepId::Done, "완료", "준비가 끝났습니다", "지금까지 고른 설정입니다. 설정 → 일반에서 초기 설정을 다시 열 수 있습니다."),
+        (
+            StepId::Start,
+            "시작",
+            "Rhythm에 오신 것을 환영합니다",
+            "학교 소식과 일정을 이 기기에 모읍니다. 계정은 필요 없습니다.",
+        ),
+        (
+            StepId::Extensions,
+            "기능",
+            "사용할 기능 고르기",
+            "켠 기능만 메뉴에 나타납니다.",
+        ),
+        (
+            StepId::Boards,
+            "게시판",
+            "받아 볼 게시판",
+            "구독한 게시판의 새 공지를 받습니다.",
+        ),
+        (
+            StepId::Cybercampus,
+            "사이버캠퍼스",
+            "사이버캠퍼스 연결",
+            "수강 과목의 공지와 과제를 가져옵니다. 비밀번호는 운영체제 보안 저장소에만 둡니다.",
+        ),
+        (
+            StepId::Interests,
+            "관심사",
+            "관심사",
+            "추천 순서에만 쓰입니다. 비워 두어도 됩니다.",
+        ),
+        (
+            StepId::Ai,
+            "AI 분류",
+            "AI 분류",
+            "공지를 주제별로 나눕니다. 모델이 없어도 읽기, 검색, 추천은 됩니다.",
+        ),
+        (
+            StepId::Background,
+            "백그라운드",
+            "백그라운드 실행",
+            "Rhythm이 켜져 있을 때만 동작합니다.",
+        ),
+        (
+            StepId::Notifications,
+            "알림",
+            "알림",
+            "새 공지를 운영체제 알림으로 받습니다.",
+        ),
+        (
+            StepId::Done,
+            "완료",
+            "준비가 끝났습니다",
+            "설정 → 일반에서 다시 열 수 있습니다.",
+        ),
     ];
     assert_eq!(ALL_STEPS.len(), expected.len());
     for (step, (id, label, title, line)) in ALL_STEPS.iter().zip(expected) {
@@ -99,6 +145,11 @@ fn each_step_has_its_label_title_and_line() {
             (id, label, title, line)
         );
     }
+    assert_eq!(
+        AI_FOOTNOTE,
+        "설치는 누를 때만 시작하고, 앱을 닫아도 이어받습니다."
+    );
+    assert_eq!(IMPORT_HINT, "수강 과목의 공지와 과제를 지금 가져옵니다.");
 }
 
 #[test]
@@ -300,11 +351,30 @@ fn source(id: &str, family: &str, subscribed: bool) -> SourceInfo {
     }
 }
 
-fn row(label: &'static str, detail: Option<&str>, value: &str) -> SummaryRow {
+fn row(label: &'static str, value: &str) -> SummaryRow {
     SummaryRow {
         label,
-        detail: detail.map(Into::into),
-        value: value.into(),
+        detail: None,
+        value: Some(value.into()),
+        warning: false,
+    }
+}
+
+/// 켠 기능: the names, without a count beside them.
+fn chosen(names: &str) -> SummaryRow {
+    SummaryRow {
+        label: "켠 기능",
+        detail: Some(names.into()),
+        value: None,
+        warning: false,
+    }
+}
+
+/// 구독한 게시판 with none subscribed, in the warning style.
+fn no_boards() -> SummaryRow {
+    SummaryRow {
+        warning: true,
+        ..row("구독한 게시판", "없음")
     }
 }
 
@@ -312,11 +382,9 @@ fn row(label: &'static str, detail: Option<&str>, value: &str) -> SummaryRow {
 fn the_summary_with_nothing_on_says_so() {
     let extensions = [extension("search", "검색", false)];
     assert_eq!(
-        summary_rows(&extensions, &[], None, None),
-        [row(
-            "켠 기능",
-            Some("오늘만 표시합니다. 설정 → 확장 기능에서 켤 수 있습니다."),
-            "0개"
+        summary_rows(&extensions, None, None, None),
+        [chosen(
+            "오늘만 표시합니다. 설정 → 확장 기능에서 켤 수 있습니다."
         )]
     );
 }
@@ -340,43 +408,65 @@ fn the_summary_rows_follow_the_extensions() {
         ..ProactiveSettings::default()
     };
     assert_eq!(
-        summary_rows(&extensions, &sources, Some("downloading"), Some(&settings)),
+        summary_rows(
+            &extensions,
+            Some(&sources),
+            Some("downloading"),
+            Some(&settings)
+        ),
         [
-            row(
-                "켠 기능",
-                Some("학교 공지, AI 분류, 알림·백그라운드"),
-                "3개"
-            ),
-            row("구독한 게시판", None, "2개"),
-            row("공지 분류", None, "내려받는 중"),
-            row("자동 동기화", None, "켜짐"),
-            row("알림", None, "꺼짐"),
+            chosen("학교 공지, AI 분류, 알림·백그라운드"),
+            row("구독한 게시판", "2개"),
+            row("공지 분류", "내려받는 중"),
+            row("자동 동기화", "켜짐"),
+            row("알림", "꺼짐"),
         ]
     );
-    // Before the reads: no model yet, and dashes for proactive.
+    // Before the reads (or after they failed): no model yet, and dashes
+    // for the boards and proactive, never the no-board warning.
     assert_eq!(
-        summary_rows(&extensions, &[], None, None),
+        summary_rows(&extensions, None, None, None),
         [
-            row(
-                "켠 기능",
-                Some("학교 공지, AI 분류, 알림·백그라운드"),
-                "3개"
-            ),
-            row("구독한 게시판", None, "0개"),
-            row("공지 분류", None, "나중에 설정"),
-            row("자동 동기화", None, "—"),
-            row("알림", None, "—"),
+            chosen("학교 공지, AI 분류, 알림·백그라운드"),
+            row("구독한 게시판", "—"),
+            row("공지 분류", "나중에 설정"),
+            row("자동 동기화", "—"),
+            row("알림", "—"),
         ]
     );
     // Cybercampus alone still counts the subscribed boards.
     let cybercampus = [extension("cybercampus", "사이버캠퍼스", true)];
     assert_eq!(
-        summary_rows(&cybercampus, &sources, None, None),
-        [
-            row("켠 기능", Some("사이버캠퍼스"), "1개"),
-            row("구독한 게시판", None, "2개"),
-        ]
+        summary_rows(&cybercampus, Some(&sources), None, None),
+        [chosen("사이버캠퍼스"), row("구독한 게시판", "2개")]
     );
+}
+
+/// A source on and no board subscribed: the setup would bring nothing in
+/// (#742 B10, SHELL-22).
+#[test]
+fn no_subscribed_board_is_a_warning_with_a_way_back() {
+    let notices = [extension("sogang_notices", "서강대학교 공지", true)];
+    let unsubscribed = [source("main-notice", "main", false)];
+    assert_eq!(
+        summary_rows(&notices, Some(&unsubscribed), None, None),
+        [chosen("서강대학교 공지"), no_boards()]
+    );
+    assert_eq!(boards_step(&notices), StepId::Boards);
+    let cybercampus = [
+        extension("sogang_notices", "서강대학교 공지", false),
+        extension("cybercampus", "사이버캠퍼스", true),
+    ];
+    assert_eq!(
+        summary_rows(
+            &cybercampus,
+            Some(&[source("cybercampus", "cybercampus", false)]),
+            None,
+            None
+        ),
+        [chosen("사이버캠퍼스"), no_boards()]
+    );
+    assert_eq!(boards_step(&cybercampus), StepId::Cybercampus);
 }
 
 #[test]

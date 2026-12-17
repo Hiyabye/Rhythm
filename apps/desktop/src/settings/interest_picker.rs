@@ -1,4 +1,4 @@
-//! 개인화's 추천 주제 picker (#351) uses built-in offline topics.
+//! 관심사's 추천 관심사 picker (#351) uses built-in offline topics.
 //! A chosen chip saves an explicit positive interest and its narrower chips
 //! open right after it. Openness comes from the interests, so nothing else
 //! is stored.
@@ -277,7 +277,7 @@ pub(crate) fn hover_accent(palette: &theme::Palette, cx: &App) -> ButtonCustomVa
         .active(palette.surface.into())
 }
 
-/// The picker (`.suggest-list`): a wrapping list named 추천 관심 주제 of pill
+/// The picker (`.suggest-list`): a wrapping list named 추천 관심사 of pill
 /// toggles. Chips stay focusable while a write runs so the pressed chip
 /// keeps focus. A blocked chip dims and keeps its tooltip. GPUI's button
 /// has no `aria-disabled`, so neither is
@@ -298,7 +298,7 @@ pub(crate) fn picker(
         div()
             .id("suggest-list")
             .role(Role::List)
-            .aria_label("추천 관심 주제")
+            .aria_label("추천 관심사")
             .flex_1()
             .min_w_0()
             .h_flex()

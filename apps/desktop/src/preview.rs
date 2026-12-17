@@ -197,7 +197,7 @@ impl Card {
                 .collect(),
             excerpt: entries
                 .is_empty()
-                .then(|| "해야 할 일이 없습니다.".to_owned()),
+                .then(|| "남은 과제가 없습니다.".to_owned()),
             entries,
         }
     }
@@ -769,6 +769,6 @@ mod tests {
             TwentyFour,
         );
         assert_eq!(card.label(), "자료구조, 사이버캠퍼스");
-        assert_eq!(card.excerpt.as_deref(), Some("해야 할 일이 없습니다."));
+        assert_eq!(card.excerpt.as_deref(), Some("남은 과제가 없습니다."));
     }
 }

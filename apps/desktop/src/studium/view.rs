@@ -1,11 +1,13 @@
 use super::{model::*, seat_map::MapInput, Action, Field, StudiumEvent, StudiumPage};
 use crate::a11y::RevealExt as _;
+use crate::states::{self, error_line, loading_status, section_heading};
 use crate::theme::text::Tabular as _;
 use crate::{
     a11y::{self, LiveRegion as _},
     archive::count,
-    clock, fonts,
-    settings::widgets::{error_line, sync_select, trailing_select, Choice, Hint},
+    clock::{self, ClockFormat},
+    fonts,
+    settings::widgets::{sync_select, trailing_select, Choice, Hint},
     theme::{self, radius, Palette},
 };
 use gpui_kit::{
@@ -14,34 +16,42 @@ use gpui_kit::{
         button::{Button, ButtonVariants as _},
         checkbox::Checkbox,
         input::Input,
+        tooltip::Tooltip,
         Sizable as _, StyledExt as _,
     },
     prelude::FluentBuilder as _,
     *,
 };
+use jiff::Timestamp;
 use rhythm_core::studium::model::{Room, SeatData, Snapshot};
 
 impl Render for StudiumPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = *theme::palette(cx);
         // Every part is scrolled into view as keyboard focus reaches it.
-        let mut page = div()
-            .w_full()
-            .max_w(px(860.))
-            .v_flex()
-            .gap(px(28.))
-            .text_size(px(13.));
-        if let Some(error) = self
+        let mut page = div().w_full().v_flex().gap(px(28.)).text_size(px(13.));
+        let error = self
             .error
             .as_ref()
             .or(self.poll_error.as_ref())
-            .or(self.event_error.as_ref())
-        {
+            .or(self.event_error.as_ref());
+        // Nothing loaded: the error line carries the retry.
+        let reload = !self.loading && self.snapshot.is_none();
+        if let Some(error) = error {
             page = page.section(
                 "studium-error",
-                error_line("studium-error", error.clone(), &palette),
+                error_line(
+                    "studium-error",
+                    error.clone(),
+                    reload.then(|| {
+                        states::retry("studium-retry")
+                            .on_click(cx.listener(|this, _, _, cx| this.load(false, cx)))
+                    }),
+                    &palette,
+                ),
             );
         }
+        let failed = error.is_some();
         page = page.section(
             "studium-mini-actions",
             actions()
@@ -52,32 +62,31 @@ impl Render for StudiumPage {
                     button("studium-open-mini", "미니 창 열기")
                         .disabled(self.mini_busy)
                         .on_click(cx.listener(|this, _, _, cx| this.open_mini(cx))),
-                )
-                .when(!self.mini_notice.is_empty(), |row| {
-                    row.child(a11y::live_status("studium-mini-notice", self.mini_notice))
-                }),
+                ),
         );
         if let Some(error) = &self.mini_error {
             page = page.section(
                 "studium-mini-error",
-                error_line("studium-mini-error", error.clone(), &palette),
+                error_line("studium-mini-error", error.clone(), None, &palette),
             );
         }
         if self.loading {
             return page.section(
                 "studium-loading",
-                status(
+                loading_status(
                     "studium-loading",
                     "열람실 설정을 불러오는 중입니다…",
                     &palette,
-                )
-                .live(accesskit::Live::Polite),
+                ),
             );
         }
         if self.snapshot.is_none() {
+            if failed {
+                return page;
+            }
             return page.section(
                 "studium-empty",
-                button("studium-retry", "다시 불러오기")
+                button("studium-retry", states::RETRY)
                     .on_click(cx.listener(|this, _, _, cx| this.load(false, cx))),
             );
         }
@@ -200,7 +209,10 @@ impl StudiumPage {
                     .child(
                         Checkbox::new(("studium-target", index))
                             .label(room.label)
-                            .accessibility_label(format!("{} {}석", room.label, room.capacity))
+                            .accessibility_label(format!(
+                                "{}, 전체 {}석",
+                                room.label, room.capacity
+                            ))
                             .checked(self.drafts.targets.iter().any(|target| target == id))
                             .disabled(disabled)
                             .on_click(cx.listener(move |this, checked, _, cx| {
@@ -211,15 +223,17 @@ impl StudiumPage {
                                 cx.notify();
                             })),
                     )
+                    // The capacity, muted so it does not read as free seats.
                     .child(
                         div()
-                            .text_color(palette.secondary)
+                            .text_size(px(12.))
+                            .text_color(palette.muted)
                             .tabular()
-                            .child(format!("{}석", room.capacity)),
+                            .child(format!("전체 {}석", room.capacity)),
                     )
             }));
         section()
-            .section("studium-target-title", header("studium-target-title", "확인할 열람실", Some("저장한 열람실을 지금 확인 버튼으로 한 번에 확인합니다. 선택을 바꾸기만 해서는 학교에 요청하지 않습니다. 조회 결과는 앱을 종료하면 지워집니다.")))
+            .section("studium-target-title", header("studium-target-title", "확인할 열람실", Some("저장한 열람실을 지금 확인 버튼으로 한 번에 확인합니다. 선택을 바꾸기만 해서는 학교에 요청하지 않습니다. 확인 결과는 앱을 종료하면 지워집니다.")))
             .section("studium-target-rooms", rooms)
             .section("studium-target-actions", actions()
                 .child(button("studium-target-save", "선택 저장").disabled(disabled || !dirty || empty)
@@ -244,7 +258,7 @@ impl StudiumPage {
         let active = value.automatic.active;
         let invalid = self.drafts.interval_value().is_none();
         section()
-            .section("studium-auto-title", header("studium-auto-title", "자동 확인", Some("시작하면 저장한 열람실을 바로 확인합니다. 이미 확인 중이면 그 확인이 끝난 뒤 저장한 간격만큼 기다립니다. 일시정지하면 진행 중인 자동 확인은 취소되고, 직접 시작한 확인은 계속됩니다.")))
+            .section("studium-auto-title", header("studium-auto-title", "자동 확인", Some("시작하면 저장한 열람실을 바로 확인합니다. 이미 확인 중이면 그 확인이 끝난 뒤 저장한 간격만큼 기다립니다. 일시 중지하면 진행 중인 자동 확인은 취소되고, 직접 시작한 확인은 계속됩니다.")))
             .section("studium-auto-interval", actions()
                 .child("자동 확인 간격 (2–60분)")
                 .child(div().w(px(64.)).child(self.input(Field::Interval, "자동 확인 간격 (2–60분)")))
@@ -252,7 +266,7 @@ impl StudiumPage {
                 .child(self.cancel_button(Field::Interval, "studium-interval-cancel", "간격 변경 취소", !self.drafts.interval_editing, cx)))
             .section("studium-auto-interval-note", help(format!("저장한 간격 {}분. 간격 저장만으로 확인을 시작하지 않습니다. 변경한 간격은 다음 확인이 끝난 뒤 적용됩니다.", value.automatic.interval_minutes), palette))
             .when(invalid, |section| section.section("studium-auto-interval-invalid", validation("studium-interval-invalid", "2부터 60 사이의 정수를 입력해 주세요.", palette)))
-            .section("studium-auto-toggle", actions().child(button("studium-automatic-toggle", if active { "자동 확인 일시정지" } else { "자동 확인 시작" })
+            .section("studium-auto-toggle", actions().child(button("studium-automatic-toggle", if active { "자동 확인 일시 중지" } else { "자동 확인 시작" })
                 .track_focus(&self.automatic_focus)
                 .disabled(self.busy)
                 .on_click(cx.listener(move |this, _, window, cx| {
@@ -261,7 +275,7 @@ impl StudiumPage {
                 }))))
             .section("studium-auto-status", status("studium-automatic-status", automatic_status(value, self.clock), palette))
             .when_some(value.automatic.error.as_ref(), |section, error| {
-                section.section("studium-automatic-error", error_line("studium-automatic-error", error.clone(), palette))
+                section.section("studium-automatic-error", error_line("studium-automatic-error", error.clone(), None, palette))
             })
             .section("studium-auto-note", help("앱 실행 중에만 동작하며, 앱을 다시 실행하면 자동 확인은 꺼집니다. 간격만 저장됩니다.", palette))
     }
@@ -402,7 +416,6 @@ impl StudiumPage {
                         _ => None,
                     },
                     now: self.now,
-                    clock: self.clock,
                 },
                 window,
                 cx,
@@ -474,18 +487,16 @@ impl StudiumPage {
                     .child(help_style(palette).tabular().child(format!("/ 전체 {}석", count(u64::from(data.total))))))
                 .when(old, |detail| detail.section("studium-stale", warning("studium-stale", "오래되었거나 PC 시계와 맞지 않는 정보입니다. 지금 확인을 눌러 다시 확인해 주세요.", palette)))
                 .when_some(search_count, |detail, matches| detail.section("studium-search-count", status("studium-search-count",
-                    format!("전체 빈 좌석 {}석 · 검색 결과 {matches}개{}", data.remaining, if old { " · 이전 조회 기준" } else { "" }), palette)))
+                    format!("전체 빈 좌석 {}석 · 검색 결과 {matches}개{}", data.remaining, if old { " · 이전 확인 기준" } else { "" }), palette)))
                 .section("studium-numbers", div().id("studium-numbers").test_support().role(Role::Label).aria_value(format!("빈 좌석 번호: {line}"))
                     .v_flex().gap(px(6.)).child(help_style(palette).child("빈 좌석 번호"))
                     .child(div().line_height(relative(1.8)).font_weight(fonts::weight(500)).tabular().child(preferred_numbers(line, palette))))
                 .when(search != Search::Empty && data.seat_numbers.is_none(), |detail| detail.section("studium-search-unavailable", help("좌석 번호를 확인하지 못해 검색할 수 없습니다.", palette)))
                 .child(a11y::reveal("studium-map-unit", self.map.clone()))
                 .when_some(error, |detail, error| {
-                    detail.section("studium-result-error", error_line("studium-result-error", error.clone(), palette))
+                    detail.section("studium-result-error", error_line("studium-result-error", error.clone(), None, palette))
                 })
-                .section("studium-result-ages", div().v_flex().gap(px(7.))
-                    .child(help(format!("원본 기준 시각 · 한국시간  {}", seoul_time(Some(&data.source_time), self.clock)), palette).tabular())
-                    .child(help(format!("조회 시각 · 한국시간  {}", seoul_time(checked, self.clock)), palette).tabular()))
+                .section("studium-freshness", freshness_line("studium-freshness", &data.source_time, checked, self.now, self.clock, palette))
         } else {
             detail
                 .section(
@@ -503,7 +514,7 @@ impl StudiumPage {
                     |detail, error| {
                         detail.section(
                             "studium-result-error",
-                            error_line("studium-result-error", error.clone(), palette),
+                            error_line("studium-result-error", error.clone(), None, palette),
                         )
                     },
                 )
@@ -579,21 +590,21 @@ impl StudiumPage {
             .when(alert.kind == AlertKind::Preferred && favorites.is_empty(), |editor| editor.child(validation("studium-alert-favorites-required", "선호 좌석 알림을 켜려면 이 열람실의 선호 번호를 먼저 저장해 주세요.", palette)))
             .when(invalid && !(alert.kind == AlertKind::Preferred && favorites.is_empty()), |editor| editor.child(validation("studium-alert-invalid", format!("1부터 {capacity} 사이의 정수를 입력해 주세요."), palette)))
             .child(help(format!("저장한 조건: {}", saved_alert_label(saved)), palette))
-            .child(help("최신 조회가 조건을 처음 만족하면 한 번 알립니다. 이후 조건을 벗어났다가 다시 만족하면 다시 알립니다. 조회에 실패했을 때는 반복해서 알리지 않습니다. 조건을 저장하기만 해서는 조회하거나 알리지 않습니다.", palette))
+            .child(help("최신 확인 결과가 조건을 처음 만족하면 한 번 알립니다. 이후 조건을 벗어났다가 다시 만족하면 다시 알립니다. 확인에 실패했을 때는 반복해서 알리지 않습니다. 조건을 저장하기만 해서는 확인하거나 알리지 않습니다.", palette))
             .child(status("studium-notification-policy", policy, palette))
             .children(context.settings.as_ref().filter(|settings| settings.quiet_hours.enabled).map(|settings| {
                 let quiet = &settings.quiet_hours;
                 help(format!("조용한 시간 {}–{}(PC 현지 시각)에는 알리지 않습니다.", clock::wall_time(&quiet.start, self.clock), clock::wall_time(&quiet.end, self.clock)), palette)
             }))
-            .child(help("전체 알림의 10분당 최대 3회 제한도 적용됩니다. 조용한 시간이나 횟수 제한 때문에 보내지 못하면 다음 조회에서 다시 판단합니다. 알림을 눌렀을 때 빈자리가 남아 있다고 보장하지 않습니다.", palette))
+            .child(help("전체 알림의 10분당 최대 3회 제한도 적용됩니다. 조용한 시간이나 횟수 제한 때문에 보내지 못하면 다음 확인에서 다시 판단합니다. 알림을 눌렀을 때 빈자리가 남아 있다고 보장하지 않습니다.", palette))
             .child(actions()
                 .child(button("studium-notification-settings", if context.enabled { "알림 설정 열기" } else { "확장 기능 설정 열기" })
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(StudiumEvent::Settings))))
                 .child(button("studium-notification-refresh", "알림 상태 새로 확인")
                     .disabled(context.loading)
                     .on_click(cx.listener(|this, _, _, cx| this.load_notification_context(cx)))))
-            .children(context.error.as_ref().map(|error| error_line("studium-notification-error", error.clone(), palette)))
-            .children(value.alert_error.as_ref().map(|error| error_line("studium-alert-error", format!("좌석 알림 전달 상태: {error}"), palette)))
+            .children(context.error.as_ref().map(|error| error_line("studium-notification-error", error.clone(), None, palette)))
+            .children(value.alert_error.as_ref().map(|error| error_line("studium-alert-error", format!("좌석 알림 전달 상태: {error}"), None, palette)))
     }
 
     fn input(&self, field: Field, label: &'static str) -> Input {
@@ -673,7 +684,7 @@ pub(super) fn button(id: &'static str, label: &'static str) -> Button {
 
 fn header(id: &'static str, label: &'static str, hint: Option<&'static str>) -> Div {
     actions()
-        .child(heading(id, label, 15.))
+        .child(section_heading(id, label))
         .children(hint.map(|hint| Hint::new(label, hint)))
 }
 
@@ -690,7 +701,7 @@ pub(super) fn heading(id: &'static str, label: &'static str, size: f32) -> a11y:
 
 /// An explanation line, read as a label.
 pub(super) fn help(line: impl Into<SharedString>, palette: &Palette) -> a11y::Node {
-    a11y::text_node(help_style(palette), line)
+    states::footnote(line, palette).mt_0()
 }
 
 pub(super) fn help_style(palette: &Palette) -> Div {
@@ -714,6 +725,43 @@ pub(super) fn status(
         .role(Role::Status)
         .aria_label(line.clone())
         .child(line)
+}
+
+/// The one freshness line of a seat result (`2분 전 기준`, in the danger
+/// color once stale), with the source time in Korean time in its tooltip and
+/// name and the time Rhythm received it in its description. Silent, as the
+/// clock changes it.
+pub(super) fn freshness_line(
+    id: &'static str,
+    source: &str,
+    checked: Option<&str>,
+    now: Timestamp,
+    format: ClockFormat,
+    palette: &Palette,
+) -> a11y::Node {
+    let line = freshness(source, now);
+    let node = status(id, line.clone(), palette)
+        .aria_label(format!("{line} · {}", source_time(source, format)))
+        .aria_description(format!("확인 시각 {}", seoul_clock(checked, format)))
+        .when(stale(source, now), |line| line.text_color(palette.danger))
+        .tabular();
+    source_tooltip(node, source, format)
+}
+
+/// The source time a freshness text stands for: `기준 시각 12. 15. 오후
+/// 3:55:37 한국시간`.
+fn source_time(source: &str, format: ClockFormat) -> SharedString {
+    format!("기준 시각 {}", seoul_clock(Some(source), format)).into()
+}
+
+/// Shows the source time behind a relative freshness text as its tooltip.
+pub(super) fn source_tooltip<E: StatefulInteractiveElement>(
+    element: E,
+    source: &str,
+    format: ClockFormat,
+) -> E {
+    let text = source_time(source, format);
+    element.tooltip(move |window, cx| Tooltip::new(text.clone()).build(window, cx))
 }
 
 /// A warning in the danger color that the clock brings (old seat data),

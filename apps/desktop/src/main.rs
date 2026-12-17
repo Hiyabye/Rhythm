@@ -19,6 +19,8 @@ mod clock;
 mod decorations;
 mod dialog;
 mod fonts;
+#[cfg(test)]
+mod glossary_tests;
 mod icon;
 // `build.rs` picks the build's identity with it; the crate only tests it.
 #[cfg(test)]
@@ -40,6 +42,7 @@ mod setup;
 mod shell;
 mod sidebar;
 mod startup;
+mod states;
 mod studium;
 mod tasks;
 mod theme;
@@ -223,6 +226,7 @@ fn main() {
             app: app.clone(),
             runtime: runtime.clone(),
         });
+        menu::load(cx);
         cx.on_app_quit(|cx| {
             // While the mini window still exists.
             studium::mini::save_on_exit(cx);

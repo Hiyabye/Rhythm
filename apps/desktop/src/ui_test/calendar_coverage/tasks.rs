@@ -1,7 +1,10 @@
 use super::*;
 
-const UPCOMING: &str = "해야 할 일";
-const HISTORY: &str = "제출했거나 마감이 지난 항목";
+const UPCOMING: &str = "남은 과제";
+const HISTORY: &str = "지난 과제";
+/// The lists' element IDs, kept from before the #742 renames.
+const UPCOMING_ID: &str = "해야 할 일";
+const HISTORY_ID: &str = "제출했거나 마감이 지난 항목";
 
 #[gpui_kit::test]
 async fn tasks_show_soonest_first_and_keep_history_collapsed(cx: &mut TestAppContext) {
@@ -49,18 +52,18 @@ async fn tasks_show_soonest_first_and_keep_history_collapsed(cx: &mut TestAppCon
         })
         .await;
     harness.read(cx, |window, _| {
-        let rows = window.within(UPCOMING).find_all_by_role(Role::ListItem);
+        let rows = window.within(UPCOMING_ID).find_all_by_role(Role::ListItem);
         assert_eq!(rows.len(), 2);
         assert!(rows[0].label().unwrap().starts_with("과제 먼저 할 과제"));
         assert!(rows[1].label().unwrap().starts_with("과제 나중 과제"));
         assert!(rows[1].description().unwrap().contains("9주차"));
         assert!(!shown(window, HISTORY));
-        assert!(!shown(window, "먼저 할 과제 캘린더에 할 일로 추가"));
+        assert!(!shown(window, "먼저 할 과제 할 일로 추가"));
     });
     press_button(&harness, cx, &disclosure).await;
     harness.until(cx, |window, _| shown(window, HISTORY)).await;
     harness.read(cx, |window, _| {
-        let rows = window.within(HISTORY).find_all_by_role(Role::ListItem);
+        let rows = window.within(HISTORY_ID).find_all_by_role(Role::ListItem);
         assert_eq!(rows.len(), 2);
         assert!(rows[0].label().unwrap().starts_with("과제 놓친 과제"));
         assert!(rows[1].label().unwrap().starts_with("과제 끝낸 과제"));
@@ -125,7 +128,7 @@ async fn an_eclass_deadline_prefills_an_unlinked_todo_with_time_and_course(
         },
     )
     .await;
-    press_button(&harness, cx, "실습 과제 2 캘린더에 할 일로 추가").await;
+    press_button(&harness, cx, "실습 과제 2 할 일로 추가").await;
     harness
         .until(cx, |window, _| {
             day_selected(window, day) && shown(window, "제목")
@@ -135,9 +138,9 @@ async fn an_eclass_deadline_prefills_an_unlinked_todo_with_time_and_course(
         assert_eq!(title(window).as_deref(), Some("캘린더"));
         assert_eq!(window.find_by_label("제목").value(), Some(TASK));
         assert_eq!(window.find_by_label("메모 (선택)").value(), Some(COURSE));
-        assert_eq!(window.find_by_label("시").value(), Some("11시"));
+        assert_eq!(window.find_by_label("시").value(), Some("오후 11시"));
+        // 59 is between the five-minute steps and is kept.
         assert_eq!(window.find_by_label("분").value(), Some("59분"));
-        assert_eq!(window.find_by_label("오후").checked(), Some(true));
         assert!(value_containing(
             window,
             "마감이 바뀌어도 이 할 일은 바뀌지 않으니"
@@ -163,6 +166,119 @@ async fn an_eclass_deadline_prefills_an_unlinked_todo_with_time_and_course(
     harness.read(cx, |window, _| {
         assert_eq!(window.find_by_label("제목").value(), Some(TASK))
     });
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
+async fn an_eclass_deadline_opens_its_tasks_row_with_focus(cx: &mut TestAppContext) {
+    let held = hold_today();
+    let day = held.date + 3.days();
+    let seed = |store: &Store, _: &str| {
+        seed_tasks(
+            store,
+            &[
+                task("1", TASK, format!("{day}T23:59")),
+                task("2", "다른 과제", format!("{day}T22:00")),
+            ],
+        )
+    };
+    let harness = calendar(
+        cx,
+        &[extensions::CALENDAR, extensions::CYBERCAMPUS],
+        Some(&seed),
+    )
+    .await;
+    if day.month() != held.date.month() {
+        press_button(&harness, cx, "다음 달").await;
+    }
+    harness
+        .until(cx, |window, _| cell_mentions(window, day, "마감 2개"))
+        .await;
+    set_cell(&harness, cx, day);
+    let entry = "마감 오후 11:59 실습 과제 2";
+    harness.until(cx, |window, _| enabled(window, entry)).await;
+    harness.settle_motion(cx);
+    harness.read(cx, |window, cx| {
+        let button = window.within("page").find_by_label(entry);
+        assert_eq!(button.role(), Some(Role::Button));
+        // The same meta as on 오늘, not an instruction.
+        assert_eq!(button.description(), Some(COURSE));
+        click_on(window, &button, cx);
+    });
+    harness
+        .until(cx, |window, _| {
+            title(window).as_deref() == Some("과제·마감")
+        })
+        .await;
+    harness
+        .until(cx, |window, cx| {
+            window.simulate_next_frame(cx);
+            window.try_find("A1-report-1").is_some()
+        })
+        .await;
+    harness.settle_motion(cx);
+    // The headless platform leaves frame callbacks to the test.
+    for _ in 0..3 {
+        harness.read(cx, |window, cx| window.simulate_next_frame(cx));
+    }
+    harness.read(cx, |window, _| {
+        let row = window.find("A1-report-1");
+        assert_eq!(row.role(), Some(Role::ListItem));
+        assert!(row.label().unwrap().contains(TASK));
+        assert!(focused(row), "the deadline's row has focus");
+        assert!(!focused(window.find("A1-report-2")));
+    });
+    harness.finish(cx).await;
+}
+
+/// The calendar's today, its 오늘 button and its deadlines read the app
+/// clock, which the screenshots hold at a fixed instant.
+#[cfg(target_os = "macos")]
+#[gpui_kit::test]
+async fn the_calendar_reads_the_app_clock_and_marks_a_late_window(cx: &mut TestAppContext) {
+    let clock = TestTime;
+    // 2030-03-15 12:00 KST.
+    clock.set("2030-03-15T03:00:00Z".parse().unwrap());
+    let day: Date = "2030-03-15".parse().unwrap();
+    let seed = |store: &Store, _: &str| {
+        let mut late = task("1", TASK, "2030-03-15T09:00".into());
+        late.late_due_at = Some("2030-03-16T23:59".into());
+        seed_tasks(
+            store,
+            &[late, task("2", "보고서", "2030-03-15T18:00".into())],
+        )
+    };
+    let harness = calendar(
+        cx,
+        &[extensions::CALENDAR, extensions::CYBERCAMPUS],
+        Some(&seed),
+    )
+    .await;
+    harness
+        .until(cx, |window, _| cell_mentions(window, day, "오늘, 마감 2개"))
+        .await;
+    harness.read(cx, |window, _| assert!(day_selected(window, day)));
+    let late = "마감 오전 9:00 실습 과제 2";
+    harness.until(cx, |window, _| enabled(window, late)).await;
+    harness.read(cx, |window, _| {
+        let page = window.within("page");
+        assert_eq!(
+            page.find_by_label(late).description(),
+            Some("자료구조실습 · 지각 제출 가능")
+        );
+        assert_eq!(
+            page.find_by_label("마감 오후 6:00 보고서").description(),
+            Some(COURSE)
+        );
+    });
+    press_button(&harness, cx, "다음 달").await;
+    harness
+        .until(cx, |window, _| window.try_find(day.to_string()).is_none())
+        .await;
+    press_button(&harness, cx, "오늘로 이동").await;
+    harness
+        .until(cx, |window, _| day_selected(window, day))
+        .await;
     harness.finish(cx).await;
 }
 
@@ -194,7 +310,7 @@ async fn task_countdowns_roll_over_at_korean_midnight_without_reload(cx: &mut Te
         if !shown(window, UPCOMING) {
             return false;
         }
-        let rows = window.within(UPCOMING).find_all_by_role(Role::ListItem);
+        let rows = window.within(UPCOMING_ID).find_all_by_role(Role::ListItem);
         rows.len() == 2
             && rows[0].label().unwrap().ends_with(first)
             && rows[1].label().unwrap().ends_with(second)
@@ -267,7 +383,7 @@ async fn tasks_reload_when_a_sync_finishes(cx: &mut TestAppContext) {
     release.send(()).unwrap();
     harness
         .until(cx, |window, _| {
-            window.try_find(UPCOMING).is_some() && window.try_find("tasks-empty-title").is_none()
+            window.try_find(UPCOMING_ID).is_some() && window.try_find("tasks-empty-title").is_none()
         })
         .await;
     harness.finish(cx).await;

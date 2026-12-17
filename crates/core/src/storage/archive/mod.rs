@@ -12,8 +12,10 @@ mod sources;
 
 use excerpt::{excerpt, without_image_placeholders};
 
-/// The error for a notice id that is not in the archive.
-pub(crate) const NOTICE_MISSING: &str = "보관된 공지를 찾을 수 없습니다.";
+/// The error for a notice id that is not in the archive. The agent CLI
+/// returns it as it is (its exact-JSON test pins it); the desktop words it
+/// with the app's glossary.
+pub const NOTICE_MISSING: &str = "보관된 공지를 찾을 수 없습니다.";
 
 macro_rules! item_columns {
     ($snippet:literal) => {

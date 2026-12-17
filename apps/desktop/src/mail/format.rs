@@ -20,7 +20,7 @@ pub(crate) fn folder_name(folder: &MailFolder) -> String {
     match folder.role {
         Some(Role::Inbox) => "받은편지함".into(),
         Some(Role::Sent) => "보낸편지함".into(),
-        Some(Role::Archive) => "보관함".into(),
+        Some(Role::Archive) => "보관 편지함".into(),
         Some(Role::Flagged) => "중요 편지함".into(),
         _ => leaf(folder).into(),
     }
@@ -57,6 +57,62 @@ pub(crate) fn first_folder(accounts: &[MailAccount]) -> Option<i64> {
     accounts
         .iter()
         .find_map(|account| listed(account).first().map(|folder| folder.id))
+}
+
+/// Whether folder `id` is an account's inbox.
+pub(crate) fn is_inbox(accounts: &[MailAccount], id: i64) -> bool {
+    accounts
+        .iter()
+        .flat_map(|account| &account.folders)
+        .any(|folder| folder.id == id && folder.role == Some(Role::Inbox))
+}
+
+/// Where a new-mail click goes: the first listed inbox, else the folder a
+/// page opens on.
+pub(crate) fn first_inbox(accounts: &[MailAccount]) -> Option<i64> {
+    accounts
+        .iter()
+        .flat_map(listed)
+        .find(|folder| folder.role == Some(Role::Inbox))
+        .map(|folder| folder.id)
+        .or_else(|| first_folder(accounts))
+}
+
+/// The toolbar's last-fetched line: when the account synced longest ago
+/// last fetched its mail, so everything listed is at least that fresh.
+/// `None` until an account has synced.
+pub(crate) fn fetched_line(accounts: &[MailAccount], clock: ClockFormat) -> Option<String> {
+    // Core writes every `synced_at` in one UTC format, so the text order is
+    // the time order.
+    let oldest = accounts
+        .iter()
+        .filter_map(|account| account.synced_at.as_deref())
+        .min()?;
+    Some(fetched_in(
+        oldest,
+        clock,
+        crate::clock::local_now().date(),
+        &TimeZone::system(),
+    ))
+}
+
+fn fetched_in(value: &str, format: ClockFormat, today: Date, zone: &TimeZone) -> String {
+    let Some(local) = clock::local_time(value, zone) else {
+        return format!("마지막 확인 {value}");
+    };
+    let time = clock::time(local.time(), false, format);
+    if local.date() == today {
+        format!("마지막 확인 {time}")
+    } else if local.year() == today.year() {
+        format!("마지막 확인 {}월 {}일 {time}", local.month(), local.day())
+    } else {
+        format!(
+            "마지막 확인 {}년 {}월 {}일",
+            local.year(),
+            local.month(),
+            local.day()
+        )
+    }
 }
 
 /// The service's Korean name.
@@ -139,24 +195,24 @@ pub(crate) fn synced_line(account: &MailAccount, clock: ClockFormat) -> String {
     let service = service(&account.preset);
     match &account.synced_at {
         Some(at) => format!(
-            "{service} · 마지막으로 받은 때 {}",
+            "{service} · 마지막 확인 {}",
             clock::archive_date(Some(at), Some(clock))
         ),
-        None => format!("{service} · 아직 메일을 받지 않았습니다"),
+        None => format!("{service} · 아직 받지 않음"),
     }
 }
 
-/// What a finished 새로고침 says, and the accounts that failed with their
-/// Korean errors.
-pub(crate) fn sync_result(outcome: &SyncOutcome) -> (String, Vec<String>) {
+/// What a finished 새로고침 says, and the accounts that failed, by id,
+/// with their Korean errors.
+pub(crate) fn sync_result(outcome: &SyncOutcome) -> (String, Vec<(i64, String)>) {
     match outcome {
         SyncOutcome::AlreadyRunning => (ALREADY_RUNNING.into(), Vec::new()),
         SyncOutcome::Done { accounts } => {
-            let errors: Vec<String> = accounts
+            let errors: Vec<(i64, String)> = accounts
                 .iter()
                 .filter_map(|account| {
                     let error = account.error.as_ref()?;
-                    Some(format!("{}: {error}", account.address))
+                    Some((account.account_id, format!("{}: {error}", account.address)))
                 })
                 .collect();
             let new: usize = accounts.iter().map(|account| account.new_messages).sum();
@@ -164,7 +220,7 @@ pub(crate) fn sync_result(outcome: &SyncOutcome) -> (String, Vec<String>) {
             let notice = match (finished, new) {
                 (0, _) if !accounts.is_empty() => "메일을 받지 못했습니다.".into(),
                 (_, 0) => "새 메일이 없습니다.".into(),
-                (_, new) => format!("새 메일 {new}통을 받았습니다."),
+                (_, new) => format!("새 메일 {new}통"),
             };
             (notice, errors)
         }
@@ -172,8 +228,7 @@ pub(crate) fn sync_result(outcome: &SyncOutcome) -> (String, Vec<String>) {
 }
 
 /// 새로고침 while another sync, explicit or automatic, already runs.
-pub(crate) const ALREADY_RUNNING: &str =
-    "이미 메일을 받고 있습니다. 잠시 뒤 다시 새로고침해 주세요.";
+pub(crate) const ALREADY_RUNNING: &str = "이미 메일을 받고 있습니다. 잠시 뒤 다시 시도해 주세요.";
 
 #[cfg(test)]
 mod tests {
@@ -215,7 +270,7 @@ mod tests {
         );
         assert_eq!(
             folder_name(&folder(Some(Role::Archive), "A", true)),
-            "보관함"
+            "보관 편지함"
         );
         assert_eq!(
             folder_name(&folder(Some(Role::Flagged), "F", true)),
@@ -287,6 +342,51 @@ mod tests {
     }
 
     #[test]
+    fn the_last_fetched_line_shortens_with_recency() {
+        let seoul = TimeZone::fixed(jiff::tz::Offset::constant(9));
+        let today = jiff::civil::date(2026, 12, 14);
+        let at = |value, clock| fetched_in(value, clock, today, &seoul);
+        assert_eq!(
+            at("2026-12-14T06:12:00.250Z", ClockFormat::Twelve),
+            "마지막 확인 오후 3:12"
+        );
+        assert_eq!(
+            at("2026-12-14T06:12:00Z", ClockFormat::TwentyFour),
+            "마지막 확인 15:12"
+        );
+        assert_eq!(
+            at("2026-12-13T03:00:00Z", ClockFormat::Twelve),
+            "마지막 확인 12월 13일 오후 12:00"
+        );
+        assert_eq!(
+            at("2025-12-31T03:00:00Z", ClockFormat::Twelve),
+            "마지막 확인 2025년 12월 31일"
+        );
+    }
+
+    #[test]
+    fn the_last_fetched_line_follows_the_account_synced_longest_ago() {
+        let account = |id, synced_at: Option<&str>| MailAccount {
+            id,
+            preset: "naver".into(),
+            address: format!("{id}@naver.com"),
+            created_at: String::new(),
+            checked_at: None,
+            synced_at: synced_at.map(Into::into),
+            last_error: None,
+            folders: Vec::new(),
+        };
+        assert_eq!(fetched_line(&[account(1, None)], ClockFormat::Twelve), None);
+        let both = [
+            account(1, Some("2025-12-31T03:00:00Z")),
+            account(2, Some("2025-06-01T03:00:00Z")),
+            account(3, None),
+        ];
+        let line = fetched_line(&both, ClockFormat::Twelve).unwrap();
+        assert!(line.starts_with("마지막 확인 2025년 6월 1일"), "{line}");
+    }
+
+    #[test]
     fn senders_are_shown_by_name() {
         assert_eq!(sender("홍길동 <hong@sogang.ac.kr>"), "홍길동");
         assert_eq!(sender("\"Sogang\" <a@b.kr>"), "Sogang");
@@ -304,7 +404,7 @@ mod tests {
         let done = |accounts| SyncOutcome::Done { accounts };
         assert_eq!(
             sync_result(&done(vec![account_sync("a@naver.com", 3, None)])).0,
-            "새 메일 3통을 받았습니다."
+            "새 메일 3통"
         );
         assert_eq!(
             sync_result(&done(vec![account_sync("a@naver.com", 0, None)])).0,
@@ -314,8 +414,14 @@ mod tests {
             account_sync("a@naver.com", 2, None),
             account_sync("b@gmail.com", 0, Some("Gmail 서버에 연결하지 못했습니다.")),
         ]));
-        assert_eq!(notice, "새 메일 2통을 받았습니다.");
-        assert_eq!(errors, ["b@gmail.com: Gmail 서버에 연결하지 못했습니다."]);
+        assert_eq!(notice, "새 메일 2통");
+        assert_eq!(
+            errors,
+            [(
+                1,
+                "b@gmail.com: Gmail 서버에 연결하지 못했습니다.".to_owned()
+            )]
+        );
         let (notice, errors) =
             sync_result(&done(vec![account_sync("b@gmail.com", 0, Some("실패"))]));
         assert_eq!(notice, "메일을 받지 못했습니다.");

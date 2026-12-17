@@ -507,6 +507,60 @@ async fn interests_list_the_profile_and_terms() {
     assert_eq!(today["recommendations"]["items"], json!([]));
 }
 
+/// The reasons reach the agent as the app words them (D1, #742): field
+/// names stay, the Korean text follows the glossary.
+#[tokio::test]
+async fn a_recommendation_carries_its_reasons() {
+    const SOURCE: &str = "sogang-academic";
+    let fixture = Fixture::new(&[CLI, NOTICES, RECOMMENDATIONS]).await;
+    let app = &fixture.app;
+    let group = with_store(app.store_for_test(), |s| {
+        Ok(s.source(SOURCE)?.definition.group.unwrap())
+    })
+    .unwrap();
+    app.archive().set_group(&group, true).await.unwrap();
+    app.archive().subscribe(SOURCE, true).await.unwrap();
+    let id = with_store(app.store_for_test(), |s| {
+        s.feed_notice_for_test(
+            SOURCE,
+            "551700",
+            "장학금 신청 안내",
+            "장학금 신청 요약",
+            false,
+        )
+    })
+    .unwrap();
+    app.personalization()
+        .save_interest(PersonalInterestInput {
+            id: None,
+            name: "장학금".into(),
+            aliases: Vec::new(),
+            priority: 3,
+            polarity: "positive".into(),
+        })
+        .await
+        .unwrap();
+    let item = app.archive().document(id, None).await.unwrap().item;
+    let today = fixture.data(Command::Today).await;
+    assert_eq!(
+        today["recommendations"],
+        json!({
+            "items": [{
+                "id": id,
+                "title": "장학금 신청 안내",
+                "source": item.source_name,
+                "category": null,
+                "published_at": "2026-11-20",
+                "unread": !item.is_read,
+                "saved": false,
+                "snippet": item.snippet,
+                "reasons": ["관심사 ‘장학금’에 맞는 공지"],
+            }],
+            "has_preferences": true,
+        })
+    );
+}
+
 #[test]
 fn a_long_body_is_cut_at_a_character_boundary() {
     let body = "가".repeat(MAX_BODY / 3 + 1);

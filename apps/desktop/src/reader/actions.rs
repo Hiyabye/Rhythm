@@ -23,7 +23,8 @@ use std::{
     time::Duration,
 };
 
-const PURGE_WARNING: &str = "이 공지를 영구 삭제할까요? 본문, 첨부 자료, AI 결과가 이 기기에서 지워집니다. 학교 사이트에 남아 있어도 다시 가져오지 않습니다.";
+const PURGE_QUESTION: &str = "이 공지를 영구 삭제할까요?";
+const PURGE_DETAIL: &str = "본문, 첨부 자료, AI 분류 결과가 이 기기에서 지워집니다. 학교 사이트에 남아 있어도 다시 받지 않습니다.";
 
 impl NoticeReader {
     /// Reads a revision (`None` is the latest) with its images. `refresh`
@@ -240,7 +241,7 @@ impl NoticeReader {
         }
     }
 
-    /// Opens `revision` as a choice in 보관 이력 does.
+    /// Opens `revision` as a choice in 수정 기록 does.
     #[cfg(test)]
     pub(crate) fn open_revision_for_test(&mut self, revision: i64, cx: &mut Context<Self>) {
         self.load(Some(revision), false, false, cx);
@@ -314,12 +315,12 @@ impl NoticeReader {
 
     /// 다시 내려받기: a resource job, polled once a second until it ends.
     pub(super) fn retry(&mut self, resource: i64, cx: &mut Context<Self>) {
-        if !self.source_on() || self.retrying || self.files.busy {
+        if !self.source_on() || self.retrying.is_some() || self.files.busy {
             return;
         }
         self.error = None;
         // Set now, so a second click before the reply starts no second job.
-        self.retrying = true;
+        self.retrying = Some(resource);
         cx.notify();
         let task = cx
             .global::<Backend>()
@@ -334,7 +335,7 @@ impl NoticeReader {
                     Ok(status) => this.feedback = Some(archive_error(&status.message)),
                     Err(error) => this.error = Some(archive_error(&error)),
                 }
-                this.retrying = running;
+                this.retrying = running.then_some(resource);
                 if !running {
                     this.load(this.revision(), false, false, cx);
                 }
@@ -360,7 +361,7 @@ impl NoticeReader {
                 }
                 let finished = status.is_ok();
                 let _ = this.update(cx, |this, cx| {
-                    this.retrying = false;
+                    this.retrying = None;
                     match status {
                         Ok(status) => {
                             this.feedback = Some(archive_error(&status.message));
@@ -549,7 +550,7 @@ impl NoticeReader {
                     if value {
                         "보관함에 저장했습니다."
                     } else {
-                        "보관함에서 해제했습니다."
+                        "저장을 해제했습니다."
                     }
                     .into(),
                 );
@@ -595,7 +596,14 @@ impl NoticeReader {
         if self.busy || self.detail.is_none() {
             return;
         }
-        let confirmed = dialog::confirm(PURGE_WARNING, "영구 삭제", window, cx);
+        let confirmed = dialog::confirm(
+            PURGE_QUESTION,
+            PURGE_DETAIL,
+            "영구 삭제",
+            dialog::Kind::Destructive,
+            window,
+            cx,
+        );
         cx.spawn(async move |this, cx| {
             // Only 영구 삭제 answers yes.
             if !confirmed.await {
@@ -636,9 +644,9 @@ impl NoticeReader {
             |this, saved: Option<String>, _| {
                 this.feedback = Some(
                     if saved.is_some() {
-                        "피드백을 저장했습니다. 언제든 취소하거나 바꿀 수 있습니다."
+                        "관심 표시를 저장했습니다. 언제든 취소하거나 바꿀 수 있습니다."
                     } else {
-                        "피드백을 취소했습니다."
+                        "관심 표시를 취소했습니다."
                     }
                     .into(),
                 );
@@ -648,7 +656,7 @@ impl NoticeReader {
         );
     }
 
-    /// Keeps the 보관 이력 select in step with the open notice.
+    /// Keeps the 수정 기록 select in step with the open notice.
     pub(super) fn sync_revision_select(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(detail) = self.detail.as_ref().filter(|d| d.revisions.len() > 1) else {
             self.revision_select = None;

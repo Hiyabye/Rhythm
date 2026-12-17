@@ -24,7 +24,9 @@ pub(super) const TEST_SENT: &str =
 pub(super) const TEST_NOT_SENT: &str =
     "시험 알림을 요청하지 못했습니다. Windows 알림 상태를 확인해 주세요.";
 pub(super) const HISTORY_CLEARED: &str = "알림 기록을 비웠습니다.";
-pub(super) const CLEAR_WARNING: &str = "알림 기록을 모두 지울까요? 되돌릴 수 없습니다.\n\n보관한 공지, 알림 설정, 같은 공지를 다시 알리지 않는 정보는 남습니다.";
+pub(super) const CLEAR_QUESTION: &str = "알림 기록을 모두 지울까요?";
+pub(super) const CLEAR_DETAIL: &str =
+    "되돌릴 수 없습니다.\n\n받은 공지, 알림 설정, 같은 공지를 다시 알리지 않는 정보는 남습니다.";
 pub(super) const SYNC_HINT: &str = "앱이 켜져 있을 때 사이버캠퍼스의 새 공지와 과제를 확인합니다. 기본 간격은 전원 모드를 따릅니다(절전 60분, 균형 30분, 성능 15분). 학교 공지는 이 설정과 관계없이 30분마다 받습니다.";
 pub(super) const HISTORY_HINT: &str =
     "기록은 이 기기에만 남습니다. 보낸 알림이 실제로 표시됐는지는 알 수 없습니다.";
@@ -47,7 +49,7 @@ pub(super) const INTERVALS: [(u32, &str); 7] = [
 
 pub(super) const SENSITIVITIES: [(NotificationSensitivity, &str); 3] = [
     (NotificationSensitivity::Important, "중요한 공지만"),
-    (NotificationSensitivity::Interested, "관심 분야 공지"),
+    (NotificationSensitivity::Interested, "관심사에 맞는 공지"),
     (NotificationSensitivity::All, "모든 새 공지와 변경"),
 ];
 
@@ -98,13 +100,13 @@ pub(super) fn status_label(status: Status, windows: bool) -> &'static str {
 pub(super) fn status_detail(status: Status, windows: bool) -> Option<&'static str> {
     match (status, windows) {
         (Status::Denied, true) => {
-            Some("Windows 설정 → 시스템 → 알림에서 Rhythm을 허용한 뒤 새로고침하세요.")
+            Some("Windows 설정 → 시스템 → 알림에서 Rhythm을 허용한 뒤 다시 확인을 눌러 주세요.")
         }
         (Status::Denied, false) => {
-            Some("시스템 설정의 알림에서 Rhythm을 허용한 뒤 새로고침하세요.")
+            Some("시스템 설정의 알림에서 Rhythm을 허용한 뒤 다시 확인을 눌러 주세요.")
         }
         (Status::Unavailable, true) => {
-            Some("Windows 알림 상태를 확인할 수 없습니다. Windows 알림 설정을 확인하세요.")
+            Some("Windows 알림 상태를 확인할 수 없습니다. Windows 알림 설정을 확인해 주세요.")
         }
         (Status::Unavailable, false) => Some("이 환경에서는 권한을 확인할 수 없습니다."),
         (Status::Unknown, _) => Some("운영체제가 상태를 알려 주지 않았습니다."),
@@ -181,7 +183,7 @@ pub(super) fn history_label(item: &ProactiveHistoryItem) -> String {
         ProactiveEventState::Attempted => "보냄 · 표시 여부 모름",
         ProactiveEventState::Deferred => "나중에 보냄",
         ProactiveEventState::Delivered => "알림을 열었음",
-        ProactiveEventState::Suppressed => "기준 미달",
+        ProactiveEventState::Suppressed => "조건에 맞지 않음",
         ProactiveEventState::Failed => "실패",
     };
     format!("{kind} · {state}")

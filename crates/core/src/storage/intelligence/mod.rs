@@ -174,16 +174,16 @@ pub(super) fn decode_vector(dim: Option<i64>, bytes: &[u8]) -> Result<Vec<f32>, 
     let Some(dim) = dim else {
         return match rhythm_feed::vector::decode(bytes) {
             Ok(mut vectors) if vectors.len() == 1 => Ok(vectors.remove(0)),
-            _ => Err("저장된 임베딩이 완전하지 않습니다.".into()),
+            _ => Err("저장된 AI 분류 자료가 완전하지 않습니다.".into()),
         };
     };
     decode_embedding(dim, bytes)
 }
 pub(super) fn decode_embedding(dim: i64, bytes: &[u8]) -> Result<Vec<f32>, String> {
-    let dim =
-        usize::try_from(dim).map_err(|_| "저장된 임베딩 크기가 올바르지 않습니다.".to_string())?;
+    let dim = usize::try_from(dim)
+        .map_err(|_| "저장된 AI 분류 자료의 크기가 올바르지 않습니다.".to_string())?;
     if dim == 0 || dim > MAX_EMBEDDING_DIM || bytes.len() != dim * 4 {
-        return Err("저장된 임베딩이 완전하지 않습니다.".into());
+        return Err("저장된 AI 분류 자료가 완전하지 않습니다.".into());
     }
     let vector = bytes
         .as_chunks::<4>()
@@ -192,7 +192,7 @@ pub(super) fn decode_embedding(dim: i64, bytes: &[u8]) -> Result<Vec<f32>, Strin
         .map(|chunk| f32::from_le_bytes(*chunk))
         .collect::<Vec<_>>();
     if vector.iter().any(|value| !value.is_finite()) {
-        return Err("저장된 임베딩 값이 올바르지 않습니다.".into());
+        return Err("저장된 AI 분류 자료의 값이 올바르지 않습니다.".into());
     }
     Ok(vector)
 }
@@ -323,7 +323,7 @@ impl Store {
             || vector.len() > MAX_EMBEDDING_DIM
             || vector.iter().any(|value| !value.is_finite())
         {
-            return Err("임베딩 값을 저장할 수 없습니다.".into());
+            return Err("AI 분류 자료를 저장할 수 없습니다.".into());
         }
         let mut bytes = Vec::with_capacity(vector.len() * 4);
         for value in vector {

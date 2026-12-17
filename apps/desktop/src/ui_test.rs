@@ -94,6 +94,9 @@ pub(crate) struct Start<'a> {
     pub(crate) cache_update: bool,
     /// Day from a reminder click before GPUI subscribes to core events.
     pub(crate) reminder_before_listening: Option<&'a str>,
+    /// An eClass login in core's in-memory credential store (never the OS
+    /// one), saved after the extensions are on.
+    pub(crate) cybercampus_login: bool,
 }
 
 impl Default for Start<'_> {
@@ -107,6 +110,7 @@ impl Default for Start<'_> {
             updater: None,
             cache_update: false,
             reminder_before_listening: None,
+            cybercampus_login: false,
         }
     }
 }
@@ -189,6 +193,21 @@ impl Harness {
         }
     }
 
+    /// Runs `main.rs`'s UI setup with no main window, as a hidden start (at
+    /// login, or `--hidden`) does. [`Hidden::show`] takes the window a later
+    /// request opens.
+    pub(crate) fn open_hidden(cx: &mut TestAppContext, start: Start<'_>) -> Hidden {
+        let (profile, backend, commands) = test_profile(&start, true);
+        cx.executor().allow_parking();
+        let (app, runtime) = (backend.app.clone(), backend.runtime.clone());
+        cx.update(|cx| init_ui(backend, commands, cx));
+        Hidden {
+            app,
+            runtime,
+            profile,
+        }
+    }
+
     async fn wait_for_snapshot(&self, cx: &mut TestAppContext) {
         let view = self.view.clone();
         self.until(cx, move |_, cx| {
@@ -249,7 +268,7 @@ impl Harness {
     /// stay queryable while the exit animation plays on GPUI's test clock,
     /// so a button sharing its label with the page would be ambiguous.
     pub(crate) async fn until_dialog_closed(&self, cx: &mut TestAppContext) {
-        self.until(cx, |window, _| window.try_find("confirm-message").is_none())
+        self.until(cx, |window, _| window.try_find("confirm-title").is_none())
             .await;
     }
 
@@ -318,6 +337,37 @@ impl Harness {
             Arc::strong_count(&app) == 2 && Arc::strong_count(&runtime) == 2
         })
         .await;
+    }
+}
+
+/// The UI set up with no main window ([`Harness::open_hidden`]).
+pub(crate) struct Hidden {
+    app: Arc<Rhythm>,
+    runtime: Arc<Runtime>,
+    profile: Profile,
+}
+
+impl Hidden {
+    /// Runs `open` and takes the main window it opens, once its settings
+    /// have loaded.
+    pub(crate) async fn show(
+        self,
+        cx: &mut TestAppContext,
+        open: impl FnOnce(&mut App),
+    ) -> Harness {
+        cx.update(open);
+        cx.run_until_parked();
+        let (window, view) = cx.update(|cx| window::main_window(cx));
+        let harness = Harness {
+            window,
+            view,
+            app: self.app,
+            runtime: self.runtime,
+            gpui: cx.to_async(),
+            _profile: self.profile,
+        };
+        harness.wait_for_snapshot(cx).await;
+        harness
     }
 }
 
@@ -415,11 +465,13 @@ fn init_ui(backend: Backend, commands: shell::Commands, cx: &mut App) {
     a11y::init(cx);
     reader::init(cx);
     crate::preview::init(cx);
+    crate::menu::install(cx);
     fonts::register(cx);
     theme::set("light".into(), cx);
     shell::serve(commands, cx);
     shell::forward_events(backend.app.events(), cx);
     cx.set_global(backend);
+    crate::menu::load(cx);
 }
 
 /// Waits until `done` holds, running GPUI's tasks in between; fails with
@@ -463,6 +515,10 @@ async fn prepare(app: &Rhythm, start: &Start<'_>, onboarded: bool) -> Result<(),
     }
     for id in start.extensions {
         app.settings().set_extension(id, true).await?;
+    }
+    if start.cybercampus_login {
+        app.cybercampus()
+            .save_login_for_test("20260001", "test-password")?;
     }
     if start.notices.is_empty() && start.seed.is_none() {
         return Ok(());
@@ -581,6 +637,20 @@ fn open_page(window: &mut Window, label: &str, cx: &mut App) {
     click_on(window, &target, cx);
 }
 
+/// Opens 검색 the way the sidebar does: Return in its 검색 field.
+fn open_search(window: &mut Window, cx: &mut App) {
+    open_page(window, crate::window::SEARCH_FIELD, cx);
+    window.press("enter", cx);
+}
+
+/// Whether the sidebar's 검색 field has keyboard focus.
+fn sidebar_search_focused(harness: &Harness, window: &mut Window, cx: &mut App) -> bool {
+    harness
+        .view
+        .upgrade()
+        .is_some_and(|view| view.read(cx).sidebar_search_focus(cx).is_focused(window))
+}
+
 fn click_on(window: &mut Window, target: &ElementSnapshot, cx: &mut App) {
     assert!(target.visible(), "{:?} is visible", target.label());
     let at = target.bounds().center();
@@ -657,6 +727,7 @@ mod previews;
 mod settings;
 mod settings_failures;
 mod setup;
+mod shortcuts;
 mod sidebar;
 mod studium;
 mod trash;

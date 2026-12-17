@@ -44,6 +44,12 @@ pub(crate) fn last_offset(total: u64) -> u32 {
     u32::try_from(last).unwrap_or(u32::MAX)
 }
 
+/// `text` with each run of whitespace, line breaks included, as one space
+/// and none at the ends: a search snippet comes with the body's line breaks.
+pub(crate) fn collapse_whitespace(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 /// The byte ranges of `text` that match a search term, case-insensitively.
 /// The leftmost match wins and, at one position,
 /// the longest term, so `컴` never marks only the start of `컴퓨터`.
@@ -167,21 +173,53 @@ pub(crate) fn heading(page: Page, query: &str) -> &'static str {
         Page::Bookmark => "저장한 공지",
         Page::Opportunities => "기회 공지",
         _ if !query.is_empty() => "검색 결과",
-        _ => "보관된 공지",
+        _ => "받은 공지",
     }
 }
 
-/// The empty list's title and explanation; `filtered` when a search term or
-/// filter narrowed the list.
+/// The search field's placeholder: where it looks, and that the query
+/// stays on this device.
+pub(crate) const SEARCH_PLACEHOLDER: &str = "제목과 본문에서 검색 · 이 기기 안에서만 찾습니다";
+
+/// The explanation behind a list page title's ⓘ (DESIGN.md's Title-Only
+/// Rule); the 기회 page keeps its deadline caveat visible
+/// ([`OPPORTUNITIES_CAVEAT`]).
+pub(crate) fn page_hint(page: Page) -> Option<&'static str> {
+    match page {
+        Page::Search => Some(
+            "한국어 일부 단어, 영문, 숫자를 검색할 수 있습니다. 띄어 쓴 검색어는 모두 포함된 공지를 찾습니다. 검색어는 외부로 보내지 않습니다.",
+        ),
+        Page::Opportunities => Some(
+            "AI가 공모전·대회, 인턴·채용, 교육·프로그램, 행사·활동으로 분류한 공지를 마감이 가까운 순서로 보여 줍니다. 마감을 찾지 못한 공지는 그 뒤에 최신순으로 표시합니다.",
+        ),
+        Page::Trash => Some(
+            "휴지통의 공지는 직접 비우기 전까지 이 기기에 남습니다. 목록, 검색, 추천, 알림에는 나타나지 않습니다. 영구 삭제한 공지는 학교 사이트에 남아 있어도 다시 받지 않습니다.",
+        ),
+        _ => None,
+    }
+}
+
+/// The 기회 page's one visible line: its order rests on found dates.
+pub(crate) const OPPORTUNITIES_CAVEAT: &str =
+    "마감은 본문에서 찾은 날짜라 틀릴 수 있으니 원문에서 확인하세요.";
+
+/// The empty list's title and line; `filtered` when a search term or
+/// filter narrowed the list. `all_terms` when a query of several words
+/// alone narrowed it: then the line says that every word must occur.
 pub(crate) fn empty_text(
     page: Page,
     filtered: bool,
+    all_terms: bool,
     include_closed: bool,
 ) -> (&'static str, &'static str) {
     if filtered {
         return (
             "조건에 맞는 공지가 없습니다",
-            "검색어나 필터를 바꿔 보세요. 보관한 공지만 검색하므로 인터넷 연결은 필요하지 않습니다.",
+            if all_terms {
+                "띄어 쓴 검색어는 모두 포함된 공지만 찾습니다."
+            } else {
+                "검색어나 필터를 바꿔 보세요."
+            },
         );
     }
     match page {
@@ -202,8 +240,8 @@ pub(crate) fn empty_text(
             "공모전·대회, 인턴·채용, 교육·프로그램, 행사·활동으로 분류된 공지가 여기에 모입니다. 마감이 지난 공지는 마감 지난 공지도 보기를 켜면 볼 수 있습니다.",
         ),
         _ => (
-            "아직 보관된 공지가 없습니다",
-            "설정에서 정보원을 구독하고 공개된 공지를 가져오세요. 보관한 본문은 오프라인에서도 읽을 수 있습니다.",
+            "아직 받은 공지가 없습니다",
+            "받아 볼 게시판을 고르면 공지가 여기에 모입니다. 받은 본문은 오프라인에서도 읽을 수 있습니다.",
         ),
     }
 }
@@ -226,7 +264,7 @@ pub(crate) fn count(value: u64) -> String {
 pub(crate) fn read_state(is_read: bool, hidden_unread: usize) -> String {
     let state = if is_read { "읽음" } else { "읽지 않음" };
     if hidden_unread > 0 {
-        format!("{state}, 접힌 같은 공지 {hidden_unread}건 읽지 않음")
+        format!("{state}, 접힌 같은 공지 {hidden_unread}개 읽지 않음")
     } else {
         state.to_owned()
     }
@@ -237,10 +275,22 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_snippets_whitespace_collapses_to_single_spaces() {
+        assert_eq!(
+            collapse_whitespace(
+                "  1. 발표 일정\n예선 발표:\t12월 1일\r\n\n3.  유의 사항 \u{3000}팀 "
+            ),
+            "1. 발표 일정 예선 발표: 12월 1일 3. 유의 사항 팀"
+        );
+        assert_eq!(collapse_whitespace(" \n\t "), "");
+        assert_eq!(collapse_whitespace("장학금 신청"), "장학금 신청");
+    }
+
+    #[test]
     fn read_state_names_the_dot_and_hidden_copies() {
         assert_eq!(read_state(true, 0), "읽음");
         assert_eq!(read_state(false, 0), "읽지 않음");
-        assert_eq!(read_state(true, 2), "읽음, 접힌 같은 공지 2건 읽지 않음");
+        assert_eq!(read_state(true, 2), "읽음, 접힌 같은 공지 2개 읽지 않음");
     }
 
     fn at(day: &str, time: Option<&str>, closed: bool) -> ItemDeadline {

@@ -1,4 +1,4 @@
-//! 개인화 (#351) includes 프로필, 관심 분야 (the 추천 주제 picker in
+//! 관심사 (#351) includes 프로필, 관심사 (the 추천 관심사 picker in
 //! `interest_picker.rs`, the 관심 and 관심 없음 chips with their quick-add
 //! fields, and 학습됨), 행동으로 배우기 and 개인화 초기화. A
 //! [`PersonalizationPane`] loads on its own.
@@ -20,8 +20,8 @@ use gpui_kit::{
 use model::{
     aliases_invalid, clears_quick_add, closes_editor, confirm_failed, delete_warning,
     interest_input, parse_aliases, same_profile, within, ALIAS_PLACEHOLDER, DEFAULT_PRIORITY,
-    DIRECTIONS, MAX_ALIAS_FIELD, MAX_TERM, NEGATIVE, POSITIVE, PROFILE_FIELDS, RESET_WARNING,
-    SAVED,
+    DIRECTIONS, MAX_ALIAS_FIELD, MAX_TERM, NEGATIVE, POSITIVE, PROFILE_FIELDS, RESET_DETAIL,
+    RESET_QUESTION, SAVED,
 };
 use rhythm_core::storage::personalization::{
     PersonalInterest, PersonalInterestInput, PersonalizationProfile, PersonalizationSnapshot,
@@ -84,7 +84,7 @@ pub(crate) struct PersonalizationPane {
     /// Bumped by opening the editor and by every edit in it.
     revision: u64,
     entering: Entering,
-    /// The chips (their editor's trigger), 관심 분야's heading and
+    /// The chips (their editor's trigger), 관심사's heading and
     /// 초기화: focus goes back to the chip whose editor saved, to the
     /// heading when the chip was deleted, and stays on 초기화 after a
     /// reset, never in a 「+ 추가」 field.
@@ -458,7 +458,15 @@ impl PersonalizationPane {
         let Some(interest) = self.interest(id) else {
             return;
         };
-        let answer = dialog::confirm_with_error(&delete_warning(interest), "삭제", window, cx);
+        let (question, detail) = delete_warning(interest);
+        let answer = dialog::confirm_with_error(
+            &question,
+            detail,
+            "삭제",
+            dialog::Kind::Destructive,
+            window,
+            cx,
+        );
         self.confirming = true;
         cx.notify();
         cx.spawn_in(window, async move |this, cx| {
@@ -502,7 +510,14 @@ impl PersonalizationPane {
     /// After the confirmation, the reset; then the
     /// drafts clear, the editor closes and the profile fields refill.
     fn reset(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let answer = dialog::confirm_with_error(RESET_WARNING, "초기화", window, cx);
+        let answer = dialog::confirm_with_error(
+            RESET_QUESTION,
+            RESET_DETAIL,
+            "초기화",
+            dialog::Kind::Destructive,
+            window,
+            cx,
+        );
         cx.spawn_in(window, async move |this, cx| {
             let answer = answer.await;
             let _ = this.update_in(cx, |this, window, cx| {

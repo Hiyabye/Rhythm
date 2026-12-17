@@ -279,9 +279,50 @@ pub(super) fn stale(source: &str, now: Timestamp) -> bool {
     })
 }
 
+/// The one freshness line for a source time: how long ago the seat server
+/// stamped it (`방금 전 기준`, `2분 전 기준`, `3시간 전 기준`), marked
+/// 오래된 정보 once it is `stale`; a time over a minute ahead says the PC
+/// clock disagrees. The absolute time goes in the tooltip and the name
+/// ([`seoul_clock`]).
+pub(super) fn freshness(source: &str, now: Timestamp) -> String {
+    let Ok(at) = source.parse::<Timestamp>() else {
+        return "오래된 정보 · 기준 시각 확인 안 됨".into();
+    };
+    let age = now.as_millisecond() - at.as_millisecond();
+    if age < -60_000 {
+        return "PC 시계와 맞지 않는 정보".into();
+    }
+    let seconds = age.max(0) / 1000;
+    let line = match seconds {
+        ..60 => "방금 전 기준".into(),
+        60..3_600 => format!("{}분 전 기준", seconds / 60),
+        3_600..86_400 => format!("{}시간 전 기준", seconds / 3_600),
+        _ => format!("{}일 전 기준", seconds / 86_400),
+    };
+    if stale(source, now) {
+        format!("오래된 정보 · {line}")
+    } else {
+        line
+    }
+}
+
+/// The freshness line's tooltip and the end of its name: the source time in
+/// Korean time, `12. 15. 오후 3:55:37 한국시간`, or 확인할 수 없음.
+pub(super) fn seoul_clock(value: Option<&str>, format: ClockFormat) -> String {
+    let Some(at) = value.and_then(|at| at.parse::<Timestamp>().ok()) else {
+        return "확인할 수 없음".into();
+    };
+    let seoul = clock::KST.to_datetime(at);
+    format!(
+        "{} {} 한국시간",
+        seoul.strftime("%-m. %-d."),
+        clock::time(seoul.time(), true, format)
+    )
+}
+
 pub(super) fn seoul_time(value: Option<&str>, format: ClockFormat) -> String {
     let Some(at) = value.and_then(|at| at.parse::<Timestamp>().ok()) else {
-        return "확인 불가".into();
+        return "확인할 수 없음".into();
     };
     let seoul = clock::KST.to_datetime(at);
     format!(
@@ -308,11 +349,11 @@ pub(super) fn studium_state_label(value: Option<&RoomState>) -> String {
                 format!("빈 좌석 {}석", remaining())
             }
         }
-        Some(RoomStatus::CountOnly) => format!("빈 좌석 {}석 · 번호 확인 불가", remaining()),
+        Some(RoomStatus::CountOnly) => format!("빈 좌석 {}석 · 번호 확인 안 됨", remaining()),
         Some(RoomStatus::Loading) => "확인 중".into(),
         Some(RoomStatus::Failed) => "확인 실패".into(),
         Some(RoomStatus::Cancelled) => "확인 취소됨".into(),
-        None | Some(RoomStatus::NotChecked) => "아직 확인하지 않았습니다".into(),
+        None | Some(RoomStatus::NotChecked) => "아직 확인하지 않음".into(),
     }
 }
 
@@ -357,7 +398,7 @@ pub(super) fn cycle_status(value: &Snapshot, notice: &str) -> String {
         (RoomStatus::CountOnly, "수만 확인"),
         (RoomStatus::Failed, "확인 실패"),
         (RoomStatus::Cancelled, "확인 취소"),
-        (RoomStatus::NotChecked, "미조회"),
+        (RoomStatus::NotChecked, "아직 확인하지 않음"),
     ]
     .into_iter()
     .filter_map(|(status, label)| {
@@ -404,7 +445,7 @@ pub(super) fn favorite_availability(
         return "선호 좌석을 저장하면 확인된 빈 번호를 ★로 강조합니다.".into();
     }
     let Some(data) = result else {
-        return "현재 조회로 선호 좌석의 빈자리 여부를 확인하지 못했습니다.".into();
+        return "이번 확인에서 선호 좌석의 빈자리 여부를 알지 못했습니다.".into();
     };
     let Some(numbers) = &data.seat_numbers else {
         return "번호를 확인하지 못해 선호 좌석의 빈자리 여부를 알 수 없습니다.".into();
@@ -420,11 +461,11 @@ pub(super) fn favorite_availability(
         } else {
             format!("{}번", join_numbers(&available))
         };
-        format!("이전 조회 기준 빈 선호 좌석: {label}. 현재 빈자리 여부는 확인되지 않았습니다.")
+        format!("이전 확인 기준 빈 선호 좌석: {label}. 현재 빈자리 여부는 확인되지 않았습니다.")
     } else if available.is_empty() {
-        "이번 조회에서 빈 선호 좌석이 없습니다.".into()
+        "이번 확인에서 빈 선호 좌석이 없습니다.".into()
     } else {
-        format!("이번 조회에서 빈 선호 좌석: {}번", join_numbers(&available))
+        format!("이번 확인에서 빈 선호 좌석: {}번", join_numbers(&available))
     }
 }
 
@@ -434,7 +475,7 @@ pub(super) fn seat_number_line(
     search: Search,
 ) -> (String, Option<usize>) {
     let Some(numbers) = &data.seat_numbers else {
-        return ("확인 불가 · 빈 좌석 수만 확인됨".into(), None);
+        return ("확인할 수 없음 · 빈 좌석 수만 확인됨".into(), None);
     };
     if search == Search::Invalid {
         return ("검색 번호를 확인해 주세요.".into(), None);

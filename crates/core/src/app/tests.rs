@@ -772,6 +772,88 @@ async fn studium_opens_only_while_its_extension_is_on_and_keeps_its_settings() {
     app.shutdown().await;
 }
 
+/// The mini window's 자동 확인 switch runs the page's session: on is an
+/// explicit start (refused while Studium is off), off pauses it, and turning
+/// Studium off and on again never resumes it.
+#[tokio::test]
+async fn the_mini_automatic_switch_runs_the_pages_session_while_studium_is_on() {
+    use crate::archive::network::Access;
+    let requests = Arc::new(AtomicUsize::new(0));
+    // Fails each request at once, which leaves the session waiting for its
+    // next interval (only refusals and rate limits stop it).
+    let network = TestNetwork::new({
+        let requests = requests.clone();
+        move |request| {
+            assert_eq!(request.access, Access::Studium);
+            requests.fetch_add(1, Ordering::AcqRel);
+            Box::pin(async {
+                Err("테스트에서는 네트워크를 쓰지 않습니다.".into())
+            })
+        }
+    });
+    let directory = tempfile::tempdir().unwrap();
+    let app = App::open_in_dir_with_network(
+        directory.path().join("data"),
+        &directory.path().join("resources"),
+        config(),
+        network,
+    )
+    .unwrap();
+    app.feed.postpone();
+    let off = |error: String| assert_eq!(error, "열람실 확장 기능이 꺼져 있습니다.");
+    async fn active(app: &App) -> bool {
+        app.studium().snapshot().await.unwrap().automatic.active
+    }
+
+    // Off: switching on is refused and sends nothing; switching off is not.
+    off(app.studium_mini().set_automatic(true).await.unwrap_err());
+    app.studium_mini().set_automatic(false).await.unwrap();
+    assert_eq!(requests.load(Ordering::Acquire), 0);
+
+    app.settings().set_extension(STUDIUM, true).await.unwrap();
+    assert!(!active(&app).await);
+    let on = app.studium_mini().set_automatic(true).await.unwrap();
+    assert!(on.automatic.active);
+    assert!(active(&app).await, "the page reads the same session");
+    // Switching on checks at once, as the page's 자동 확인 시작 does.
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while requests.load(Ordering::Acquire) == 0 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the session's first check sent a request");
+    let paused = app.studium_mini().set_automatic(false).await.unwrap();
+    assert!(!paused.automatic.active);
+    assert!(!active(&app).await);
+
+    // Turning Studium off ends a running session; on again does not resume it.
+    assert!(
+        app.studium_mini()
+            .set_automatic(true)
+            .await
+            .unwrap()
+            .automatic
+            .active
+    );
+    app.settings().set_extension(STUDIUM, false).await.unwrap();
+    off(app.studium_mini().snapshot().await.unwrap_err());
+    off(app.studium_mini().set_automatic(true).await.unwrap_err());
+    app.settings().set_extension(STUDIUM, true).await.unwrap();
+    let sent = requests.load(Ordering::Acquire);
+    assert!(
+        !app.studium_mini()
+            .snapshot()
+            .await
+            .unwrap()
+            .automatic
+            .active
+    );
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(requests.load(Ordering::Acquire), sent);
+    app.shutdown().await;
+}
+
 #[tokio::test]
 async fn a_running_seat_check_refuses_new_targets_and_is_cancelled_by_its_id() {
     use crate::studium::{
@@ -1222,6 +1304,31 @@ async fn the_feed_and_scheduler_loops_run_only_while_their_extensions_are_on() {
     assert!(!app.proactive.running());
 }
 
+/// Before `App::start` nothing runs the scheduler, not even the end of a
+/// backup's maintenance or the resume after a cancelled one (#774).
+#[tokio::test]
+async fn maintenance_does_not_start_the_scheduler_before_the_app_starts() {
+    let directory = tempfile::tempdir().unwrap();
+    let app = open(directory.path()).unwrap();
+    app.settings()
+        .set_extension(crate::extensions::PROACTIVE, true)
+        .await
+        .unwrap();
+    assert!(!app.proactive.running());
+    drop(app.exclusive_maintenance().await.unwrap());
+    assert!(!app.proactive.running(), "started by the maintenance guard");
+    tokio::time::timeout(
+        Duration::from_secs(5),
+        app.proactive.clone().resume_after_quiesce(),
+    )
+    .await
+    .expect("nothing to wait for");
+    assert!(!app.proactive.running(), "started by the resume step");
+    app.start(None);
+    assert!(app.proactive.running());
+    app.shutdown().await;
+}
+
 /// A maintenance call dropped before it quiesced the scheduler still runs
 /// its resume step, which must not wait for a loop nobody asked to stop.
 #[tokio::test]
@@ -1396,6 +1503,80 @@ async fn proactive_opens_only_while_its_extension_is_on_and_keeps_lifecycle_sett
     let app = open(directory.path()).unwrap();
     let reopened = app.proactive().snapshot().await.unwrap();
     assert!(reopened.settings.notifications_enabled && !reopened.settings.launch_at_login);
+    app.shutdown().await;
+}
+
+#[tokio::test]
+async fn source_check_interval_follows_the_scheduler_and_the_sources_task() {
+    use crate::{extensions::PROACTIVE, storage::proactive::ProactiveTaskInput};
+    let directory = tempfile::tempdir().unwrap();
+    let app = open(directory.path()).unwrap();
+    let proactive = app.proactive();
+    assert_eq!(
+        proactive
+            .source_check_interval("cybercampus")
+            .await
+            .unwrap_err(),
+        "알림·백그라운드 확장 기능이 꺼져 있습니다."
+    );
+    app.settings().set_extension(PROACTIVE, true).await.unwrap();
+    let save_task = |enabled| {
+        crate::storage::with_store(&app.store, |s| {
+            s.proactive_save_task(&ProactiveTaskInput {
+                task_id: "source:cybercampus".into(),
+                interval_minutes: 60,
+                enabled,
+            })
+            .map(|_| ())
+        })
+        .unwrap()
+    };
+    save_task(true);
+    // The scheduler is off on a new profile.
+    assert_eq!(
+        proactive
+            .source_check_interval("cybercampus")
+            .await
+            .unwrap(),
+        None
+    );
+    let mut settings = crate::storage::with_store(&app.store, |s| s.proactive_settings()).unwrap();
+    settings.scheduler_enabled = true;
+    proactive.save(settings.clone()).await.unwrap();
+    assert_eq!(
+        proactive
+            .source_check_interval("cybercampus")
+            .await
+            .unwrap(),
+        Some(60)
+    );
+    // Another source has no task.
+    assert_eq!(
+        proactive
+            .source_check_interval("sogang-academic")
+            .await
+            .unwrap(),
+        None
+    );
+    settings.scheduler_paused = true;
+    proactive.save(settings.clone()).await.unwrap();
+    assert_eq!(
+        proactive
+            .source_check_interval("cybercampus")
+            .await
+            .unwrap(),
+        None
+    );
+    settings.scheduler_paused = false;
+    proactive.save(settings).await.unwrap();
+    save_task(false);
+    assert_eq!(
+        proactive
+            .source_check_interval("cybercampus")
+            .await
+            .unwrap(),
+        None
+    );
     app.shutdown().await;
 }
 

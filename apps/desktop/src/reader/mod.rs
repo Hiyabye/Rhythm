@@ -19,8 +19,8 @@ use crate::{
     a11y, calendar::TodoPrefill, clock::ClockFormat, nav::Link, sidebar, window::MainWindow,
 };
 pub(crate) use format::{
-    archive_error, archive_size, notice_date_kind, notice_date_mark, notice_date_span,
-    notice_date_time, tenths,
+    archive_error, archive_size, is_maintenance, notice_date_kind, notice_date_mark,
+    notice_date_span, notice_date_time, tenths, MAINTENANCE_RETRY, MAINTENANCE_WAIT,
 };
 use gpui_kit::{
     component::{searchable_list::SearchableListItem, select::SelectState},
@@ -93,7 +93,7 @@ pub(crate) struct ImageReadGate {
 #[cfg(test)]
 impl Global for ImageReadGate {}
 
-/// One version in 보관 이력.
+/// One version in 수정 기록.
 #[derive(Clone, PartialEq)]
 struct RevisionItem {
     id: i64,
@@ -112,7 +112,7 @@ impl SearchableListItem for RevisionItem {
     }
 }
 
-/// The 보관 이력 select, made again when its versions, their wording or the
+/// The 수정 기록 select, made again when its versions, their wording or the
 /// open one change.
 struct RevisionSelect {
     items: Vec<RevisionItem>,
@@ -139,7 +139,7 @@ pub(crate) struct NoticeReader {
     /// Local files found missing or damaged, kept until they read again or
     /// are shown in the file manager.
     file_errors: HashMap<i64, String>,
-    /// Files whose 무결성 정보 (the SHA-256) is open.
+    /// Files whose 파일 확인 정보 (the SHA-256) is open.
     hashes_shown: HashSet<i64>,
     /// The extensions that are on, which decide whether this notice's source
     /// may fetch anything.
@@ -153,8 +153,9 @@ pub(crate) struct NoticeReader {
     files: Fetch,
     /// The school's text differed from the feed's when the body came.
     revised: bool,
-    /// A 다시 내려받기 job is running.
-    retrying: bool,
+    /// The resource whose 다시 내려받기 job is running. One job runs at a
+    /// time, so every row's button waits, but only this row says so.
+    retrying: Option<i64>,
     /// A write of the header's controls is running; they wait for it.
     busy: bool,
     /// 관심 있어요 (`interested`) or 관심 없어요 (`not_interested`).
@@ -236,7 +237,7 @@ impl NoticeReader {
             body: Fetch::default(),
             files: Fetch::default(),
             revised: false,
-            retrying: false,
+            retrying: None,
             busy: false,
             interest: None,
             interest_writes: 0,

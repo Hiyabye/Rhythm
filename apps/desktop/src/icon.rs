@@ -26,6 +26,8 @@ pub(crate) enum Name {
     Attachment,
     /// A move inside the app (→).
     Arrow,
+    /// Back to where the user came from (←), the readers' way to their list.
+    Back,
     /// A control that leaves the app for the browser or the file manager (↗).
     External,
     Bell,
@@ -43,6 +45,12 @@ pub(crate) enum Name {
     Warning,
     /// The disclosure marker for collapsible sections.
     DisclosureClosed,
+    /// 일반 settings: two sliders.
+    Sliders,
+    /// 사이버캠퍼스: a mortarboard.
+    Campus,
+    /// 열람실: a chair.
+    Seat,
 }
 
 impl Name {
@@ -62,6 +70,7 @@ impl Name {
             Self::Mail => "M3 5h18v14H3V5Zm0 1 9 7 9-7",
             Self::Attachment => "m20 11-8.5 8.5a5 5 0 0 1-7-7L13 4a3.3 3.3 0 0 1 4.7 4.7l-8.5 8.5a1.7 1.7 0 0 1-2.4-2.4L14.5 7",
             Self::Arrow => "M4 12h16m-6-6 6 6-6 6",
+            Self::Back => "M20 12H4m6-6-6 6 6 6",
             Self::External => "M7 17 17 7M9 7h8v8",
             Self::Bell => "M6 16v-5a6 6 0 0 1 12 0v5l2 2H4l2-2Zm4 4h4",
             Self::Plus => "M12 5v14M5 12h14",
@@ -77,6 +86,9 @@ impl Name {
             Self::Terminal => "M3 4h18v16H3V4Zm4 5 3 3-3 3m5 0h5",
             Self::Warning => "M12 4 2.5 20h19L12 4Zm0 6v4.5m0 3v.1",
             Self::DisclosureClosed => "m9 6 6 6-6 6",
+            Self::Sliders => "M4 7h10m4 0h2M14 7a2 2 0 1 0 4 0 2 2 0 1 0-4 0M4 17h2m4 0h10M6 17a2 2 0 1 0 4 0 2 2 0 1 0-4 0",
+            Self::Campus => "M2 9l10-5 10 5-10 5L2 9Zm4 2v5c0 1.5 2.7 3 6 3s6-1.5 6-3v-5m4-2v6",
+            Self::Seat => "M7 4h10v8H7V4Zm-2 8h14v3H5v-3Zm2 3v5m10-5v5",
         }
     }
 }

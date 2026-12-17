@@ -37,7 +37,7 @@ pub(super) async fn fetch<T: Transport>(
         // Apply robots to every hop before any request, not only the original URL.
         // Origin equality also prevents sending validators to another source host.
         if !policy.permits(&target) {
-            return Err("학교의 robots.txt 정책에 따라 수집을 중단했습니다.".into());
+            return Err("학교의 robots.txt 정책에 따라 받기를 중단했습니다.".into());
         }
         if policy.delay > 0.65 {
             tokio::select! {_=tokio::time::sleep(std::time::Duration::from_secs_f64(policy.delay))=>{},_=crate::job::cancelled(cancel,std::time::Duration::from_millis(25))=>return Err(STOPPED.into())}

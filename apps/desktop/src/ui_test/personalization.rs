@@ -19,7 +19,7 @@ async fn personalization(cx: &mut TestAppContext, seed: Option<Seed<'_>>) -> Har
     )
     .await;
     harness
-        .until(cx, |window, _| enabled(window, "관심 주제 추가"))
+        .until(cx, |window, _| enabled(window, "관심사 추가"))
         .await;
     harness
 }
@@ -36,6 +36,23 @@ fn seed_interest(store: &Store, _: &str) -> Result<(), String> {
         .map(drop)
 }
 
+/// Renamed rows and headings keep the element IDs they had before the #742
+/// glossary, beside their new names.
+#[gpui_kit::test]
+async fn renamed_rows_keep_their_element_ids(cx: &mut TestAppContext) {
+    let harness = personalization(cx, None).await;
+    harness.read(cx, |window, _| {
+        // (A row's label ID is not test-visible; its key is set the same way.)
+        for id in ["group-title-관심 분야", "hint-button-관심 분야"] {
+            assert!(window.try_find(id).is_some(), "{id}");
+        }
+        assert_eq!(window.find("group-title-관심 분야").label(), Some("관심사"));
+        assert!(shown(window, "관심사 데이터 초기화"));
+        assert!(shown(window, "보고 싶지 않은 주제 추가"));
+    });
+    harness.finish(cx).await;
+}
+
 #[gpui_kit::test]
 async fn an_explicit_interest_survives_reopening_the_settings_pane(cx: &mut TestAppContext) {
     let harness = personalization(cx, None).await;
@@ -46,7 +63,7 @@ async fn an_explicit_interest_survives_reopening_the_settings_pane(cx: &mut Test
         .until(cx, |window, _| shown(window, "연구 관심 수정"))
         .await;
     harness.read(cx, |window, cx| click(window, "일반", cx));
-    harness.read(cx, |window, cx| click(window, "개인화", cx));
+    harness.read(cx, |window, cx| click(window, "관심사", cx));
     harness
         .until(cx, |window, _| shown(window, "연구 관심 수정"))
         .await;
@@ -103,11 +120,10 @@ async fn deleting_an_interest_can_be_cancelled_before_confirming(cx: &mut TestAp
             .until(cx, |window, _| window.try_find(answer).is_some())
             .await;
         harness.read(cx, |window, cx| {
-            assert!(window
-                .find("confirm-message")
-                .value()
-                .unwrap()
-                .starts_with("관심사 '로봇 설계'"));
+            assert_eq!(
+                window.find("confirm-title").label(),
+                Some("관심사 '로봇 설계'을(를) 삭제할까요?")
+            );
             window.click(answer, cx);
         });
         if answer == "cancel" {
@@ -134,9 +150,9 @@ async fn deleting_an_interest_can_be_cancelled_before_confirming(cx: &mut TestAp
 async fn reset_requires_confirmation_and_clears_interests_and_the_draft(cx: &mut TestAppContext) {
     let harness = personalization(cx, Some(&seed_interest)).await;
     harness.read(cx, |window, cx| {
-        click_in(window, "page", "관심 주제 추가", cx);
+        click_in(window, "page", "관심사 추가", cx);
         window.input("미저장 주제", cx);
-        click_in(window, "page", "개인화 데이터 초기화", cx);
+        click_in(window, "page", "관심사 데이터 초기화", cx);
     });
     harness
         .until(cx, |window, _| window.try_find("cancel").is_some())
@@ -151,16 +167,16 @@ async fn reset_requires_confirmation_and_clears_interests_and_the_draft(cx: &mut
     });
     harness
         .until(cx, |window, _| {
-            window.try_find("cancel").is_none() && enabled(window, "개인화 데이터 초기화")
+            window.try_find("cancel").is_none() && enabled(window, "관심사 데이터 초기화")
         })
         .await;
     harness.read(cx, |window, cx| {
         assert!(shown(window, CHIP));
         assert_eq!(
-            window.find_by_label("관심 주제 추가").value(),
+            window.find_by_label("관심사 추가").value(),
             Some("미저장 주제")
         );
-        click_in(window, "page", "개인화 데이터 초기화", cx);
+        click_in(window, "page", "관심사 데이터 초기화", cx);
     });
     harness
         .until(cx, |window, _| window.try_find("ok").is_some())
@@ -179,8 +195,7 @@ async fn reset_requires_confirmation_and_clears_interests_and_the_draft(cx: &mut
             );
             assert_eq!(window.find_by_label("프로필 저장").disabled(), Some(true));
             assert_eq!(window.find_by_label(CHIP).disabled(), Some(true));
-            for (label, value) in [("관심 주제 추가", "미저장 주제"), ("대학교", "")]
-            {
+            for (label, value) in [("관심사 추가", "미저장 주제"), ("대학교", "")] {
                 click_in(window, "page", label, cx);
                 window.input("입력 시도", cx);
                 assert_eq!(
@@ -192,12 +207,12 @@ async fn reset_requires_confirmation_and_clears_interests_and_the_draft(cx: &mut
     }
     harness
         .until(cx, |window, _| {
-            !shown(window, CHIP) && enabled(window, "관심 주제 추가")
+            !shown(window, CHIP) && enabled(window, "관심사 추가")
         })
         .await;
     harness.read(cx, |window, _| {
         assert!(window
-            .find_by_label("관심 주제 추가")
+            .find_by_label("관심사 추가")
             .value()
             .is_none_or(str::is_empty));
     });

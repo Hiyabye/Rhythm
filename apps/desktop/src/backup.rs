@@ -3,6 +3,7 @@
 //! the restore and quits. The next launch finishes the restore.
 
 use crate::a11y::RevealExt as _;
+use crate::states::error_line;
 use crate::{
     a11y::LiveRegion as _,
     archive::count,
@@ -10,7 +11,7 @@ use crate::{
     clock::{self, ClockFormat},
     dialog,
     reader::archive_size,
-    settings::widgets::{error_line, group_title, Group, Hint, Row},
+    settings::widgets::{group_title, Group, Hint, Row},
     theme,
 };
 use gpui_kit::{
@@ -32,7 +33,8 @@ use std::{
 use tokio::sync::oneshot;
 
 const BACKUP_NAME: &str = "Rhythm-backup.rhythm-backup";
-const RESTORE_WARNING: &str = "지금 데이터를 이 백업으로 바꿉니다. 지금 데이터는 복구용으로 남겨 둡니다.\n\n복원하면 Rhythm이 종료됩니다. 직접 다시 열면 복원이 끝납니다.\n\n계속할까요?";
+const RESTORE_QUESTION: &str = "이 백업으로 복원할까요?";
+const RESTORE_DETAIL: &str = "지금 데이터를 이 백업으로 바꿉니다. 지금 데이터는 복구용으로 남겨 둡니다. 복원하면 Rhythm이 종료되고, 직접 다시 열면 복원이 끝납니다.";
 const HINT: &str = "설정, 공지, 첨부 자료를 파일 하나에 담습니다. 파일은 암호화되지 않으니 안전한 곳에 보관하세요. AI 모델 파일은 포함하지 않습니다. 복원하면 Rhythm이 종료되고, 직접 다시 열면 복원이 끝납니다.";
 const PREVIEW_NOTE: &str =
     "모델 파일은 포함되지 않습니다. 복원하면 Rhythm이 종료되며, 직접 다시 열어야 복원이 끝납니다.";
@@ -61,7 +63,7 @@ fn created_at(value: &str, format: ClockFormat, zone: &TimeZone) -> String {
 /// The 복원할 백업 확인 line: what the backup holds and when it was made.
 fn preview_line(preview: &BackupPreview, format: ClockFormat, zone: &TimeZone) -> String {
     format!(
-        "공지 {}건 · 첨부 자료 {}개 ({}) · {}",
+        "공지 {}개 · 첨부 자료 {}개 ({}) · {}",
         count(preview.documents),
         count(preview.resources),
         archive_size(Some(preview.resource_bytes)),
@@ -175,7 +177,7 @@ impl BackupPane {
                     Ok(made) => {
                         this.notice = Some(
                             format!(
-                                "백업을 만들었습니다(공지 {}건, 첨부 자료 {}개).",
+                                "백업을 만들었습니다(공지 {}개, 첨부 자료 {}개).",
                                 count(made.documents),
                                 count(made.resources)
                             )
@@ -243,7 +245,14 @@ impl BackupPane {
         };
         self.notice = None;
         self.error = None;
-        let answer = dialog::confirm(RESTORE_WARNING, "복원하고 종료", window, cx);
+        let answer = dialog::confirm(
+            RESTORE_QUESTION,
+            RESTORE_DETAIL,
+            "복원하고 종료",
+            dialog::Kind::Normal,
+            window,
+            cx,
+        );
         cx.spawn(async move |this, cx| {
             if !answer.await {
                 return;
@@ -330,7 +339,7 @@ impl Render for BackupPane {
                         Button::new("backup-recheck")
                             .ghost()
                             .small()
-                            .label("다시 확인")
+                            .label(crate::states::RETRY)
                             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                                 this.check_restore_support(cx)
                             })),
@@ -343,7 +352,7 @@ impl Render for BackupPane {
                 .outline()
                 .small()
                 .label(if busy {
-                    "검사 중…"
+                    "처리 중…"
                 } else {
                     "백업 파일 선택"
                 })
@@ -355,7 +364,7 @@ impl Render for BackupPane {
             let message = if self.cancelling {
                 "취소하고 임시 파일을 정리하는 중…"
             } else {
-                "작업 중…"
+                "처리 중…"
             };
             let line = div()
                 .h_flex()
@@ -457,7 +466,10 @@ impl Render for BackupPane {
             )
             // `.archive-error` and `.archive-feedback`
             .when_some(self.error.clone(), |pane, error| {
-                pane.section("backup-error", error_line("backup-error", error, palette))
+                pane.section(
+                    "backup-error",
+                    error_line("backup-error", error, None, palette),
+                )
             })
             .when_some(self.notice.clone(), |pane, notice| {
                 pane.section(
@@ -497,11 +509,11 @@ mod tests {
         let backup = preview("1764400205");
         assert_eq!(
             preview_line(&backup, ClockFormat::Twelve, &seoul),
-            "공지 1,234건 · 첨부 자료 56개 (3.3 MB) · 2025. 11. 29. 오후 4:10:05"
+            "공지 1,234개 · 첨부 자료 56개 (3.3 MB) · 2025. 11. 29. 오후 4:10:05"
         );
         assert_eq!(
             preview_line(&backup, ClockFormat::TwentyFour, &seoul),
-            "공지 1,234건 · 첨부 자료 56개 (3.3 MB) · 2025. 11. 29. 16:10:05"
+            "공지 1,234개 · 첨부 자료 56개 (3.3 MB) · 2025. 11. 29. 16:10:05"
         );
     }
 

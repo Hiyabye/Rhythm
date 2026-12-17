@@ -115,6 +115,9 @@ pub(crate) struct SourcesPane {
     generation: Generation,
     entering: CardChips,
     login: Option<Entity<LoginForm>>,
+    /// Whether `login` last read a saved login: the collect bar's jobs need
+    /// one, so without it they can only fail.
+    login_saved: bool,
     _login_mutation: Option<Subscription>,
     _poll: Task<()>,
 }
@@ -152,6 +155,7 @@ impl SourcesPane {
             generation: Generation::default(),
             entering: CardChips::default(),
             login: None,
+            login_saved: false,
             _login_mutation: (extension == CYBERCAMPUS)
                 .then(|| cx.observe_global::<LoginMutation>(|_, cx| cx.notify())),
             // Ends when the pane is dropped, which drops the task.

@@ -131,7 +131,7 @@ fn generate() {
         rows(window).len() == 6
     });
     cx.update_window(search, |_, window, cx| {
-        click(window, "보관된 공지 검색", cx);
+        click(window, "받은 공지 검색", cx);
         window.input("장학", cx);
         window.press("enter", cx);
         window.blur(cx);

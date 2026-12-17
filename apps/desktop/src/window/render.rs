@@ -8,6 +8,7 @@ use crate::{
     motion::{self, Enter, EnterExt as _},
     nav::{self, Page, Pane},
     reader::{self, CloseReader, ReaderEvent},
+    settings::widgets::Hint,
     sidebar::{self, Scoped},
     theme::{self, spacing, text, text::Tabular as _, Palette},
 };
@@ -42,48 +43,90 @@ impl MainWindow {
         enter
     }
 
-    /// The page title, and below it the scope of 받은 소식 or 오늘's date and
-    /// counts (`.page-header`).
-    pub(super) fn header(&self, cx: &mut Context<Self>) -> Div {
-        let palette = theme::palette(cx);
+    /// What 받은 소식 is scoped to, if anything.
+    fn scoped(&self) -> Scoped<'_> {
         let courses: Vec<&str> = self
             .courses
             .iter()
             .map(|course| course.name.as_str())
             .collect();
-        let scoped = Scoped::of(
+        Scoped::of(
             self.page,
             &self.scope,
             &self.scope_category,
             &self.sources,
             &self.groups,
             &courses,
-        );
-        let title = scoped
+        )
+    }
+
+    /// The page's name: the scoped course, group or board on 받은 소식, else
+    /// the page's heading.
+    fn page_title(&self) -> String {
+        let scoped = self.scoped();
+        scoped
             .course
             .or(scoped.group.map(|group| group.name.as_str()))
             .or(scoped.board.map(|board| board.definition.name.as_str()))
             .unwrap_or_else(|| nav::heading(self.page))
-            .to_owned();
-        let subtitle = if let Some(group) = scoped.group {
-            let boards = sidebar::boards(&self.sources)
-                .filter(|board| board.definition.group.as_deref() == Some(group.id.as_str()))
-                .count();
-            Some(format!("게시판 {boards}개 · 받은 소식"))
+            .to_owned()
+    }
+
+    /// The window title (#742 D5): the page's name (the settings pane's on
+    /// 설정) and the product; the product alone while setup shows or
+    /// nothing has loaded.
+    pub(super) fn window_title(&self) -> String {
+        if self.setup.is_some() || self.snapshot.is_none() {
+            return crate::PRODUCT_NAME.to_owned();
+        }
+        format!("{} — {}", self.page_title(), crate::PRODUCT_NAME)
+    }
+
+    /// The page title with the page's ⓘ explanation, and below it the scope
+    /// of 받은 소식 or 오늘's date (`.page-header`).
+    pub(super) fn header(&self, cx: &mut Context<Self>) -> Div {
+        let palette = theme::palette(cx);
+        let scoped = self.scoped();
+        let title = self.page_title();
+        let hint =
+            page_hint(self.page).map(|text| Hint::new(nav::heading(self.page), text).leading());
+        let subtitle = if scoped.group.is_some() {
+            // The source the group belongs to, by its extension's name.
+            let source = self
+                .snapshot
+                .iter()
+                .flat_map(|snapshot| &snapshot.extensions)
+                .find(|extension| extension.id == extensions::NOTICES)
+                .map_or("서강대학교 공지", |extension| extension.display_name);
+            Some(format!("{source} · 받은 소식"))
         } else if let Some(board) = scoped.board {
             Some(format!(
                 "{} · 받은 소식",
                 organization_label(&board.definition.organization)
             ))
         } else if self.page == Page::Today {
-            // Only the date: the sidebar badges already carry the unread and new counts (#588).
+            // Only the date (#588).
             Some(sidebar::header_date(crate::clock::local_now().date()))
         } else {
             None
         };
         div()
             .v_flex()
-            .child(text::DISPLAY.apply(a11y::heading("page-title", 1, title)))
+            .map(|header| {
+                let title = text::DISPLAY.apply(a11y::heading("page-title", 1, title));
+                match hint {
+                    // The ⓘ sits right after the title's words.
+                    Some(hint) => header.child(
+                        div()
+                            .h_flex()
+                            .items_center()
+                            .gap(px(4.))
+                            .child(title)
+                            .child(hint),
+                    ),
+                    None => header.child(title),
+                }
+            })
             .when_some(subtitle, |this, subtitle| {
                 this.child(
                     div()
@@ -101,10 +144,26 @@ impl MainWindow {
     }
 }
 
+/// The explanation behind a page title's ⓘ (DESIGN.md's Title-Only Rule),
+/// for the pages that have one; each page module owns its words.
+fn page_hint(page: Page) -> Option<&'static str> {
+    match page {
+        Page::Search | Page::Opportunities | Page::Trash => crate::archive::page_hint(page),
+        Page::Tasks => Some(crate::tasks::HINT),
+        Page::Meals => Some(crate::meals::HINT),
+        _ => None,
+    }
+}
+
 impl Render for MainWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let content = self.render_content(window, cx);
-        crate::decorations::frame(content, crate::PRODUCT_NAME, close, window, cx)
+        let title = self.window_title();
+        if self.title != title {
+            window.set_window_title(&title);
+            self.title = title.clone();
+        }
+        crate::decorations::frame(content, title, close, window, cx)
     }
 }
 
@@ -114,8 +173,20 @@ impl MainWindow {
         {
             self.update_pane_open = false;
         }
+        if self.snapshot.is_some() {
+            // 이동 lists the sidebar's pages.
+            let pages = nav::primary(&self.enabled(), self.trashed());
+            let search = self.reachable(Page::Search);
+            crate::menu::sync(pages, search, super::banners::updater_configured(cx), cx);
+        }
         if self.setup.is_some() {
             return self.render_setup(window, cx);
+        }
+        // Whichever way a pane opened, the 설정 entry reopens it. Not before
+        // the settings load: a window opening for ⌘, shows a stand-in pane
+        // until then.
+        if self.snapshot.is_some() {
+            super::shortcuts::remember_pane(self.page, cx);
         }
         self.sync_list(window, cx);
         self.sync_today(window, cx);
@@ -179,6 +250,20 @@ impl MainWindow {
             (None, page) => format!("page-{page:?}"),
         };
         let entrance = self.entrance(&key);
+        // Single-column pages share one right edge. 메일 and 캘린더 (two
+        // panes), 오늘 and 설정 keep their own layouts.
+        let single_column = reader.is_some()
+            || matches!(
+                self.page,
+                Page::Inbox
+                    | Page::Search
+                    | Page::Bookmark
+                    | Page::Opportunities
+                    | Page::Trash
+                    | Page::Tasks
+                    | Page::Meals
+                    | Page::Studium
+            );
         self.sidebar_focus.prune(window);
         let save_notice = self.save_notice(window, cx);
         // Banners grow in and fold away; the page column's gap goes with them.
@@ -205,6 +290,7 @@ impl MainWindow {
         let palette = theme::palette(cx);
         let width = window.viewport_size().width;
         let icon_column = width <= spacing::NARROW_WIDTH;
+        self.icon_column = icon_column;
         let (sidebar_width, content_x) = if icon_column {
             (spacing::SIDEBAR_ICON, spacing::CONTENT_X_NARROW)
         } else if width <= spacing::COMPACT_WIDTH {
@@ -220,7 +306,7 @@ impl MainWindow {
             .size_full()
             .bg(palette.bg)
             .text_color(palette.text)
-            .child(self.sidebar(sidebar_width, icon_column, cx))
+            .child(self.sidebar(sidebar_width, icon_column, window, cx))
             .child(a11y::reveal_scope(
                 "page-scope",
                 &self.scroll,
@@ -240,10 +326,12 @@ impl MainWindow {
                     .when(icon_column, |page| page.pt(px(22.)).pb(px(32.)))
                     .when(!icon_column, |page| page.py_6())
                     .gap(PAGE_GAP)
-                    // The reader shows the notice's own title instead.
-                    .when(reader.is_none(), |page| {
-                        page.child(a11y::reveal("header-unit", self.header(cx)))
-                    })
+                    // The reader shows the notice's own title instead, and
+                    // a settings pane its own title (#742 D7).
+                    .when(
+                        reader.is_none() && !matches!(self.page, Page::Settings(_)),
+                        |page| page.child(a11y::reveal("header-unit", self.header(cx))),
+                    )
                     .when_some(error_banner, |page, banner| {
                         page.section("shell-error-unit", banner)
                     })
@@ -254,7 +342,12 @@ impl MainWindow {
                         page.section("update-banner-unit", banner)
                     })
                     // Page swaps animate entry only, so two pages never coexist.
-                    .child(div().child(body).enter(SharedString::from(key), entrance)),
+                    .child(
+                        div()
+                            .when(single_column, |body| body.max_w(spacing::CONTENT_MAX))
+                            .child(body)
+                            .enter(SharedString::from(key), entrance),
+                    ),
             ))
             .children(week)
             .when_some(save_notice, |root, notice| root.child(notice))

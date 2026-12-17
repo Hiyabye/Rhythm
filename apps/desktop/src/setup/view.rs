@@ -2,10 +2,11 @@
 //! AI model tile and the summary.
 
 use super::model::{
-    offers_import, setup_model, summary_rows, tile, Step, StepId, TileBody, AI_FOOTNOTE,
-    AI_LOADING, IMPORT_HINT,
+    boards_step, offers_import, setup_model, summary_rows, tile, Step, StepId, TileBody,
+    AI_FOOTNOTE, AI_LOADING, IMPORT_HINT,
 };
 use crate::a11y::RevealExt as _;
+use crate::states::{error_line, footnote};
 use crate::theme::text::Tabular as _;
 use crate::{
     a11y, fonts,
@@ -13,7 +14,7 @@ use crate::{
     motion::{self, Enter, EnterExt as _},
     progress::Progress,
     reader::archive_size,
-    settings::widgets::{error_line, footnote, Group, Hint, Row},
+    settings::widgets::{Group, Hint, Row},
     theme::{self, text, Palette},
     window::MainWindow,
 };
@@ -120,7 +121,7 @@ impl MainWindow {
                                     )),
                             )
                             .when_some(self.error.clone(), |body, error| {
-                                body.child(error_line("setup-error", error, &palette))
+                                body.child(error_line("setup-error", error.message, None, &palette))
                             })
                             // Each step slides in from the side the user is
                             // moving towards; reduced motion only fades it in.
@@ -155,10 +156,11 @@ impl MainWindow {
             .border_color(palette.line)
             .when(!last, |footer| {
                 footer.child(
+                    // It ends the setup, not the step (#742 B10).
                     Button::new("setup-skip")
                         .link()
                         .role(Role::Button)
-                        .label("건너뛰기")
+                        .label("나중에 설정하기")
                         .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.finish_setup(cx))),
                 )
             })
@@ -246,7 +248,7 @@ impl MainWindow {
             .when_some(setup.ai_error.clone(), |step, error| {
                 step.section(
                     "setup-ai-error",
-                    error_line("setup-ai-error", error, &palette),
+                    error_line("setup-ai-error", error, None, &palette),
                 )
             })
             .map(|step| match tile_view {
@@ -255,7 +257,10 @@ impl MainWindow {
                         "setup-model",
                         self.model_tile(entry, model, ai.busy, &palette, cx),
                     )
-                    .section("setup-ai-note", footnote(AI_FOOTNOTE, cx).mx(px(4.))),
+                    .section(
+                        "setup-ai-note",
+                        footnote(AI_FOOTNOTE, crate::theme::palette(cx)).mx(px(4.)),
+                    ),
                 None if setup.ai_error.is_none() => step.section(
                     "setup-ai-loading",
                     a11y::live_status("setup-ai-loading", AI_LOADING)
@@ -318,7 +323,7 @@ impl MainWindow {
                             .justify_between()
                             .gap(px(8.))
                             .child(
-                                a11y::heading("setup-model-name", 4, name.clone())
+                                a11y::heading("setup-model-name", 2, name.clone())
                                     .text_size(px(14.))
                                     .font_weight(fonts::weight(650)),
                             )
@@ -357,7 +362,7 @@ impl MainWindow {
                                 .text_size(px(11.))
                                 .text_color(palette.secondary)
                                 .child(
-                                    Progress::new("setup-ai-download", format!("{name} 다운로드"))
+                                    Progress::new("setup-ai-download", format!("{name} 내려받기"))
                                         .value(
                                             model.downloaded_bytes as f64,
                                             model.expected_bytes.unwrap_or(0) as f64,
@@ -386,11 +391,12 @@ impl MainWindow {
                                 .mt_auto()
                                 .pt(px(8.))
                                 .child(
+                                    // Outline, so 다음 stays the step's one primary.
                                     Button::new("setup-ai-install")
-                                        .primary()
+                                        .outline()
                                         .small()
                                         .label(label)
-                                        .accessibility_label(format!("{name} 다운로드 및 설치"))
+                                        .accessibility_label(format!("{name} {label}"))
                                         .disabled(busy)
                                         // The only way the setup flow starts a download.
                                         .on_click(cx.listener(
@@ -417,20 +423,42 @@ impl MainWindow {
             .map(|model| model.status.as_str());
         let rows = summary_rows(
             &snapshot.extensions,
-            &setup.sources_list,
+            setup.sources_list.as_deref(),
             model,
             setup.proactive_settings.as_ref(),
         );
+        let boards_step = boards_step(&snapshot.extensions);
         let mut group = Group::new("setup-summary").rows(rows.into_iter().map(|row| {
             let mut line = Row::new(row.label);
             if let Some(detail) = row.detail {
                 line = line.detail(detail);
             }
-            line.control(value(row.value, &palette))
+            if let Some(text) = row.value {
+                line = line.control(value(text, row.warning, &palette));
+            }
+            if row.warning {
+                line = line.control(
+                    Button::new("setup-pick-boards")
+                        .link()
+                        .small()
+                        .label("게시판 고르기")
+                        .child(icon(Name::Arrow).size(px(14.)))
+                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                            this.setup_go_to(boards_step, cx)
+                        })),
+                );
+            }
+            line
         }));
-        if offers_import(&snapshot.extensions, &setup.sources_list) {
-            let mut row = Row::new("사이버캠퍼스 가져오기")
-                .hint(Hint::new("사이버캠퍼스 가져오기", IMPORT_HINT));
+        if offers_import(
+            &snapshot.extensions,
+            setup.sources_list.as_deref().unwrap_or_default(),
+        ) {
+            let mut row = Row::new("사이버캠퍼스 공지·과제")
+                .key("사이버캠퍼스 가져오기")
+                .hint(
+                    Hint::new("사이버캠퍼스 공지·과제", IMPORT_HINT).key("사이버캠퍼스 가져오기"),
+                );
             if let Some(message) = &setup.sync_message {
                 row = row.detail(message.clone());
             }
@@ -439,7 +467,7 @@ impl MainWindow {
                     Button::new("setup-import")
                         .outline()
                         .small()
-                        .label("가져오기")
+                        .label("지금 받기")
                         .disabled(setup.sync_busy || setup.sync_message.is_some())
                         .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.setup_import(cx))),
                 ),
@@ -448,7 +476,7 @@ impl MainWindow {
         div()
             .v_flex()
             .when_some(setup.summary_error.clone(), |summary, error| {
-                summary.child(error_line("setup-summary-error", error, &palette))
+                summary.child(error_line("setup-summary-error", error, None, &palette))
             })
             .child(
                 div()
@@ -460,12 +488,24 @@ impl MainWindow {
     }
 }
 
-/// A summary row's value (`.value`).
-fn value(text: String, palette: &Palette) -> impl IntoElement {
-    a11y::label("summary-value", text)
+/// A summary row's value (`.value`), with the warning mark in the danger
+/// color when it is a `warning`.
+fn value(text: String, warning: bool, palette: &Palette) -> impl IntoElement {
+    div()
+        .h_flex()
+        .items_center()
+        .gap(px(4.))
         .flex_shrink_0()
         .text_size(px(13.))
-        .text_color(palette.secondary)
+        .text_color(if warning {
+            palette.danger
+        } else {
+            palette.secondary
+        })
+        .when(warning, |value| {
+            value.child(icon(Name::Warning).size(px(14.)))
+        })
+        .child(a11y::label("summary-value", text))
 }
 
 /// The step indicator (`.setup-steps`): one connected row in which each

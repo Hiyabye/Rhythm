@@ -60,7 +60,7 @@ async fn download_part(
     let mut progress = Instant::now();
     loop {
         let next = tokio::select! {
-            r = tokio::time::timeout(Duration::from_secs(45), response.body.chunk()) => r.unwrap_or_else(|_| Err("모델 다운로드 응답 시간이 초과되었습니다.".into())),
+            r = tokio::time::timeout(Duration::from_secs(45), response.body.chunk()) => r.unwrap_or_else(|_| Err("모델 내려받기 응답 시간이 초과되었습니다.".into())),
             _ = crate::job::cancelled(cancel.flag(), CANCEL_POLL) => Err("모델 설치를 취소했습니다. 다시 선택하면 이어받습니다.".into()),
         };
         let chunk = match next {
@@ -79,7 +79,7 @@ async fn download_part(
         if start.elapsed() > Duration::from_secs(2 * 60 * 60)
             || chunk.len() as u64 > total.saturating_sub(received)
         {
-            return Err("모델 다운로드가 크기 또는 시간 제한을 넘었습니다.".into());
+            return Err("모델 내려받기가 크기 또는 시간 제한을 넘었습니다.".into());
         }
         file.write_all(&chunk)
             .await
@@ -181,7 +181,7 @@ pub(super) async fn finalize(
         )
     })
     .await
-    .map_err(|_| "모델 무결성 검증이 중단되었습니다.")?;
+    .map_err(|_| "모델 파일 확인이 중단되었습니다.")?;
     if let Err(error) = checked {
         if !cancel.is_cancelled() {
             // A failed full-file digest must not be reused as a supposedly safe prefix.

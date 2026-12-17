@@ -73,6 +73,8 @@ pub enum Tokens {
 pub struct Extension {
     pub id: &'static str,
     pub display_name: &'static str,
+    /// A short noun line for the 확장 기능 row, or empty where the name says
+    /// it all (#742).
     pub description: &'static str,
     /// Signalled by `Registry::set` under the Store lock when this turns off,
     /// in order.
@@ -131,84 +133,43 @@ impl Extension {
 /// Every feature beyond the core shell is a built-in extension, listed in the
 /// order the UI shows them. Nothing is loaded from outside the app.
 pub const BUILT_IN: &[Extension] = &[
-    Extension::new(
-        NOTICES,
-        "서강대학교 공지",
-        "학교 게시판 공지를 받아 이 기기에 보관합니다.",
-    )
-    .cancels(&[Work::Archive, Work::Feed, Work::Bodies])
-    .settles(&[Work::Archive, Work::Bodies])
-    .runs(&[Loop::Feed]),
-    Extension::new(
-        CYBERCAMPUS,
-        "사이버캠퍼스",
-        "eClass에서 수강 과목의 공지와 과제·마감을 가져옵니다.",
-    )
-    .cancels(&[Work::Archive])
-    .settles(&[Work::Archive]),
+    Extension::new(NOTICES, "서강대학교 공지", "학교 게시판 공지")
+        .cancels(&[Work::Archive, Work::Feed, Work::Bodies])
+        .settles(&[Work::Archive, Work::Bodies])
+        .runs(&[Loop::Feed]),
+    Extension::new(CYBERCAMPUS, "사이버캠퍼스", "수강 과목 공지와 과제 마감")
+        .cancels(&[Work::Archive])
+        .settles(&[Work::Archive]),
     // The user's own mail accounts (#586), read-only: a sync runs on an
     // explicit call or, while the user turned it on, every 15 minutes.
-    Extension::new(
-        EMAIL,
-        "메일",
-        "네이버, 다음, Gmail, 서강대학교 메일을 이 기기에서 읽습니다. 메일함은 읽기만 하고 바꾸지 않습니다.",
-    )
-    .cancels(&[Work::Mail])
-    .settles(&[Work::Mail])
-    .runs(&[Loop::Mail])
-    .clears(&[Tokens::MailNotifications]),
-    Extension::new(SEARCH, "검색", "보관한 공지를 검색합니다."),
-    Extension::new(SAVED, "보관함", "저장한 공지를 모아 봅니다."),
-    Extension::new(
-        RECOMMENDATIONS,
-        "나를 위한 소식",
-        "관심사에 맞는 공지를 골라 줍니다.",
-    ),
-    Extension::new(
-        WEEK,
-        "앞으로 7일",
-        "다가오는 일주일의 공지와 마감을 보여 줍니다.",
-    ),
-    Extension::new(
-        CALENDAR,
-        "캘린더",
-        "마감, 공지 속 날짜, 할 일을 달력으로 보여 줍니다.",
-    )
-    .clears(&[Tokens::CalendarReminders]),
-    Extension::new(
-        AI,
-        "AI 분류",
-        "이 기기에서 공지를 주제별로 나눕니다. 비슷한 공지, 뜻으로 찾는 검색, 기회 화면도 함께 켜집니다.",
-    )
-    .runs(&[Loop::Classifier]),
-    Extension::new(
-        PROACTIVE,
-        "알림·백그라운드",
-        "앱이 켜져 있는 동안 새 공지를 알립니다. 로그인 시 실행도 정합니다.",
-    )
-    .runs(&[Loop::Scheduler])
-    .clears(&[
-        Tokens::StudiumAlerts,
-        Tokens::CalendarReminders,
-        Tokens::MailNotifications,
-    ])
-    .announces_from_enable(),
-    Extension::new(STUDIUM, "열람실", "열람실의 빈 좌석을 확인합니다.")
+    Extension::new(EMAIL, "메일", "네이버·다음·Gmail·서강 메일 읽기")
+        .cancels(&[Work::Mail])
+        .settles(&[Work::Mail])
+        .runs(&[Loop::Mail])
+        .clears(&[Tokens::MailNotifications]),
+    Extension::new(SEARCH, "검색", ""),
+    Extension::new(SAVED, "보관함", ""),
+    Extension::new(RECOMMENDATIONS, "나를 위한 소식", "오늘 화면의 추천 공지"),
+    Extension::new(WEEK, "앞으로 7일", "오늘 화면의 일주일 일정"),
+    Extension::new(CALENDAR, "캘린더", "마감·공지 날짜·할 일 달력")
+        .clears(&[Tokens::CalendarReminders]),
+    Extension::new(AI, "AI 분류", "주제 분류, 비슷한 공지, 기회").runs(&[Loop::Classifier]),
+    Extension::new(PROACTIVE, "알림·백그라운드", "새 공지 알림, 로그인 시 실행")
+        .runs(&[Loop::Scheduler])
+        .clears(&[
+            Tokens::StudiumAlerts,
+            Tokens::CalendarReminders,
+            Tokens::MailNotifications,
+        ])
+        .announces_from_enable(),
+    Extension::new(STUDIUM, "열람실", "빈 좌석 확인")
         .cancels(&[Work::Studium])
         .settles(&[Work::Studium])
         .clears(&[Tokens::StudiumAlerts]),
-    Extension::new(
-        MEALS,
-        "식단",
-        "벨라르미노 학사 식당의 주간 메뉴를 보여 줍니다.",
-    ),
+    Extension::new(MEALS, "식단", "벨라르미노 학사 식당 메뉴"),
     // Read-only answers to local agents (#585); it gates every request and
     // owns no work or loop.
-    Extension::new(
-        CLI,
-        "AI 에이전트 연결",
-        "Claude Code 같은 AI 에이전트가 이 기기에서 할 일, 공지, 일정, 관심사, 메일을 읽을 수 있게 합니다. 아무것도 바꾸거나 내보내지 않습니다.",
-    ),
+    Extension::new(CLI, "AI 에이전트 연결", "Claude Code·Codex에서 읽기"),
 ];
 
 /// The declaration of built-in extension `id`.
@@ -390,6 +351,34 @@ mod tests {
             CYBERCAMPUS
         );
         assert_eq!(owner("engineering"), NOTICES);
+    }
+
+    /// 확장 기능's row lines (#742): short nouns, none where the name says
+    /// it all.
+    #[test]
+    fn descriptions_are_short_noun_lines() {
+        let lines: Vec<_> = BUILT_IN
+            .iter()
+            .map(|extension| (extension.id, extension.description))
+            .collect();
+        assert_eq!(
+            lines,
+            [
+                (NOTICES, "학교 게시판 공지"),
+                (CYBERCAMPUS, "수강 과목 공지와 과제 마감"),
+                (EMAIL, "네이버·다음·Gmail·서강 메일 읽기"),
+                (SEARCH, ""),
+                (SAVED, ""),
+                (RECOMMENDATIONS, "오늘 화면의 추천 공지"),
+                (WEEK, "오늘 화면의 일주일 일정"),
+                (CALENDAR, "마감·공지 날짜·할 일 달력"),
+                (AI, "주제 분류, 비슷한 공지, 기회"),
+                (PROACTIVE, "새 공지 알림, 로그인 시 실행"),
+                (STUDIUM, "빈 좌석 확인"),
+                (MEALS, "벨라르미노 학사 식당 메뉴"),
+                (CLI, "Claude Code·Codex에서 읽기"),
+            ]
+        );
     }
 
     #[test]

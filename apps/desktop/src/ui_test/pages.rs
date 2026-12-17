@@ -44,6 +44,7 @@ async fn meals_is_opt_in_and_explains_the_missing_menu_when_notices_are_off(
         assert!(window.within("sidebar").try_find_by_label("식단").is_none());
         open_page(window, "설정", cx);
     });
+    harness.read(cx, |window, cx| click(window, "확장 기능", cx));
     harness.read(cx, |window, cx| {
         click_in(window, "page", "식단 사용 설정", cx)
     });
@@ -62,7 +63,13 @@ async fn meals_is_opt_in_and_explains_the_missing_menu_when_notices_are_off(
         let empty = window.find("meals-empty-title");
         assert_eq!(empty.role(), Some(Role::Heading));
         assert_eq!(empty.label(), Some("이번 주 식단이 아직 없습니다"));
-        assert_eq!(window.find("meals-note").role(), Some(Role::Note));
+        let note = window.find("meals-note");
+        assert_eq!(note.role(), Some(Role::Note));
+        assert_eq!(
+            note.label(),
+            Some("서강대학교 공지가 꺼져 있어 새 메뉴표를 받지 않습니다.")
+        );
+        assert_eq!(window.find_by_label("식단 설명").role(), Some(Role::Button));
         assert!(window.try_find("meal-days").is_none());
     });
     harness.finish(cx).await;
@@ -215,6 +222,145 @@ async fn cybercampus_drops_line_breaks_from_a_pasted_password(cx: &mut TestAppCo
     harness.finish(cx).await;
 }
 
+fn subscribe_cybercampus(store: &Store, _: &str) -> Result<(), String> {
+    store.subscribe(rhythm_core::archive::cybercampus::SOURCE_ID, true)
+}
+
+/// The 사이버캠퍼스 pane with its board subscribed, once the login form has
+/// read whether a login is saved (its first detail line).
+async fn cybercampus_pane(cx: &mut TestAppContext, login: bool) -> Harness {
+    let harness = Harness::open(
+        cx,
+        Start {
+            page: Page::Settings(Pane::Cybercampus),
+            extensions: &[extensions::CYBERCAMPUS],
+            seed: Some(&subscribe_cybercampus),
+            cybercampus_login: login,
+            ..Start::default()
+        },
+    )
+    .await;
+    let expected = if login {
+        "20260001 계정 저장됨"
+    } else {
+        "저장된 로그인 없음"
+    };
+    harness
+        .until(cx, |window, _| {
+            // `within` panics while the pane still shows its loading line.
+            window.try_find("cybercampus-save").is_some()
+                && window
+                    .within("cybercampus-login")
+                    .try_find(("row-detail", 0_usize))
+                    .is_some_and(|detail| detail.value() == Some(expected))
+        })
+        .await;
+    harness
+}
+
+#[gpui_kit::test]
+async fn cybercampus_jobs_wait_for_a_saved_login(cx: &mut TestAppContext) {
+    let harness = cybercampus_pane(cx, false).await;
+    harness.read(cx, |window, _| {
+        // Subscribed and idle, as in the next test: only the missing login
+        // holds them back.
+        assert_eq!(window.find("collect-refresh").disabled(), Some(true));
+        assert_eq!(window.find("collect-resources").disabled(), Some(true));
+    });
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
+async fn cybercampus_jobs_start_with_a_saved_login(cx: &mut TestAppContext) {
+    let harness = cybercampus_pane(cx, true).await;
+    harness
+        .until(cx, |window, _| enabled(window, "지금 받기"))
+        .await;
+    harness.read(cx, |window, _| {
+        assert_ne!(window.find("collect-refresh").disabled(), Some(true));
+        assert_ne!(window.find("collect-resources").disabled(), Some(true));
+    });
+    // Never press them: a job would reach for eClass.
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
+async fn the_empty_tasks_page_opens_the_cybercampus_pane(cx: &mut TestAppContext) {
+    let harness = Harness::open(
+        cx,
+        Start {
+            page: Page::Tasks,
+            extensions: &[extensions::CYBERCAMPUS],
+            ..Start::default()
+        },
+    )
+    .await;
+    harness
+        .until(cx, |window, _| {
+            window.try_find("tasks-empty-title").is_some()
+        })
+        .await;
+    harness.settle_motion(cx);
+    harness.read(cx, |window, cx| {
+        // The page's explanation is the title's ⓘ; only that the list is
+        // the last one fetched stays in view.
+        assert_eq!(
+            window.find_by_label("과제·마감 설명").role(),
+            Some(Role::Button)
+        );
+        assert_eq!(
+            window
+                .find("사이버캠퍼스에서 마지막으로 받은 과제입니다.")
+                .role(),
+            Some(Role::Label)
+        );
+        assert!(window
+            .try_find("제출은 사이버캠퍼스에서 해 주세요.")
+            .is_none());
+        click(window, "과제·마감 설명", cx);
+    });
+    harness
+        .until(cx, |window, _| {
+            window.try_find_by_label(crate::tasks::HINT).is_some()
+        })
+        .await;
+    harness.settle_motion(cx);
+    harness.read(cx, |window, cx| {
+        // The title sits at the page's left edge, so its ⓘ opens to the
+        // right rather than centred over the sidebar (#766).
+        let button = window.find_by_label("과제·마감 설명").bounds();
+        let text = window.find_by_label(crate::tasks::HINT).bounds();
+        assert!(
+            text.left() > button.left(),
+            "the popover's text {text:?} starts right of the ⓘ {button:?}"
+        );
+        window.press("escape", cx);
+    });
+    harness
+        .until(cx, |window, _| {
+            window.try_find_by_label(crate::tasks::HINT).is_none()
+        })
+        .await;
+    harness.read(cx, |window, cx| {
+        let button = window.find("tasks-settings");
+        assert_eq!(button.role(), Some(Role::Button));
+        assert_eq!(button.label(), Some("사이버캠퍼스 설정 열기"));
+        click(window, "사이버캠퍼스 설정 열기", cx);
+    });
+    harness
+        .until(cx, |window, _| {
+            window.try_find("cybercampus-save").is_some()
+        })
+        .await;
+    harness.read(cx, |window, _| {
+        assert!(window.try_find("tasks-settings").is_none());
+        let title = window.find("settings-pane-title");
+        assert!(focused(title.clone()));
+        assert_eq!(title.label(), Some("사이버캠퍼스"));
+    });
+    harness.finish(cx).await;
+}
+
 #[gpui_kit::test]
 async fn studium_opens_with_targets_and_automatic_checks_off(cx: &mut TestAppContext) {
     let harness = studium(cx).await;
@@ -226,6 +372,8 @@ async fn studium_opens_with_targets_and_automatic_checks_off(cx: &mut TestAppCon
             .within("studium-targets")
             .find_all_by_role(Role::CheckBox);
         assert_eq!(targets.len(), stored.rooms.len());
+        // The capacity is named as a capacity, not a count of free seats.
+        assert_eq!(targets[0].label(), Some("로욜라 인벤툼 I, 전체 113석"));
         assert_eq!(
             targets
                 .iter()
@@ -300,4 +448,77 @@ async fn studium(cx: &mut TestAppContext) -> Harness {
         .until(cx, |window, _| enabled(window, "자동 확인 간격 (2–60분)"))
         .await;
     harness
+}
+
+/// On a wide window the single-column pages stop at one right edge,
+/// `spacing::CONTENT_MAX` from the content's left edge (#742 B2): a list
+/// row's save button stays near its title, the tasks page's empty state
+/// centres in that width and the 열람실 room card ends there.
+#[gpui_kit::test]
+async fn single_column_pages_stop_at_the_content_width(cx: &mut TestAppContext) {
+    use crate::theme::spacing;
+    use gpui_kit::{px, size, Pixels};
+
+    let harness = Harness::open(
+        cx,
+        Start {
+            page: Page::Inbox,
+            extensions: &[
+                extensions::NOTICES,
+                extensions::CYBERCAMPUS,
+                extensions::STUDIUM,
+            ],
+            notices: &NOTICES,
+            ..Start::default()
+        },
+    )
+    .await;
+    cx.simulate_window_resize(harness.window, size(px(1600.), px(900.)));
+    // The content's left edge: the page column's padding at this width.
+    let left = |window: &mut Window| window.find("page").bounds().left() + spacing::CONTENT_X;
+    let near = |actual: Pixels, expected: Pixels, what: &str| {
+        assert!(
+            (actual - expected).abs() <= px(1.),
+            "{what} at {actual:?}, expected {expected:?}"
+        );
+    };
+
+    let save = format!("{} 보관함에 저장", NOTICES[0]);
+    harness.until(cx, |window, _| shown(window, &save)).await;
+    harness.settle_motion(cx);
+    harness.read(cx, |window, _| {
+        let edge = left(window) + spacing::CONTENT_MAX;
+        // The row's actions sit 4 px inside its right edge.
+        let button = window.find_by_label(&save).bounds();
+        near(
+            button.right(),
+            edge - px(4.),
+            "the save button's right edge",
+        );
+    });
+
+    harness.read(cx, |window, cx| open_page(window, "과제·마감", cx));
+    harness
+        .until(cx, |window, _| {
+            window.try_find("tasks-empty-title").is_some()
+        })
+        .await;
+    harness.settle_motion(cx);
+    harness.read(cx, |window, _| {
+        let centre = left(window) + spacing::CONTENT_MAX / 2.;
+        let title = window.find("tasks-empty-title").bounds();
+        near(title.center().x, centre, "the empty tasks title's centre");
+    });
+
+    harness.read(cx, |window, cx| open_page(window, "열람실", cx));
+    harness
+        .until(cx, |window, _| window.try_find("studium-targets").is_some())
+        .await;
+    harness.settle_motion(cx);
+    harness.read(cx, |window, _| {
+        let edge = left(window) + spacing::CONTENT_MAX;
+        let card = window.find("studium-targets").bounds();
+        near(card.right(), edge, "the room card's right edge");
+    });
+    harness.finish(cx).await;
 }

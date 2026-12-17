@@ -19,11 +19,22 @@ std::thread_local! {
     pub(crate) static SCREENSHOT_TIME: std::cell::Cell<Option<Timestamp>> = const { std::cell::Cell::new(None) };
 }
 
+#[cfg(test)]
+std::thread_local! {
+    // How far a view test on this thread (and its GPUI executor) has moved
+    // the window's clock ahead, to let time pass without waiting.
+    pub(crate) static TEST_SHIFT: std::cell::Cell<jiff::SignedDuration> =
+        const { std::cell::Cell::new(jiff::SignedDuration::ZERO) };
+}
+
 pub(crate) fn utc_now() -> Timestamp {
     #[cfg(all(test, target_os = "macos"))]
     if let Some(now) = SCREENSHOT_TIME.get() {
         return now;
     }
+    #[cfg(test)]
+    return Timestamp::now() + TEST_SHIFT.get();
+    #[cfg(not(test))]
     Timestamp::now()
 }
 

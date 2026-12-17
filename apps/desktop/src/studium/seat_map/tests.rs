@@ -1,8 +1,7 @@
 use super::{
-    layout_issue, legend, mark, seat_at, source_clock, summary, valid_layout, SeatMark,
-    SeatPositions, ViewState, Zoom, MAX_EXTENT, MAX_SEATS,
+    layout_issue, legend, mark, seat_at, summary, valid_layout, SeatMark, SeatPositions, ViewState,
+    Zoom, MAX_EXTENT, MAX_SEATS,
 };
-use crate::clock::ClockFormat;
 use gpui_kit::{point, px, size};
 use rhythm_core::studium::model::{SeatData, SeatLayout, SeatPoint};
 use std::collections::HashSet;
@@ -194,7 +193,7 @@ fn layout_issue_prefers_the_source_error_then_numbers_then_geometry() {
     data.seat_numbers = Some(Vec::new());
     assert_eq!(
         layout_issue(&data),
-        Some("이 조회에는 좌석 위치 정보가 없습니다. 번호 목록을 이용해 주세요.")
+        Some("이 확인 결과에는 좌석 위치 정보가 없습니다. 번호 목록을 이용해 주세요.")
     );
     data.layout = Some(SeatLayout {
         width: 0,
@@ -219,19 +218,19 @@ fn summary_and_legend_follow_search_and_freshness() {
     );
     assert_eq!(
         summary(&data, "열람실", Some(false), true),
-        "열람실 · 전체 3석 · 빈 좌석 1석 · 사용 중 2석 · 검색 결과 0개 · 이전 조회 기준"
+        "열람실 · 전체 3석 · 빈 좌석 1석 · 사용 중 2석 · 검색 결과 0개 · 이전 확인 기준"
     );
     assert_eq!(
         summary(&data, "열람실", None, true),
-        "열람실 · 전체 3석 · 빈 좌석 1석 · 사용 중 2석 · 이전 조회 기준"
+        "열람실 · 전체 3석 · 빈 좌석 1석 · 사용 중 2석 · 이전 확인 기준"
     );
-    assert_eq!(legend(false), ["○ 빈 좌석", "× 사용 중", "★ 선호 설정"]);
+    assert_eq!(legend(false), ["○ 빈 좌석", "× 사용 중", "★ 선호 좌석"]);
     assert_eq!(
         legend(true),
         [
             "○ 빈 좌석",
             "× 사용 중",
-            "★ 선호 설정",
+            "★ 선호 좌석",
             "밑줄 검색한 빈 좌석"
         ]
     );
@@ -346,23 +345,6 @@ fn canvas_and_anchors_scale_with_zoom() {
     }
 }
 
-#[test]
-fn source_clock_uses_korean_month_day_and_seoul_time_with_seconds() {
-    let data = observation();
-    assert_eq!(
-        source_clock(&data.source_time, ClockFormat::Twelve),
-        "11. 29. 오전 1:02:03"
-    );
-    assert_eq!(
-        source_clock(&data.source_time, ClockFormat::TwentyFour),
-        "11. 29. 01:02:03"
-    );
-    assert_eq!(
-        source_clock("invalid", ClockFormat::TwentyFour),
-        "확인 불가"
-    );
-}
-
 #[gpui_kit::test]
 fn arrow_keys_pan_the_viewport_and_repeat_reset_keeps_keyboard_focus(
     cx: &mut gpui_kit::TestAppContext,
@@ -419,7 +401,6 @@ fn arrow_keys_pan_the_viewport_and_repeat_reset_keeps_keyboard_focus(
                     favorites: &[],
                     search: None,
                     now: jiff::Timestamp::now(),
-                    clock: ClockFormat::Twelve,
                 },
                 window,
                 cx,

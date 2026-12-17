@@ -46,9 +46,9 @@ impl WorkerStatus {
 fn parse_embeddings(value: &Value, count: usize) -> Result<Vec<Vec<f32>>, String> {
     let data = value["data"]
         .as_array()
-        .ok_or("AI 엔진의 임베딩 응답이 올바르지 않습니다.")?;
+        .ok_or("AI 엔진의 응답이 올바르지 않습니다.")?;
     if data.len() != count {
-        return Err("AI 엔진이 요청한 수와 다른 임베딩을 반환했습니다.".into());
+        return Err("AI 엔진이 요청한 수와 다른 결과를 돌려주었습니다.".into());
     }
     let mut ordered: Vec<Option<Vec<f32>>> = vec![None; count];
     let mut dimension = None;
@@ -56,13 +56,13 @@ fn parse_embeddings(value: &Value, count: usize) -> Result<Vec<Vec<f32>>, String
         let index = item["index"]
             .as_u64()
             .filter(|index| (*index as usize) < count)
-            .ok_or("AI 엔진의 임베딩 순서가 올바르지 않습니다.")? as usize;
+            .ok_or("AI 엔진의 결과 순서가 올바르지 않습니다.")? as usize;
         let raw = item["embedding"]
             .as_array()
             .filter(|values| !values.is_empty() && values.len() <= MAX_EMBED_DIM)
-            .ok_or("AI 엔진의 임베딩 벡터가 올바르지 않습니다.")?;
+            .ok_or("AI 엔진의 결과 형식이 올바르지 않습니다.")?;
         if dimension.is_some_and(|dimension| dimension != raw.len()) {
-            return Err("AI 엔진의 임베딩 차원이 일치하지 않습니다.".into());
+            return Err("AI 엔진의 결과 크기가 일치하지 않습니다.".into());
         }
         dimension = Some(raw.len());
         let mut vector = Vec::with_capacity(raw.len());
@@ -71,25 +71,25 @@ fn parse_embeddings(value: &Value, count: usize) -> Result<Vec<Vec<f32>>, String
             let value = value
                 .as_f64()
                 .filter(|value| value.is_finite())
-                .ok_or("AI 엔진의 임베딩 값이 올바르지 않습니다.")?;
+                .ok_or("AI 엔진의 결과 값이 올바르지 않습니다.")?;
             norm += value * value;
             vector.push(value as f32);
         }
         let norm = norm.sqrt();
         if norm <= 1e-12 {
-            return Err("AI 엔진이 빈 임베딩을 반환했습니다.".into());
+            return Err("AI 엔진이 빈 결과를 돌려주었습니다.".into());
         }
         for value in &mut vector {
             *value = (*value as f64 / norm) as f32;
         }
         if ordered[index].replace(vector).is_some() {
-            return Err("AI 엔진의 임베딩 순서가 중복되었습니다.".into());
+            return Err("AI 엔진의 결과 순서가 중복되었습니다.".into());
         }
     }
     ordered
         .into_iter()
         .collect::<Option<Vec<_>>>()
-        .ok_or_else(|| "AI 엔진의 임베딩 응답이 완전하지 않습니다.".into())
+        .ok_or_else(|| "AI 엔진의 응답이 완전하지 않습니다.".into())
 }
 
 fn backend_name(backend: Option<&str>) -> &str {
@@ -97,7 +97,7 @@ fn backend_name(backend: Option<&str>) -> &str {
         Some("cpu") => "CPU",
         Some("metal") => "Metal",
         Some("cuda") => "CUDA",
-        _ => "미확인",
+        _ => "확인 안 됨",
     }
 }
 
@@ -333,7 +333,7 @@ impl Worker {
                 .and_then(|extension| extension.to_str())
                 .is_none_or(|extension| !extension.eq_ignore_ascii_case("gguf"))
         {
-            return Err("로컬 GGUF 모델 파일을 찾을 수 없습니다.".into());
+            return Err("GGUF 모델 파일을 찾을 수 없습니다.".into());
         }
         self.observe_exit();
         if self
@@ -396,7 +396,7 @@ impl Worker {
                 .iter()
                 .any(|text| text.trim().is_empty() || text.len() > MAX_EMBED_INPUT_BYTES)
         {
-            return Err("임베딩 입력 범위를 확인해 주세요.".into());
+            return Err("분류 입력 범위를 확인해 주세요.".into());
         }
         let body = json!({"input": inputs, "model": "rhythm-embedding"}).to_string();
         self.status.state = "busy".into();

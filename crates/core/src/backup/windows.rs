@@ -58,7 +58,7 @@ fn is_reparse_attribute(attributes: u32) -> bool {
 }
 
 const IN_SYNC_ROOT: &str =
-    "동기화 폴더에서는 복원할 수 없습니다. 로컬 앱 데이터 폴더를 사용해 주세요.";
+    "동기화 폴더에서는 복원할 수 없습니다. 이 PC의 앱 데이터 폴더를 사용해 주세요.";
 
 /// Map the Cloud Files query for `root` to a decision. Only "not under a sync
 /// root" is accepted directly. "Filter not attached" is accepted only with a
@@ -170,7 +170,7 @@ pub(super) fn validate_root(root: &Path) -> Result<(), String> {
     }
     // SAFETY: GetVolumePathNameW succeeded and wrote a terminated volume path.
     if unsafe { GetDriveTypeW(volume.as_ptr()) } != DRIVE_FIXED {
-        return Err("Windows 복원은 로컬 고정 NTFS 드라이브에서만 지원합니다.".into());
+        return Err("Windows 복원은 이 PC에 고정된 NTFS 드라이브에서만 지원합니다.".into());
     }
     let mut filesystem = [0u16; 64];
     // SAFETY: optional outputs are null; filesystem points to a writable buffer.
@@ -194,7 +194,7 @@ pub(super) fn validate_root(root: &Path) -> Result<(), String> {
         .position(|&c| c == 0)
         .unwrap_or(filesystem.len());
     if !String::from_utf16_lossy(&filesystem[..end]).eq_ignore_ascii_case("NTFS") {
-        return Err("Windows 복원은 로컬 고정 NTFS 드라이브에서만 지원합니다.".into());
+        return Err("Windows 복원은 이 PC에 고정된 NTFS 드라이브에서만 지원합니다.".into());
     }
     // A normal, fully hydrated directory may still belong to a Cloud Files
     // sync root. Query the path itself, not just its reparse attributes.

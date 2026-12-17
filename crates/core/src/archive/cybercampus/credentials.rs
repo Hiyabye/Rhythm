@@ -86,6 +86,15 @@ impl Vault {
         }
         Ok(credentials)
     }
+    /// [`Self::save`] into the in-memory store only: a test-support build
+    /// that opened the OS credential store gets an error, never a write.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn save_for_test(&self, credentials: &Credentials) -> Result<(), String> {
+        match self.backend {
+            Backend::Memory(_) => self.save(credentials),
+            Backend::Native(_) => Err("tests never write the OS credential store".into()),
+        }
+    }
     pub fn save(&self, credentials: &Credentials) -> Result<(), String> {
         let encoded = serde_json::to_string(credentials).map_err(|_| LOCKED)?;
         match &self.backend {

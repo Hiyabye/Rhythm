@@ -39,7 +39,9 @@ pub use calendar::Calendar;
 pub use cli::Cli;
 pub use cybercampus::Cybercampus;
 pub use feed::Feed;
-pub use mail::{AccountSync, Mail, SyncOutcome, MAX_SEARCH as MAIL_MAX_SEARCH};
+pub use mail::{
+    AccountSync, Mail, SyncOutcome, MAX_PAGE as MAIL_MAX_PAGE, MAX_SEARCH as MAIL_MAX_SEARCH,
+};
 pub use maintenance::MaintenanceGuard;
 pub use meals::Meals;
 #[cfg(any(test, feature = "test-support"))]
@@ -358,15 +360,16 @@ impl App {
         if self.started.swap(true, Ordering::AcqRel) {
             return;
         }
+        self.proactive.go_live();
         if let Some(views) = views {
             let _ = self.views.set(views);
         }
         if let Err(error) = self.studium_notifications.start() {
-            eprintln!("Studium: 알림 수신을 시작하지 못했습니다: {error}");
+            eprintln!("열람실: 알림 수신을 시작하지 못했습니다: {error}");
         }
         if let Some(views) = self.views.get() {
             if let Err(error) = views.clone().start() {
-                eprintln!("Studium: 표시 수신 시작 실패: {error}");
+                eprintln!("열람실: 표시 수신 시작 실패: {error}");
             }
         }
         let shutdown = &self.maintenance_shutdown;

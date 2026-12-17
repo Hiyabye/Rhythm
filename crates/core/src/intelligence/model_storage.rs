@@ -156,7 +156,7 @@ pub(super) fn managed_path(
             .bytes()
             .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
     {
-        return Err("모델 파일 이름이 무결성 식별자와 일치하지 않습니다.".into());
+        return Err("모델 파일 이름이 SHA-256 값과 일치하지 않습니다.".into());
     }
     let directory = if let Some(custom) = custom {
         checked_directory(Path::new(custom))?

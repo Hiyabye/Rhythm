@@ -49,17 +49,20 @@ const fn item<T>(id: T, label: &'static str, extension: Option<&'static str>) ->
     }
 }
 
-pub(crate) const NAVIGATION: [Item<Page>; 11] = [
+/// The sidebar's pages in its order, which is also the order of the 이동
+/// menu, ⌘1…⌘9 and the sidebar's keyboard moves. [`place`] splits them into
+/// the spacing groups and the bottom block. 검색 is not one of them: it is a
+/// field at the top of the sidebar ([`SEARCH`]).
+pub(crate) const NAVIGATION: [Item<Page>; 10] = [
     item(Page::Today, "오늘", None),
     item(Page::Inbox, "받은 소식", Some("sogang_notices")),
-    item(Page::Search, "검색", Some("search")),
-    item(Page::Bookmark, "보관함", Some("saved")),
     // AI categories with the deadlines found in each notice (#87).
     item(Page::Opportunities, "기회", Some("ai")),
+    item(Page::Bookmark, "보관함", Some("saved")),
     item(Page::Tasks, "과제·마감", Some("cybercampus")),
+    item(Page::Calendar, "캘린더", Some("calendar")),
     // The user's own mail accounts, read-only (#586).
     item(Page::Mail, "메일", Some("email")),
-    item(Page::Calendar, "캘린더", Some("calendar")),
     item(Page::Studium, "열람실", Some("studium")),
     // The dormitory menu from the feed (#318).
     item(Page::Meals, "식단", Some("meals")),
@@ -67,14 +70,41 @@ pub(crate) const NAVIGATION: [Item<Page>; 11] = [
     item(Page::Trash, "휴지통", None),
 ];
 
+/// 검색: the field at the top of the sidebar opens it, so it is no entry of
+/// the page list, the 이동 menu's pages or ⌘1…⌘9 (the menu's 검색 and ⌘F
+/// reach it instead).
+pub(crate) const SEARCH: Item<Page> = item(Page::Search, "검색", Some("search"));
+
+/// Where a page sits in the sidebar (#742 D5): one of the page list's
+/// spacing groups (separated by space only, no headings), or the bottom
+/// block beside 설정.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Place {
+    /// 오늘, 받은 소식, 기회, 보관함 (0); 과제·마감, 캘린더 (1); 메일, 열람실,
+    /// 식단 (2).
+    Group(u8),
+    Bottom,
+}
+
+pub(crate) fn place(page: Page) -> Place {
+    match page {
+        Page::Today | Page::Inbox | Page::Opportunities | Page::Bookmark | Page::Search => {
+            Place::Group(0)
+        }
+        Page::Tasks | Page::Calendar => Place::Group(1),
+        Page::Mail | Page::Studium | Page::Meals => Place::Group(2),
+        Page::Trash | Page::Settings(_) => Place::Bottom,
+    }
+}
+
 pub(crate) const SETTINGS_PANES: [Item<Pane>; 10] = [
     item(Pane::Extensions, "확장 기능", None),
     item(Pane::General, "일반", None),
     item(Pane::Boards, "게시판", Some("sogang_notices")),
     item(Pane::Cybercampus, "사이버캠퍼스", Some("cybercampus")),
     item(Pane::Mail, "메일", Some("email")),
-    item(Pane::Personalization, "개인화", Some("recommendations")),
-    item(Pane::Ai, "AI", Some("ai")),
+    item(Pane::Personalization, "관심사", Some("recommendations")),
+    item(Pane::Ai, "AI 분류", Some("ai")),
     item(Pane::Notifications, "알림·백그라운드", Some("proactive")),
     // The command for local AI agents (#585).
     item(Pane::Agent, "AI 에이전트 연결", Some("cli")),
@@ -88,8 +118,8 @@ fn contributed<T>(items: &'static [Item<T>], enabled: &[&str]) -> Vec<&'static I
         .collect()
 }
 
-/// The sidebar's pages. 휴지통 belongs to the source extensions and stays
-/// reachable while it still holds notices.
+/// The sidebar's pages, in [`NAVIGATION`]'s order. 휴지통 belongs to the
+/// source extensions and stays reachable while it still holds notices.
 pub(crate) fn primary(enabled: &[&str], trashed: u64) -> Vec<&'static Item<Page>> {
     let sources_on = crate::sidebar::SOURCE_EXTENSIONS
         .iter()
@@ -108,6 +138,7 @@ pub(crate) fn panes(enabled: &[&str]) -> Vec<&'static Item<Pane>> {
 pub(crate) fn shown(page: Page, enabled: &[&str], trashed: u64) -> bool {
     match page {
         Page::Settings(pane) => panes(enabled).iter().any(|item| item.id == pane),
+        Page::Search => SEARCH.extension.is_none_or(|id| enabled.contains(&id)),
         page => primary(enabled, trashed).iter().any(|item| item.id == page),
     }
 }
@@ -298,11 +329,17 @@ pub(crate) fn is_day(value: &str) -> bool {
         })
 }
 
+/// A page's name: its sidebar entry's label, or the settings pane's (the
+/// settings page has no page heading of its own, only the pane's title).
 pub(crate) fn heading(page: Page) -> &'static str {
     match page {
-        Page::Settings(_) => "설정",
+        Page::Settings(pane) => SETTINGS_PANES
+            .iter()
+            .find(|item| item.id == pane)
+            .map_or("", |item| item.label),
         page => NAVIGATION
             .iter()
+            .chain([&SEARCH])
             .find(|item| item.id == page)
             .map_or("", |item| item.label),
     }
@@ -344,7 +381,8 @@ mod tests {
                 &[Pane::Cybercampus],
             ),
             ("email", &[Page::Mail], &[Pane::Mail]),
-            ("search", &[Page::Search], &[]),
+            // A field at the top of the sidebar, not a page entry.
+            ("search", &[], &[]),
             ("saved", &[Page::Bookmark], &[]),
             ("recommendations", &[], &[Pane::Personalization]),
             ("week", &[], &[]),
@@ -377,6 +415,38 @@ mod tests {
     }
 
     #[test]
+    fn every_page_is_in_three_spacing_groups_then_the_bottom_block() {
+        let all: Vec<&str> = rhythm_core::extensions::BUILT_IN
+            .iter()
+            .map(|extension| extension.id)
+            .collect();
+        let order: Vec<(Page, Place)> = primary(&all, 0)
+            .iter()
+            .map(|item| (item.id, place(item.id)))
+            .collect();
+        assert_eq!(
+            order,
+            [
+                (Page::Today, Place::Group(0)),
+                (Page::Inbox, Place::Group(0)),
+                (Page::Opportunities, Place::Group(0)),
+                (Page::Bookmark, Place::Group(0)),
+                (Page::Tasks, Place::Group(1)),
+                (Page::Calendar, Place::Group(1)),
+                (Page::Mail, Place::Group(2)),
+                (Page::Studium, Place::Group(2)),
+                (Page::Meals, Place::Group(2)),
+                (Page::Trash, Place::Bottom),
+            ]
+        );
+        // 검색 is reachable while its extension is on, without an entry.
+        assert!(!order.iter().any(|(page, _)| *page == Page::Search));
+        assert!(shown(Page::Search, &["search"], 0));
+        assert!(!shown(Page::Search, &[], 0));
+        assert_eq!(heading(Page::Search), "검색");
+    }
+
+    #[test]
     fn a_page_disappears_with_its_extension() {
         assert!(shown(Page::Meals, &["meals"], 0));
         assert!(!shown(Page::Meals, &[], 0));
@@ -388,7 +458,7 @@ mod tests {
     #[test]
     fn headings_follow_the_page() {
         assert_eq!(heading(Page::Opportunities), "기회");
-        assert_eq!(heading(Page::Settings(Pane::Ai)), "설정");
+        assert_eq!(heading(Page::Settings(Pane::Ai)), "AI 분류");
     }
 
     fn activation(event_ids: Vec<i64>) -> NotificationActivation {

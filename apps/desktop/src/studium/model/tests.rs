@@ -282,14 +282,14 @@ fn automatic_and_cycle_status_follow_separate_session_and_job_states() {
         .map(|status| room(status, None)),
     );
     assert_eq!(cycle_status(&value, "저장했습니다."), "저장했습니다.");
-    assert_eq!(cycle_status(&value, ""), "열람실 확인이 끝났습니다. 수와 번호 확인 2곳, 수만 확인 1곳, 확인 실패 1곳, 확인 취소 1곳, 미조회 1곳.");
+    assert_eq!(cycle_status(&value, ""), "열람실 확인이 끝났습니다. 수와 번호 확인 2곳, 수만 확인 1곳, 확인 실패 1곳, 확인 취소 1곳, 아직 확인하지 않음 1곳.");
 }
 
 #[test]
 fn room_state_labels_keep_zero_unknown_and_failure_distinct() {
-    assert_eq!(studium_state_label(None), "아직 확인하지 않았습니다");
+    assert_eq!(studium_state_label(None), "아직 확인하지 않음");
     for (status, data, expected) in [
-        (RoomStatus::NotChecked, None, "아직 확인하지 않았습니다"),
+        (RoomStatus::NotChecked, None, "아직 확인하지 않음"),
         (RoomStatus::Loading, None, "확인 중"),
         (
             RoomStatus::Ready,
@@ -305,9 +305,9 @@ fn room_state_labels_keep_zero_unknown_and_failure_distinct() {
         (
             RoomStatus::CountOnly,
             Some(data(None, 0)),
-            "빈 좌석 0석 · 번호 확인 불가",
+            "빈 좌석 0석 · 번호 확인 안 됨",
         ),
-        (RoomStatus::CountOnly, None, "빈 좌석 —석 · 번호 확인 불가"),
+        (RoomStatus::CountOnly, None, "빈 좌석 —석 · 번호 확인 안 됨"),
         (RoomStatus::Failed, None, "확인 실패"),
         (RoomStatus::Cancelled, None, "확인 취소됨"),
     ] {
@@ -355,7 +355,7 @@ fn favorite_availability_requires_a_verified_number_list_and_labels_old_results(
         let state = room(status, None);
         assert_eq!(
             favorite_availability(&[2], state.result.as_ref(), now()),
-            "현재 조회로 선호 좌석의 빈자리 여부를 확인하지 못했습니다."
+            "이번 확인에서 선호 좌석의 빈자리 여부를 알지 못했습니다."
         );
     }
     assert_eq!(
@@ -364,20 +364,20 @@ fn favorite_availability_requires_a_verified_number_list_and_labels_old_results(
     );
     assert_eq!(
         favorite_availability(&[2, 3, 30], Some(&numbers), now()),
-        "이번 조회에서 빈 선호 좌석: 2, 30번"
+        "이번 확인에서 빈 선호 좌석: 2, 30번"
     );
     assert_eq!(
         favorite_availability(&[3], Some(&numbers), now()),
-        "이번 조회에서 빈 선호 좌석이 없습니다."
+        "이번 확인에서 빈 선호 좌석이 없습니다."
     );
     let later = now() + jiff::SignedDuration::from_secs(301);
     assert_eq!(
         favorite_availability(&[2], Some(&numbers), later),
-        "이전 조회 기준 빈 선호 좌석: 2번. 현재 빈자리 여부는 확인되지 않았습니다."
+        "이전 확인 기준 빈 선호 좌석: 2번. 현재 빈자리 여부는 확인되지 않았습니다."
     );
     assert_eq!(
         favorite_availability(&[3], Some(&numbers), later),
-        "이전 조회 기준 빈 선호 좌석: 없음. 현재 빈자리 여부는 확인되지 않았습니다."
+        "이전 확인 기준 빈 선호 좌석: 없음. 현재 빈자리 여부는 확인되지 않았습니다."
     );
 }
 
@@ -401,7 +401,7 @@ fn seat_number_line_marks_favorites_and_only_counts_verified_searches() {
     }
     assert_eq!(
         seat_number_line(&data(None, 3), &[2], Search::Number(2)),
-        ("확인 불가 · 빈 좌석 수만 확인됨".into(), None)
+        ("확인할 수 없음 · 빈 좌석 수만 확인됨".into(), None)
     );
     assert_eq!(
         seat_number_line(&data(Some(vec![]), 0), &[2], Search::Number(2)),
@@ -417,7 +417,7 @@ fn source_age_bounds_are_inclusive_and_use_milliseconds() {
     assert!(!stale(SOURCE, now() - SignedDuration::from_millis(60_000)));
     assert!(stale(SOURCE, now() - SignedDuration::from_millis(60_001)));
     assert!(stale("잘못된 시각", now()));
-    assert_eq!(seoul_time(None, ClockFormat::Twelve), "확인 불가");
+    assert_eq!(seoul_time(None, ClockFormat::Twelve), "확인할 수 없음");
 }
 
 #[test]
@@ -451,5 +451,58 @@ fn seoul_times_show_the_korean_date_and_seconds() {
             twenty_four
         );
     }
-    assert_eq!(seoul_time(Some("어제"), ClockFormat::Twelve), "확인 불가");
+    assert_eq!(
+        seoul_time(Some("어제"), ClockFormat::Twelve),
+        "확인할 수 없음"
+    );
+}
+
+#[test]
+fn freshness_reads_the_source_age_and_marks_old_or_ahead_times() {
+    use jiff::SignedDuration;
+    let after = |millis: i64| freshness(SOURCE, now() + SignedDuration::from_millis(millis));
+    assert_eq!(after(0), "방금 전 기준");
+    assert_eq!(after(59_999), "방금 전 기준");
+    // Up to a minute ahead is the server's clock drift, read as now.
+    assert_eq!(after(-60_000), "방금 전 기준");
+    assert_eq!(after(-60_001), "PC 시계와 맞지 않는 정보");
+    assert_eq!(after(60_000), "1분 전 기준");
+    assert_eq!(after(120_000), "2분 전 기준");
+    // Stale past five minutes, as `stale` says.
+    assert_eq!(after(300_000), "5분 전 기준");
+    assert_eq!(after(300_001), "오래된 정보 · 5분 전 기준");
+    assert_eq!(after(14 * 60_000), "오래된 정보 · 14분 전 기준");
+    assert_eq!(after(3 * 3_600_000 + 1), "오래된 정보 · 3시간 전 기준");
+    assert_eq!(after(2 * 86_400_000), "오래된 정보 · 2일 전 기준");
+    assert_eq!(
+        freshness("어제", now()),
+        "오래된 정보 · 기준 시각 확인 안 됨"
+    );
+}
+
+#[test]
+fn the_absolute_source_time_is_korean_time_in_the_clock_setting() {
+    for (value, twelve, twenty_four) in [
+        (
+            "2026-11-09T15:00:00Z",
+            "11. 10. 오전 12:00:00 한국시간",
+            "11. 10. 00:00:00 한국시간",
+        ),
+        (
+            "2026-01-02T12:05:03Z",
+            "1. 2. 오후 9:05:03 한국시간",
+            "1. 2. 21:05:03 한국시간",
+        ),
+    ] {
+        assert_eq!(seoul_clock(Some(value), ClockFormat::Twelve), twelve);
+        assert_eq!(
+            seoul_clock(Some(value), ClockFormat::TwentyFour),
+            twenty_four
+        );
+    }
+    assert_eq!(seoul_clock(None, ClockFormat::Twelve), "확인할 수 없음");
+    assert_eq!(
+        seoul_clock(Some("어제"), ClockFormat::Twelve),
+        "확인할 수 없음"
+    );
 }

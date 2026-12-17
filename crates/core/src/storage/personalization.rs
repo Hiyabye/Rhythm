@@ -260,7 +260,7 @@ impl Store {
             || !["positive", "negative"].contains(&input.polarity.as_str())
             || input.aliases.len() > MAX_ALIASES
         {
-            return Err("관심 분야를 확인해 주세요.".into());
+            return Err("관심사를 확인해 주세요.".into());
         }
         let key = interest_key(name);
         let mut aliases = Vec::new();
@@ -276,7 +276,7 @@ impl Store {
             }
             let alias = alias.trim();
             if alias.is_empty() || alias.chars().count() > 80 {
-                return Err("관심 분야 별칭을 확인해 주세요.".into());
+                return Err("관심사 별칭을 확인해 주세요.".into());
             }
             let alias_folded = folded(alias);
             if alias_folded != folded(name)
@@ -327,7 +327,7 @@ impl Store {
             })
             .collect::<Vec<_>>();
         if input.id.is_none() && matches.len() > 1 {
-            return Err("별칭이 겹치는 관심 분야를 먼저 정리해 주세요.".into());
+            return Err("별칭이 겹치는 관심사를 먼저 정리해 주세요.".into());
         }
         let existing_id = match input.id {
             Some(id) if !matches.contains(&id) => {
@@ -339,16 +339,16 @@ impl Store {
                     )
                     .map_err(|e| e.to_string())?;
                 if !exists {
-                    return Err("수정할 관심 분야를 찾을 수 없습니다.".into());
+                    return Err("수정할 관심사를 찾을 수 없습니다.".into());
                 }
                 if !matches.is_empty() {
-                    return Err("이미 등록된 관심 분야와 겹치는 별칭이 있습니다.".into());
+                    return Err("이미 등록된 관심사와 겹치는 별칭이 있습니다.".into());
                 }
                 Some(id)
             }
             Some(id) => {
                 if matches.iter().any(|matched| *matched != id) {
-                    return Err("이미 등록된 관심 분야와 겹치는 별칭이 있습니다.".into());
+                    return Err("이미 등록된 관심사와 겹치는 별칭이 있습니다.".into());
                 }
                 Some(id)
             }
@@ -365,7 +365,7 @@ impl Store {
             None => true,
         };
         if is_new_explicit && explicit_count >= EXPLICIT_INTEREST_LIMIT {
-            return Err("직접 설정할 수 있는 관심 분야는 최대 50개입니다.".into());
+            return Err("직접 설정할 수 있는 관심사는 최대 50개입니다.".into());
         }
         let mut renamed_topic = None;
         if let Some(id) = existing_id {
@@ -515,7 +515,7 @@ impl Store {
         value: Option<&str>,
     ) -> Result<Option<String>, String> {
         if value.is_some_and(|value| !matches!(value, "interested" | "not_interested")) {
-            return Err("피드백 값을 확인해 주세요.".into());
+            return Err("관심 표시 값을 확인해 주세요.".into());
         }
         let tx = self
             .connection

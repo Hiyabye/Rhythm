@@ -37,16 +37,16 @@ fn empty_title(window: &mut Window) -> Option<String> {
         .and_then(|title| title.label().map(str::to_owned))
 }
 
-/// Waits for the confirmation dialog and returns its message.
+/// Waits for the confirmation dialog and returns its question.
 async fn confirming(harness: &Harness, cx: &mut TestAppContext) -> String {
     harness
         .until(cx, |window, _| window.try_find("cancel").is_some())
         .await;
     harness.read(cx, |window, _| {
         window
-            .find("confirm-message")
-            .value()
-            .expect("the dialog's message")
+            .find("confirm-title")
+            .label()
+            .expect("the dialog's question")
             .to_owned()
     })
 }
@@ -318,10 +318,9 @@ async fn emptying_the_trash_asks_first_and_cancel_keeps_everything(cx: &mut Test
         .until(cx, |window, _| row_titles(window) == NOTICES[..2])
         .await;
     harness.read(cx, |window, cx| click(window, "휴지통 비우기", cx));
-    let message = confirming(&harness, cx).await;
-    assert!(
-        message.starts_with("휴지통의 공지 2개를 영구 삭제할까요?"),
-        "{message}"
+    assert_eq!(
+        confirming(&harness, cx).await,
+        "휴지통의 공지 2개를 영구 삭제할까요?"
     );
     harness.read(cx, |window, _| {
         let cancel = window.find("cancel");
@@ -375,10 +374,9 @@ async fn one_notice_is_deleted_for_good_after_confirming(cx: &mut TestAppContext
     harness.read(cx, |window, cx| {
         click(window, &format!("{} 영구 삭제", NOTICES[0]), cx)
     });
-    let message = confirming(&harness, cx).await;
-    assert!(
-        message.starts_with("선택한 공지 1개를 영구 삭제할까요?"),
-        "{message}"
+    assert_eq!(
+        confirming(&harness, cx).await,
+        "선택한 공지 1개를 영구 삭제할까요?"
     );
     harness.read(cx, |window, cx| window.click("ok", cx));
     harness

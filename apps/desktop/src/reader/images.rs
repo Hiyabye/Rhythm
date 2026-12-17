@@ -91,7 +91,7 @@ pub(super) fn decode(image: LocalImage, svg: &SvgRenderer) -> Result<Picture, St
     })
 }
 
-const UNREADABLE: &str = "로컬 이미지 형식을 확인하지 못했습니다. 다시 내려받아 주세요.";
+const UNREADABLE: &str = "이미지 형식을 확인하지 못했습니다. 다시 내려받아 주세요.";
 
 #[cfg(test)]
 mod tests {

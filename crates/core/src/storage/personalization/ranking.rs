@@ -321,7 +321,7 @@ pub(super) fn score_candidate(context: &ScoringContext, candidate: &Candidate) -
                 negative_interest_matches.push(interest.name.clone());
             } else {
                 score += amount;
-                reasons.push(format!("관심 분야 ‘{}’에 맞는 공지", interest.name));
+                reasons.push(format!("관심사 ‘{}’에 맞는 공지", interest.name));
                 explicit_interest_match |= interest.origin == "explicit";
                 positive_interest_matches.push(interest.name.clone());
             }
@@ -363,13 +363,13 @@ pub(super) fn score_candidate(context: &ScoringContext, candidate: &Candidate) -
             && date_days(&item.collected_at).is_some_and(|age| (0..=3).contains(&age))
         {
             score += 2;
-            reasons.push("최근 보관".into());
+            reasons.push("최근에 받음".into());
         }
         if published_age.is_some_and(|age| age > 30)
             && date_days(&item.collected_at).is_some_and(|age| (0..=3).contains(&age))
         {
             score += 2;
-            reasons.push("최근 보관된 오래된 공지".into());
+            reasons.push("최근에 받은 오래된 공지".into());
         }
     }
     if last_revision_age.is_some_and(|age| (0..=3).contains(&age))

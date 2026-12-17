@@ -7,9 +7,7 @@ use super::{
 use crate::a11y::{Press as _, RevealExt as _};
 use crate::theme::text::Tabular as _;
 use crate::{
-    a11y,
-    clock::{self, ClockFormat},
-    fonts,
+    a11y, fonts,
     theme::{self, radius},
 };
 use gpui_kit::{base::Disableable as _, component::StyledExt as _, prelude::FluentBuilder as _, *};
@@ -27,7 +25,7 @@ const DEFAULT_ZOOM: u16 = 100;
 
 const MAP_HELP: &str = "번호의 상대 위치만 보여 줍니다. 실제 좌석 크기나 모양, 벽, 문은 나타내지 않습니다. 번호 목록도 함께 볼 수 있습니다.";
 const SCROLL_HELP: &str =
-    "배치도를 선택하고 방향키나 스크롤로 이동합니다. 좌석을 누르면 선호 좌석 번호에 넣거나 뺍니다. 확대, 이동, 검색은 새로 조회하지 않습니다.";
+    "배치도를 선택하고 방향키나 스크롤로 이동합니다. 좌석을 누르면 선호 좌석 번호에 넣거나 뺍니다. 확대, 이동, 검색은 새로 확인하지 않습니다.";
 /// How far from a seat's marker-and-number centre a click still picks it,
 /// in source pixels.
 const HIT_RADIUS: f32 = 16.;
@@ -165,7 +163,7 @@ fn layout_issue(data: &SeatData) -> Option<&str> {
         return Some("좌석 번호와 위치를 확인하지 못했습니다. 빈 좌석 수만 참고해 주세요.");
     }
     let Some(layout) = &data.layout else {
-        return Some("이 조회에는 좌석 위치 정보가 없습니다. 번호 목록을 이용해 주세요.");
+        return Some("이 확인 결과에는 좌석 위치 정보가 없습니다. 번호 목록을 이용해 주세요.");
     };
     (!valid_layout(layout, data.total))
         .then_some("좌석 위치를 확인하지 못했습니다. 번호 목록을 이용해 주세요.")
@@ -184,7 +182,7 @@ fn summary(data: &SeatData, room: &str, matches: Option<bool>, stale: bool) -> S
         });
     }
     if stale {
-        line.push_str(" · 이전 조회 기준");
+        line.push_str(" · 이전 확인 기준");
     }
     line
 }
@@ -193,22 +191,10 @@ fn legend(search: bool) -> &'static [&'static str] {
     let labels = &[
         "○ 빈 좌석",
         "× 사용 중",
-        "★ 선호 설정",
+        "★ 선호 좌석",
         "밑줄 검색한 빈 좌석",
     ];
     &labels[..if search { 4 } else { 3 }]
-}
-
-fn source_clock(value: &str, format: ClockFormat) -> String {
-    let Ok(at) = value.parse::<Timestamp>() else {
-        return "확인 불가".into();
-    };
-    let seoul = clock::KST.to_datetime(at);
-    format!(
-        "{} {}",
-        seoul.strftime("%-m. %-d."),
-        clock::time(seoul.time(), true, format)
-    )
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -263,7 +249,6 @@ pub(super) struct SeatMap {
     preferred: HashSet<u32>,
     search: Option<u32>,
     stale: bool,
-    clock: ClockFormat,
     drawing: Option<Rc<Drawing>>,
     scroll: ScrollHandle,
     pub(super) room_heading: FocusHandle,
@@ -283,7 +268,6 @@ pub(super) struct MapInput<'a> {
     pub favorites: &'a [u32],
     pub search: Option<u32>,
     pub now: Timestamp,
-    pub clock: ClockFormat,
 }
 
 impl SeatMap {
@@ -297,7 +281,6 @@ impl SeatMap {
             preferred: HashSet::new(),
             search: None,
             stale: false,
-            clock: ClockFormat::Twelve,
             drawing: None,
             scroll: ScrollHandle::new(),
             room_heading: cx.focus_handle(),
@@ -340,12 +323,10 @@ impl SeatMap {
             self.drawing = None;
         }
         let is_stale = data.is_some_and(|data| stale(&data.source_time, input.now));
-        let text_changed =
-            self.stale != is_stale || self.clock != input.clock || self.room != input.room_label;
+        let text_changed = self.stale != is_stale || self.room != input.room_label;
         self.room = input.room_label;
         self.search = input.search;
         self.stale = is_stale;
-        self.clock = input.clock;
         let identity = result.map(|(state, data)| {
             format!(
                 "{}:{}:{}:{}",
@@ -512,20 +493,10 @@ impl Render for SeatMap {
                     status("studium-map-summary", summary.clone(), &palette)
                         .text_color(palette.text),
                 )
-                .child(
-                    help(
-                        format!(
-                            "원본 기준 시각 · 한국시간: {}",
-                            source_clock(&data.source_time, self.clock)
-                        ),
-                        &palette,
-                    )
-                    .tabular(),
-                )
                 .when(self.stale, |content| {
                     content.child(warning(
                         "studium-map-stale",
-                        "이전 조회의 위치와 상태입니다. 현재 빈자리 여부는 확인되지 않았습니다.",
+                        "이전 확인의 위치와 상태입니다. 현재 빈자리 여부는 확인되지 않았습니다.",
                         &palette,
                     ))
                 })
