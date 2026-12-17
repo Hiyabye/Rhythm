@@ -73,6 +73,10 @@ pub struct Notifications {
     memory: Mutex<Memory>,
     wake: Notify,
     shutdown: AtomicBool,
+    /// Set by [`App::start`](crate::app::App::start): until then no caller
+    /// starts the receiver, a maintenance guard's drop or an enable
+    /// included (#776).
+    live: AtomicBool,
     callback_gate: Arc<Mutex<()>>,
     #[cfg(test)]
     wire: Option<Arc<tests::Wire>>,
@@ -96,17 +100,24 @@ impl Notifications {
             memory: Mutex::new(Memory::default()),
             wake: Notify::new(),
             shutdown: AtomicBool::new(false),
+            live: AtomicBool::new(false),
             callback_gate: Arc::new(Mutex::new(())),
             #[cfg(test)]
             wire: None,
         })
     }
 
+    /// Lets [`Self::start`] run the receiver from now on; the app calls it
+    /// once, as it starts.
+    pub(crate) fn go_live(&self) {
+        self.live.store(true, Ordering::Release);
+    }
+
     /// Starts an idle receiver only; startup/recovery never evaluates old data.
-    /// It runs only while every extension that feeds it (Studium and
-    /// `proactive`) is on; otherwise this does nothing.
+    /// It runs only after [`Self::go_live`] and while every extension that
+    /// feeds it (Studium and `proactive`) is on; otherwise this does nothing.
     pub fn start(self: &Arc<Self>) -> Result<(), String> {
-        if self.shutdown.load(Ordering::Acquire) {
+        if !self.live.load(Ordering::Acquire) || self.shutdown.load(Ordering::Acquire) {
             return Ok(());
         }
         // Store before control, as everywhere: a disable cancels the receiver

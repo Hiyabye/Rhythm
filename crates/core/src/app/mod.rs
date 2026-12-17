@@ -361,6 +361,7 @@ impl App {
             return;
         }
         self.proactive.go_live();
+        self.studium_notifications.go_live();
         if let Some(views) = views {
             let _ = self.views.set(views);
         }

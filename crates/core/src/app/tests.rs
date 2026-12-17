@@ -1351,6 +1351,32 @@ async fn resuming_a_scheduler_that_was_never_quiesced_returns() {
     app.shutdown().await;
 }
 
+/// Before `App::start` nothing runs the seat-alert receiver: not turning on
+/// Studium and `proactive`, the end of a maintenance or the resume after a
+/// cancelled one (#776).
+#[tokio::test]
+async fn seat_alerts_are_not_received_before_the_app_starts() {
+    use crate::extensions::PROACTIVE;
+    let directory = tempfile::tempdir().unwrap();
+    let app = open(directory.path()).unwrap();
+    app.settings().set_extension(STUDIUM, true).await.unwrap();
+    app.settings().set_extension(PROACTIVE, true).await.unwrap();
+    assert!(!app.studium_notifications.running(), "started by an enable");
+    drop(app.exclusive_maintenance().await.unwrap());
+    assert!(
+        !app.studium_notifications.running(),
+        "started by the maintenance guard"
+    );
+    app.studium_notifications.resume_after_quiesce().await;
+    assert!(
+        !app.studium_notifications.running(),
+        "started by the resume step"
+    );
+    app.start(None);
+    assert!(app.studium_notifications.running());
+    app.shutdown().await;
+}
+
 #[tokio::test]
 async fn seat_alerts_are_received_only_while_studium_and_proactive_are_on() {
     use crate::extensions::PROACTIVE;

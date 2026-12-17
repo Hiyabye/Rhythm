@@ -186,6 +186,8 @@ impl Harness {
             memory: Mutex::new(Memory::default()),
             wake: Notify::new(),
             shutdown: AtomicBool::new(false),
+            // No app here: the harness starts the receiver itself.
+            live: AtomicBool::new(true),
             callback_gate: Arc::new(Mutex::new(())),
             wire: Some(wire.clone()),
         });
