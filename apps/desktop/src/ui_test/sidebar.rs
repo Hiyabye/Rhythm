@@ -405,7 +405,7 @@ async fn the_sync_line_appears_when_the_last_check_grows_old(cx: &mut TestAppCon
     assert!(redrawn, "the poll redraws the stale line");
     assert!(
         line.as_deref()
-            .is_some_and(|line| line.starts_with("공지 마지막 확인 ")),
+            .is_some_and(|line| line.starts_with("공지 확인 ")),
         "{line:?}"
     );
     harness.finish(cx).await;

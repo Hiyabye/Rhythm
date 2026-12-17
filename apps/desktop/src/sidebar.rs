@@ -271,10 +271,7 @@ pub(crate) fn sync_line(
     };
     let stale_line = |source: &str, checked: &str, pane| {
         attention(
-            format!(
-                "{source} 마지막 확인 {}",
-                checked_label(checked, now, format)
-            ),
+            format!("{source} 확인 {}", checked_label(checked, now, format)),
             pane,
             true,
         )
@@ -728,7 +725,7 @@ mod tests {
         let old = feed(Some("2026-11-29T12:30:00+09:00"), Some("ok"), false);
         assert_eq!(
             line(None, Some(&old), &sources, &both),
-            attention("공지 마지막 확인 오늘 오후 12:30", Pane::Boards, true)
+            attention("공지 확인 오늘 오후 12:30", Pane::Boards, true)
         );
         // Failed, and never checked.
         let failed = feed(Some("2026-11-29T14:30:00+09:00"), Some("offline"), false);
@@ -872,18 +869,14 @@ mod tests {
         let old = feed(Some("2026-11-29T12:00:00+09:00"), Some("ok"), false);
         let fresh = feed(Some("2026-11-29T14:30:00+09:00"), Some("ok"), false);
         cyber.last_success = Some("2026-11-29 04:30:00".into());
-        let stale_feed = attention("공지 마지막 확인 오늘 오후 12:00", Pane::Boards, true);
+        let stale_feed = attention("공지 확인 오늘 오후 12:00", Pane::Boards, true);
         assert_eq!(line(&old, &sources(&cyber), Some(30)), stale_feed);
         assert_eq!(line(&old, &sources(&cyber), None), stale_feed);
         assert_eq!(line(&fresh, &sources(&cyber), Some(30)), None);
         // Cybercampus three hours ago: stale only while the scheduler checks
         // it, after twice its interval (at least two hours).
         cyber.last_success = Some("2026-11-29 03:00:00".into());
-        let stale_cyber = attention(
-            "사이버캠퍼스 마지막 확인 오늘 오후 12:00",
-            Pane::Cybercampus,
-            true,
-        );
+        let stale_cyber = attention("사이버캠퍼스 확인 오늘 오후 12:00", Pane::Cybercampus, true);
         assert_eq!(line(&fresh, &sources(&cyber), Some(30)), stale_cyber);
         assert_eq!(line(&fresh, &sources(&cyber), Some(60)), stale_cyber);
         assert_eq!(line(&fresh, &sources(&cyber), Some(120)), None);
