@@ -96,7 +96,7 @@ const ORDER: &[&str] = &[
     "banner-update-available",
     "banner-restore-finished",
     "banner-shell-error",
-    "banner-today-context-error",
+    "banner-today-maintenance",
     "state-inbox-list-error",
     "state-studium-mini-loading",
     // Variants.
@@ -370,7 +370,9 @@ impl Session {
         };
         let (width, height) = image.dimensions();
         let background = image.get_pixel(width - 1, height - 1);
-        // A blank frame (nothing drawn) has no pixel far from the corner's.
+        // A blank frame (nothing drawn) has no pixel far from the corner's;
+        // the sparsest real one, the mini window's loading line, has about
+        // 800.
         let contrasting = image
             .pixels()
             .filter(|pixel| {
@@ -380,7 +382,7 @@ impl Session {
                     .any(|(channel, background)| channel.abs_diff(*background) >= 32)
             })
             .count();
-        if contrasting < 1_000 {
+        if contrasting < 200 {
             shots.skip(
                 name,
                 &format!("the frame is blank ({contrasting} contrasting pixels)"),
@@ -649,7 +651,7 @@ fn pages(session: &mut Session, shots: &mut Shots) {
         rows(window).len() >= 6
     }) {
         session.act(search, |window, cx| {
-            click(window, "보관된 공지 검색", cx);
+            click(window, "받은 공지 검색", cx);
             window.input("장학", cx);
             window.press("enter", cx);
             window.blur(cx);
@@ -737,7 +739,7 @@ fn calendar(
                 .is_some_and(|cell| cell.selected() == Some(true))
         })
     } else {
-        shots.skip(month, "the calendar did not reach October 2026");
+        shots.skip(month, "the calendar did not open on October 2026");
         false
     };
     if let Some(selected) = selected {
@@ -760,49 +762,16 @@ fn calendar(
     session.close(calendar);
 }
 
-/// The calendar opens on the real current month (it reads the system
-/// clock, not the screenshot clock), so it is paged to the fixture's month
-/// with its 이전 달 and 다음 달 buttons.
+/// Whether the calendar opened on the fixture's month: it reads the
+/// screenshot clock.
 fn show_fixed_month(session: &mut Session, handle: AnyWindowHandle) -> bool {
     let wanted = format!("{}년 {}월", DAY.year(), DAY.month());
-    let heading = |window: &mut Window| {
+    session.until(handle, |window| {
         window
             .try_find("calendar-month-heading")
             .and_then(|node| node.label().map(str::to_owned))
-    };
-    for _ in 0..36 {
-        let mut shown = None;
-        if !session.until(handle, |window| {
-            shown = heading(window);
-            shown.is_some()
-        }) {
-            return false;
-        }
-        let shown = shown.expect("the month heading");
-        if shown == wanted {
-            return true;
-        }
-        let month = |label: &str| {
-            let (year, month) = label.strip_suffix('월')?.split_once("년 ")?;
-            Some((year.parse::<i16>().ok()?, month.parse::<i8>().ok()?))
-        };
-        let Some(current) = month(&shown) else {
-            return false;
-        };
-        let button = if current > (DAY.year(), DAY.month()) {
-            "이전 달"
-        } else {
-            "다음 달"
-        };
-        session.act(handle, |window, cx| click(window, button, cx));
-        session.park_pointer(handle);
-        if !session.until(handle, |window| {
-            heading(window).is_some_and(|label| label != shown)
-        }) {
-            return false;
-        }
-    }
-    false
+            .is_some_and(|label| label == wanted)
+    })
 }
 
 /// The todo's row in the day panel, named with its time first.
@@ -923,12 +892,13 @@ fn failures(session: &mut Session, shots: &mut Shots) {
     let (today, _) = session.open(Page::Today, WIDE);
     if session.until(today, today_ready) {
         let maintenance = session.core(async |app| app.exclusive_maintenance().await);
-        session.capture(shots, today, "banner-today-context-error", |window| {
-            window.try_find("today-context-error").is_some()
+        // A read refused by maintenance waits for it to end (#758).
+        session.capture(shots, today, "banner-today-maintenance", |window| {
+            window.try_find("today-maintenance").is_some()
         });
         drop(maintenance);
     } else {
-        shots.skip("banner-today-context-error", "오늘 did not load");
+        shots.skip("banner-today-maintenance", "오늘 did not load");
     }
     session.close(today);
 }
@@ -1052,7 +1022,11 @@ fn live(shots: &mut Shots) {
 
     let mini = open_mini(&mut session);
     session.capture(shots, mini, "studium-mini", |window| {
-        enabled(window, "지금 확인") && window.try_find("mini-current-state").is_some()
+        // A count shows with its freshness line; a state without one says
+        // why (#756).
+        enabled(window, "지금 확인")
+            && (window.try_find("mini-freshness").is_some()
+                || window.try_find("mini-current-state").is_some())
     });
     session.close(mini);
     // A mini window whose first read is held shows its loading state.
