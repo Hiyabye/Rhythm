@@ -336,15 +336,17 @@ pub(crate) fn refresh(cx: &mut App) {
         theme.button_primary_hover = primary_hover.into();
         theme.button_primary_active = primary_hover.into();
         // A danger button keeps gpui-component's look, a `danger` tint
-        // under `danger` text, that deepens on hover and press.
+        // under `danger` text, that deepens on hover. Pressing stops there,
+        // and the tints stay pale: any deeper leaves the text under 4.5:1
+        // (#767).
         let tint = |a: f32| Rgba {
             a,
             ..palette.danger
         };
-        theme.button_danger = tint(0.2).into();
+        theme.button_danger = tint(0.1).into();
         theme.button_danger_foreground = palette.danger.into();
-        theme.button_danger_hover = tint(0.3).into();
-        theme.button_danger_active = tint(0.4).into();
+        theme.button_danger_hover = tint(0.14).into();
+        theme.button_danger_active = tint(0.14).into();
         theme.secondary = palette.surface.into();
         theme.secondary_foreground = palette.text.into();
         theme.secondary_hover = palette.hover.into();
@@ -555,13 +557,20 @@ mod tests {
                     "{setting}"
                 );
                 for (token, alpha) in [
-                    (tokens.button_danger, 0.2),
-                    (tokens.button_danger_hover, 0.3),
-                    (tokens.button_danger_active, 0.4),
+                    (tokens.button_danger, 0.1),
+                    (tokens.button_danger_hover, 0.14),
+                    (tokens.button_danger_active, 0.14),
                 ] {
                     let (rgb, a) = paint(token);
                     assert_eq!(rgb, danger, "{setting}");
                     assert!((a - alpha).abs() < 1e-3, "{setting} alpha {a}");
+                    // `danger` text stays legible on the tint over the
+                    // surfaces a danger button sits on (#767).
+                    for base in [palette.surface, palette.bg, palette.pane] {
+                        let fill = over(token.color.to_rgb(), base);
+                        let ratio = contrast(palette.danger, fill);
+                        assert!(ratio >= 4.5, "{setting} danger {ratio:.2}:1");
+                    }
                 }
             }
         });
