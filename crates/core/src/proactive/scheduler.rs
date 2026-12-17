@@ -467,7 +467,7 @@ pub(super) fn reconcile_tasks(
     for source in sources.into_iter().filter(|source| {
         source.definition.supported && archive::app_collected(&source.definition.id)
     }) {
-        let task_id = format!("source:{}", source.definition.id);
+        let task_id = source_task_id(&source.definition.id);
         let enabled = prefs.scheduler_enabled
             && extension_enabled.contains(&source.definition.id)
             && active.contains(&source.definition.id);
@@ -491,6 +491,11 @@ pub(super) fn reconcile_tasks(
 
 fn stop_requested(stop: &watch::Receiver<bool>) -> bool {
     *stop.borrow()
+}
+
+/// The persisted task that checks an app-collected source.
+pub(crate) fn source_task_id(source_id: &str) -> String {
+    format!("source:{source_id}")
 }
 
 fn task_is_active(prefs: &ProactiveSettings, extension_enabled: bool, subscribed: bool) -> bool {

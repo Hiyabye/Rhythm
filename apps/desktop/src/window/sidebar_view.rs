@@ -147,6 +147,7 @@ impl MainWindow {
             feed,
             &self.sources,
             &enabled,
+            self.cybercampus_interval,
             &crate::clock::local_now(),
             self.clock(),
         )

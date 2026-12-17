@@ -1481,6 +1481,80 @@ async fn proactive_opens_only_while_its_extension_is_on_and_keeps_lifecycle_sett
     app.shutdown().await;
 }
 
+#[tokio::test]
+async fn source_check_interval_follows_the_scheduler_and_the_sources_task() {
+    use crate::{extensions::PROACTIVE, storage::proactive::ProactiveTaskInput};
+    let directory = tempfile::tempdir().unwrap();
+    let app = open(directory.path()).unwrap();
+    let proactive = app.proactive();
+    assert_eq!(
+        proactive
+            .source_check_interval("cybercampus")
+            .await
+            .unwrap_err(),
+        "알림·백그라운드 확장 기능이 꺼져 있습니다."
+    );
+    app.settings().set_extension(PROACTIVE, true).await.unwrap();
+    let save_task = |enabled| {
+        crate::storage::with_store(&app.store, |s| {
+            s.proactive_save_task(&ProactiveTaskInput {
+                task_id: "source:cybercampus".into(),
+                interval_minutes: 60,
+                enabled,
+            })
+            .map(|_| ())
+        })
+        .unwrap()
+    };
+    save_task(true);
+    // The scheduler is off on a new profile.
+    assert_eq!(
+        proactive
+            .source_check_interval("cybercampus")
+            .await
+            .unwrap(),
+        None
+    );
+    let mut settings = crate::storage::with_store(&app.store, |s| s.proactive_settings()).unwrap();
+    settings.scheduler_enabled = true;
+    proactive.save(settings.clone()).await.unwrap();
+    assert_eq!(
+        proactive
+            .source_check_interval("cybercampus")
+            .await
+            .unwrap(),
+        Some(60)
+    );
+    // Another source has no task.
+    assert_eq!(
+        proactive
+            .source_check_interval("sogang-academic")
+            .await
+            .unwrap(),
+        None
+    );
+    settings.scheduler_paused = true;
+    proactive.save(settings.clone()).await.unwrap();
+    assert_eq!(
+        proactive
+            .source_check_interval("cybercampus")
+            .await
+            .unwrap(),
+        None
+    );
+    settings.scheduler_paused = false;
+    proactive.save(settings).await.unwrap();
+    save_task(false);
+    assert_eq!(
+        proactive
+            .source_check_interval("cybercampus")
+            .await
+            .unwrap(),
+        None
+    );
+    app.shutdown().await;
+}
+
 // A loop that `running` reports right after a start has not yet ticked; a
 // restarted loop that inherited the old stop signal ends at its first tick.
 #[tokio::test]

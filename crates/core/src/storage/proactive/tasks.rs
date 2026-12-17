@@ -51,7 +51,6 @@ impl Store {
             .map_err(|e| e.to_string())
     }
 
-    #[cfg(any(test, feature = "test-support"))]
     pub fn proactive_task(&self, task_id: &str) -> Result<Option<ProactiveTask>, String> {
         task_by_id(&self.connection, task_id)
     }
