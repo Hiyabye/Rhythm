@@ -546,9 +546,9 @@ async fn shell_error_reads_again_by_itself_once_maintenance_ends(cx: &mut TestAp
             window.find("shell-error-detail").value(),
             Some(MAINTENANCE_RETRY)
         );
-        // 다시 시도 stays for trying earlier, and before anything loads it
-        // is the only way on.
-        assert_eq!(window.find("shell-error-retry").label(), Some("다시 시도"));
+        // The read runs again by itself once maintenance ends, so the
+        // banner offers neither 다시 시도 nor 닫기 (#779).
+        assert!(window.try_find("shell-error-retry").is_none());
         assert!(window.try_find("shell-error-dismiss").is_none());
     });
     let reads = harness.app.calls_for_test(TestCall::SettingsSnapshot);
@@ -746,10 +746,8 @@ async fn today_shows_maintenance_as_one_status_and_reads_again_when_it_ends(
     harness.settle_motion(cx);
     harness.read(cx, |window, _| {
         assert!(maintenance_status(window));
-        // 다시 시도 stays for trying earlier.
-        let retry = window.find("today-maintenance-retry");
-        assert_eq!(retry.label(), Some("다시 시도"));
-        assert_eq!(retry.role(), Some(Role::Button));
+        // The reads run again by themselves, so no 다시 시도 (#779).
+        assert!(window.try_find("today-maintenance-retry").is_none());
     });
     drop(maintenance);
     // No click: the end of maintenance reads the page again.
@@ -961,6 +959,13 @@ async fn a_refused_mark_alone_waits_for_the_person(cx: &mut TestAppContext) {
         })
     };
     harness.until(cx, |window, _| waits(window)).await;
+    harness.settle_motion(cx);
+    // Only the person can redo the mark, so 다시 시도 stays (#779).
+    harness.read(cx, |window, _| {
+        let retry = window.find("today-maintenance-retry");
+        assert_eq!(retry.label(), Some("다시 시도"));
+        assert_eq!(retry.role(), Some(Role::Button));
+    });
     drop(maintenance);
     std::thread::sleep(std::time::Duration::from_millis(200));
     cx.run_until_parked();
