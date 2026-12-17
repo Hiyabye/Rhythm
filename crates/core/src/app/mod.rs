@@ -360,6 +360,7 @@ impl App {
         if self.started.swap(true, Ordering::AcqRel) {
             return;
         }
+        self.studium_notifications.go_live();
         if let Some(views) = views {
             let _ = self.views.set(views);
         }
