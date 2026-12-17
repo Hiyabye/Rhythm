@@ -65,11 +65,12 @@ impl Render for Today {
             })
             // Maintenance refuses every read: one neutral status stands in
             // for the page's failure alerts, whose retries would fail again.
-            // Refused reads run again by themselves once it ends, and 다시
-            // 시도 stays for trying earlier; a refused 관심 표시 alone waits
-            // for the person.
+            // Refused reads run again by themselves once it ends, so the line
+            // offers no 다시 시도 then; a refused 관심 표시 alone waits for
+            // the person, who keeps 다시 시도 (#779).
             .when(maintenance, |this| {
-                let wait = match self.read_refused() {
+                let read_refused = self.read_refused();
+                let wait = match read_refused {
                     true => reader::MAINTENANCE_RETRY,
                     false => reader::MAINTENANCE_WAIT,
                 };
@@ -81,15 +82,15 @@ impl Render for Today {
                         .items_center()
                         .gap_3()
                         .text_color(palette.secondary)
-                        .child(
-                            states::retry("today-maintenance-retry").on_click(cx.listener(
-                                |_, _: &ClickEvent, _, cx| {
+                        .when(!read_refused, |line| {
+                            line.child(states::retry("today-maintenance-retry").on_click(
+                                cx.listener(|_, _: &ClickEvent, _, cx| {
                                     // Rereads the context, then the picks and
                                     // the week with it.
                                     cx.emit(TodayEvent::RetryContext);
-                                },
-                            )),
-                        ),
+                                }),
+                            ))
+                        }),
                 )
             })
             .when_some(

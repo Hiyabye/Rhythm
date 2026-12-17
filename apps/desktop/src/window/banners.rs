@@ -195,15 +195,19 @@ fn banner(
 
 impl MainWindow {
     /// The window's error and whether it offers 다시 시도 (nothing has
-    /// loaded yet). Once something has, 닫기 takes it away instead.
+    /// loaded yet), unless maintenance refused a read, which runs again by
+    /// itself. Once something has loaded, 닫기 takes it away instead.
     pub(super) fn error_banner(
         &self,
         (error, retry): &(ShellError, bool),
         cx: &Context<Self>,
     ) -> a11y::Live {
         let palette = theme::palette(cx);
+        // A read refused by maintenance runs again by itself once it ends,
+        // so it offers no 다시 시도 (#779).
+        let waits = error.read && reader::is_maintenance(&error.message);
         let mut actions = Vec::new();
-        if *retry {
+        if *retry && !waits {
             actions.push(
                 Button::new("shell-error-retry")
                     .link()
@@ -216,7 +220,7 @@ impl MainWindow {
                     }))
                     .into_any_element(),
             );
-        } else {
+        } else if !*retry {
             actions.push(
                 Button::new("shell-error-dismiss")
                     .link()
