@@ -57,8 +57,10 @@ wayland-client = "0.31.11"
 wayland-protocols = { version = "0.32.9", features = ["client", "staging"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
-# The version GPUI uses, for the mini window's NSWindow level.
-objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSResponder", "NSView", "NSWindow"] }
+# The versions GPUI uses, for the mini window's NSWindow level and for
+# registering the 윈도우 menu as AppKit's Window menu (`menu.rs`).
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSMenu", "NSMenuItem", "NSResponder", "NSView", "NSWindow"] }
 
 [target.'cfg(windows)'.dependencies]
 # The version rhythm-core uses; finds Documents for the file dialogs.
