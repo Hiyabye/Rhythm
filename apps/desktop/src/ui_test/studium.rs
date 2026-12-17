@@ -16,8 +16,8 @@ use std::{
 };
 use tokio::sync::Semaphore;
 
-const COMMON: &str = "/SEAT/domian5.asp";
-const LOYOLA: &str = "/SEAT/roomview5.asp?room_no=5";
+pub(super) const COMMON: &str = "/SEAT/domian5.asp";
+pub(super) const LOYOLA: &str = "/SEAT/roomview5.asp?room_no=5";
 const K: &str = "/SEAT/roomview5.asp?room_no=6";
 const PA: &str = "/SEAT/roomview5.asp?room_no=11";
 const START: &str = "지금 확인";
@@ -25,7 +25,7 @@ const CANCEL: &str = "확인 취소";
 const AUTOMATIC: &str = "자동 확인 시작";
 const PAUSE: &str = "자동 확인 일시 중지";
 
-struct Gate {
+pub(super) struct Gate {
     entered: AtomicBool,
     release: Semaphore,
 }
@@ -47,10 +47,12 @@ impl Gate {
     }
 }
 
-type Reply = Result<String, FetchError>;
-type Step = (&'static str, Reply, Option<Arc<Gate>>);
+pub(super) type Reply = Result<String, FetchError>;
+pub(super) type Step = (&'static str, Reply, Option<Arc<Gate>>);
 
-fn script(steps: impl IntoIterator<Item = Step>) -> (TestNetwork, Arc<Mutex<Vec<String>>>) {
+pub(super) fn script(
+    steps: impl IntoIterator<Item = Step>,
+) -> (TestNetwork, Arc<Mutex<Vec<String>>>) {
     let steps = Arc::new(Mutex::new(steps.into_iter().collect::<VecDeque<_>>()));
     let requests = Arc::new(Mutex::new(Vec::new()));
     let network = TestNetwork::new({
@@ -91,7 +93,7 @@ fn body(html: &str, mime: &str) -> Fetch {
     }
 }
 
-fn source_clock() -> String {
+pub(super) fn source_clock() -> String {
     source_clock_before(SignedDuration::ZERO)
 }
 
@@ -105,7 +107,7 @@ fn source_clock_before(age: SignedDuration) -> String {
         .replace("PM", "오후")
 }
 
-fn common(time: &str) -> String {
+pub(super) fn common(time: &str) -> String {
     let rows = rooms::all()
         .into_iter()
         .map(|room| {
@@ -121,7 +123,7 @@ fn common(time: &str) -> String {
     format!("<table><tr><td>{time}</td></tr><tr><th>순번</th><th>열람실명</th><th>전체 좌석수</th><th>사용 좌석수</th><th>잔여 좌석수</th></tr>{rows}</table>")
 }
 
-fn detail(id: &str, empty: &[u32], time: &str) -> String {
+pub(super) fn detail(id: &str, empty: &[u32], time: &str) -> String {
     let room = rooms::get(id).unwrap();
     let seats = (1..=room.capacity)
         .map(|number| {

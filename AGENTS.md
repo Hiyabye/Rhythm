@@ -70,6 +70,7 @@ npm run desktop:build -- --debug      # debug .app on macOS, installer under tar
 node scripts/stage-llama.mjs         # stage the pinned llama.cpp build only
 npm run desktop:build -- --no-bundle  # compile without creating a bundle
 TZ=Asia/Seoul RHYTHM_GPUI_SCREENSHOTS=1 cargo test --locked -p rhythm ui_test::screenshots::generate -- --ignored --exact  # macOS with Metal, opt-in, writes target/gpui-screenshots/. Override with a path. Relative paths resolve from the repository root.
+TZ=Asia/Seoul RHYTHM_GPUI_AUDIT_SCREENSHOTS=<dir> cargo test --locked -p rhythm ui_test::audit_screenshots::generate -- --ignored --exact  # macOS with Metal, opt-in: 73 numbered shots of every page, settings pane, setup step and state (#742) for UX audits and before/after checks; fails listing any state that did not appear. Not run in CI: rerun it after UI changes and update the steps it uses
 npm run test:desktop                 # macOS script stubs (POSIX) and Windows build orchestration (any host)
 npm run test:release                 # updater signing and manifest checks (disposable keys and interop fixtures), release preflight, release/CI workflow rules
 python3 -m unittest discover -s crates/collector/meal-ocr -p 'test_*.py'  # menu OCR step; geometry tests skip without its lockfile installed (crates/collector/AGENTS.md)

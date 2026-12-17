@@ -16,8 +16,8 @@ use std::path::Path;
 
 // Core ranking freshness and due_today use the real clock. The fixture
 // dates are more than 30 days old, so those results stay stable.
-const DAY: Date = jiff::civil::date(2026, 10, 1);
-const SCHOLARSHIP: &str = "2026학년도 2학기 교내 장학금 신청 안내";
+pub(super) const DAY: Date = jiff::civil::date(2026, 10, 1);
+pub(super) const SCHOLARSHIP: &str = "2026학년도 2학기 교내 장학금 신청 안내";
 const HACKATHON: &str = "교내 AI 해커톤 참가팀 모집";
 const TASK: &str = "연결 리스트 구현 과제";
 const SUBMITTED: &str = "이진 트리 실습";
@@ -110,39 +110,7 @@ fn generate() {
 
     with_store(backend.app.store_for_test(), seed).expect("the synthetic profile is seeded");
 
-    let text = Arc::new(AppleTextSystem::new());
-    let mut cx = HeadlessAppContext::with_platform(
-        text.clone(),
-        Arc::new(gpui_kit::assets::Assets),
-        platform::current_headless_renderer,
-    );
-    cx.allow_parking();
-    cx.update(|cx| {
-        init_ui(
-            Backend {
-                app: backend.app.clone(),
-                runtime: backend.runtime.clone(),
-            },
-            commands,
-            cx,
-        );
-        cx.set_reduce_motion(true);
-    });
-    let faces = [400, 500, 600, 700]
-        .map(|weight| (fonts::FAMILY, weight))
-        .into_iter()
-        .chain([(fonts::DISPLAY_FAMILY, 700)]);
-    for (family, weight) in faces {
-        let mut face = font(family);
-        face.weight = fonts::weight(weight);
-        let id = text
-            .font_id(&face)
-            .unwrap_or_else(|_| panic!("a bundled {family} {weight} face"));
-        assert!(
-            text.glyph_for_char(id, '장').is_some(),
-            "{family} {weight} has Hangul glyphs"
-        );
-    }
+    let mut cx = headless(&backend, commands);
 
     let today = open(&mut cx, Page::Today);
     wait(&mut cx, today, "today's picks and week", |window| {
@@ -231,12 +199,51 @@ fn generate() {
     drop(profile);
 }
 
-struct ResetScreenshotTime;
+pub(super) struct ResetScreenshotTime;
 
 impl Drop for ResetScreenshotTime {
     fn drop(&mut self) {
         crate::clock::SCREENSHOT_TIME.set(None);
     }
+}
+
+/// A headless GPUI app over `backend` with the bundled fonts, the light
+/// theme and reduced motion, as `main.rs` sets the UI up.
+pub(super) fn headless(backend: &Backend, commands: shell::Commands) -> HeadlessAppContext {
+    let text = Arc::new(AppleTextSystem::new());
+    let mut cx = HeadlessAppContext::with_platform(
+        text.clone(),
+        Arc::new(gpui_kit::assets::Assets),
+        platform::current_headless_renderer,
+    );
+    cx.allow_parking();
+    cx.update(|cx| {
+        init_ui(
+            Backend {
+                app: backend.app.clone(),
+                runtime: backend.runtime.clone(),
+            },
+            commands,
+            cx,
+        );
+        cx.set_reduce_motion(true);
+    });
+    let faces = [400, 500, 600, 700]
+        .map(|weight| (fonts::FAMILY, weight))
+        .into_iter()
+        .chain([(fonts::DISPLAY_FAMILY, 700)]);
+    for (family, weight) in faces {
+        let mut face = font(family);
+        face.weight = fonts::weight(weight);
+        let id = text
+            .font_id(&face)
+            .unwrap_or_else(|_| panic!("a bundled {family} {weight} face"));
+        assert!(
+            text.glyph_for_char(id, '장').is_some(),
+            "{family} {weight} has Hangul glyphs"
+        );
+    }
+    cx
 }
 
 fn open(cx: &mut HeadlessAppContext, page: Page) -> AnyWindowHandle {
@@ -252,8 +259,17 @@ fn wait(
     cx: &mut HeadlessAppContext,
     handle: AnyWindowHandle,
     description: &str,
-    mut ready: impl FnMut(&mut Window) -> bool,
+    ready: impl FnMut(&mut Window) -> bool,
 ) {
+    assert!(try_wait(cx, handle, ready), "waiting for {description}");
+}
+
+/// Whether `ready` held on a fresh frame within `WAIT`.
+pub(super) fn try_wait(
+    cx: &mut HeadlessAppContext,
+    handle: AnyWindowHandle,
+    mut ready: impl FnMut(&mut Window) -> bool,
+) -> bool {
     let limit = Instant::now() + WAIT;
     loop {
         cx.run_until_parked();
@@ -264,9 +280,11 @@ fn wait(
             })
             .unwrap();
         if done {
-            return;
+            return true;
         }
-        assert!(Instant::now() < limit, "waiting for {description}");
+        if Instant::now() >= limit {
+            return false;
+        }
         std::thread::sleep(Duration::from_millis(10));
         cx.advance_clock(Duration::from_millis(10));
     }
@@ -319,6 +337,15 @@ fn save(cx: &mut HeadlessAppContext, handle: AnyWindowHandle, output: &Path, nam
 }
 
 fn seed(store: &Store) -> Result<(), String> {
+    seed_with(store, Vec::new()).map(drop)
+}
+
+/// The README profile with `extra` notices stored in the same feed snapshot
+/// (a later snapshot would replace it); returns the IDs of `extra`.
+pub(super) fn seed_with(
+    store: &Store,
+    extra: Vec<(&str, ArticleInput, &str)>,
+) -> Result<Vec<i64>, String> {
     for group in ["sogang", "sogang-eng", "sogang-computing"] {
         store.set_source_group(group, true)?;
     }
@@ -333,7 +360,7 @@ fn seed(store: &Store) -> Result<(), String> {
         store.subscribe(board, true)?;
     }
     store.subscribe("cybercampus", true)?;
-    let notices = NOTICES
+    let mut notices = NOTICES
         .into_iter()
         .enumerate()
         .map(|(index, (source, title, category, body, label))| {
@@ -351,7 +378,9 @@ fn seed(store: &Store) -> Result<(), String> {
             (source, entry, label)
         })
         .collect::<Vec<_>>();
-    let ids = store.cached_feed_notices_for_test(&notices)?;
+    notices.extend(extra);
+    let mut ids = store.cached_feed_notices_for_test(&notices)?;
+    let extra = ids.split_off(NOTICES.len());
     assert!(store
         .notice_dates(ids[0])?
         .iter()
@@ -414,5 +443,6 @@ fn seed(store: &Store) -> Result<(), String> {
             ..assignment("3", "5주차 온라인 퀴즈", 5, 12)
         }],
     )?;
-    store.cybercampus_replace_tasks("D4", &[assignment("4", "ER 다이어그램 설계", 8, 23)])
+    store.cybercampus_replace_tasks("D4", &[assignment("4", "ER 다이어그램 설계", 8, 23)])?;
+    Ok(extra)
 }
