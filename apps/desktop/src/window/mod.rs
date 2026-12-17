@@ -98,6 +98,9 @@ pub(crate) struct MainWindow {
     /// The last poll of the Cybercampus job and the notice feed.
     sync: Option<SyncStatus>,
     feed: Option<FeedStatus>,
+    /// How often the scheduler checks Cybercampus by itself, in minutes;
+    /// `None` while it does not (#769).
+    cybercampus_interval: Option<u32>,
     /// What 받은 소식 is scoped to: "", a board or a `group:` scope, and a
     /// category (a Cybercampus course), set by a sidebar entry or the list.
     scope: String,
@@ -327,6 +330,7 @@ impl MainWindow {
             tasks_failed: false,
             sync: None,
             feed: None,
+            cybercampus_interval: None,
             scope: String::new(),
             scope_category: String::new(),
             context_generation: 0,

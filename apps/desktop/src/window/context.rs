@@ -5,7 +5,11 @@
 use super::MainWindow;
 use crate::{backend::Backend, nav::Page, reader};
 use gpui_kit::*;
-use rhythm_core::{archive::model::SyncStatus, extensions, storage::feed::FeedStatus};
+use rhythm_core::{
+    archive::{catalog, model::SyncStatus},
+    extensions,
+    storage::feed::FeedStatus,
+};
 use std::{sync::Arc, time::Duration};
 
 #[cfg(test)]
@@ -41,6 +45,7 @@ impl MainWindow {
         let cybercampus = enabled.contains(&extensions::CYBERCAMPUS);
         let notices = enabled.contains(&extensions::NOTICES);
         let email = enabled.contains(&extensions::EMAIL);
+        let scheduled = cybercampus && enabled.contains(&extensions::PROACTIVE);
         #[cfg(test)]
         let status_release = cx
             .has_global::<TestArchiveContextRead>()
@@ -75,6 +80,17 @@ impl MainWindow {
                 false => None,
             };
             let mail_unread = mail_unread(&app, email).await;
+            // Only the sync line reads it: a failed read leaves Cybercampus
+            // out of the staleness check, as with its automatic check off.
+            let cybercampus_interval = match scheduled {
+                true => app
+                    .proactive()
+                    .source_check_interval(catalog::CYBERCAMPUS_SOURCE_ID)
+                    .await
+                    .ok()
+                    .flatten(),
+                false => None,
+            };
             Ok((
                 summary,
                 sources,
@@ -84,6 +100,7 @@ impl MainWindow {
                 feed,
                 status,
                 mail_unread,
+                cybercampus_interval,
             ))
         });
         cx.spawn(async move |this, cx| {
@@ -93,23 +110,33 @@ impl MainWindow {
                     return;
                 }
                 this.context_refreshing = false;
-                let (summary, sources, groups, courses, tasks, feed, status, mail_unread) =
-                    match result {
-                        Ok(context) => {
-                            this.context_error = None;
-                            context
+                let (
+                    summary,
+                    sources,
+                    groups,
+                    courses,
+                    tasks,
+                    feed,
+                    status,
+                    mail_unread,
+                    cybercampus_interval,
+                ) = match result {
+                    Ok(context) => {
+                        this.context_error = None;
+                        context
+                    }
+                    Err(error) => {
+                        if reader::is_maintenance(&error) {
+                            this.retry_after_maintenance(cx);
                         }
-                        Err(error) => {
-                            if reader::is_maintenance(&error) {
-                                this.retry_after_maintenance(cx);
-                            }
-                            this.context_error = Some(reader::archive_error(&error).into());
-                            cx.notify();
-                            return;
-                        }
-                    };
+                        this.context_error = Some(reader::archive_error(&error).into());
+                        cx.notify();
+                        return;
+                    }
+                };
                 let archive_finished = this.set_archive_status(status, cx);
                 this.summary = Some(summary);
+                this.cybercampus_interval = cybercampus_interval;
                 if let Some(count) = mail_unread {
                     this.mail_unread = count;
                 }
