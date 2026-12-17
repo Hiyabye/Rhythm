@@ -317,6 +317,31 @@ async fn the_empty_tasks_page_opens_the_cybercampus_pane(cx: &mut TestAppContext
         assert!(window
             .try_find("제출은 사이버캠퍼스에서 해 주세요.")
             .is_none());
+        click(window, "과제·마감 설명", cx);
+    });
+    harness
+        .until(cx, |window, _| {
+            window.try_find_by_label(crate::tasks::HINT).is_some()
+        })
+        .await;
+    harness.settle_motion(cx);
+    harness.read(cx, |window, cx| {
+        // The title sits at the page's left edge, so its ⓘ opens to the
+        // right rather than centred over the sidebar (#766).
+        let button = window.find_by_label("과제·마감 설명").bounds();
+        let text = window.find_by_label(crate::tasks::HINT).bounds();
+        assert!(
+            text.left() > button.left(),
+            "the popover's text {text:?} starts right of the ⓘ {button:?}"
+        );
+        window.press("escape", cx);
+    });
+    harness
+        .until(cx, |window, _| {
+            window.try_find_by_label(crate::tasks::HINT).is_none()
+        })
+        .await;
+    harness.read(cx, |window, cx| {
         let button = window.find("tasks-settings");
         assert_eq!(button.role(), Some(Role::Button));
         assert_eq!(button.label(), Some("사이버캠퍼스 설정 열기"));

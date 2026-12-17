@@ -88,7 +88,8 @@ impl MainWindow {
         let palette = theme::palette(cx);
         let scoped = self.scoped();
         let title = self.page_title();
-        let hint = page_hint(self.page).map(|text| Hint::new(nav::heading(self.page), text));
+        let hint =
+            page_hint(self.page).map(|text| Hint::new(nav::heading(self.page), text).leading());
         let subtitle = if scoped.group.is_some() {
             // The source the group belongs to, by its extension's name.
             let source = self

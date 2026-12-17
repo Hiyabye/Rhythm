@@ -366,8 +366,8 @@ pub(crate) fn disclosure(
 }
 
 /// A row's explanation opens from an ⓘ button named "<label> 설명"
-/// that opens a 300 px popover. Escape and an outside
-/// click close it.
+/// that opens a 300 px popover, centred under it or, `leading`, opening to
+/// its right. Escape and an outside click close it.
 #[derive(IntoElement)]
 pub(crate) struct Hint {
     label: SharedString,
@@ -375,6 +375,7 @@ pub(crate) struct Hint {
     key: Option<SharedString>,
     text: SharedString,
     code: Option<SharedString>,
+    leading: bool,
 }
 
 impl Hint {
@@ -384,7 +385,16 @@ impl Hint {
             key: None,
             text: text.into(),
             code: None,
+            leading: false,
         }
+    }
+
+    /// Opens the popover to the right, its left edge under the button: for
+    /// the ⓘ beside a page or section title, where a centred popover would
+    /// hang over the sidebar (#766).
+    pub(crate) fn leading(mut self) -> Self {
+        self.leading = true;
+        self
     }
 
     /// Keys the element IDs on `key`, not the label, so a renamed hint keeps
@@ -408,6 +418,7 @@ impl RenderOnce for Hint {
         let key = self.key.unwrap_or_else(|| self.label.clone());
         let (text, code) = (self.text, self.code);
         popover(SharedString::from(format!("hint-{key}")), false, &palette)
+            .when(self.leading, |popover| popover.anchor(Anchor::TopLeft))
             .trigger(
                 Button::new(SharedString::from(format!("hint-button-{key}")))
                     .ghost()
@@ -426,6 +437,7 @@ impl RenderOnce for Hint {
                 };
                 div()
                     .id("hint-text")
+                    .test_support()
                     .role(Role::Note)
                     .aria_label(note)
                     .v_flex()
