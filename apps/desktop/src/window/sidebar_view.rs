@@ -854,8 +854,8 @@ impl MainWindow {
                 true,
             ),
             StatusLine::Maintenance => (
+                "백업·복원 또는 업데이트 중".to_owned(),
                 reader::MAINTENANCE_RETRY.to_owned(),
-                String::new(),
                 icon_column.then_some(Name::Info),
                 false,
             ),
@@ -874,7 +874,12 @@ impl MainWindow {
             ),
         };
         let running = matches!(status, StatusLine::Sync(SyncLine::Running { .. }));
-        let hint: SharedString = text.clone().into();
+        let maintenance = matches!(status, StatusLine::Maintenance);
+        let hint: SharedString = if maintenance {
+            reader::MAINTENANCE_RETRY.into()
+        } else {
+            text.clone().into()
+        };
         let line = div()
             .id(STATUS_LINK)
             .test_support()
@@ -911,7 +916,7 @@ impl MainWindow {
                         .child(text.clone()),
                 )
             })
-            .when(icon_column, |line| {
+            .when(icon_column || maintenance, |line| {
                 let hint = hint.clone();
                 line.tooltip(move |window, cx| sidebar_tooltip(hint.clone(), window, cx))
             });
