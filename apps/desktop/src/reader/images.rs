@@ -21,7 +21,7 @@ pub(super) struct Picture {
 }
 
 /// The downloaded resources the body shows as images, each once.
-pub(super) fn wanted_images(document: &Document, resources: &[ResourceRecord]) -> Vec<i64> {
+pub(super) fn inline_images(document: &Document, resources: &[ResourceRecord]) -> Vec<i64> {
     fn urls<'a>(blocks: &'a [Block], out: &mut Vec<&'a str>) {
         for block in blocks {
             match block {
@@ -37,14 +37,24 @@ pub(super) fn wanted_images(document: &Document, resources: &[ResourceRecord]) -
     urls(&document.blocks, &mut found);
     let mut ids = Vec::new();
     for url in found {
-        if let Some(resource) = image_resource(url, resources).filter(|r| r.status == "downloaded")
-        {
+        if let Some(resource) = image_resource(url, resources) {
             if !ids.contains(&resource.id) {
                 ids.push(resource.id);
             }
         }
     }
     ids
+}
+
+pub(super) fn wanted_images(document: &Document, resources: &[ResourceRecord]) -> Vec<i64> {
+    inline_images(document, resources)
+        .into_iter()
+        .filter(|id| {
+            resources
+                .iter()
+                .any(|resource| resource.id == *id && resource.status == "downloaded")
+        })
+        .collect()
 }
 
 pub(super) fn inline_image_node(order: u64, alt: &str) -> a11y::Node {

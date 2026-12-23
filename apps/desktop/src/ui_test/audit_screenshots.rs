@@ -703,6 +703,7 @@ fn pages(session: &mut Session, shots: &mut Shots) {
         session.act(long, |window, cx| open_row(window, LONG, cx));
         session.shot(shots, long, "reader-long-table-attachments", |window| {
             reader_open(window, LONG)
+                && window.try_find_by_label("첨부 파일 설명").is_some()
                 && window
                     .find_all_by_role(Role::ListItem)
                     .iter()
