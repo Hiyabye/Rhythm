@@ -622,6 +622,21 @@ async fn a_notice_moved_to_the_trash_in_the_reader_leaves_the_list(cx: &mut Test
             .try_find_by_label("휴지통에 있는 공지입니다.")
             .is_some());
     });
+    harness.settle_motion(cx);
+    harness.read(cx, |window, cx| click(window, "되돌리기", cx));
+    harness
+        .until(cx, |window, _| {
+            window.try_find("reader-trash").is_some() && shown(window, "공지 1개를 복원했습니다.")
+        })
+        .await;
+    harness.read(cx, |window, _| {
+        assert!(!shown(window, "되돌리기"));
+        assert!(window.try_find("reader-restore").is_none());
+    });
+    harness.read(cx, |window, cx| window.click("reader-trash", cx));
+    harness
+        .until(cx, |window, _| window.try_find("reader-restore").is_some())
+        .await;
     // Its row is gone, so focus falls back to the list's heading.
     harness.press(cx, "escape");
     harness

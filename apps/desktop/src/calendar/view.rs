@@ -11,7 +11,7 @@ use super::{
 use crate::a11y::RevealExt as _;
 use crate::theme::text::Tabular as _;
 use crate::{
-    a11y::{self, LiveRegion as _, Opener, Press as _},
+    a11y::{self, Opener, Press as _},
     clock,
     icon::{icon, Name},
     motion::{self, Enter, EnterExt as _, GlideTargetExt as _},
@@ -436,17 +436,6 @@ impl Calendar {
                         )
                     }),
             )
-            .when_some(self.feedback.clone(), |panel, message| {
-                panel.section(
-                    "day-feedback",
-                    small(palette, message.clone())
-                        .id("calendar-feedback")
-                        .role(Role::Status)
-                        .aria_label(message)
-                        .test_support()
-                        .live(accesskit::Live::Polite),
-                )
-            })
             .when_some(
                 self.error
                     .clone()
@@ -911,7 +900,7 @@ fn text_button(label: &'static str, accessible: String) -> Button {
 }
 
 /// Small secondary text: field labels, a cell's overflow count, a todo's
-/// reminder and memo, the day's feedback.
+/// reminder and memo.
 fn small(palette: &Palette, message: impl Into<SharedString>) -> Div {
     small_style(palette).child(message.into())
 }

@@ -39,6 +39,7 @@ use rhythm_core::{
 use std::time::Duration;
 
 pub(crate) enum StudiumEvent {
+    Saved(&'static str),
     Settings,
     Activation(NotificationActivation),
 }
@@ -216,7 +217,6 @@ pub(crate) struct StudiumPage {
     error: Option<String>,
     poll_error: Option<String>,
     event_error: Option<String>,
-    notice: &'static str,
     /// 미니 창 열기: running and its error.
     mini_busy: bool,
     mini_error: Option<String>,
@@ -321,7 +321,6 @@ impl StudiumPage {
             error: None,
             poll_error: None,
             event_error: None,
-            notice: "",
             mini_busy: false,
             mini_error: None,
             notification: NotificationContext::default(),
@@ -567,7 +566,6 @@ impl StudiumPage {
         self.busy = true;
         self.error = None;
         self.poll_error = None;
-        self.notice = "";
         let (reset, notice) = action.saved();
         let task = cx
             .global::<Backend>()
@@ -578,7 +576,9 @@ impl StudiumPage {
                 match result {
                     Ok(value) => {
                         this.apply(value, reset, cx);
-                        this.notice = notice;
+                        if !notice.is_empty() {
+                            cx.emit(StudiumEvent::Saved(notice));
+                        }
                     }
                     Err(error) => this.error = Some(archive_error(&error)),
                 }

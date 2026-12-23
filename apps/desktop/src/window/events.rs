@@ -134,7 +134,7 @@ impl MainWindow {
             return;
         }
         if let Some(page) = route.arrive(&self.enabled(), self.trashed()) {
-            self.notice = None;
+            self.set_notice(None);
             if let Route::Day(day) = &route {
                 self.navigate(page, String::new(), String::new(), cx);
                 self.calendar
@@ -183,7 +183,7 @@ impl MainWindow {
             return;
         };
         // A page change clears the save notice.
-        self.notice = None;
+        self.set_notice(None);
         self.page = page;
         // Nothing on the page opened it: focus returns to its row, if listed.
         self.open_reader(

@@ -61,6 +61,8 @@ pub(crate) fn init(cx: &mut App) {
 }
 
 pub(crate) enum ReaderEvent {
+    Trash(bool),
+    Purged,
     /// 목록으로 돌아가기 or Escape.
     Close,
     /// 읽기 on a similar notice.
@@ -149,6 +151,7 @@ pub(crate) struct NoticeReader {
     loading: bool,
     error: Option<String>,
     feedback: Option<String>,
+    resource_result: Option<(i64, Result<String, String>)>,
     body: Fetch,
     files: Fetch,
     /// The school's text differed from the feed's when the body came.
@@ -234,6 +237,7 @@ impl NoticeReader {
             loading: true,
             error: None,
             feedback: None,
+            resource_result: None,
             body: Fetch::default(),
             files: Fetch::default(),
             revised: false,

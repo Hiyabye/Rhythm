@@ -66,6 +66,8 @@ pub(crate) struct ListReadAnswers(pub(crate) std::sync::Arc<std::sync::atomic::A
 impl Global for ListReadAnswers {}
 
 pub(crate) enum ListEvent {
+    /// The successful action and, for a move to trash, its exact undo set.
+    Done(SharedString, Option<Vec<i64>>),
     /// A row was clicked.
     Open(i64),
     /// The source name in a row was activated.
@@ -779,6 +781,7 @@ impl ArchiveList {
         }
         self.removal = Some(Removal::new(self.listed(), ids.clone(), window, cx));
         let count = ids.len();
+        let undo = trash.then(|| ids.clone());
         let task = cx.global::<Backend>().run(move |app| async move {
             if trash {
                 app.archive().trash(&ids).await
@@ -789,14 +792,25 @@ impl ArchiveList {
         self.finish_trash(
             task,
             if trash {
-                format!(
-                    "{count}개 공지를 휴지통으로 옮겼습니다. 휴지통에서 언제든 복원할 수 있습니다."
-                )
+                format!("공지 {count}개를 휴지통으로 옮겼습니다.")
             } else {
-                format!("{count}개 공지를 복원했습니다.")
+                format!("공지 {count}개를 복원했습니다.")
             },
+            undo,
             cx,
         );
+    }
+
+    pub(crate) fn can_restore(&self) -> bool {
+        !self.trash_busy
+    }
+
+    pub(crate) fn undo_trash(&mut self, ids: Vec<i64>, cx: &mut Context<Self>) {
+        let count = ids.len();
+        let task = cx
+            .global::<Backend>()
+            .run(move |app| async move { app.archive().restore(&ids).await });
+        self.finish_trash(task, format!("공지 {count}개를 복원했습니다."), None, cx);
     }
 
     /// `None` empties 휴지통.
@@ -841,12 +855,12 @@ impl ArchiveList {
                 }
                 let done = match &ids {
                     None => "휴지통을 비웠습니다.".to_owned(),
-                    Some(_) => format!("{count}개 공지를 영구 삭제했습니다."),
+                    Some(_) => format!("공지 {count}개를 영구 삭제했습니다."),
                 };
                 let task = cx
                     .global::<Backend>()
                     .run(move |app| async move { app.archive().purge(ids.as_deref()).await });
-                this.finish_trash(task, done, cx);
+                this.finish_trash(task, done, None, cx);
             });
         })
         .detach();
@@ -856,6 +870,7 @@ impl ArchiveList {
         &mut self,
         task: impl std::future::Future<Output = Result<(), String>> + 'static,
         done: String,
+        undo: Option<Vec<i64>>,
         cx: &mut Context<Self>,
     ) {
         self.trash_busy = true;
@@ -867,7 +882,7 @@ impl ArchiveList {
                 this.trash_busy = false;
                 match result {
                     Ok(()) => {
-                        this.feedback = Some(done);
+                        cx.emit(ListEvent::Done(done.into(), undo));
                         this.refresh(cx);
                         let read = this.generation;
                         match &mut this.removal {

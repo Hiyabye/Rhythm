@@ -684,11 +684,11 @@ async fn a_corrupt_image_stays_listed_offers_repair_and_reports_a_failed_retry(
     });
     // Archive requests stay offline here, so the repair fails.
     ticking(&harness, cx, |window, _| {
-        window.try_find("reader-feedback").is_some() && enabled(window, IMAGE_RETRY)
+        window.try_find("reader-resource-result").is_some() && enabled(window, IMAGE_RETRY)
     })
     .await;
     harness.read(cx, |window, _| {
-        let feedback = window.find("reader-feedback");
+        let feedback = window.find("reader-resource-result");
         assert_eq!(feedback.role(), Some(Role::Status));
         // The job's own failure, not a claim that the file is back.
         assert_eq!(

@@ -668,23 +668,6 @@ impl Render for ArchiveList {
                     px(0.),
                 )
             });
-        // The feedback line grows in and folds away, so the rows below
-        // move with it rather than jumping; its 8 px above and below are
-        // padding, so they fold with it.
-        let feedback =
-            motion::presence("list-feedback-presence", self.feedback.clone(), window, cx).map(
-                |shown| {
-                    shown.reveal(
-                        div().py(px(8.)).child(
-                            a11y::live_status("list-feedback", shown.value.clone())
-                                .text_size(px(12.))
-                                .line_height(relative(1.6))
-                                .text_color(theme::palette(cx).secondary),
-                        ),
-                        px(0.),
-                    )
-                },
-            );
         let palette = theme::palette(cx);
         let unclassified = self
             .result
@@ -760,7 +743,11 @@ impl Render for ArchiveList {
                     ),
                 ))
             })
-            .children(feedback)
+            .children(
+                self.feedback
+                    .clone()
+                    .map(|message| a11y::announce_only("list-feedback", message)),
+            )
             .when(self.loading, |this| {
                 let status = loading_status("list-loading", "공지를 불러오는 중입니다…", palette);
                 // While rows show, a refresh keeps them in place: the

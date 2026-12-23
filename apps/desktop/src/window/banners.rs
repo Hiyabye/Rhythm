@@ -7,9 +7,9 @@ use crate::{
     archive::count,
     backend::Backend,
     icon::{icon, Name},
-    motion,
+    motion::{self, Enter, EnterExt as _},
     nav::Page,
-    reader, settings,
+    reader,
     theme::{self, radius, text, Palette},
 };
 use gpui_kit::{
@@ -21,6 +21,59 @@ use gpui_kit::{
     *,
 };
 use rhythm_core::{app::UpdateInfo, backup::RestoreOutcome};
+
+fn toast_status(notice: SharedString) -> a11y::Live {
+    div()
+        .id("save-notice")
+        .role(Role::Status)
+        .aria_label(notice)
+        .test_support()
+        .live(accesskit::Live::Polite)
+}
+
+/// The save notice (`.save-notice`): bottom right of the window, rising 8 px
+/// as it appears and fading out as it leaves. Its key changes with every
+/// notice so each one animates.
+fn toast(
+    shown: &motion::Presence<(SharedString, u64)>,
+    undo: bool,
+    cx: &mut Context<MainWindow>,
+) -> impl IntoElement {
+    let (notice, key) = shown.value.clone();
+    let palette = theme::palette(cx);
+    toast_status(notice.clone())
+        .absolute()
+        .right(px(28.))
+        .bottom(px(24.))
+        .h_flex()
+        .items_center()
+        .gap(px(8.))
+        .px(px(17.))
+        .py(px(12.))
+        .border_1()
+        .border_color(palette.line)
+        .rounded(px(5.))
+        .bg(palette.surface)
+        .text_color(palette.accent)
+        .child(icon(Name::Check).size(px(15.)))
+        .child(text::META.apply(div()).child(notice))
+        .when(undo, |toast| {
+            toast.child(
+                Button::new("notice-undo")
+                    .small()
+                    .link()
+                    .role(Role::Button)
+                    .label("되돌리기")
+                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                        if this.notice_key == key {
+                            this.undo_notice(window, cx);
+                        }
+                    })),
+            )
+        })
+        .map(|notice| shown.fade_out(notice))
+        .enter(("save-notice", key), Enter::fade(motion::FLY).from(0., 8.))
+}
 
 /// Launch-wide restore report, cleared when the user dismisses it.
 pub(super) struct RestoreAnnouncement(pub(super) Option<RestoreOutcome>);
@@ -324,7 +377,7 @@ impl MainWindow {
     ) -> Option<impl IntoElement> {
         let notice = self.notice.clone().map(|notice| (notice, self.notice_key));
         motion::presence("save-notice-presence", notice, window, cx)
-            .map(|shown| settings::save_notice(&shown, cx))
+            .map(|shown| toast(&shown, self.notice.is_some() && self.undo.is_some(), cx))
     }
 
     /// The version the update banner offers, unless it was put off or the
@@ -369,5 +422,21 @@ impl MainWindow {
             palette,
         )
         .live(accesskit::Live::Polite)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui_kit::{accesskit, Element as _, Role};
+
+    #[test]
+    fn the_action_confirmation_is_polite() {
+        let text = "공지 2개를 휴지통으로 옮겼습니다.";
+        let status = super::toast_status(text.into());
+        let mut node = accesskit::Node::new(status.a11y_role().unwrap());
+        status.write_a11y_info(&mut node);
+        assert_eq!(node.role(), Role::Status);
+        assert_eq!(node.live(), Some(accesskit::Live::Polite));
+        assert_eq!(node.value(), Some(text));
     }
 }

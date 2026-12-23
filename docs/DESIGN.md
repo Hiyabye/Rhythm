@@ -374,6 +374,8 @@ Row controls wrap below their title whenever they do not fit.
 
 ## Empty, error and loading states
 
+The window shows one confirmation at the bottom right and announces it politely. Moving notices to 휴지통 or marking a recommendation 관심 없어요 on 오늘 adds **되돌리기** to that confirmation. A replacement confirmation or page change retires the action. Read, save and interest toggles announce their changed state without adding a visible line. The reader shows each retry result in its resource row and action errors below the controls. Seat checks and mail sync results stay beside their controls.
+
 Every page draws these states the same way (`apps/desktop/src/states.rs`), so a state looks alike wherever it appears; each page keeps its own words.
 
 - **Empty state:** the page's 30 px line icon in `--secondary`, a centred heading (`h2`) in the Empty title style, at most one line of body text (13 px, `--secondary`, at most 360 px wide) and at most one action, an outline button with →. A first read that fails takes the same place, with the error as its line (announced as an alert) and **다시 시도**.

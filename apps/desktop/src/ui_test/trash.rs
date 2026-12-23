@@ -27,7 +27,7 @@ fn trash_first(store: &Store, board: &str, count: usize) -> Result<(), String> {
 
 fn feedback(window: &mut Window) -> Option<String> {
     window
-        .try_find("list-feedback")
+        .try_find("save-notice")
         .and_then(|line| line.label().map(str::to_owned))
 }
 
@@ -112,7 +112,7 @@ async fn a_row_s_trash_button_moves_it_and_focus_goes_to_the_next_row(cx: &mut T
     harness.read(cx, |window, _| {
         assert_eq!(
             feedback(window).as_deref(),
-            Some("1개 공지를 휴지통으로 옮겼습니다. 휴지통에서 언제든 복원할 수 있습니다.")
+            Some("공지 1개를 휴지통으로 옮겼습니다.")
         );
     });
     harness.finish(cx).await;
@@ -252,9 +252,51 @@ async fn selected_notices_move_to_the_trash_together(cx: &mut TestAppContext) {
     harness.read(cx, |window, _| {
         assert_eq!(
             feedback(window).as_deref(),
-            Some("2개 공지를 휴지통으로 옮겼습니다. 휴지통에서 언제든 복원할 수 있습니다.")
+            Some("공지 2개를 휴지통으로 옮겼습니다.")
         );
     });
+    harness.settle_motion(cx);
+    harness.read(cx, |window, cx| {
+        assert_eq!(window.find("save-notice").role(), Some(Role::Status));
+        click(window, "되돌리기", cx);
+    });
+    harness
+        .until(cx, |window, _| row_titles(window) == NOTICES)
+        .await;
+    harness.settle_motion(cx);
+    harness.read(cx, |window, _| assert!(!shown(window, "되돌리기")));
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
+async fn undo_leaves_previously_trashed_notices_alone(cx: &mut TestAppContext) {
+    let harness = Harness::open(
+        cx,
+        Start {
+            page: Page::Inbox,
+            extensions: &[extensions::NOTICES],
+            notices: &NOTICES,
+            seed: Some(&|store, board| trash_first(store, board, 2)),
+            ..Start::default()
+        },
+    )
+    .await;
+    harness
+        .until(cx, |window, _| row_titles(window) == NOTICES[2..])
+        .await;
+    harness.read(cx, |window, cx| {
+        click(window, &format!("{} 휴지통으로 이동", NOTICES[2]), cx)
+    });
+    harness
+        .until(cx, |window, _| {
+            shown(window, "되돌리기") && rows(window).is_empty()
+        })
+        .await;
+    harness.settle_motion(cx);
+    harness.read(cx, |window, cx| click(window, "되돌리기", cx));
+    harness
+        .until(cx, |window, _| row_titles(window) == NOTICES[2..])
+        .await;
     harness.read(cx, |window, cx| open_page(window, "휴지통", cx));
     harness
         .until(cx, |window, _| {
@@ -291,7 +333,7 @@ async fn a_notice_restored_from_the_trash_is_back_in_the_inbox(cx: &mut TestAppC
     harness.read(cx, |window, _| {
         assert_eq!(
             feedback(window).as_deref(),
-            Some("1개 공지를 복원했습니다.")
+            Some("공지 1개를 복원했습니다.")
         );
     });
     harness.read(cx, |window, cx| open_page(window, "받은 소식", cx));
@@ -385,7 +427,7 @@ async fn one_notice_is_deleted_for_good_after_confirming(cx: &mut TestAppContext
     harness.read(cx, |window, _| {
         assert_eq!(
             feedback(window).as_deref(),
-            Some("1개 공지를 영구 삭제했습니다.")
+            Some("공지 1개를 영구 삭제했습니다.")
         );
     });
     harness.finish(cx).await;

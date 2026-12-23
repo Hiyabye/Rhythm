@@ -120,7 +120,7 @@ impl MainWindow {
     /// the settings stay as they are.
     pub(crate) fn open_setup(&mut self, cx: &mut Context<Self>) {
         self.error = None;
-        self.notice = None;
+        self.set_notice(None);
         self.setup = Some(Setup::new(cx));
         cx.notify();
     }

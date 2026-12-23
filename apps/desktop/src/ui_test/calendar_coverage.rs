@@ -468,7 +468,7 @@ async fn calendar_export_writes_open_items_to_the_chosen_file(cx: &mut TestAppCo
     cx.simulate_new_path_selection(|_| Some(path.clone()));
     harness
         .until(cx, |window, _| {
-            window.try_find("calendar-feedback").is_some_and(|node| {
+            window.try_find("save-notice").is_some_and(|node| {
                 node.role() == Some(Role::Status)
                     && node.label().is_some_and(|label| {
                         label.starts_with("할 일 1개와 마감 1개를 내보냈습니다.")

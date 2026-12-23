@@ -379,12 +379,9 @@ pub(super) fn automatic_status(value: &Snapshot, format: ClockFormat) -> String 
     }
 }
 
-pub(super) fn cycle_status(value: &Snapshot, notice: &str) -> String {
+pub(super) fn cycle_status(value: &Snapshot) -> String {
     if value.running {
         return "선택한 열람실을 확인하고 있습니다.".into();
-    }
-    if !notice.is_empty() {
-        return notice.into();
     }
     if value
         .results
