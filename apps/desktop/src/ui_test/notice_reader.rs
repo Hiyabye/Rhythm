@@ -215,6 +215,10 @@ async fn a_single_reader_date_links_to_its_calendar_day(cx: &mut TestAppContext)
                     .iter()
                     .any(|row| row.label().is_some_and(|label| label.ends_with(value)))
             };
+            assert!(window
+                .find("reader-meta")
+                .value()
+                .is_some_and(|meta| meta.contains("마감 2027년 4월 30일")));
             assert!(date_row(window, range));
             assert!(!shown(window, range));
             // How dates are found is the section's ⓘ; that they can be wrong
@@ -567,8 +571,8 @@ async fn the_reader_s_read_and_save_controls_show_in_the_list(cx: &mut TestAppCo
     reader_button(&harness, cx, "읽지 않음으로 표시").await;
     harness.read(cx, |window, cx| click(window, "읽지 않음으로 표시", cx));
     reader_button(&harness, cx, "읽음으로 표시").await;
-    harness.read(cx, |window, cx| click(window, "보관함에 저장", cx));
-    reader_button(&harness, cx, "저장 해제").await;
+    harness.read(cx, |window, cx| click(window, "저장", cx));
+    reader_button(&harness, cx, "저장됨").await;
     harness.press(cx, "escape");
     harness
         .until(cx, |window, _| {
@@ -678,15 +682,19 @@ async fn a_feed_notice_with_its_source_off_shows_why_it_has_no_body(cx: &mut Tes
     // nothing and says how to get the body.
     harness
         .until(cx, |window, _| {
-            window
-                .try_find("본문을 받으려면 설정 → 확장 기능에서 이 공지를 받는 기능을 켜 주세요.")
-                .is_some()
+            window.try_find("reader-source-off").is_some()
         })
         .await;
     harness.read(cx, |window, _| {
         assert!(window.try_find("reader-body-loading").is_none());
         assert!(window.try_find("reader-body-error").is_none());
+        assert!(shown(window, "확장 기능 설정 열기"));
+        assert!(window.try_find("reader-summary").is_some());
     });
+    harness.read(cx, |window, cx| click(window, "확장 기능 설정 열기", cx));
+    harness
+        .until(cx, |window, _| shown(window, "서강대학교 공지 사용 설정"))
+        .await;
     harness.finish(cx).await;
 }
 
@@ -731,6 +739,7 @@ async fn a_saved_feed_notice_the_school_deleted_says_so(cx: &mut TestAppContext)
             .is_some());
         // A deleted notice is never fetched.
         assert!(window.try_find("reader-body-loading").is_none());
+        assert!(!shown(window, "학교 원문 열기"));
     });
     harness.finish(cx).await;
 }
@@ -765,6 +774,7 @@ struct School {
     fail_first_body: bool,
     revised: bool,
     files: bool,
+    image_only: bool,
     fail_files: bool,
 }
 
@@ -853,7 +863,9 @@ impl School {
             FEED_EXCERPT
         };
         data["content"] = if self.files {
-            data["fileValue1"] = json!(PDF);
+            if !self.image_only {
+                data["fileValue1"] = json!(PDF);
+            }
             json!(format!(
                 "<p>{body}</p><img src='{IMAGE}' alt='안내 이미지'>"
             ))
@@ -904,10 +916,7 @@ fn assert_summary(window: &mut Window) {
     assert_eq!(summary.role(), Some(Role::Region));
     assert_eq!(summary.label(), Some("공지 요약"));
     assert!(summary.visible());
-    assert_eq!(
-        window.find("reader-local-status").value(),
-        Some("아직 공지 요약만 있습니다. 본문은 학교 사이트에서 가져와 이 기기에 보관합니다.")
-    );
+    assert!(window.try_find("reader-local-status").is_none());
     assert!(!shown(window, BODY_LABEL));
 }
 
@@ -1026,7 +1035,7 @@ async fn a_feed_notice_stores_its_image_and_attachment_after_its_body(cx: &mut T
             status.label(),
             Some("학교 사이트에서 이미지와 첨부 파일을 내려받는 중입니다…")
         );
-        assert_eq!(window.find_by_label(IMAGE_RETRY).disabled(), Some(true));
+        assert!(!shown(window, IMAGE_RETRY));
         assert_eq!(window.find_by_label(PDF_RETRY).disabled(), Some(true));
     });
     school.assert_requests(&[ROBOTS, BODY, PDF, IMAGE]);
@@ -1039,11 +1048,14 @@ async fn a_feed_notice_stores_its_image_and_attachment_after_its_body(cx: &mut T
             window.find_by_label("안내 이미지").role(),
             Some(Role::Image)
         );
-        assert!(resource_has_status(window, "reader-test.png", "내려받음"));
-        assert!(resource_has_status(window, "reader-test.pdf", "내려받음"));
+        assert!(!resource_has_status(window, "reader-test.png", "내려받음"));
+        assert!(window.find_all_by_role(Role::ListItem).iter().any(|row| row
+            .label()
+            .is_some_and(|label| label.starts_with("reader-test.pdf, "))));
+        assert!(!shown(window, PDF_RETRY));
         assert!(window.try_find("reader-files-loading").is_none());
         assert_eq!(
-            window.find_by_label("첨부 자료 및 이미지 설명").role(),
+            window.find_by_label("첨부 파일 설명").role(),
             Some(Role::Button)
         );
         assert!(focused(window.find("reader-title")));
@@ -1076,7 +1088,7 @@ async fn failed_feed_files_show_the_error_and_leave_retry_available(cx: &mut Tes
         );
         assert_eq!(window.find_by_label(PDF_RETRY).role(), Some(Role::Button));
         assert!(enabled(window, PDF_RETRY));
-        assert!(enabled(window, IMAGE_RETRY));
+        assert!(!shown(window, IMAGE_RETRY));
     });
     school.assert_requests(&[ROBOTS, BODY, PDF, IMAGE]);
     harness.finish(cx).await;
@@ -1134,7 +1146,6 @@ async fn a_retry_shows_its_progress_on_its_own_row_only(cx: &mut TestAppContext)
         .until(cx, |window, _| {
             resource_has_status(window, "reader-test.pdf", "내려받기 실패")
                 && enabled(window, PDF_RETRY)
-                && enabled(window, IMAGE_RETRY)
         })
         .await;
     harness.read(cx, |window, cx| {
@@ -1149,7 +1160,7 @@ async fn a_retry_shows_its_progress_on_its_own_row_only(cx: &mut TestAppContext)
     harness.read(cx, |window, _| {
         // One job runs at a time, so the other row waits without claiming it.
         assert_eq!(window.find_by_label(PDF_RETRYING).disabled(), Some(true));
-        assert_eq!(window.find_by_label(IMAGE_RETRY).disabled(), Some(true));
+        assert!(!shown(window, IMAGE_RETRY));
         assert!(!shown(window, IMAGE_RETRYING));
         assert!(!shown(window, PDF_RETRY));
     });
@@ -1158,7 +1169,7 @@ async fn a_retry_shows_its_progress_on_its_own_row_only(cx: &mut TestAppContext)
     gate.notify_one();
     harness
         .until(cx, |window, _| {
-            enabled(window, PDF_RETRY) && enabled(window, IMAGE_RETRY)
+            enabled(window, PDF_RETRY) && !shown(window, IMAGE_RETRY)
         })
         .await;
     harness.read(cx, |window, _| {
@@ -1247,5 +1258,70 @@ async fn a_version_picked_while_the_files_download_stays_open(cx: &mut TestAppCo
         })
         .await;
     harness.read(cx, |window, _| assert_summary(window));
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
+async fn reader_interest_controls_follow_recommendations_extension(cx: &mut TestAppContext) {
+    for on in [false, true] {
+        let extensions = if on {
+            &[extensions::NOTICES, extensions::RECOMMENDATIONS][..]
+        } else {
+            &[extensions::NOTICES][..]
+        };
+        let harness = Harness::open(
+            cx,
+            Start {
+                page: Page::Inbox,
+                extensions,
+                notices: &NOTICES,
+                ..Start::default()
+            },
+        )
+        .await;
+        open_row(&harness, cx, NOTICES[0]).await;
+        harness.read(cx, |window, _| {
+            assert_eq!(window.try_find("reader-interest").is_some(), on);
+            if on {
+                assert!(shown(window, "이 공지에 관심이 있나요?"));
+            }
+            assert!(window.try_find("reader-local-status").is_none());
+            assert!(window.try_find("reader-collected").is_none());
+            assert!(window.try_find("reader-kept").is_none());
+        });
+        harness.finish(cx).await;
+    }
+}
+
+#[gpui_kit::test]
+async fn an_inline_image_only_download_shows_progress_without_an_attachment_section(
+    cx: &mut TestAppContext,
+) {
+    let gate = Arc::new(Notify::new());
+    let school = School {
+        files: true,
+        image_only: true,
+        image_gate: Some(gate.clone()),
+        ..School::default()
+    };
+    let harness = open_feed_notice(cx, &school).await;
+    harness
+        .until(cx, |window, _| {
+            window.try_find("reader-files-loading").is_some() && school.requested(IMAGE)
+        })
+        .await;
+    harness.read(cx, |window, _| {
+        assert!(window.try_find_by_label("첨부 파일 설명").is_none());
+        assert!(!shown(window, IMAGE_RETRY));
+    });
+    gate.notify_one();
+    harness
+        .until(cx, |window, _| {
+            shown(window, "안내 이미지") && window.try_find("reader-files-loading").is_none()
+        })
+        .await;
+    harness.read(cx, |window, _| {
+        assert!(window.try_find_by_label("첨부 파일 설명").is_none())
+    });
     harness.finish(cx).await;
 }

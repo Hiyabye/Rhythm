@@ -46,12 +46,6 @@ fn label_of(window: &mut Window, id: &'static str) -> Option<String> {
         .and_then(|node| node.label().map(str::to_owned))
 }
 
-fn value_of(window: &mut Window, id: &'static str) -> Option<String> {
-    window
-        .try_find(id)
-        .and_then(|node| node.value().map(str::to_owned))
-}
-
 #[gpui_kit::test]
 async fn a_failed_read_mark_keeps_the_notice_open_and_says_why(cx: &mut TestAppContext) {
     let harness = Harness::open(cx, inbox(&NOTICES)).await;
@@ -72,8 +66,9 @@ async fn a_failed_read_mark_keeps_the_notice_open_and_says_why(cx: &mut TestAppC
             label_of(window, "reader-title").as_deref(),
             Some(NOTICES[0])
         );
-        assert!(value_of(window, "reader-local-status")
-            .is_some_and(|status| status.starts_with("본문은 이 기기에 있습니다.")));
+        assert!(window
+            .try_find_by_label("공지 본문 · 넓은 표는 좌우로 이동할 수 있습니다")
+            .is_some());
         let mark = window.find_by_label("읽음으로 표시");
         assert_eq!(mark.role(), Some(Role::Button));
         assert_eq!(
@@ -123,16 +118,12 @@ async fn an_unsupported_body_is_explained_and_earlier_text_stays_in_the_history(
     .await;
     open_row(&harness, cx, NOTICES[0]).await;
     harness.read(cx, |window, _| {
-        assert_eq!(
-            value_of(window, "reader-local-status").as_deref(),
-            Some("본문은 지원되지 않는 형식이라 받지 않았습니다.")
-        );
         // The body's note is a status line, as `role="status"` was.
         let note = window.find("reader-unsupported");
         assert_eq!(note.role(), Some(Role::Status));
         assert_eq!(
             note.label(),
-            Some("본문을 표시할 수 없음 · 이 공지의 본문은 받지 않았습니다. 학교 원문을 열어 확인해 주세요.")
+            Some("이 공지의 본문은 앱에서 보여 줄 수 없습니다.")
         );
         // No body region or embedded frame: only the way to the original.
         assert_eq!(
@@ -539,8 +530,7 @@ async fn a_legacy_inline_image_is_read_once_for_every_place_it_shows(cx: &mut Te
         // The third has an empty alt: decorative, so neither named nor an image.
         let images = window.find_all_by_role(Role::Image);
         assert_eq!(images.len(), 2, "{images:?}");
-        assert!(value_of(window, "reader-local-status")
-            .is_some_and(|status| status.ends_with("연결된 자료도 모두 이 기기에 있습니다.")));
+        assert!(window.try_find("reader-local-status").is_none());
     });
     assert_eq!(harness.app.calls_for_test(TestCall::ArchiveLocalImage), 1);
     harness.finish(cx).await;
@@ -672,13 +662,8 @@ async fn a_corrupt_image_stays_listed_offers_repair_and_reports_a_failed_retry(
         .await;
     harness.read(cx, |window, cx| {
         // The image keeps its place as a named placeholder.
-        assert!(shown(
-            window,
-            "[이미지: 본문.png · 첨부 자료에서 상태 확인]"
-        ));
-        assert!(
-            value_of(window, "reader-local-status").is_some_and(|status| status.contains("손상"))
-        );
+        assert!(shown(window, "이미지를 표시할 수 없습니다 · 본문.png"));
+        assert!(window.try_find("reader-local-status").is_none());
         assert!(shown(window, "파일 다시 확인"));
         assert!(enabled(window, IMAGE_RETRY));
         click_in(window, "page", IMAGE_RETRY, cx);
@@ -743,8 +728,9 @@ async fn turning_notices_off_keeps_saved_notices_and_disables_file_retries(
         .await;
     harness.read(cx, |window, _| {
         assert_eq!(window.find_by_label(IMAGE_RETRY).disabled(), Some(true));
-        assert!(value_of(window, "reader-local-status")
-            .is_some_and(|status| status.starts_with("본문은 이 기기에 있습니다.")));
+        assert!(window
+            .try_find_by_label("공지 본문 · 넓은 표는 좌우로 이동할 수 있습니다")
+            .is_some());
     });
     harness.finish(cx).await;
 }
@@ -903,6 +889,44 @@ async fn emptying_a_filtered_trash_names_everything_it_removes(cx: &mut TestAppC
     harness.until_dialog_closed(cx).await;
     harness.read(cx, |window, _| {
         assert_eq!(row_titles(window), [NOTICES[1]]);
+    });
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
+async fn stored_attachment_needs_no_source_off_recovery_note(cx: &mut TestAppContext) {
+    let harness = open_with_image(
+        cx,
+        &[extensions::NOTICES, extensions::SAVED],
+        Page::Settings(Pane::Extensions),
+        "<p>보관된 한국어 본문</p>",
+        Some(&PNG),
+        true,
+    )
+    .await;
+    let toggle = "서강대학교 공지 사용 설정";
+    harness.until(cx, |window, _| enabled(window, toggle)).await;
+    harness.read(cx, |window, cx| click_in(window, "page", toggle, cx));
+    harness
+        .until(cx, |window, _| {
+            window.find_by_label(toggle).checked() == Some(false)
+        })
+        .await;
+    harness.read(cx, |window, cx| open_page(window, "보관함", cx));
+    open_row(&harness, cx, NOTICES[0]).await;
+    harness
+        .until(cx, |window, _| shown(window, "저장 폴더에서 보기"))
+        .await;
+    harness.read(cx, |window, _| {
+        assert!(window.find_all_by_role(Role::ListItem).iter().any(|row| row
+            .label()
+            .is_some_and(|label| label.starts_with("본문.png, "))));
+        assert!(!shown(window, IMAGE_RETRY));
+        assert!(window
+            .try_find(
+                "자료를 추가로 받으려면 설정 → 확장 기능에서 이 공지를 받는 기능을 켜 주세요."
+            )
+            .is_none());
     });
     harness.finish(cx).await;
 }

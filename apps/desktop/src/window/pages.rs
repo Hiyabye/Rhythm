@@ -64,6 +64,7 @@ impl MainWindow {
             }
             ReaderEvent::Calendar(prefill) => this.open_calendar_prefill(prefill, cx),
             ReaderEvent::Link(link) => this.open_link(link, cx),
+            ReaderEvent::Settings => this.open_settings(Pane::Extensions, cx),
         });
         self.reader = Some((reader, subscription));
         self.reader_return = Some((opener, id));

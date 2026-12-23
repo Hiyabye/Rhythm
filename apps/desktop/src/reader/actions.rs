@@ -678,9 +678,10 @@ impl NoticeReader {
             .map(|(index, revision)| RevisionItem {
                 id: revision.id,
                 title: format!(
-                    "{} · 버전 {}",
+                    "{} · 버전 {}{}",
                     clock::archive_date(Some(&revision.collected_at), Some(self.clock)),
-                    count - index
+                    count - index,
+                    if index == 0 { " (최신)" } else { "" }
                 )
                 .into(),
             })

@@ -4,7 +4,7 @@
 use super::{
     body::Body,
     format::{archive_size, notice_date_mark, notice_date_span, resource_status},
-    images::{image_resource, inline_image_node},
+    images::{image_resource, inline_image_node, inline_images},
     text::{self, Colors},
     CloseReader, NoticeReader, ReaderEvent, CONTEXT,
 };
@@ -30,34 +30,6 @@ use gpui_kit::{
 };
 use rhythm_core::archive::model::{DocumentDetail, ResourceRecord};
 use std::{cell::Cell, collections::HashMap, rc::Rc};
-
-/// The status line under the header (`.archive-local-status`).
-fn local_status(detail: &DocumentDetail, file_errors: &HashMap<i64, String>) -> String {
-    if detail.summary_only {
-        return "아직 공지 요약만 있습니다. 본문은 학교 사이트에서 가져와 이 기기에 보관합니다."
-            .into();
-    }
-    let files = if detail
-        .resources
-        .iter()
-        .any(|r| file_errors.contains_key(&r.id))
-    {
-        "일부 자료가 이 기기에 없거나 손상되었을 수 있습니다. 아래에서 확인하거나 다시 내려받아 주세요."
-    } else if detail.resources.iter().all(|r| r.status == "downloaded") {
-        "연결된 자료도 모두 이 기기에 있습니다."
-    } else {
-        "일부 자료는 이 기기에 없습니다. 아래에서 상태를 확인해 주세요."
-    };
-    if detail.body_html.is_empty() && detail.body_text.is_empty() {
-        if detail.resources.is_empty() {
-            "본문은 지원되지 않는 형식이라 받지 않았습니다.".into()
-        } else {
-            format!("본문은 지원되지 않는 형식이라 받지 않았습니다. {files}")
-        }
-    } else {
-        format!("본문은 이 기기에 있습니다. {files}")
-    }
-}
 
 impl NoticeReader {
     /// A note above the meta line, named by its text (it may hold buttons).
@@ -100,10 +72,45 @@ impl NoticeReader {
                     }
                 )
             });
+        let today = clock::local_now().date().to_string();
+        let deadline =
+            self.latest()
+                .then(|| {
+                    let dates: Vec<_> = self
+                        .dates
+                        .iter()
+                        .filter(|date| date.kind == "deadline")
+                        .collect();
+                    dates
+                        .iter()
+                        .copied()
+                        .filter(|date| date.day >= today)
+                        .min_by_key(|date| (&date.day, date.time.as_deref().unwrap_or("24:00")))
+                        .or_else(|| {
+                            dates.iter().copied().max_by_key(|date| {
+                                (&date.day, date.time.as_deref().unwrap_or("24:00"))
+                            })
+                        })
+                        .map(|date| {
+                            format!(
+                                "마감 {}{}",
+                                clock::archive_date(Some(&date.day), None),
+                                date.time
+                                    .as_deref()
+                                    .map(|time| format!(
+                                        " {}",
+                                        super::format::notice_date_time(time, self.clock)
+                                    ))
+                                    .unwrap_or_default()
+                            )
+                        })
+                })
+                .flatten();
         let meta = [
             Some(clock::archive_date(Some(&detail.item.published_at), None)),
             detail.item.author.clone(),
             detail.item.category.clone(),
+            deadline,
         ];
         // The meta line is read as one label, as it shows.
         let meta_line = meta
@@ -213,6 +220,7 @@ impl NoticeReader {
             .child(
                 div()
                     .id("reader-meta")
+                    .test_support()
                     .role(Role::Label)
                     .aria_value(meta_line)
                     .h_flex()
@@ -230,65 +238,25 @@ impl NoticeReader {
             )
             .child(
                 actions_row()
-                    .child(
-                        Button::new("reader-read")
-                            .small()
-                            .outline()
-                            .label(if detail.item.is_read {
-                                "읽지 않음으로 표시"
-                            } else {
-                                "읽음으로 표시"
-                            })
-                            .disabled(busy)
-                            .on_click(
-                                cx.listener(|this, _: &ClickEvent, _, cx| this.toggle_read(cx)),
-                            ),
-                    )
-                    .child(
-                        Button::new("reader-save")
-                            .small()
-                            .outline()
-                            .label(if detail.item.saved {
-                                "저장 해제"
-                            } else {
-                                "보관함에 저장"
-                            })
-                            .disabled(busy)
-                            .on_click(
-                                cx.listener(|this, _: &ClickEvent, _, cx| this.toggle_saved(cx)),
-                            ),
-                    )
-                    .child(
-                        Button::new("reader-original")
-                            .link()
-                            .label("학교 원문 열기")
+                    .when(!detail.removed && (detail.summary_only || !detail.body_html.is_empty() || !detail.body_text.is_empty()), |this| {
+                        this.child(Button::new("reader-original").link().label("학교 원문 열기")
                             .child(icon(Name::External).size(px(14.)))
-                            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                                this.open_link(&url, cx)
-                            })),
-                    )
+                            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.open_link(&url, cx))))
+                    })
+                    .child(Button::new("reader-save").small().outline()
+                        .label(if detail.item.saved { "저장됨" } else { "저장" })
+                        .toggled(detail.item.saved).disabled(busy)
+                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.toggle_saved(cx))))
+                    .child(Button::new("reader-read").link().role(Role::Button)
+                        .label(if detail.item.is_read { "읽지 않음으로 표시" } else { "읽음으로 표시" })
+                        .disabled(busy).on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.toggle_read(cx))))
                     .when(!trashed, |this| {
-                        this.child(
-                            Button::new("reader-trash")
-                                .track_focus(&self.trash_focus)
-                                .link()
-                                .role(Role::Button)
-                                .label("휴지통으로 이동")
-                                .disabled(busy)
-                                .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                                    this.set_trashed(true, window, cx)
-                                })),
-                        )
+                        this.child(Button::new("reader-trash").track_focus(&self.trash_focus).link().role(Role::Button)
+                            .label("휴지통으로 이동").disabled(busy)
+                            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| this.set_trashed(true, window, cx))))
                     }),
             )
-            .child(self.interest_row(busy, cx))
             .children(error)
-            .child(
-                a11y::label("reader-local-status", local_status(detail, &self.file_errors))
-                    .text_size(px(13.))
-                    .line_height(relative(1.9))
-                    .text_color(palette.secondary),
-            )
             .when_some(self.revision_select.as_ref(), |this, select| {
                 // `.revision-label`
                 this.child(
@@ -312,7 +280,7 @@ impl NoticeReader {
     }
 
     /// `관심 피드백`: each choice toggles, and 피드백 취소 takes it back.
-    fn interest_row(&self, busy: bool, cx: &mut Context<Self>) -> Stateful<Div> {
+    fn interest_row(&self, busy: bool, cx: &mut Context<Self>) -> impl IntoElement {
         let current = self.interest.as_deref();
         let choice = |id: &'static str, value: &'static str, label: &'static str| {
             let pressed = current == Some(value);
@@ -331,9 +299,9 @@ impl NoticeReader {
         let not_interested = choice("reader-not-interested", "not_interested", "관심 없어요");
         actions_row()
             .id("reader-interest")
+            .test_support()
             .role(Role::Group)
             .aria_label(INTEREST_QUESTION)
-            .mt(px(0.))
             .text_size(px(13.))
             .child(INTEREST_QUESTION)
             .child(interested)
@@ -419,20 +387,14 @@ impl NoticeReader {
                 .aria_label(format!("{mark_text} {name}, {when}"))
                 .child(
                     div()
-                        .v_flex()
-                        .items_start()
+                        .h_flex()
+                        .flex_wrap()
+                        .items_center()
                         .min_w_0()
-                        .gap(px(7.))
-                        .child(
-                            div()
-                                .h_flex()
-                                .flex_wrap()
-                                .items_center()
-                                .gap(px(6.))
-                                .text_size(px(12.))
-                                .child(mark(palette, mark_text))
-                                .child(div().min_w_0().child(name.clone())),
-                        )
+                        .gap(px(8.))
+                        .text_size(px(12.))
+                        .child(mark(palette, mark_text))
+                        .child(div().min_w_0().child(name.clone()))
                         .child(when_text),
                 )
                 .when(calendar, |row| {
@@ -487,7 +449,23 @@ impl NoticeReader {
                         .items_start()
                         .min_w_0()
                         .gap(px(7.))
-                        .child(div().text_size(px(12.)).child(notice.title.clone()))
+                        .child({
+                            let focus = self.similar_focus.get(id, cx);
+                            Preview::new(
+                                ("reader-similar-preview", id as u64),
+                                Subject::Notice(id),
+                                self.clock,
+                                &focus,
+                                Button::new(("reader-similar", id as usize))
+                                    .track_focus(&focus)
+                                    .link()
+                                    .role(Role::Link)
+                                    .label(notice.title.clone())
+                                    .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
+                                        cx.emit(ReaderEvent::Open(id))
+                                    })),
+                            )
+                        })
                         .child(
                             div()
                                 .text_size(px(11.))
@@ -496,32 +474,13 @@ impl NoticeReader {
                                 .when(notice.duplicate, |this| this.child(" · 같은 공지")),
                         ),
                 )
-                .child({
-                    let focus = self.similar_focus.get(id, cx);
-                    Preview::new(
-                        ("reader-similar-preview", id as u64),
-                        Subject::Notice(id),
-                        self.clock,
-                        &focus,
-                        Button::new(("reader-similar", id as usize))
-                            .track_focus(&focus)
-                            .link()
-                            .role(Role::Button)
-                            .label("읽기")
-                            .accessibility_label(format!("{} 읽기", notice.title))
-                            .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
-                                cx.emit(ReaderEvent::Open(id))
-                            })),
-                    )
-                    .flex_shrink_0()
-                })
         });
         Self::section(
             palette,
             "비슷한 공지",
             self.similar.len(),
             "내용이 비슷한 최근 공지입니다. 제목과 본문의 날짜·시간·숫자가 모두 같을 때만 같은 공지로 표시합니다.",
-            None,
+            Some("AI가 고른 비슷한 공지입니다."),
         )
         .children(rows)
     }
@@ -529,7 +488,6 @@ impl NoticeReader {
     pub(super) fn body(&self, detail: &DocumentDetail, cx: &mut Context<Self>) -> AnyElement {
         let palette = theme::palette(cx);
         if detail.summary_only {
-            let enabled = self.source_on();
             let state: AnyElement =
                 if self.body.busy {
                     loading_status(
@@ -539,6 +497,24 @@ impl NoticeReader {
                     )
                     .pb(px(25.))
                     .into_any_element()
+                } else if !self.source_on() && self.latest() && !detail.removed {
+                    div()
+                        .v_flex()
+                        .gap(px(12.))
+                        .child(a11y::live_status(
+                            "reader-source-off",
+                            "이 게시판이 꺼져 있어 본문을 받지 못했습니다.",
+                        ))
+                        .child(
+                            Button::new("reader-source-settings")
+                                .link()
+                                .label("확장 기능 설정 열기")
+                                .child(icon(Name::Arrow).size(px(14.)))
+                                .on_click(cx.listener(|_, _: &ClickEvent, _, cx| {
+                                    cx.emit(ReaderEvent::Settings)
+                                })),
+                        )
+                        .into_any_element()
                 } else if let Some(error) = &self.body.error {
                     error_line(
                         "reader-body-error",
@@ -554,12 +530,6 @@ impl NoticeReader {
                 } else if detail.removed {
                     footnote(
                         "학교 사이트에서 삭제되어 본문을 가져올 수 없습니다.",
-                        palette,
-                    )
-                    .into_any_element()
-                } else if !enabled {
-                    footnote(
-                        "본문을 받으려면 설정 → 확장 기능에서 이 공지를 받는 기능을 켜 주세요.",
                         palette,
                     )
                     .into_any_element()
@@ -580,13 +550,26 @@ impl NoticeReader {
                 .into_any_element();
         }
         if detail.body_html.is_empty() && detail.body_text.is_empty() {
-            // A status line in the body's own size.
-            return a11y::live_status(
-                "reader-unsupported",
-                "본문을 표시할 수 없음 · 이 공지의 본문은 받지 않았습니다. 학교 원문을 열어 확인해 주세요.",
-            )
-            .text_size(px(14.))
-            .into_any_element();
+            let url = detail.canonical_url.clone();
+            return div()
+                .v_flex()
+                .gap(px(12.))
+                .child(a11y::live_status(
+                    "reader-unsupported",
+                    "이 공지의 본문은 앱에서 보여 줄 수 없습니다.",
+                ))
+                .when(!detail.removed, |this| {
+                    this.child(
+                        Button::new("reader-body-original")
+                            .link()
+                            .label("학교 원문 열기")
+                            .child(icon(Name::External).size(px(14.)))
+                            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                                this.open_link(&url, cx)
+                            })),
+                    )
+                })
+                .into_any_element();
         }
         if self.document.blocks.is_empty() {
             return self.plain(&detail.body_text, cx).into_any_element();
@@ -734,7 +717,7 @@ impl NoticeReader {
         } else {
             file.unwrap_or("이 기기에 파일 없음")
         };
-        let placeholder = format!("[이미지: {name} · 첨부 자료에서 상태 확인]");
+        let placeholder = format!("이미지를 표시할 수 없습니다 · {name}");
         div()
             .id(("reader-image", order as usize))
             .test_support()
@@ -751,10 +734,25 @@ impl NoticeReader {
             .into_any_element()
     }
 
+    fn listed_resources<'a>(&self, detail: &'a DocumentDetail) -> Vec<&'a ResourceRecord> {
+        let inline = inline_images(&self.document, &detail.resources);
+        detail
+            .resources
+            .iter()
+            .filter(|resource| {
+                let image = resource.kind == "image" || inline.contains(&resource.id);
+                !image
+                    || self.file_errors.contains_key(&resource.id)
+                    || !matches!(resource.status.as_str(), "downloaded" | "pending")
+            })
+            .collect()
+    }
+
     pub(super) fn resources(&self, detail: &DocumentDetail, cx: &mut Context<Self>) -> Div {
         let palette = theme::palette(cx);
         let enabled = self.source_on();
-        let rows = detail.resources.iter().map(|resource| {
+        let resources = self.listed_resources(detail);
+        let rows = resources.iter().map(|resource| {
             let id = resource.id;
             let name = if !resource.filename.is_empty() {
                 resource.filename.clone()
@@ -774,10 +772,12 @@ impl NoticeReader {
             } else {
                 resource_status(&resource.status)
             };
-            let mut line = format!("{state} · {}", archive_size(resource.bytes));
-            if let Some(mime) = &resource.mime {
-                line.push_str(&format!(" · {mime}"));
-            }
+            let stored = resource.status == "downloaded" && local_error.is_none();
+            let line = if stored {
+                archive_size(resource.bytes)
+            } else {
+                format!("{state} · {}", archive_size(resource.bytes))
+            };
             let error = local_error.cloned().or_else(|| resource.error.clone());
             let mut label = format!("{name}, {line}");
             if let Some(error) = &error {
@@ -826,35 +826,7 @@ impl NoticeReader {
                                     palette,
                                 )),
                             },
-                        )
-                        // Folded until asked for.
-                        .when_some(resource.sha256.clone(), |this, sha| {
-                            let shown = self.hashes_shown.contains(&id);
-                            this.child(
-                                Button::new(("reader-hash", id as usize))
-                                    .text()
-                                    .text_size(px(11.))
-                                    .text_color(palette.secondary)
-                                    .label(if shown {
-                                        "▾ 파일 확인 정보"
-                                    } else {
-                                        "▸ 파일 확인 정보"
-                                    })
-                                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                                        if !this.hashes_shown.remove(&id) {
-                                            this.hashes_shown.insert(id);
-                                        }
-                                        cx.notify();
-                                    })),
-                            )
-                            .when(shown, |this| {
-                                this.child(
-                                    a11y::label("reader-hash-value", format!("SHA-256 {sha}"))
-                                        .text_size(px(11.))
-                                        .text_color(palette.secondary),
-                                )
-                            })
-                        }),
+                        ),
                 )
                 .child(
                     div()
@@ -877,23 +849,27 @@ impl NoticeReader {
                                     })),
                             )
                         })
-                        .child(
-                            Button::new(("reader-retry", id as usize))
-                                .link()
-                                .role(Role::Button)
-                                .label(retry_label)
-                                .accessibility_label(format!("{name} {retry_label}"))
-                                .disabled(!enabled || self.retrying.is_some() || self.files.busy)
-                                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                                    this.retry(id, cx)
-                                })),
-                        ),
+                        .when(!stored, |this| {
+                            this.child(
+                                Button::new(("reader-retry", id as usize))
+                                    .link()
+                                    .role(Role::Button)
+                                    .label(retry_label)
+                                    .accessibility_label(format!("{name} {retry_label}"))
+                                    .disabled(
+                                        !enabled || self.retrying.is_some() || self.files.busy,
+                                    )
+                                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                                        this.retry(id, cx)
+                                    })),
+                            )
+                        }),
                 )
         });
         Self::section(
             palette,
-            "첨부 자료 및 이미지",
-            detail.resources.len(),
+            "첨부 파일",
+            resources.len(),
             "저장된 파일은 폴더에서 직접 확인할 수 있습니다. 파일은 자동으로 실행되지 않습니다.",
             None,
         )
@@ -919,41 +895,18 @@ impl NoticeReader {
             },
         )
         .children(rows)
-        .when(!enabled, |this| {
-            this.child(footnote(
-                "자료를 추가로 받으려면 설정 → 확장 기능에서 이 공지를 받는 기능을 켜 주세요.",
-                palette,
-            ))
-        })
-    }
-
-    fn footer(&self, detail: &DocumentDetail, cx: &App) -> Div {
-        let palette = theme::palette(cx);
-        let kept = detail
-            .revisions
-            .iter()
-            .find(|revision| revision.id == detail.revision_id)
-            .map(|revision| revision.collected_at.as_str());
-        div()
-            .v_flex()
-            .gap(px(6.))
-            .mt(px(28.))
-            .text_size(px(11.))
-            .text_color(palette.secondary)
-            .child(a11y::label(
-                "reader-collected",
-                format!(
-                    "처음 받은 때: {}",
-                    clock::archive_date(Some(&detail.item.collected_at), Some(self.clock))
-                ),
-            ))
-            .child(a11y::label(
-                "reader-kept",
-                format!(
-                    "이 버전을 받은 때: {}",
-                    clock::archive_date(kept, Some(self.clock))
-                ),
-            ))
+        .when(
+            !enabled
+                && resources.iter().any(|resource| {
+                    resource.status != "downloaded" || self.file_errors.contains_key(&resource.id)
+                }),
+            |this| {
+                this.child(footnote(
+                    "자료를 추가로 받으려면 설정 → 확장 기능에서 이 공지를 받는 기능을 켜 주세요.",
+                    palette,
+                ))
+            },
+        )
     }
 }
 
@@ -1027,7 +980,7 @@ fn page_offset(key: &str, shift: bool, offset: f32, max: f32, view: f32) -> Opti
     Some(target.clamp(-max, 0.))
 }
 
-const INTEREST_QUESTION: &str = "이 공지가 도움이 되었나요?";
+const INTEREST_QUESTION: &str = "이 공지에 관심이 있나요?";
 
 /// `.reader-actions`
 fn actions_row() -> Div {
@@ -1142,19 +1095,60 @@ impl Render for NoticeReader {
                     self.header(&detail, error, cx),
                 ))
                 .section("reader-body", self.body(&detail, cx))
-                .when(!detail.resources.is_empty(), |this| {
+                .when(
+                    self.enabled
+                        .contains(&rhythm_core::extensions::RECOMMENDATIONS),
+                    |this| {
+                        this.child(a11y::reveal(
+                            "reader-interest-unit",
+                            self.interest_row(self.busy, cx),
+                        ))
+                    },
+                )
+                .when(show_dates, |this| {
+                    this.child(a11y::reveal("reader-dates-unit", self.dates(cx)))
+                })
+                .when(
+                    self.listed_resources(&detail).is_empty() && self.files.busy,
+                    |this| {
+                        this.child(a11y::reveal(
+                            "reader-files-unit",
+                            loading_status(
+                                "reader-files-loading",
+                                "학교 사이트에서 이미지와 첨부 파일을 내려받는 중입니다…",
+                                palette,
+                            ),
+                        ))
+                    },
+                )
+                .when(
+                    self.listed_resources(&detail).is_empty()
+                        && !self.files.busy
+                        && self.files.error.is_some(),
+                    |this| {
+                        this.child(a11y::reveal(
+                            "reader-files-unit",
+                            error_line(
+                                "reader-files-error",
+                                format!(
+                                    "자료를 내려받지 못했습니다. {}",
+                                    self.files.error.as_deref().unwrap_or_default()
+                                ),
+                                None,
+                                palette,
+                            ),
+                        ))
+                    },
+                )
+                .when(!self.listed_resources(&detail).is_empty(), |this| {
                     this.child(a11y::reveal(
                         "reader-resources-unit",
                         self.resources(&detail, cx),
                     ))
                 })
-                .when(show_dates, |this| {
-                    this.child(a11y::reveal("reader-dates-unit", self.dates(cx)))
-                })
                 .when(show_similar, |this| {
                     this.child(a11y::reveal("reader-similar-unit", self.similar(cx)))
                 })
-                .child(a11y::reveal("reader-footer-unit", self.footer(&detail, cx)))
             })
     }
 }

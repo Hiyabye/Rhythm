@@ -39,7 +39,7 @@ use rhythm_core::{
 };
 use std::{
     cell::RefCell,
-    collections::{HashMap, HashSet},
+    collections::HashMap,
     rc::Rc,
     sync::{
         atomic::{AtomicBool, Ordering},
@@ -69,6 +69,7 @@ pub(crate) enum ReaderEvent {
     Open(i64),
     Calendar(TodoPrefill),
     Link(Link),
+    Settings,
 }
 
 impl EventEmitter<ReaderEvent> for NoticeReader {}
@@ -141,8 +142,6 @@ pub(crate) struct NoticeReader {
     /// Local files found missing or damaged, kept until they read again or
     /// are shown in the file manager.
     file_errors: HashMap<i64, String>,
-    /// Files whose 파일 확인 정보 (the SHA-256) is open.
-    hashes_shown: HashSet<i64>,
     /// The extensions that are on, which decide whether this notice's source
     /// may fetch anything.
     enabled: Vec<&'static str>,
@@ -230,7 +229,6 @@ impl NoticeReader {
             document: Rc::default(),
             pictures: HashMap::new(),
             file_errors: HashMap::new(),
-            hashes_shown: HashSet::new(),
             enabled,
             sources: Arc::default(),
             clock,
