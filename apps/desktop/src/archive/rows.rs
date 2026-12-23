@@ -238,7 +238,7 @@ impl ArchiveList {
                     boards.push(&copy.source_name);
                 }
             }
-            format!("같은 공지 {}개 · {}", copies.len(), boards.join(", "))
+            format!("같은 공지 {}건 · {}", copies.len(), boards.join(", "))
         });
         // The snippet shows where a search matched, so it needs a query. The
         // body's line breaks would stretch the row, so whitespace runs become
@@ -342,7 +342,14 @@ impl ArchiveList {
             .when_some(meaning_only, |this, note| {
                 this.child(small_note(note.into()))
             })
-            .when_some(copies, |this, copies| this.child(small_note(copies)))
+            .when_some(copies, |this, copies| {
+                this.child(
+                    small_note(copies)
+                        .text_ellipsis()
+                        .whitespace_nowrap()
+                        .overflow_hidden(),
+                )
+            })
             .when_some(snippet, |this, snippet| {
                 this.child(
                     div()
@@ -409,35 +416,44 @@ impl ArchiveList {
             // `.notice-trash-actions`
             return div()
                 .id(("notice-actions", id as u64))
-                // A click here must not also open the row underneath.
-                .occlude()
+                .on_any_mouse_down(|_, _, cx| cx.stop_propagation())
+                .on_mouse_up(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .cursor_default()
                 .absolute()
                 .top(px(12.))
                 .right(px(8.))
-                .h_flex()
-                .gap(px(12.))
                 .child(
-                    Button::new(("notice-restore", id as u64))
-                        .link()
-                        .role(Role::Button)
-                        .label("복원")
-                        .accessibility_label(format!("{title} 복원"))
-                        .disabled(self.trash_busy)
-                        .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                            this.move_to_trash(vec![id], false, window, cx)
-                        })),
-                )
-                .child(
-                    Button::new(("notice-purge", id as u64))
-                        .link()
-                        .role(Role::Button)
-                        .when(!self.trash_busy, |this| this.text_color(palette.danger))
-                        .label("영구 삭제")
-                        .accessibility_label(format!("{title} 영구 삭제"))
-                        .disabled(self.trash_busy)
-                        .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                            this.delete_permanently(Some(vec![id]), window, cx)
-                        })),
+                    div()
+                        .h_flex()
+                        .gap(px(12.))
+                        .child(
+                            Button::new(("notice-restore", id as u64))
+                                .link()
+                                .role(Role::Button)
+                                .label("복원")
+                                .accessibility_label(format!("{title} 복원"))
+                                .disabled(self.trash_busy)
+                                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                                    this.move_to_trash(vec![id], false, window, cx)
+                                })),
+                        )
+                        .child(
+                            Button::new(("notice-purge", id as u64))
+                                .link()
+                                .role(Role::Button)
+                                .when(!self.trash_busy, |this| this.text_color(palette.danger))
+                                .label("영구 삭제")
+                                .accessibility_label(format!("{title} 영구 삭제"))
+                                .disabled(self.trash_busy)
+                                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                                    this.delete_permanently(Some(vec![id]), window, cx)
+                                })),
+                        )
+                        .hover_opacity(
+                            group.clone(),
+                            if self.selecting || focused { 1. } else { 0. },
+                            1.,
+                        ),
                 );
         }
         let saved = item.saved;

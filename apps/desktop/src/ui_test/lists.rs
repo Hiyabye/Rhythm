@@ -121,7 +121,7 @@ async fn third_of_61(cx: &mut TestAppContext, titles: &[String], unread_only: bo
         })
         .await;
     if unread_only {
-        harness.read(cx, |window, cx| click(window, "읽지 않은 공지만", cx));
+        harness.read(cx, |window, cx| click(window, "읽지 않음", cx));
     }
     next_page(&harness, cx).await;
     harness
@@ -262,6 +262,7 @@ async fn assert_board_opened(harness: &Harness, cx: &mut TestAppContext, name: &
     harness.settle_motion(cx);
     harness.read(cx, |window, _| {
         assert!(window.try_find("reader-title").is_none());
+        assert!(window.within("page").try_find_by_label("게시판").is_none());
         assert_eq!(
             row(window, BOARD_LINK_NOTICE).label(),
             Some("게시판으로 이동하는 공지 읽지 않음")
@@ -581,6 +582,14 @@ async fn a_search_without_matches_shows_the_filtered_empty_state(cx: &mut TestAp
             empty_line(window).as_deref() == Some("띄어 쓴 검색어는 모두 포함된 공지만 찾습니다.")
         })
         .await;
+    harness.read(cx, |window, cx| click(window, "필터 지우기", cx));
+    harness
+        .until(cx, |window, _| row_titles(window) == SEARCHED)
+        .await;
+    harness.read(cx, |window, _| {
+        assert!(range(window).is_none());
+        assert!(empty_title(window).is_none());
+    });
     harness.finish(cx).await;
 }
 
@@ -664,6 +673,21 @@ async fn opportunities_keep_only_the_deadline_caveat_in_view(cx: &mut TestAppCon
             .any(|note| note == "마감은 본문에서 찾은 날짜라 틀릴 수 있으니 원문에서 확인하세요."));
         assert!(!notes.iter().any(|note| note.contains("AI가 공모전·대회")));
     });
+    harness
+        .until(cx, |window, _| {
+            empty_title(window).as_deref() == Some("마감이 남은 기회가 없습니다")
+        })
+        .await;
+    harness.read(cx, |window, cx| click(window, "마감 지난 공지도 보기", cx));
+    harness
+        .until(cx, |window, _| {
+            empty_title(window).as_deref() == Some("기회로 분류된 공지가 없습니다")
+        })
+        .await;
+    harness.read(cx, |window, cx| window.click("include-closed", cx));
+    harness
+        .until(cx, |window, _| window.try_find("show-closed").is_some())
+        .await;
     harness.finish(cx).await;
 }
 
@@ -699,6 +723,8 @@ async fn each_empty_list_page_says_what_it_collects(cx: &mut TestAppContext) {
             .await;
         harness.read(cx, |window, _| {
             assert!(rows(window).is_empty(), "{entry_label} lists nothing");
+            assert!(window.try_find("unread-only").is_none());
+            assert!(window.try_find_by_label("말머리").is_none());
             assert_eq!(window.try_find("page-range").map(|_| ()), None);
             let name = format!("{entry_label} 설명");
             assert_eq!(shown(window, &name), hint, "{name}");
@@ -1006,5 +1032,70 @@ async fn a_row_opens_the_reader_and_escape_returns_focus_to_it(cx: &mut TestAppC
         let label = rows(window)[0].label().unwrap_or_default().to_owned();
         assert_eq!(label, format!("{} 읽음", NOTICES[0]));
     });
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
+async fn maintenance_waits_then_rereads_the_filtered_list(cx: &mut TestAppContext) {
+    let harness = Harness::open(
+        cx,
+        Start {
+            page: Page::Inbox,
+            extensions: &[extensions::NOTICES],
+            notices: &NOTICES[..1],
+            ..Start::default()
+        },
+    )
+    .await;
+    harness
+        .until(cx, |window, _| row_titles(window) == NOTICES[..1])
+        .await;
+    // Mark the only notice read, so a retry with a lost filter would show it.
+    harness.read(cx, |window, cx| {
+        let notice = row(window, NOTICES[0]);
+        click_on(window, &notice, cx);
+    });
+    harness
+        .until(cx, |window, _| shown(window, "읽지 않음으로 표시"))
+        .await;
+    harness.press(cx, "escape");
+    harness
+        .until(cx, |window, _| {
+            row_titles(window) == NOTICES[..1]
+                && window.find("list-refresh").disabled() != Some(true)
+        })
+        .await;
+    let maintenance = harness.core(async |app| app.exclusive_maintenance().await);
+    harness.read(cx, |window, cx| window.click("unread-only", cx));
+    harness
+        .until(cx, |window, _| {
+            window.try_find("list-maintenance").is_some() || window.try_find("list-error").is_some()
+        })
+        .await;
+    harness.read(cx, |window, _| {
+        assert!(window.try_find("list-error").is_none());
+        assert!(window.try_find("list-retry").is_none());
+        let status = window.find("list-maintenance");
+        assert_eq!(status.role(), Some(Role::Status));
+        assert_eq!(
+            status.label(),
+            Some("백업·복원 또는 업데이트가 끝나면 다시 시도합니다.")
+        );
+    });
+    drop(maintenance);
+    harness
+        .until(cx, |window, _| {
+            empty_title(window).as_deref() == Some("읽지 않은 공지가 없습니다")
+        })
+        .await;
+    harness.settle_motion(cx);
+    harness.read(cx, |window, cx| {
+        assert!(window.try_find("list-maintenance").is_none());
+        assert!(rows(window).is_empty());
+        click(window, "필터 지우기", cx);
+    });
+    harness
+        .until(cx, |window, _| row_titles(window) == NOTICES[..1])
+        .await;
     harness.finish(cx).await;
 }

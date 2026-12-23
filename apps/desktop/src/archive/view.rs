@@ -12,7 +12,7 @@ use crate::{
     icon::{icon, Name},
     motion::{self, EnterExt as _, FlipExt as _},
     nav::{Page, Pane},
-    states::{self, empty_state, error_line, footnote, loading_status, section_heading},
+    states::{self, empty_state, error_line, footnote, loading_status},
     theme::{self, radius, Palette},
 };
 use gpui_kit::{
@@ -78,86 +78,90 @@ impl ArchiveList {
     }
 
     fn toolbar(&self, cx: &mut Context<Self>) -> Div {
-        let palette = theme::palette(cx);
-        let label = |title: &'static str, select: AnyElement| {
-            div()
-                .v_flex()
-                .gap(px(7.))
-                .text_size(px(11.))
-                .text_color(palette.secondary)
-                .child(title)
-                .child(select)
-        };
-        let filters = div()
+        let show_filters = !self.loaded || !self.result.items.is_empty() || self.filtered();
+        let board = self.page == Page::Inbox
+            && !self.source.is_empty()
+            && scope_group(&self.source).is_none();
+        let bar = div()
             .h_flex()
             .flex_wrap()
-            .items_end()
-            .gap(px(12.))
-            .child(label(
-                "게시판",
-                Select::new(&self.scope_filter.state)
-                    .small()
-                    .w(px(220.))
-                    .menu_width(px(300.))
-                    .placeholder("모든 게시판")
-                    .search_placeholder("게시판 찾기")
-                    .cleanable(true)
-                    .accessibility_label("게시판")
-                    .into_any_element(),
-            ))
-            .child(label(
-                "말머리",
-                Select::new(&self.category_filter.state)
-                    .small()
-                    .w(px(160.))
-                    .menu_width(px(240.))
-                    .placeholder("모든 말머리")
-                    .cleanable(true)
-                    .accessibility_label("말머리")
-                    .into_any_element(),
-            ))
-            .when(self.page != Page::Opportunities, |this| {
-                this.child(label(
-                    "정렬",
-                    Select::new(&self.sort_filter.state)
-                        .small()
-                        .w(px(140.))
-                        .accessibility_label("정렬")
-                        .into_any_element(),
+            .items_center()
+            .gap(px(8.))
+            .when(show_filters && !board, |bar| {
+                bar.child(
+                    div().w(px(180.)).child(
+                        Select::new(&self.scope_filter.state)
+                            .small()
+                            .w_full()
+                            .menu_width(px(300.))
+                            .placeholder("모든 게시판")
+                            .search_placeholder("게시판 찾기")
+                            .cleanable(true)
+                            .accessibility_label("게시판"),
+                    ),
+                )
+            })
+            .when(show_filters, |bar| {
+                bar.child(
+                    div().w(px(140.)).child(
+                        Select::new(&self.category_filter.state)
+                            .small()
+                            .w_full()
+                            .menu_width(px(240.))
+                            .placeholder("모든 말머리")
+                            .cleanable(true)
+                            .accessibility_label("말머리"),
+                    ),
+                )
+            })
+            .when(show_filters && self.page != Page::Opportunities, |bar| {
+                bar.child(
+                    div().w(px(120.)).child(
+                        Select::new(&self.sort_filter.state)
+                            .small()
+                            .w_full()
+                            .accessibility_label("정렬"),
+                    ),
+                )
+            })
+            .when(show_filters && self.page == Page::Inbox, |bar| {
+                bar.child(chip(
+                    "unread-only",
+                    "읽지 않음".into(),
+                    self.unread,
+                    String::new(),
+                    cx,
+                    |this, _, cx| {
+                        this.unread = !this.unread;
+                        this.offset = 0;
+                        this.fetch(cx);
+                    },
                 ))
-            });
+            })
+            .when(
+                self.page == Page::Opportunities && (show_filters || self.include_closed),
+                |bar| {
+                    bar.child(
+                        Checkbox::new("include-closed")
+                            .label("마감 지난 공지도 보기")
+                            .checked(self.include_closed)
+                            .on_click(cx.listener(|this, checked: &bool, _, cx| {
+                                this.include_closed = *checked;
+                                this.offset = 0;
+                                this.fetch(cx);
+                            })),
+                    )
+                },
+            )
+            .child(self.list_heading(cx));
         div()
             .v_flex()
-            .gap(px(12.))
+            .gap(px(10.))
             .mt(px(4.))
             .mb(px(12.))
             .children(self.board_chips(cx))
-            .child(filters)
+            .child(bar)
             .children(self.ai_chips(cx))
-            .when(self.page == Page::Inbox, |this| {
-                this.child(
-                    Checkbox::new("unread-only")
-                        .label("읽지 않은 공지만")
-                        .checked(self.unread)
-                        .on_click(cx.listener(|this, checked: &bool, _, cx| {
-                            this.unread = *checked;
-                            this.offset = 0;
-                            this.fetch(cx);
-                        })),
-                )
-            })
-            .when(self.page == Page::Opportunities, |this| {
-                this.child(
-                    Checkbox::new("include-closed")
-                        .label("마감 지난 공지도 보기")
-                        .checked(self.include_closed)
-                        .on_click(cx.listener(|this, checked: &bool, _, cx| {
-                            this.include_closed = *checked;
-                            this.offset = 0;
-                            this.fetch(cx);
-                        })),
-                )
-            })
     }
 
     /// A group feed, or one of its boards, offers chips for the group's
@@ -362,71 +366,70 @@ impl ArchiveList {
         let has_rows = !self.result.items.is_empty();
         let can_empty = self.page == Page::Trash && (self.trashed > 0 || self.result.total > 0);
         let heading = format::heading(self.page, &self.query);
-        // Until a read succeeds there is no count to show, only a placeholder
-        // page's 0.
         let total = self.loaded.then(|| count(self.result.total));
-        // `.collection-heading.archive-list-heading`
+        let label = total
+            .as_ref()
+            .map_or_else(|| heading.to_owned(), |n| format!("{heading} {n}"));
         div()
             .h_flex()
-            .justify_between()
+            .ml_auto()
             .items_center()
-            .pt(px(12.))
-            .pb(px(15.))
-            .border_b_1()
-            .border_color(palette.line)
-            .child(
-                // The heading is named with the result count.
-                section_heading("list-heading", heading)
-                    .focus(&self.heading_focus)
-                    .when_some(total, |heading, total| heading.count(total)),
-            )
+            .gap(px(12.))
             .child(
                 div()
-                    .h_flex()
-                    .items_center()
-                    .gap(px(14.))
-                    .when(has_rows, |this| {
-                        this.child(
-                            Button::new("list-select")
-                                .link()
-                                .role(Role::Button)
-                                .label(if self.selecting {
-                                    "선택 끝내기"
-                                } else {
-                                    "선택"
-                                })
-                                .toggled(self.selecting)
-                                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                                    if this.selecting {
-                                        this.stop_selecting();
-                                    } else {
-                                        this.selecting = true;
-                                    }
-                                    cx.notify();
-                                })),
-                        )
-                    })
-                    .when(can_empty, |this| {
-                        this.child(
-                            Button::new("trash-empty")
-                                .link()
-                                .role(Role::Button)
-                                .when(!self.trash_busy, |this| this.text_color(palette.danger))
-                                .label("휴지통 비우기")
-                                .disabled(self.trash_busy)
-                                .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                                    this.delete_permanently(None, window, cx)
-                                })),
-                        )
-                    })
-                    .child(
-                        Button::new("list-refresh")
-                            .link()
-                            .role(Role::Button)
-                            .label("목록 다시 확인")
-                            .disabled(self.loading)
-                            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.refresh(cx))),
-                    ),
+                    .id("list-heading")
+                    .test_support()
+                    .track_focus(&self.heading_focus)
+                    .focus_visible(|node| a11y::focus_ring(node, palette.accent))
+                    .role(Role::Heading)
+                    .aria_level(2)
+                    .aria_label(label)
+                    .text_size(px(12.))
+                    .text_color(palette.secondary)
+                    .tabular()
+                    .children(total.map(|n| format!("{n}개"))),
+            )
+            .when(has_rows, |this| {
+                this.child(
+                    Button::new("list-select")
+                        .link()
+                        .role(Role::Button)
+                        .label(if self.selecting {
+                            "선택 끝내기"
+                        } else {
+                            "선택"
+                        })
+                        .toggled(self.selecting)
+                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                            if this.selecting {
+                                this.stop_selecting();
+                            } else {
+                                this.selecting = true;
+                            }
+                            cx.notify();
+                        })),
+                )
+            })
+            .when(can_empty, |this| {
+                this.child(
+                    Button::new("trash-empty")
+                        .link()
+                        .role(Role::Button)
+                        .when(!self.trash_busy, |this| this.text_color(palette.danger))
+                        .label("휴지통 비우기")
+                        .disabled(self.trash_busy)
+                        .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                            this.delete_permanently(None, window, cx)
+                        })),
+                )
+            })
+            .child(
+                Button::new("list-refresh")
+                    .link()
+                    .role(Role::Button)
+                    .label("목록 다시 확인")
+                    .disabled(self.loading)
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.refresh(cx))),
             )
     }
 
@@ -566,7 +569,13 @@ impl ArchiveList {
             Page::Opportunities => Name::Opportunities,
             _ => Name::Inbox,
         };
-        let settings = !matches!(self.page, Page::Bookmark | Page::Trash) && self.query.is_empty();
+        let unread_only = self.unread
+            && self.source.is_empty()
+            && self.category.is_empty()
+            && self.ai_category.is_empty()
+            && self.query.is_empty();
+        let settings = !filtered && matches!(self.page, Page::Inbox | Page::Search);
+        let show_closed = !filtered && self.page == Page::Opportunities && !self.include_closed;
         // The pane that fixes this empty list: subscribing to boards once the
         // notices are on, turning them on before that (#588).
         let pane = if self.enabled.contains(&extensions::NOTICES) {
@@ -574,23 +583,61 @@ impl ArchiveList {
         } else {
             Pane::Extensions
         };
-        empty_state("empty", glyph, title)
-            .line(detail)
-            .when(settings, |this| {
-                this.action(
-                    Button::new("empty-settings")
-                        .outline()
-                        .label(if pane == Pane::Boards {
-                            "게시판 설정 열기"
-                        } else {
-                            "확장 기능 설정 열기"
-                        })
-                        .child(icon(Name::Arrow).size(px(16.)))
-                        .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
-                            cx.emit(ListEvent::Settings(pane))
-                        })),
-                )
-            })
+        empty_state(
+            "empty",
+            glyph,
+            if unread_only {
+                "읽지 않은 공지가 없습니다"
+            } else {
+                title
+            },
+        )
+        .when(!unread_only && !detail.is_empty(), |state| {
+            state.line(detail)
+        })
+        .when(filtered, |state| {
+            state.action(
+                Button::new("clear-filters")
+                    .outline()
+                    .label("필터 지우기")
+                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                        this.query.clear();
+                        this.search
+                            .update(cx, |field, cx| field.set_value("", window, cx));
+                        this.unread = false;
+                        this.ai_category.clear();
+                        this.choose_scope(String::new(), cx);
+                        a11y::focus(&this.heading_focus, window, cx);
+                    })),
+            )
+        })
+        .when(show_closed, |state| {
+            state.action(
+                Button::new("show-closed")
+                    .outline()
+                    .label("마감 지난 공지도 보기")
+                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                        this.include_closed = true;
+                        this.fetch(cx);
+                        a11y::focus(&this.heading_focus, window, cx);
+                    })),
+            )
+        })
+        .when(settings, |this| {
+            this.action(
+                Button::new("empty-settings")
+                    .outline()
+                    .label(if pane == Pane::Boards {
+                        "게시판 설정 열기"
+                    } else {
+                        "확장 기능 설정 열기"
+                    })
+                    .child(icon(Name::Arrow).size(px(16.)))
+                    .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
+                        cx.emit(ListEvent::Settings(pane))
+                    })),
+            )
+        })
     }
 
     /// The first read failed, so there is no list to keep showing: the
@@ -648,8 +695,24 @@ impl Render for ArchiveList {
             })
             .map(|counts| counts.unclassified);
         let has_rows = !self.result.items.is_empty();
-        // A failed page read before any read succeeded shows in the empty
-        // state's place; any other error is a line above the rows, if any.
+        let maintenance = motion::presence(
+            "list-maintenance-presence",
+            self.maintenance_end
+                .as_ref()
+                .map(|_| crate::reader::MAINTENANCE_RETRY),
+            window,
+            cx,
+        )
+        .map(|shown| {
+            shown.reveal(
+                a11y::live_status("list-maintenance", shown.value)
+                    .text_size(px(12.))
+                    .text_color(palette.secondary)
+                    .py(px(8.)),
+                px(0.),
+            )
+        });
+        // A failed initial read takes the empty state's place.
         let first_failure = self.read_failed && !self.loaded;
         let first_error = self.error.clone().filter(|_| first_failure);
         let later_error = self.error.clone().filter(|_| !first_failure);
@@ -664,7 +727,6 @@ impl Render for ArchiveList {
             })
             .child(a11y::reveal("toolbar-unit", self.toolbar(cx)))
             .children(feed_banner.map(|banner| a11y::reveal("feed-unit", banner)))
-            .child(a11y::reveal("heading-unit", self.list_heading(cx)))
             .when_some(unclassified, |this, unclassified| {
                 this.child(footnote(
                     format!(
@@ -681,6 +743,7 @@ impl Render for ArchiveList {
             .when(self.selecting && has_rows, |this| {
                 this.child(a11y::reveal("bulk-unit", self.bulk_bar(cx)))
             })
+            .children(maintenance)
             .when_some(later_error, |this, error| {
                 // `.archive-error` (`role="alert"`)
                 this.child(a11y::reveal(
@@ -732,14 +795,16 @@ impl Render for ArchiveList {
                                         self.rows_entrance.1,
                                     ),
                             ))
-                            .child(
-                                a11y::reveal("pagination-unit", self.pagination(cx))
-                                    .flip("pagination-flip"),
-                            ),
+                            .when(self.result.total > u64::from(PAGE_SIZE), |list| {
+                                list.child(
+                                    a11y::reveal("pagination-unit", self.pagination(cx))
+                                        .flip("pagination-flip"),
+                                )
+                            }),
                     ))
                 } else if let Some(error) = first_error.filter(|_| !self.loading) {
                     this.child(a11y::reveal("empty-unit", self.load_error(error, cx)))
-                } else if !self.loading && self.error.is_none() {
+                } else if !self.loading && self.error.is_none() && self.maintenance_end.is_none() {
                     this.child(a11y::reveal("empty-unit", self.empty(cx)))
                 } else {
                     this

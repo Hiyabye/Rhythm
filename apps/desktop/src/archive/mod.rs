@@ -167,6 +167,7 @@ pub(crate) struct ArchiveList {
     /// Whether `error` is the page read's: only that one, before any read
     /// succeeded, takes the empty state's place.
     read_failed: bool,
+    maintenance_end: Option<Task<()>>,
     feedback: Option<String>,
     saving: HashSet<i64>,
     /// Bulk selection covers the rows on the current page only.
@@ -289,6 +290,7 @@ impl ArchiveList {
             loading: true,
             error: None,
             read_failed: false,
+            maintenance_end: None,
             feedback: None,
             saving: HashSet::new(),
             selecting: false,
@@ -568,8 +570,12 @@ impl ArchiveList {
                     }
                     Err(error) => {
                         this.loading = false;
-                        this.error = Some(archive_error(&error));
-                        this.read_failed = true;
+                        if crate::reader::is_maintenance(&error) {
+                            this.wait_for_maintenance(cx);
+                        } else {
+                            this.error = Some(archive_error(&error));
+                            this.read_failed = true;
+                        }
                         // The rows stay as they were.
                         this.drop_removal();
                     }
@@ -608,12 +614,32 @@ impl ArchiveList {
                         this.groups = groups;
                         this.trashed = trashed;
                     }
+                    Err(error) if crate::reader::is_maintenance(&error) => {
+                        this.wait_for_maintenance(cx)
+                    }
                     Err(error) => this.fail(error),
                 }
                 cx.notify();
             });
         })
         .detach();
+    }
+
+    /// Page and filter reads share one wait. Retry the current filters, never
+    /// a refused write or a query the user has since changed.
+    fn wait_for_maintenance(&mut self, cx: &mut Context<Self>) {
+        if self.maintenance_end.is_some() {
+            return;
+        }
+        let ended = cx.global::<Backend>().app.maintenance_ended();
+        self.maintenance_end = Some(cx.spawn(async move |this, cx| {
+            ended.await;
+            let _ = this.update(cx, |this, cx| {
+                this.maintenance_end = None;
+                this.refresh(cx);
+                cx.notify();
+            });
+        }));
     }
 
     /// Shows the error of anything but the page read.
@@ -898,10 +924,10 @@ impl ArchiveList {
                 (!boards.is_empty()).then(|| {
                     let mut choices = vec![Choice::new(
                         group_scope(&group.id),
-                        format!("{} 전체", group.name),
+                        format!("{} 전체", organization_label(&group.name)),
                     )];
                     choices.extend(boards);
-                    (group.name.clone().into(), choices)
+                    (organization_label(&group.name).to_owned().into(), choices)
                 })
             })
             .collect();
