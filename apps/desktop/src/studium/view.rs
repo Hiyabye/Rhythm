@@ -359,11 +359,7 @@ impl StudiumPage {
             ))
             .section(
                 "studium-results-status",
-                status(
-                    "studium-cycle-status",
-                    cycle_status(value, self.notice),
-                    palette,
-                ),
+                status("studium-cycle-status", cycle_status(value), palette),
             )
             .section("studium-results-rooms", summaries)
             .child(a11y::reveal(

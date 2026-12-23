@@ -115,6 +115,18 @@ pub(crate) fn live_status(id: impl Into<ElementId>, text: impl Into<SharedString
     status(id, text).live(accesskit::Live::Polite)
 }
 
+/// Announce a toggle whose changed button already shows the result.
+pub(crate) fn announce_only(id: impl Into<ElementId>, text: impl Into<SharedString>) -> Live {
+    div()
+        .id(id)
+        .test_support()
+        .role(Role::Status)
+        .aria_label(text)
+        .absolute()
+        .size(px(1.))
+        .live(accesskit::Live::Polite)
+}
+
 /// An error announced at once when it appears or changes (assertive).
 pub(crate) fn alert(id: impl Into<ElementId>, text: impl Into<SharedString>) -> Live {
     named(id, Role::Alert, text).live(accesskit::Live::Assertive)
@@ -377,6 +389,11 @@ mod tests {
         assert_eq!(node.live(), Some(accesskit::Live::Polite));
         assert_eq!(node.label(), Some("불러오는 중입니다…"));
         assert_eq!(node.value(), Some("불러오는 중입니다…"));
+
+        let node = node_of(&super::announce_only("saved", "보관함에 저장했습니다."));
+        assert_eq!(node.role(), Role::Status);
+        assert_eq!(node.live(), Some(accesskit::Live::Polite));
+        assert_eq!(node.value(), Some("보관함에 저장했습니다."));
 
         let node = node_of(&alert("error", "저장하지 못했습니다"));
         assert_eq!(node.role(), Role::Alert);

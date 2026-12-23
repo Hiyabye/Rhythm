@@ -60,6 +60,10 @@ impl Render for Today {
             .v_flex()
             .min_w_0()
             .gap(spacing::BLOCK_GAP)
+            .children(
+                self.announcement
+                    .map(|message| a11y::announce_only("today-feedback-status", message)),
+            )
             .when(self.archive_empty, |this| {
                 this.section("today-first-run", first_run(palette, cx))
             })
@@ -126,7 +130,7 @@ impl Render for Today {
                                         // Apart from the context alert's 다시 시도.
                                         .accessibility_label("나를 위한 소식 다시 시도")
                                         .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                                            this.load(None, cx);
+                                            this.load(cx);
                                             cx.notify();
                                         })),
                                 ),
@@ -458,7 +462,7 @@ impl Today {
                                 .accessibility_label(format!("{} {label}", item.title))
                                 .selected(pressed)
                                 .toggled(pressed)
-                                .disabled(self.pending.contains(&id))
+                                .disabled(self.feedback_pending(id))
                                 .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                                     cx.stop_propagation();
                                     this.set_feedback(

@@ -1262,9 +1262,8 @@ async fn clicking_map_seats_edits_the_favorite_draft_until_it_is_saved(cx: &mut 
     harness
         .until(cx, |window, _| {
             window
-                .find("studium-cycle-status")
-                .label()
-                .is_some_and(|label| label.contains("선호 좌석을 저장했습니다"))
+                .try_find("save-notice")
+                .is_some_and(|notice| notice.label() == Some("선호 좌석을 저장했습니다."))
         })
         .await;
     let saved = harness.core(async |app| app.studium().snapshot().await);

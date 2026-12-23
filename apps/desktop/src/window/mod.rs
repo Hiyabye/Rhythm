@@ -80,6 +80,12 @@ pub(crate) use {
     shortcuts::{go, Go},
 };
 
+enum Undo {
+    Restore(Vec<i64>),
+    ReaderRestore,
+    Interest(i64, Option<String>),
+}
+
 pub(crate) struct MainWindow {
     pub(crate) page: Page,
     pub(crate) snapshot: Option<Snapshot>,
@@ -117,9 +123,10 @@ pub(crate) struct MainWindow {
     /// Waits for the maintenance that refused one of the window's or
     /// 오늘's reads to end (`maintenance.rs`).
     maintenance_end: Option<Task<()>>,
-    /// The save notice of the last settings change, and a key that changes
+    /// The last action confirmation, and a key that changes
     /// with each notice so it animates again.
-    pub(crate) notice: Option<SharedString>,
+    notice: Option<SharedString>,
+    undo: Option<Undo>,
     notice_key: u64,
     /// 알림·백그라운드's two parts while the pane is open; each opening
     /// reads them again.
@@ -315,10 +322,18 @@ impl MainWindow {
             &calendar,
             window,
             |this, _, event, window, cx| match event {
+                CalendarEvent::Notice(message) => this.confirm_action(message.clone(), None, cx),
                 CalendarEvent::Open(id) => this.open_row(*id, a11y::Opener::record(window, cx), cx),
                 CalendarEvent::Tasks(key) => this.reveal_task(key.clone(), cx),
             },
         );
+        let backup = cx.new(BackupPane::new);
+        cx.subscribe(&backup, |this, _, message: &SharedString, cx| {
+            if this.page == Page::Settings(crate::nav::Pane::Data) && this.reader.is_none() {
+                this.confirm_action(message.clone(), None, cx);
+            }
+        })
+        .detach();
         let mut this = Self {
             page,
             snapshot: None,
@@ -340,6 +355,7 @@ impl MainWindow {
             error: None,
             maintenance_end: None,
             notice: None,
+            undo: None,
             notice_key: 0,
             proactive: None,
             reveal_history: false,
@@ -363,7 +379,7 @@ impl MainWindow {
             pending_go: shortcuts::take_pending(cx),
             setup: None,
             route: None,
-            backup: cx.new(BackupPane::new),
+            backup,
             calendar,
             _calendar_subscription: calendar_subscription,
             reader: None,
@@ -446,11 +462,60 @@ impl MainWindow {
 
     /// Sets the save notice; a new one animates again, even with the same
     /// text.
-    fn set_notice(&mut self, notice: Option<SharedString>) {
+    pub(crate) fn set_notice(&mut self, notice: Option<SharedString>) {
         if notice.is_some() {
             self.notice_key += 1;
         }
         self.notice = notice;
+        self.undo = None;
+    }
+
+    fn confirm_action(
+        &mut self,
+        message: SharedString,
+        undo: Option<Undo>,
+        cx: &mut Context<Self>,
+    ) {
+        self.set_notice(Some(message));
+        self.undo = undo;
+        cx.notify();
+    }
+
+    fn undo_notice(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // A second action may still be saving. Do not consume the undo
+        // until the originating view can accept the write.
+        match &self.undo {
+            Some(Undo::Restore(ids)) => {
+                let Some((list, _)) = &self.list else { return };
+                if !list.read(cx).can_restore() {
+                    return;
+                }
+                list.update(cx, |list, cx| list.undo_trash(ids.clone(), cx));
+            }
+            Some(Undo::ReaderRestore) => {
+                let Some((reader, _)) = &self.reader else {
+                    return;
+                };
+                if !reader.read(cx).can_restore() {
+                    return;
+                }
+                reader.update(cx, |reader, cx| reader.set_trashed(false, window, cx));
+            }
+            Some(Undo::Interest(id, previous)) => {
+                let Some((today, _)) = &self.today else {
+                    return;
+                };
+                if today.read(cx).feedback_pending(*id) {
+                    return;
+                }
+                today.update(cx, |today, cx| {
+                    today.set_feedback(*id, previous.clone(), window, cx)
+                });
+            }
+            None => return,
+        }
+        self.set_notice(None);
+        cx.notify();
     }
 
     /// Writes or removes the PATH command when the `cli` switch differs from
@@ -505,7 +570,7 @@ impl MainWindow {
             Some(Change::Extension(..)) => "확장 기능을 바꾸지 못했습니다",
         };
         if change.is_some() {
-            self.notice = None;
+            self.set_notice(None);
             self.error = None;
         }
         let task = cx.global::<Backend>().run(move |app| async move {

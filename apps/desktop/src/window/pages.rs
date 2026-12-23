@@ -1,7 +1,7 @@
 //! The page under the sidebar: making each page's view when it opens, the
 //! reader over it, navigation and where focus lands.
 
-use super::{MainWindow, PageFocus};
+use super::{MainWindow, PageFocus, Undo};
 use crate::{
     a11y,
     archive::{self, ArchiveList, ListEvent},
@@ -31,6 +31,7 @@ impl MainWindow {
         let enabled = self.enabled();
         let clock = self.clock();
         let scroll = self.scroll.clone();
+        self.set_notice(None);
         let owner = cx.weak_entity();
         let reader = cx.new(|cx| {
             let mut reader = NoticeReader::new(id, revision, enabled, clock, scroll, owner, cx);
@@ -38,6 +39,21 @@ impl MainWindow {
             reader
         });
         let subscription = cx.subscribe(&reader, |this, _, event, cx| match event {
+            ReaderEvent::Trash(trash) => {
+                if *trash {
+                    this.confirm_action(
+                        "공지 1개를 휴지통으로 옮겼습니다.".into(),
+                        Some(Undo::ReaderRestore),
+                        cx,
+                    );
+                } else {
+                    this.announce("공지 1개를 복원했습니다.", cx);
+                }
+            }
+            ReaderEvent::Purged => {
+                this.close_reader(cx);
+                this.announce("공지 1개를 영구 삭제했습니다.", cx);
+            }
             ReaderEvent::Close => this.close_reader(cx),
             ReaderEvent::Open(id) => {
                 this.route = None;
@@ -66,6 +82,7 @@ impl MainWindow {
     /// Closes the reader (목록으로 돌아가기, Escape, ⌘[): focus returns to
     /// what opened it and the page to where it was scrolled.
     pub(super) fn close_reader(&mut self, cx: &mut Context<Self>) {
+        self.set_notice(None);
         self.reader = None;
         self.route = None;
         self.focus_to = Some(match self.reader_return.take() {
@@ -139,6 +156,11 @@ impl MainWindow {
                     this.open_row(*id, a11y::Opener::record(window, cx), cx);
                 }
                 ListEvent::Link(link) => this.open_link(link, cx),
+                ListEvent::Done(message, ids) => {
+                    if this.reader.is_none() {
+                        this.confirm_action(message.clone(), ids.clone().map(Undo::Restore), cx);
+                    }
+                }
                 ListEvent::Changed => this.refresh_context(cx),
                 ListEvent::Paged => this.scroll.set_offset(point(px(0.), px(0.))),
                 ListEvent::Settings(pane) => this.open_settings(*pane, cx),
@@ -160,6 +182,21 @@ impl MainWindow {
             let today = cx.new(|cx| Today::new(cx));
             let subscription =
                 cx.subscribe_in(&today, window, |this, _, event, window, cx| match event {
+                    TodayEvent::Dismissed(id, previous) => {
+                        if this.reader.is_none() {
+                            this.confirm_action(
+                                "관심 없음으로 표시했습니다.".into(),
+                                Some(Undo::Interest(*id, previous.clone())),
+                                cx,
+                            );
+                        }
+                    }
+                    TodayEvent::Marked(id) => {
+                        if matches!(this.undo, Some(Undo::Interest(target, _)) if target == *id) {
+                            this.set_notice(None);
+                            cx.notify();
+                        }
+                    }
                     TodayEvent::Open(id) => {
                         this.open_row(*id, a11y::Opener::record(window, cx), cx)
                     }
@@ -273,6 +310,7 @@ impl MainWindow {
         let (page, _) = self.studium.get_or_insert_with(|| {
             let page = cx.new(|cx| StudiumPage::new(proactive, clock, window, cx));
             let subscription = cx.subscribe(&page, |this, _, event, cx| match event {
+                StudiumEvent::Saved(message) => this.announce(message, cx),
                 StudiumEvent::Settings => {
                     let pane = if this.enabled().contains(&extensions::PROACTIVE) {
                         Pane::Notifications
@@ -352,7 +390,7 @@ impl MainWindow {
             }
         }
         self.page = page;
-        self.notice = None;
+        self.set_notice(None);
         // The sidebar's tab stop goes back to the current page's entry.
         self.sidebar_roving = None;
         self.search_query = None;

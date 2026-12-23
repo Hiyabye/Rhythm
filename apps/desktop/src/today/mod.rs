@@ -25,6 +25,8 @@ use std::{collections::HashSet, sync::Arc};
 
 #[derive(Clone)]
 pub(crate) enum TodayEvent {
+    Dismissed(i64, Option<String>),
+    Marked(i64),
     Open(i64),
     Tasks(TaskKey),
     Inbox,
@@ -63,6 +65,7 @@ pub(crate) struct Today {
     error: Option<String>,
     generation: u64,
     pending: HashSet<i64>,
+    announcement: Option<&'static str>,
     /// 나를 위한 소식 (or the blank page's heading), where focus falls back
     /// to on this page.
     heading_focus: FocusHandle,
@@ -104,6 +107,7 @@ impl Today {
             error: None,
             generation: 0,
             pending: HashSet::new(),
+            announcement: None,
             heading_focus: cx.focus_handle(),
             pick_focus: a11y::Handles::default(),
             entry_focus: a11y::Handles::default(),
@@ -249,7 +253,7 @@ impl Today {
         if self.recommendations != recommendations {
             self.recommendations = recommendations;
             if recommendations {
-                self.load(None, cx);
+                self.load(cx);
             } else {
                 self.generation += 1;
                 self.picks = None;
@@ -260,7 +264,7 @@ impl Today {
     }
 
     pub(crate) fn refresh(&mut self, cx: &mut Context<Self>) {
-        self.load(None, cx);
+        self.load(cx);
         if self.week {
             self.load_week(cx);
         }
@@ -365,11 +369,8 @@ impl Today {
         }
     }
 
-    fn load(&mut self, feedback_id: Option<i64>, cx: &mut Context<Self>) {
+    fn load(&mut self, cx: &mut Context<Self>) {
         if !self.recommendations {
-            if let Some(id) = feedback_id {
-                self.pending.remove(&id);
-            }
             return;
         }
         self.generation += 1;
@@ -383,10 +384,6 @@ impl Today {
         cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |this, cx| {
-                if let Some(id) = feedback_id {
-                    this.pending.remove(&id);
-                    cx.notify();
-                }
                 if generation != this.generation {
                     return;
                 }
@@ -418,7 +415,11 @@ impl Today {
         .detach();
     }
 
-    fn set_feedback(
+    pub(crate) fn feedback_pending(&self, id: i64) -> bool {
+        self.pending.contains(&id)
+    }
+
+    pub(crate) fn set_feedback(
         &mut self,
         id: i64,
         value: Option<String>,
@@ -428,6 +429,12 @@ impl Today {
         if !self.pending.insert(id) {
             return;
         }
+        let previous = self
+            .picks
+            .as_ref()
+            .and_then(|picks| picks.items.iter().find(|pick| pick.item.id == id))
+            .and_then(|pick| pick.feedback.clone());
+        self.announcement = None;
         // 관심 없어요 can take the pick off the list.
         self.removal = Some(Removal::new(self.picked(), vec![id], window, cx));
         self.error = None;
@@ -439,12 +446,23 @@ impl Today {
             let _ = this.update(cx, |this, cx| {
                 match result {
                     Ok(feedback) => {
+                        this.pending.remove(&id);
+                        if feedback.as_deref() == Some("not_interested") {
+                            cx.emit(TodayEvent::Dismissed(id, previous));
+                        } else {
+                            this.announcement = Some(if feedback.is_some() {
+                                "관심 있음으로 표시했습니다."
+                            } else {
+                                "관심 표시를 취소했습니다."
+                            });
+                            cx.emit(TodayEvent::Marked(id));
+                        }
                         if let Some(pick) = this.picks.as_mut().and_then(|picks| {
                             picks.items.iter_mut().find(|pick| pick.item.id == id)
                         }) {
                             pick.feedback = feedback;
                         }
-                        this.load(Some(id), cx);
+                        this.load(cx);
                         let read = this.generation;
                         if let Some(removal) = &mut this.removal {
                             removal.read_by(read);

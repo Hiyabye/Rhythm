@@ -91,6 +91,8 @@ pub(crate) struct BackupPane {
     error: Option<SharedString>,
 }
 
+impl EventEmitter<SharedString> for BackupPane {}
+
 impl BackupPane {
     pub(crate) fn new(cx: &mut Context<Self>) -> Self {
         let mut this = Self {
@@ -174,16 +176,11 @@ impl BackupPane {
             let result = task.await;
             let _ = this.update(cx, |this, cx| {
                 match result {
-                    Ok(made) => {
-                        this.notice = Some(
-                            format!(
-                                "백업을 만들었습니다(공지 {}개, 첨부 자료 {}개).",
-                                count(made.documents),
-                                count(made.resources)
-                            )
-                            .into(),
-                        )
-                    }
+                    Ok(made) => cx.emit(SharedString::from(format!(
+                        "백업을 만들었습니다(공지 {}개, 첨부 자료 {}개).",
+                        count(made.documents),
+                        count(made.resources)
+                    ))),
                     Err(error) => this.error = Some(error.into()),
                 }
                 this.finish(cx);

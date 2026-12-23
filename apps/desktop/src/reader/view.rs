@@ -78,7 +78,12 @@ impl NoticeReader {
             .child(text)
     }
 
-    pub(super) fn header(&self, detail: &DocumentDetail, cx: &mut Context<Self>) -> Div {
+    pub(super) fn header(
+        &self,
+        detail: &DocumentDetail,
+        error: Option<AnyElement>,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let palette = theme::palette(cx);
         let classification = self
             .classification
@@ -277,6 +282,7 @@ impl NoticeReader {
                     }),
             )
             .child(self.interest_row(busy, cx))
+            .children(error)
             .child(
                 a11y::label("reader-local-status", local_status(detail, &self.file_errors))
                     .text_size(px(13.))
@@ -803,6 +809,24 @@ impl NoticeReader {
                                     .child(error),
                             )
                         })
+                        .when_some(
+                            self.resource_result
+                                .as_ref()
+                                .filter(|(target, _)| *target == id),
+                            |row, (_, result)| match result {
+                                Ok(message) => row.child(
+                                    a11y::live_status("reader-resource-result", message.clone())
+                                        .text_size(px(12.))
+                                        .text_color(palette.secondary),
+                                ),
+                                Err(error) => row.child(error_line(
+                                    "reader-resource-error",
+                                    error.clone(),
+                                    None,
+                                    palette,
+                                )),
+                            },
+                        )
                         // Folded until asked for.
                         .when_some(resource.sha256.clone(), |this, sha| {
                             let shown = self.hashes_shown.contains(&id);
@@ -1070,6 +1094,17 @@ impl Render for NoticeReader {
         let detail = self.detail.clone();
         let show_dates = self.latest() && !self.dates.is_empty();
         let show_similar = self.ai_on() && !self.similar.is_empty();
+        let mut error =
+            crate::motion::presence("reader-error-presence", self.error.clone(), window, cx).map(
+                |shown| {
+                    shown
+                        .reveal(
+                            error_line("reader-error", shown.value.clone(), None, palette),
+                            px(0.),
+                        )
+                        .into_any_element()
+                },
+            );
         // Every part is scrolled into view as keyboard focus reaches it.
         div()
             .key_context(CONTEXT)
@@ -1086,21 +1121,12 @@ impl Render for NoticeReader {
                 )
                 .mb(px(10.)),
             ))
-            .when_some(self.error.clone(), |this, error| {
-                this.section(
-                    "reader-error",
-                    error_line("reader-error", error, None, palette),
-                )
-            })
-            .when_some(self.feedback.clone(), |this, feedback| {
-                this.section(
-                    "reader-cached",
-                    a11y::live_status("reader-feedback", feedback)
-                        .my(px(8.))
-                        .text_size(px(12.))
-                        .text_color(palette.secondary),
-                )
-            })
+            .when(detail.is_none(), |this| this.children(error.take()))
+            .children(
+                self.feedback
+                    .clone()
+                    .map(|message| a11y::announce_only("reader-feedback", message)),
+            )
             .when(self.loading, |this| {
                 this.section(
                     "reader-loading",
@@ -1111,21 +1137,24 @@ impl Render for NoticeReader {
             .when_some(detail, |this, detail| {
                 // Every part is a unit that keyboard focus scrolls into
                 // view; the body's links are units of their own (`text.rs`).
-                this.child(a11y::reveal("reader-header-unit", self.header(&detail, cx)))
-                    .section("reader-body", self.body(&detail, cx))
-                    .when(!detail.resources.is_empty(), |this| {
-                        this.child(a11y::reveal(
-                            "reader-resources-unit",
-                            self.resources(&detail, cx),
-                        ))
-                    })
-                    .when(show_dates, |this| {
-                        this.child(a11y::reveal("reader-dates-unit", self.dates(cx)))
-                    })
-                    .when(show_similar, |this| {
-                        this.child(a11y::reveal("reader-similar-unit", self.similar(cx)))
-                    })
-                    .child(a11y::reveal("reader-footer-unit", self.footer(&detail, cx)))
+                this.child(a11y::reveal(
+                    "reader-header-unit",
+                    self.header(&detail, error, cx),
+                ))
+                .section("reader-body", self.body(&detail, cx))
+                .when(!detail.resources.is_empty(), |this| {
+                    this.child(a11y::reveal(
+                        "reader-resources-unit",
+                        self.resources(&detail, cx),
+                    ))
+                })
+                .when(show_dates, |this| {
+                    this.child(a11y::reveal("reader-dates-unit", self.dates(cx)))
+                })
+                .when(show_similar, |this| {
+                    this.child(a11y::reveal("reader-similar-unit", self.similar(cx)))
+                })
+                .child(a11y::reveal("reader-footer-unit", self.footer(&detail, cx)))
             })
     }
 }

@@ -283,7 +283,15 @@ async fn today_pick_feedback_can_be_reversed_without_opening_the_reader(cx: &mut
     let label = format!("{NOTICE} 관심 없어요");
     harness.until(cx, |window, _| enabled(window, &label)).await;
     for on in [true, false] {
-        harness.read(cx, |window, cx| click_in(window, "page", &label, cx));
+        harness.settle_motion(cx);
+        harness.read(cx, |window, cx| {
+            if on {
+                click_in(window, "page", &label, cx);
+            } else {
+                assert!(shown(window, "관심 없음으로 표시했습니다."));
+                click(window, "되돌리기", cx);
+            }
+        });
         harness
             .until(cx, |window, _| {
                 window.try_find_by_label(&label).is_some_and(|button| {
@@ -292,6 +300,24 @@ async fn today_pick_feedback_can_be_reversed_without_opening_the_reader(cx: &mut
             })
             .await;
     }
+    let interested = format!("{NOTICE} 관심 있어요");
+    harness.read(cx, |window, cx| click_in(window, "page", &interested, cx));
+    harness
+        .until(cx, |window, _| {
+            window.find_by_label(&interested).checked() == Some(true)
+        })
+        .await;
+    harness.read(cx, |window, cx| click_in(window, "page", &label, cx));
+    harness
+        .until(cx, |window, _| shown(window, "되돌리기"))
+        .await;
+    harness.settle_motion(cx);
+    harness.read(cx, |window, cx| click(window, "되돌리기", cx));
+    harness
+        .until(cx, |window, _| {
+            window.find_by_label(&interested).checked() == Some(true)
+        })
+        .await;
     harness.read(cx, |window, _| {
         assert!(window.try_find("reader-title").is_none())
     });

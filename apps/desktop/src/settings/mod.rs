@@ -1,5 +1,5 @@
 //! The 설정 page (#351) has the pane list, the pane frame (title, loading
-//! line, save notice) and the 확장 기능 and 일반 panes. 데이터 및 정보 is in
+//! line) and the 확장 기능 and 일반 panes. 데이터 및 정보 is in
 //! `data.rs`, 알림·백그라운드 in `proactive/`, 개인화 in `personalization/`
 //! (its picker in `interest_picker.rs`), AI in `ai/`, 게시판 and
 //! 사이버캠퍼스 in `feed.rs` (공지 피드) and `boards/` (the board manager),
@@ -30,13 +30,13 @@ pub(crate) mod widgets;
 use crate::a11y::RevealExt as _;
 use crate::states::footnote;
 use crate::{
-    a11y::{self, LiveRegion as _, Press as _},
+    a11y::{self, Press as _},
     clock::ClockFormat,
     icon::{icon, Name},
     motion::{self, Enter, EnterExt as _, GlideTargetExt as _},
     nav::{self, Page, Pane},
     sidebar,
-    theme::{self, radius, spacing, text},
+    theme::{self, radius, spacing},
     window::{Change, MainWindow},
 };
 use gpui_kit::{
@@ -636,42 +636,6 @@ impl MainWindow {
                     .section("notification-settings", panes.notifications.clone())
             })
     }
-}
-
-/// The save notice (`.save-notice`): bottom right of the window, rising 8 px
-/// as it appears and fading out as it leaves. Its key changes with every
-/// notice so each one animates.
-pub(crate) fn save_notice(
-    shown: &motion::Presence<(SharedString, u64)>,
-    cx: &App,
-) -> impl IntoElement {
-    let (notice, key) = shown.value.clone();
-    let palette = theme::palette(cx);
-    // A new notice is a new node (the key is in its ID), so each one is
-    // announced (`aria-live="polite"`).
-    div()
-        .id("save-notice")
-        .role(Role::Status)
-        .aria_label(notice.clone())
-        .test_support()
-        .live(accesskit::Live::Polite)
-        .absolute()
-        .right(px(28.))
-        .bottom(px(24.))
-        .h_flex()
-        .items_center()
-        .gap(px(8.))
-        .px(px(17.))
-        .py(px(12.))
-        .border_1()
-        .border_color(palette.line)
-        .rounded(px(5.))
-        .bg(palette.surface)
-        .text_color(palette.accent)
-        .child(icon(Name::Check).size(px(15.)))
-        .child(text::META.apply(div()).child(notice))
-        .map(|notice| shown.fade_out(notice))
-        .enter(("save-notice", key), Enter::fade(motion::FLY).from(0., 8.))
 }
 
 #[cfg(test)]

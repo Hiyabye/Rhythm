@@ -239,7 +239,7 @@ fn automatic_and_cycle_status_follow_separate_session_and_job_states() {
         "자동 확인이 꺼져 있습니다."
     );
     assert_eq!(
-        cycle_status(&value, ""),
+        cycle_status(&value),
         "지금 확인을 누르면 저장한 열람실을 한 번 확인합니다."
     );
     value.automatic.error = Some("실패".into());
@@ -266,10 +266,7 @@ fn automatic_and_cycle_status_follow_separate_session_and_job_states() {
         automatic_status(&value, format),
         "자동 확인이 켜져 있습니다. 진행 중인 확인이 끝나면 5분 뒤에 다음 확인을 시작합니다."
     );
-    assert_eq!(
-        cycle_status(&value, "저장했습니다."),
-        "선택한 열람실을 확인하고 있습니다."
-    );
+    assert_eq!(cycle_status(&value), "선택한 열람실을 확인하고 있습니다.");
     value.running = false;
     value.results.extend(
         [
@@ -281,8 +278,7 @@ fn automatic_and_cycle_status_follow_separate_session_and_job_states() {
         ]
         .map(|status| room(status, None)),
     );
-    assert_eq!(cycle_status(&value, "저장했습니다."), "저장했습니다.");
-    assert_eq!(cycle_status(&value, ""), "열람실 확인이 끝났습니다. 수와 번호 확인 2곳, 수만 확인 1곳, 확인 실패 1곳, 확인 취소 1곳, 아직 확인하지 않음 1곳.");
+    assert_eq!(cycle_status(&value), "열람실 확인이 끝났습니다. 수와 번호 확인 2곳, 수만 확인 1곳, 확인 실패 1곳, 확인 취소 1곳, 아직 확인하지 않음 1곳.");
 }
 
 #[test]

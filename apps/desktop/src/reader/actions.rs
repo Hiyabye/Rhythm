@@ -318,7 +318,7 @@ impl NoticeReader {
         if !self.source_on() || self.retrying.is_some() || self.files.busy {
             return;
         }
-        self.error = None;
+        self.resource_result = None;
         // Set now, so a second click before the reply starts no second job.
         self.retrying = Some(resource);
         cx.notify();
@@ -332,8 +332,12 @@ impl NoticeReader {
             let finished = started.is_ok() && !running;
             let _ = this.update(cx, |this, cx| {
                 match started {
-                    Ok(status) => this.feedback = Some(archive_error(&status.message)),
-                    Err(error) => this.error = Some(archive_error(&error)),
+                    Ok(status) => {
+                        this.resource_result = Some((resource, Ok(archive_error(&status.message))))
+                    }
+                    Err(error) => {
+                        this.resource_result = Some((resource, Err(archive_error(&error))))
+                    }
                 }
                 this.retrying = running.then_some(resource);
                 if !running {
@@ -364,12 +368,15 @@ impl NoticeReader {
                     this.retrying = None;
                     match status {
                         Ok(status) => {
-                            this.feedback = Some(archive_error(&status.message));
+                            this.resource_result =
+                                Some((resource, Ok(archive_error(&status.message))));
                             this.load(this.revision(), false, false, cx);
                             // A downloaded PDF can become the body and bring dates.
                             this.load_dates(cx);
                         }
-                        Err(error) => this.error = Some(archive_error(&error)),
+                        Err(error) => {
+                            this.resource_result = Some((resource, Err(archive_error(&error))))
+                        }
                     }
                     cx.notify();
                 });
@@ -559,9 +566,17 @@ impl NoticeReader {
         );
     }
 
+    pub(crate) fn can_restore(&self) -> bool {
+        !self.busy
+            && self
+                .detail
+                .as_ref()
+                .is_some_and(|detail| detail.item.trashed)
+    }
+
     /// 휴지통 keeps the content, so moving there asks nothing; deleting for
     /// good does.
-    pub(super) fn set_trashed(&mut self, trash: bool, window: &Window, cx: &mut Context<Self>) {
+    pub(crate) fn set_trashed(&mut self, trash: bool, window: &Window, cx: &mut Context<Self>) {
         let id = self.id;
         let from = a11y::Opener::record(window, cx);
         self.write(
@@ -574,19 +589,12 @@ impl NoticeReader {
                     }
                 })
             },
-            move |this, (), _| {
+            move |this, (), cx| {
                 if let Some(detail) = &mut this.detail {
                     detail.item.trashed = trash;
                 }
                 this.trash_moved = Some((from, trash));
-                this.feedback = Some(
-                    if trash {
-                        "휴지통으로 옮겼습니다. 휴지통에서 언제든 복원할 수 있습니다."
-                    } else {
-                        "휴지통에서 복원했습니다."
-                    }
-                    .into(),
-                );
+                cx.emit(ReaderEvent::Trash(trash));
             },
             cx,
         );
@@ -616,7 +624,7 @@ impl NoticeReader {
                         backend
                             .run(move |app| async move { app.archive().purge(Some(&[id])).await })
                     },
-                    |_, (), cx| cx.emit(ReaderEvent::Close),
+                    |_, (), cx| cx.emit(ReaderEvent::Purged),
                     cx,
                 );
             });

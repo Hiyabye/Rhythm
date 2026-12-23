@@ -45,6 +45,7 @@ const CALENDAR_NAME: &str = "Rhythm-calendar.ics";
 
 #[derive(Clone)]
 pub(crate) enum CalendarEvent {
+    Notice(SharedString),
     Open(i64),
     /// A deadline in the day panel: 과제·마감 reveals its row.
     Tasks(TaskKey),
@@ -101,7 +102,6 @@ pub(crate) struct Calendar {
     activity: Activity,
     load_error: Option<SharedString>,
     error: Option<SharedString>,
-    feedback: Option<SharedString>,
     /// A prefill to open the form with, and the key of the button that
     /// asked for it (none from outside the calendar).
     pending: Option<(TodoPrefill, Option<SharedString>)>,
@@ -154,7 +154,6 @@ impl Calendar {
             activity: Activity::Idle,
             load_error: None,
             error: None,
-            feedback: None,
             pending: None,
             form: None,
             closing: None,
@@ -227,7 +226,6 @@ impl Calendar {
                 self.month_shift = 0.;
                 self.close_form();
                 self.reveal_day = false;
-                self.feedback = None;
                 self.error = None;
                 self.load_error = None;
                 if self.activity == Activity::Refreshing {
@@ -293,7 +291,6 @@ impl Calendar {
     ) {
         self.show_day(&prefill.todo.day, cx);
         self.pending = Some((prefill, opener));
-        self.feedback = None;
         cx.notify();
     }
 
@@ -653,7 +650,6 @@ impl Calendar {
             return;
         }
         self.activity = Activity::Writing;
-        self.feedback = None;
         self.error = None;
         let destination = dialog::save_path(CALENDAR_NAME, cx);
         cx.spawn(async move |this, cx| {
@@ -687,7 +683,6 @@ impl Calendar {
         }
         self.activity = Activity::Writing;
         self.error = None;
-        self.feedback = None;
         let form_generation = self.form_generation;
         let task = cx.global::<Backend>().run(call);
         cx.spawn(async move |this, cx| {
@@ -707,7 +702,7 @@ impl Calendar {
                                 if let Some(day) = clock::day(&day) {
                                     this.move_to(day);
                                 }
-                                this.feedback = Some(message.into());
+                                cx.emit(CalendarEvent::Notice(message.into()));
                             }
                             this.activity = Activity::Refreshing;
                             this.reload(cx);
@@ -716,11 +711,15 @@ impl Calendar {
                             if let Some(from) = this.delete_from.take() {
                                 this.focus_after = Some((from, None));
                             }
-                            this.feedback = message.map(Into::into);
+                            if let Some(message) = message {
+                                cx.emit(CalendarEvent::Notice(message.into()));
+                            }
                             this.activity = Activity::Refreshing;
                             this.reload(cx);
                         }
-                        Ok(Write::Exported(message)) => this.feedback = Some(message.into()),
+                        Ok(Write::Exported(message)) => {
+                            cx.emit(CalendarEvent::Notice(message.into()))
+                        }
                         Err(error) => this.error = Some(archive_error(&error).into()),
                     }
                 }
