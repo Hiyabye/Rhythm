@@ -63,12 +63,7 @@ impl ArchiveList {
                             .link()
                             .role(Role::Button)
                             .label("검색")
-                            .disabled(
-                                self.loading
-                                    || self.read_failed
-                                    || self.read_busy
-                                    || self.trash_busy,
-                            )
+                            .disabled(self.loading)
                             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.submit(cx))),
                     ),
             )
@@ -423,7 +418,12 @@ impl ArchiveList {
                             .link()
                             .role(Role::Button)
                             .label("모두 읽음으로 표시")
-                            .disabled(self.loading || self.read_failed || self.read_busy)
+                            .disabled(
+                                self.loading
+                                    || self.read_failed
+                                    || self.read_busy
+                                    || self.trash_busy,
+                            )
                             .on_click(
                                 cx.listener(|this, _: &ClickEvent, _, cx| this.mark_read(None, cx)),
                             ),
