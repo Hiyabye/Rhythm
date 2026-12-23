@@ -443,12 +443,13 @@ async fn the_sidebar_shows_maintenance_as_a_wait_on_any_page(cx: &mut TestAppCon
         harness.read(cx, |window, _| {
             window
                 .try_find("sync-line")
-                .is_some_and(|line| line.label() == Some(MAINTENANCE_RETRY))
+                .is_some_and(|line| line.label() == Some("백업·복원 또는 업데이트 중"))
         })
     })
     .await;
     harness.read(cx, |window, _| {
         let line = window.find("sync-line");
+        assert_eq!(line.description(), Some(MAINTENANCE_RETRY));
         assert_eq!(line.role(), Some(Role::Status));
         assert_eq!(line.focused(), None);
         assert!(!window
