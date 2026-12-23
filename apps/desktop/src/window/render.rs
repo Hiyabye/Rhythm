@@ -66,7 +66,7 @@ impl MainWindow {
         let scoped = self.scoped();
         scoped
             .course
-            .or(scoped.group.map(|group| group.name.as_str()))
+            .or(scoped.group.map(|group| organization_label(&group.name)))
             .or(scoped.board.map(|board| board.definition.name.as_str()))
             .unwrap_or_else(|| nav::heading(self.page))
             .to_owned()
