@@ -63,7 +63,12 @@ impl ArchiveList {
                             .link()
                             .role(Role::Button)
                             .label("검색")
-                            .disabled(self.loading)
+                            .disabled(
+                                self.loading
+                                    || self.read_failed
+                                    || self.read_busy
+                                    || self.trash_busy,
+                            )
                             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.submit(cx))),
                     ),
             )
@@ -410,6 +415,21 @@ impl ArchiveList {
                         })),
                 )
             })
+            .when(
+                self.page != Page::Trash && has_rows && !self.selecting,
+                |this| {
+                    this.child(
+                        Button::new("mark-all-read")
+                            .link()
+                            .role(Role::Button)
+                            .label("모두 읽음으로 표시")
+                            .disabled(self.loading || self.read_failed || self.read_busy)
+                            .on_click(
+                                cx.listener(|this, _: &ClickEvent, _, cx| this.mark_read(None, cx)),
+                            ),
+                    )
+                },
+            )
             .when(can_empty, |this| {
                 this.child(
                     Button::new("trash-empty")
@@ -423,14 +443,6 @@ impl ArchiveList {
                         })),
                 )
             })
-            .child(
-                Button::new("list-refresh")
-                    .link()
-                    .role(Role::Button)
-                    .label("목록 다시 확인")
-                    .disabled(self.loading)
-                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.refresh(cx))),
-            )
     }
 
     fn bulk_bar(&self, cx: &mut Context<Self>) -> Div {
@@ -442,7 +454,12 @@ impl ArchiveList {
             .all(|item| self.chosen.contains(&item.id));
         let none = self.chosen.is_empty();
         // Also while a finished removal waits for its rows to be read.
-        let disabled = none || self.trash_busy || self.bulk_ending;
+        let disabled = none
+            || self.trash_busy
+            || self.bulk_ending
+            || self.read_busy
+            || self.loading
+            || self.read_failed;
         let chosen = || self.chosen.iter().copied().collect::<Vec<_>>();
         // `.bulk-bar`
         div()
@@ -500,8 +517,19 @@ impl ArchiveList {
                             })),
                     )
                 } else {
+                    let read_ids = chosen();
                     let ids = chosen();
                     this.child(
+                        Button::new("bulk-read")
+                            .small()
+                            .outline()
+                            .label("읽음으로 표시")
+                            .disabled(disabled)
+                            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                                this.mark_read(Some(read_ids.clone()), cx)
+                            })),
+                    )
+                    .child(
                         Button::new("bulk-trash")
                             .small()
                             .outline()

@@ -144,7 +144,29 @@ impl MainWindow {
     fn make_list(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let (page, enabled, clock) = (self.page, self.enabled(), self.clock());
         let (scope, category) = (self.scope.clone(), self.scope_category.clone());
-        let list = cx.new(|cx| ArchiveList::new(page, scope, category, enabled, clock, window, cx));
+        let memory = self
+            .list_memory
+            .iter()
+            .find(|(saved_page, _)| *saved_page == page)
+            .map(|(_, memory)| memory.clone());
+        let initial_query = if page == Page::Search {
+            self.search_query.take()
+        } else {
+            None
+        };
+        let list = cx.new(|cx| {
+            ArchiveList::new(
+                page,
+                (scope.clone(), category.clone()),
+                enabled,
+                clock,
+                (memory, initial_query),
+                window,
+                cx,
+            )
+        });
+        (self.scope, self.scope_category) = list.read(cx).scope();
+        list.update(cx, |list, cx| list.set_read_busy(self.read_busy, cx));
         let feed = self.feed.clone();
         list.update(cx, |list, cx| {
             list.set_feed(feed, cx);
@@ -160,6 +182,50 @@ impl MainWindow {
                     if this.reader.is_none() {
                         this.confirm_action(message.clone(), ids.clone().map(Undo::Restore), cx);
                     }
+                }
+                ListEvent::MarkRead(ids, query, ranked) => {
+                    if this.read_busy {
+                        return;
+                    }
+                    this.read_busy = true;
+                    if let Some((list, _)) = &this.list {
+                        list.update(cx, |list, cx| list.set_read_busy(true, cx));
+                    }
+                    let (ids, query, ranked) = (ids.clone(), query.clone(), *ranked);
+                    let task = cx
+                        .global::<crate::backend::Backend>()
+                        .run(move |app| async move {
+                            app.archive().mark_read_batch(ids, query, ranked).await
+                        });
+                    cx.spawn(async move |this, cx| {
+                        let result = task.await;
+                        let _ = this.update(cx, |this, cx| {
+                            this.read_busy = false;
+                            if let Some((list, _)) = &this.list {
+                                list.update(cx, |list, cx| list.set_read_busy(false, cx));
+                            }
+                            match result {
+                                Ok(ids) => {
+                                    let count = ids.len();
+                                    if count > 0 {
+                                        this.confirm_action(
+                                            format!("공지 {count}개를 읽음으로 표시했습니다.")
+                                                .into(),
+                                            Some(Undo::Read(ids)),
+                                            cx,
+                                        );
+                                    }
+                                    this.refresh_after_reader_write(cx);
+                                }
+                                Err(error) => {
+                                    this.context_error =
+                                        Some(crate::reader::archive_error(&error).into());
+                                    cx.notify();
+                                }
+                            }
+                        });
+                    })
+                    .detach();
                 }
                 ListEvent::Changed => this.refresh_context(cx),
                 ListEvent::Paged => this.scroll.set_offset(point(px(0.), px(0.))),
@@ -388,6 +454,14 @@ impl MainWindow {
             if let Some((mail, _)) = &self.mail {
                 mail.update(cx, |mail, cx| mail.tick(cx));
             }
+        }
+        if let Some((list, _)) = &self.list {
+            let previous = list.read(cx);
+            let page = previous.page();
+            let memory = previous.memory();
+            self.list_memory
+                .retain(|(saved_page, _)| *saved_page != page);
+            self.list_memory.push((page, memory));
         }
         self.page = page;
         self.set_notice(None);

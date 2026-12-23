@@ -184,6 +184,49 @@ impl Archive<'_> {
         with_store(&self.0.store, |s| s.set_document_state(id, is_read, saved))
     }
 
+    pub async fn mark_read_batch(
+        &self,
+        ids: Option<Vec<i64>>,
+        query: ArchiveQuery,
+        ranked: bool,
+    ) -> Result<Vec<i64>, String> {
+        if query.trashed {
+            return Err("휴지통에서는 읽음으로 표시할 수 없습니다.".into());
+        }
+        let app = self.0;
+        let _lease = app.operation_gate.shared().await?;
+        crate::storage::search_terms(&query.query)?;
+        let semantic = if ids.is_none() && ranked {
+            app.classifier
+                .query_vector(&app.store, &app.models, &app.data_root, &query.query)
+                .await
+        } else {
+            None
+        };
+        let store = app.store.clone();
+        tokio::task::spawn_blocking(move || {
+            with_store(&store, |s| {
+                s.mark_read_batch(
+                    ids.as_deref(),
+                    &query,
+                    semantic
+                        .as_ref()
+                        .map(|(model, vector)| (model.as_str(), vector.as_slice())),
+                )
+            })
+        })
+        .await
+        .map_err(|_| "읽음 상태를 변경하지 못했습니다.")?
+    }
+
+    pub async fn undo_read_batch(&self, ids: Vec<i64>) -> Result<(), String> {
+        let _lease = self.0.operation_gate.shared().await?;
+        let store = self.0.store.clone();
+        tokio::task::spawn_blocking(move || with_store(&store, |s| s.undo_read_batch(&ids)))
+            .await
+            .map_err(|_| "읽음 상태를 변경하지 못했습니다.")?
+    }
+
     pub async fn trash(&self, ids: &[i64]) -> Result<(), String> {
         let _lease = self.0.operation_gate.shared().await?;
         with_store(&self.0.store, |s| s.trash_documents(ids))

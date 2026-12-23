@@ -2616,3 +2616,77 @@ fn filling_an_empty_body_drops_only_that_revisions_title_only_vectors() {
         );
     }
 }
+
+#[test]
+fn bulk_read_matches_all_pages_and_undoes_only_changed_notices() {
+    let (_dir, store) = database();
+    let ids: Vec<_> = (0..35)
+        .map(|n| {
+            store
+                .upsert_article(
+                    "one",
+                    &article(&n.to_string(), "장학 안내", "본문", "2026-10-01"),
+                    true,
+                )
+                .unwrap()
+                .0
+        })
+        .collect();
+    let other = store
+        .upsert_article(
+            "two",
+            &article("other", "장학 안내", "본문", "2026-10-01"),
+            true,
+        )
+        .unwrap()
+        .0;
+    store.set_document_state(ids[0], Some(true), None).unwrap();
+    store.trash_documents(&[ids[1]]).unwrap();
+    let query = ArchiveQuery {
+        source_id: Some("one".into()),
+        query: "장학".into(),
+        limit: Some(1),
+        ..Default::default()
+    };
+    let changed = store.mark_read_batch(None, &query, None).unwrap();
+    assert_eq!(changed.len(), 33);
+    assert!(!changed.contains(&ids[0]));
+    assert!(!changed.contains(&ids[1]));
+    assert!(!changed.contains(&other));
+    store.undo_read_batch(&changed).unwrap();
+    assert!(store.document(ids[0], None).unwrap().item.is_read);
+    assert!(!store.document(ids[2], None).unwrap().item.is_read);
+    let selected = store
+        .mark_read_batch(Some(&[ids[0], ids[1], ids[2]]), &query, None)
+        .unwrap();
+    assert_eq!(selected, vec![ids[2]]);
+}
+
+#[test]
+fn bulk_read_rolls_back_when_a_write_fails() {
+    let (_dir, store) = database();
+    let first = store
+        .upsert_article("one", &article("a", "안내", "본문", "2026-10-01"), true)
+        .unwrap()
+        .0;
+    let second = store
+        .upsert_article("one", &article("b", "안내", "본문", "2026-10-01"), true)
+        .unwrap()
+        .0;
+    store.connection.execute_batch(&format!("CREATE TRIGGER fail_batch BEFORE UPDATE OF is_read ON document_state WHEN NEW.document_id={second} BEGIN SELECT RAISE(ABORT, 'failure'); END;")).unwrap();
+    assert!(store
+        .mark_read_batch(Some(&[first, second]), &ArchiveQuery::default(), None)
+        .is_err());
+    assert!(!store.document(first, None).unwrap().item.is_read);
+    assert!(!store.document(second, None).unwrap().item.is_read);
+    assert!(store
+        .mark_read_batch(
+            None,
+            &ArchiveQuery {
+                trashed: true,
+                ..Default::default()
+            },
+            None
+        )
+        .is_err());
+}
