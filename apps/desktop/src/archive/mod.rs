@@ -68,6 +68,7 @@ impl Global for ListReadAnswers {}
 pub(crate) enum ListEvent {
     /// The successful action and, for a move to trash, its exact undo set.
     Done(SharedString, Option<Vec<i64>>),
+    MarkRead(Option<Vec<i64>>, ArchiveQuery, bool),
     /// A row was clicked.
     Open(i64),
     /// The source name in a row was activated.
@@ -128,6 +129,17 @@ struct Filter<D: 'static + gpui_kit::component::searchable_list::SearchableListD
     shown: Vec<(SharedString, Vec<Choice>)>,
 }
 
+#[derive(Clone)]
+pub(crate) struct ListMemory {
+    query: String,
+    source: String,
+    category: String,
+    ai_category: String,
+    unread: bool,
+    include_closed: bool,
+    sort: Sort,
+}
+
 pub(crate) struct ArchiveList {
     page: Page,
     enabled: Vec<&'static str>,
@@ -176,6 +188,7 @@ pub(crate) struct ArchiveList {
     selecting: bool,
     chosen: HashSet<i64>,
     trash_busy: bool,
+    read_busy: bool,
     /// Drops the answers of fetches a newer one replaced.
     generation: u64,
     context_generation: u64,
@@ -204,13 +217,15 @@ impl ArchiveList {
     /// category.
     pub(crate) fn new(
         page: Page,
-        source: String,
-        category: String,
+        scope: (String, String),
         enabled: Vec<&'static str>,
         clock: ClockFormat,
+        initial: (Option<ListMemory>, Option<String>),
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let (source, category) = scope;
+        let (memory, initial_query) = initial;
         let search =
             cx.new(|cx| InputState::new(window, cx).placeholder(format::SEARCH_PLACEHOLDER));
         let scope = cx.new(|cx| {
@@ -298,6 +313,7 @@ impl ArchiveList {
             selecting: false,
             chosen: HashSet::new(),
             trash_busy: false,
+            read_busy: false,
             generation: 0,
             context_generation: 0,
             search,
@@ -321,9 +337,75 @@ impl ArchiveList {
             },
             _subscriptions: subscriptions,
         };
+        if let Some(memory) = memory {
+            let scope = this.source.clone();
+            let category = this.category.clone();
+            this.restore_memory(memory, &scope, &category, window, cx);
+        }
+        if let Some(query) = initial_query {
+            this.query = query.trim().to_owned();
+            this.search
+                .update(cx, |search, cx| search.set_value(query, window, cx));
+        }
         this.fetch(cx);
         this.refresh_context(cx);
         this
+    }
+
+    pub(crate) fn memory(&self) -> ListMemory {
+        ListMemory {
+            query: self.query.clone(),
+            source: self.source.clone(),
+            category: self.category.clone(),
+            ai_category: self.ai_category.clone(),
+            unread: self.unread,
+            include_closed: self.include_closed,
+            sort: self.sort,
+        }
+    }
+
+    pub(crate) fn restore_memory(
+        &mut self,
+        memory: ListMemory,
+        scope: &str,
+        category: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.query = memory.query;
+        self.search.update(cx, |search, cx| {
+            search.set_value(self.query.clone(), window, cx)
+        });
+        self.source = if scope.is_empty() {
+            memory.source
+        } else {
+            scope.to_owned()
+        };
+        self.category = if scope.is_empty() && category.is_empty() {
+            memory.category
+        } else {
+            category.to_owned()
+        };
+        self.ai_category = memory.ai_category;
+        self.unread = memory.unread;
+        self.include_closed = memory.include_closed;
+        self.sort = memory.sort;
+        self.report_scope(cx);
+    }
+
+    fn mark_read(&mut self, ids: Option<Vec<i64>>, cx: &mut Context<Self>) {
+        let (query, ranked) = self.archive_query();
+        cx.emit(ListEvent::MarkRead(ids, query, ranked));
+        self.stop_selecting();
+    }
+
+    pub(crate) fn set_read_busy(&mut self, busy: bool, cx: &mut Context<Self>) {
+        self.read_busy = busy;
+        cx.notify();
+    }
+
+    pub(crate) fn scope(&self) -> (String, String) {
+        (self.source.clone(), self.category.clone())
     }
 
     pub(crate) fn page(&self) -> Page {

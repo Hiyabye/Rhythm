@@ -215,9 +215,10 @@ impl ArchiveList {
                 .child(text)
         };
         let published = crate::clock::archive_date(Some(&item.published_at), None);
+        let ai_category = label.map(|label| label.category.clone());
         let label = label.map(|label| {
             format!(
-                "분류 · {}{}",
+                "AI 분류 {}{}",
                 label.category,
                 if label.low_confidence {
                     " · 확신 낮음"
@@ -312,6 +313,10 @@ impl ArchiveList {
                     .child(self.row_source(item, cx))
                     .child(div().tabular().child(published))
                     .when_some(item.category.clone(), |this, category| this.child(category))
+                    .when_some(
+                        ai_category.filter(|category| item.category.as_ref() != Some(category)),
+                        |this, category| this.child(category),
+                    )
                     .when_some(deadline, |this, deadline| {
                         let label = deadline_label(deadline, today, self.clock);
                         let closed = deadline_closed(deadline, today);
@@ -331,14 +336,6 @@ impl ArchiveList {
                         )
                     }),
             )
-            .when_some(label, |this, label| {
-                this.child(
-                    div()
-                        .text_size(px(11.))
-                        .text_color(palette.secondary)
-                        .child(label),
-                )
-            })
             .when_some(meaning_only, |this, note| {
                 this.child(small_note(note.into()))
             })

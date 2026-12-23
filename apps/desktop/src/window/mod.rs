@@ -82,6 +82,7 @@ pub(crate) use {
 
 enum Undo {
     Restore(Vec<i64>),
+    Read(Vec<i64>),
     ReaderRestore,
     Interest(i64, Option<String>),
 }
@@ -173,6 +174,8 @@ pub(crate) struct MainWindow {
     reader: Option<(Entity<NoticeReader>, Subscription)>,
     /// The list page under the reader, made when a list page first renders.
     list: Option<(Entity<ArchiveList>, Subscription)>,
+    list_memory: Vec<(Page, crate::archive::ListMemory)>,
+    read_busy: bool,
     /// 오늘, kept under the reader as long as it is the current page.
     today: Option<(Entity<Today>, [Subscription; 2])>,
     /// 과제·마감 reads its stored rows on entry and ticks only while shown.
@@ -384,6 +387,8 @@ impl MainWindow {
             _calendar_subscription: calendar_subscription,
             reader: None,
             list: None,
+            list_memory: Vec::new(),
+            read_busy: false,
             today: None,
             tasks_page: None,
             studium: None,
@@ -491,6 +496,40 @@ impl MainWindow {
                     return;
                 }
                 list.update(cx, |list, cx| list.undo_trash(ids.clone(), cx));
+            }
+            Some(Undo::Read(ids)) => {
+                if self.read_busy {
+                    return;
+                }
+                let ids = ids.clone();
+                self.read_busy = true;
+                if let Some((list, _)) = &self.list {
+                    list.update(cx, |list, cx| list.set_read_busy(true, cx));
+                }
+                let task = cx
+                    .global::<Backend>()
+                    .run(move |app| async move { app.archive().undo_read_batch(ids).await });
+                cx.spawn(async move |this, cx| {
+                    let result = task.await;
+                    let _ = this.update(cx, |this, cx| {
+                        this.read_busy = false;
+                        if let Some((list, _)) = &this.list {
+                            list.update(cx, |list, cx| list.set_read_busy(false, cx));
+                        }
+                        match result {
+                            Ok(()) => {
+                                this.announce("읽음 표시를 취소했습니다.", cx);
+                                this.refresh_after_reader_write(cx);
+                            }
+                            Err(error) => {
+                                this.context_error = Some(reader::archive_error(&error).into());
+                                cx.notify();
+                            }
+                        }
+                    });
+                })
+                .detach();
+                return;
             }
             Some(Undo::ReaderRestore) => {
                 let Some((reader, _)) = &self.reader else {

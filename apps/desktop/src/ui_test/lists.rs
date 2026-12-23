@@ -1060,10 +1060,7 @@ async fn maintenance_waits_then_rereads_the_filtered_list(cx: &mut TestAppContex
         .await;
     harness.press(cx, "escape");
     harness
-        .until(cx, |window, _| {
-            row_titles(window) == NOTICES[..1]
-                && window.find("list-refresh").disabled() != Some(true)
-        })
+        .until(cx, |window, _| row_titles(window) == NOTICES[..1])
         .await;
     let maintenance = harness.core(async |app| app.exclusive_maintenance().await);
     harness.read(cx, |window, cx| window.click("unread-only", cx));
@@ -1096,6 +1093,147 @@ async fn maintenance_waits_then_rereads_the_filtered_list(cx: &mut TestAppContex
     });
     harness
         .until(cx, |window, _| row_titles(window) == NOTICES[..1])
+        .await;
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
+async fn mark_all_read_covers_every_page_and_undoes_it(cx: &mut TestAppContext) {
+    let titles = titles(35);
+    let notices: Vec<&str> = titles.iter().map(String::as_str).collect();
+    let harness = Harness::open(
+        cx,
+        Start {
+            page: Page::Inbox,
+            extensions: &[extensions::NOTICES],
+            notices: &notices,
+            ..Start::default()
+        },
+    )
+    .await;
+    harness
+        .until(cx, |window, _| {
+            range(window).as_deref() == Some("1–30 / 35")
+        })
+        .await;
+    harness.read(cx, |window, cx| window.click("unread-only", cx));
+    harness
+        .until(cx, |window, _| {
+            range(window).as_deref() == Some("1–30 / 35")
+                && window.find("mark-all-read").disabled() != Some(true)
+        })
+        .await;
+    harness.read(cx, |window, cx| click(window, "모두 읽음으로 표시", cx));
+    harness
+        .until(cx, |window, _| {
+            row_titles(window).is_empty() && shown(window, "되돌리기")
+        })
+        .await;
+    harness.settle_motion(cx);
+    harness.read(cx, |window, cx| click(window, "되돌리기", cx));
+    harness
+        .until(cx, |window, _| {
+            range(window).as_deref() == Some("1–30 / 35")
+        })
+        .await;
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
+async fn selected_read_and_undo_leave_other_rows_unread(cx: &mut TestAppContext) {
+    let harness = Harness::open(
+        cx,
+        Start {
+            page: Page::Inbox,
+            extensions: &[extensions::NOTICES],
+            notices: &NOTICES,
+            ..Start::default()
+        },
+    )
+    .await;
+    harness
+        .until(cx, |window, _| row_titles(window) == NOTICES)
+        .await;
+    harness.read(cx, |window, cx| window.click("unread-only", cx));
+    harness
+        .until(cx, |window, _| {
+            row_titles(window) == NOTICES && window.find("mark-all-read").disabled() != Some(true)
+        })
+        .await;
+    harness.read(cx, |window, cx| click(window, "선택", cx));
+    harness.read(cx, |window, cx| {
+        click(window, &format!("{} 선택", NOTICES[0]), cx)
+    });
+    harness.read(cx, |window, cx| window.click("bulk-read", cx));
+    harness
+        .until(cx, |window, _| {
+            row_titles(window) == NOTICES[1..] && shown(window, "되돌리기")
+        })
+        .await;
+    harness.settle_motion(cx);
+    harness.read(cx, |window, cx| click(window, "되돌리기", cx));
+    harness
+        .until(cx, |window, _| row_titles(window) == NOTICES)
+        .await;
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
+async fn list_filters_survive_navigation(cx: &mut TestAppContext) {
+    let harness = Harness::open(
+        cx,
+        Start {
+            page: Page::Search,
+            extensions: &[extensions::NOTICES, extensions::SEARCH],
+            notices: &SEARCHED,
+            ..Start::default()
+        },
+    )
+    .await;
+    harness
+        .until(cx, |window, _| row_titles(window) == SEARCHED)
+        .await;
+    search(&harness, cx, "장학금");
+    harness
+        .until(cx, |window, _| row_titles(window) == [SEARCHED[0]])
+        .await;
+    harness.read(cx, |window, cx| open_page(window, "받은 소식", cx));
+    harness
+        .until(cx, |window, _| row_titles(window) == SEARCHED)
+        .await;
+    // Open the page without submitting a new sidebar search.
+    harness.read(cx, |window, cx| {
+        let _ = window;
+        let view = harness.view.upgrade().unwrap();
+        view.update(cx, |view, cx| {
+            view.navigate(Page::Search, String::new(), String::new(), cx)
+        });
+    });
+    harness
+        .until(cx, |window, _| row_titles(window) == [SEARCHED[0]])
+        .await;
+    harness.read(cx, |window, _| {
+        assert_eq!(
+            window.find_by_label("받은 공지 검색").value(),
+            Some("장학금")
+        )
+    });
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
+async fn selected_read_clamps_the_last_unread_page(cx: &mut TestAppContext) {
+    let titles = titles(61);
+    let harness = third_of_61(cx, &titles, true).await;
+    harness.read(cx, |window, cx| click(window, "선택", cx));
+    harness.read(cx, |window, cx| {
+        click(window, &format!("{} 선택", titles[60]), cx)
+    });
+    harness.read(cx, |window, cx| window.click("bulk-read", cx));
+    harness
+        .until(cx, |window, _| {
+            range(window).as_deref() == Some("31–60 / 60")
+        })
         .await;
     harness.finish(cx).await;
 }

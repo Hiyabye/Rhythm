@@ -257,7 +257,7 @@ async fn a_failed_reread_keeps_the_rows_and_their_count(cx: &mut TestAppContext)
     harness
         .app
         .fail_for_test(TestCall::ArchiveQuery, Some(refused));
-    harness.read(cx, |window, cx| click(window, "목록 다시 확인", cx));
+    harness.read(cx, |window, cx| window.click("unread-only", cx));
     harness
         .until(cx, |window, _| window.try_find("list-error").is_some())
         .await;
@@ -265,6 +265,7 @@ async fn a_failed_reread_keeps_the_rows_and_their_count(cx: &mut TestAppContext)
         assert_eq!(window.find("list-error").label(), Some(refused));
         assert_eq!(row_titles(window), NOTICES);
         assert_eq!(heading(window).as_deref(), Some("받은 공지 3"));
+        assert_eq!(window.find("mark-all-read").disabled(), Some(true));
         assert!(window.try_find("load-error-title").is_none());
     });
     harness.app.fail_for_test(TestCall::ArchiveQuery, None);

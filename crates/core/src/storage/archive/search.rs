@@ -5,7 +5,7 @@ use super::super::intelligence::{
     cosine, decode_vector, vector_join, CURRENT_CATEGORY, FEED_MODEL, HAS_VECTOR, LATEST_REVISION,
     SIMILARITY_WINDOW, VECTOR_COLUMNS,
 };
-use super::super::{is_sha256_hex, trash::NOT_TRASHED, Store};
+use super::super::{is_sha256_hex, trash::NOT_TRASHED, Store, NOW};
 use super::excerpt::excerpt;
 use super::{item_row, ITEM_COLUMNS, ITEM_FROM, ITEM_PREVIEW_COLUMNS, PREVIEW_CHARS};
 use crate::archive::model::*;
@@ -159,6 +159,84 @@ impl Store {
         }
         Ok((filters, values))
     }
+    /// Marks the chosen notices or every match as read in one transaction.
+    /// Returns only rows whose state changed, for undo.
+    pub fn mark_read_batch(
+        &self,
+        ids: Option<&[i64]>,
+        query: &ArchiveQuery,
+        semantic: Option<(&str, &[f32])>,
+    ) -> Result<Vec<i64>, String> {
+        let tx = self
+            .connection
+            .unchecked_transaction()
+            .map_err(|e| e.to_string())?;
+        if query.trashed {
+            return Err("휴지통에서는 읽음으로 표시할 수 없습니다.".into());
+        }
+        let terms = search_terms(&query.query)?;
+        let (mut filters, mut values) = self.archive_filters(query)?;
+        push_text_filters(&terms, &mut filters, &mut values);
+        let semantic_ids = if ids.is_none() && !terms.is_empty() {
+            match semantic {
+                Some((model, vector)) => self.semantic_ids(query, model, vector)?,
+                None => Vec::new(),
+            }
+        } else {
+            Vec::new()
+        };
+        let selected = if let Some(ids) = ids {
+            if ids.is_empty() {
+                return Ok(Vec::new());
+            }
+            format!("d.id IN ({})", id_list(ids))
+        } else if semantic_ids.is_empty() {
+            filters.join(" AND ")
+        } else {
+            format!(
+                "({}) OR d.id IN ({})",
+                filters.join(" AND "),
+                id_list(&semantic_ids)
+            )
+        };
+        if ids.is_some() {
+            values.clear();
+        }
+        let sql = format!("SELECT d.id FROM {ITEM_FROM} WHERE ({selected}) AND {NOT_TRASHED} AND COALESCE(u.is_read,0)=0");
+        let changed = {
+            let mut stmt = tx.prepare(&sql).map_err(|e| e.to_string())?;
+            let rows = stmt
+                .query_map(params_from_iter(values.iter()), |row| row.get::<_, i64>(0))
+                .map_err(|e| e.to_string())?
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(|e| e.to_string())?;
+            rows
+        };
+        {
+            let mut statement = tx.prepare(&format!("UPDATE document_state SET is_read=1,read_at={NOW} WHERE document_id=?1 AND is_read=0")).map_err(|e| e.to_string())?;
+            for id in &changed {
+                statement.execute([id]).map_err(|e| e.to_string())?;
+            }
+        }
+        tx.commit().map_err(|e| e.to_string())?;
+        Ok(changed)
+    }
+
+    /// Reverts the read marks from a batch, without touching trashed notices.
+    pub fn undo_read_batch(&self, ids: &[i64]) -> Result<(), String> {
+        let tx = self
+            .connection
+            .unchecked_transaction()
+            .map_err(|e| e.to_string())?;
+        {
+            let mut statement = tx.prepare("UPDATE document_state SET is_read=0,read_at=NULL WHERE document_id=?1 AND NOT EXISTS (SELECT 1 FROM trashed_documents WHERE document_id=?1)").map_err(|e| e.to_string())?;
+            for id in ids {
+                statement.execute([id]).map_err(|e| e.to_string())?;
+            }
+        }
+        tx.commit().map_err(|e| e.to_string())
+    }
+
     pub fn archive_query(&self, query: &ArchiveQuery) -> Result<ArchivePage, String> {
         let terms = search_terms(&query.query)?;
         let (mut filters, mut values) = self.archive_filters(query)?;

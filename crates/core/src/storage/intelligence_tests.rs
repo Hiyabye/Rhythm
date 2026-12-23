@@ -1612,3 +1612,20 @@ fn a_corrupt_stored_vector_is_skipped_by_similar_notices() {
         vec![related]
     );
 }
+
+#[test]
+fn bulk_read_includes_semantic_only_hits() {
+    let (_directory, store) = database();
+    let model = "a".repeat(64);
+    let (text, _) = embedded_notice(&store, "test", "a", "세미나", "안내", &[0.0, 1.0], &model);
+    let (meaning, _) = embedded_notice(&store, "test", "b", "발표회", "일정", &[1.0, 0.0], &model);
+    let (other, _) = embedded_notice(&store, "test", "c", "휴관", "안내", &[0.0, 1.0], &model);
+    let mut changed = store
+        .mark_read_batch(None, &ranked("세미나"), Some((&model, &[1.0, 0.0])))
+        .unwrap();
+    changed.sort();
+    let mut expected = vec![text, meaning];
+    expected.sort();
+    assert_eq!(changed, expected);
+    assert!(!store.document(other, None).unwrap().item.is_read);
+}
