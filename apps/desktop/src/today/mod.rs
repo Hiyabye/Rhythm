@@ -1,11 +1,11 @@
 //! The 오늘 page: first-run guidance, ranked notices and the rolling agenda.
 
+mod campus;
 mod format;
 mod view;
 
 use crate::{
     a11y::{self, AfterRemoval, Opener, Removal},
-    archive::PAGE_SIZE,
     backend::Backend,
     calendar::format::DeadlineState,
     clock::ClockFormat,
@@ -29,7 +29,6 @@ pub(crate) enum TodayEvent {
     Marked(i64),
     Open(i64),
     Tasks(TaskKey),
-    Inbox,
     Link(Link),
     CalendarDay(String),
     Settings(Pane),
@@ -54,13 +53,15 @@ pub(crate) struct Today {
     week_day: Option<Date>,
     week_generation: u64,
     week_load: Option<WeekLoad>,
-    week_all_deadlines: bool,
     week_deadlines: Vec<(usize, DeadlineState)>,
     week_scroll: ScrollHandle,
     sources_on: bool,
     archive_empty: bool,
+    receiving: bool,
     sources: Arc<[SourceInfo]>,
     picks: Option<PersonalizationRecommendations>,
+    subscribed_empty: Option<bool>,
+    cold_start: bool,
     context_error: Option<SharedString>,
     error: Option<String>,
     generation: u64,
@@ -79,6 +80,9 @@ pub(crate) struct Today {
     /// Whether maintenance refused the last picks read, which the status's
     /// wording follows.
     picks_refused: bool,
+    campus: campus::Glance,
+    campus_generation: u64,
+    campus_checked: Option<std::time::Instant>,
 }
 
 impl EventEmitter<TodayEvent> for Today {}
@@ -96,13 +100,15 @@ impl Today {
             week_day: None,
             week_generation: 0,
             week_load: None,
-            week_all_deadlines: false,
             week_deadlines: Vec::new(),
             week_scroll: ScrollHandle::default(),
             sources_on: false,
             archive_empty: false,
+            receiving: false,
             sources: Arc::default(),
             picks: None,
+            subscribed_empty: None,
+            cold_start: false,
             context_error: None,
             error: None,
             generation: 0,
@@ -114,6 +120,9 @@ impl Today {
             removal: None,
             focus_after: None,
             picks_refused: false,
+            campus: campus::Glance::default(),
+            campus_generation: 0,
+            campus_checked: None,
         }
     }
 
@@ -215,6 +224,13 @@ impl Today {
         }
     }
 
+    pub(crate) fn set_receiving(&mut self, receiving: bool, cx: &mut Context<Self>) {
+        if self.receiving != receiving {
+            self.receiving = receiving;
+            cx.notify();
+        }
+    }
+
     pub(crate) fn update_context(
         &mut self,
         enabled: &[&'static str],
@@ -226,13 +242,23 @@ impl Today {
     ) {
         let week = enabled.contains(&extensions::WEEK);
         let calendar = enabled.contains(&extensions::CALENDAR);
+        let clock_changed = self.clock != Some(clock);
+        self.clock = Some(clock);
         if self.enabled != enabled {
             self.enabled.clear();
             self.enabled.extend_from_slice(enabled);
+            if !enabled.contains(&extensions::MEALS) {
+                self.campus.meal = None;
+            }
+            if !enabled.contains(&extensions::STUDIUM) {
+                self.campus.seats = None;
+            }
+            self.load_campus(cx);
             cx.notify();
+        } else if clock_changed {
+            self.load_campus(cx);
         }
         self.tasks = tasks;
-        self.clock = Some(clock);
         if self.week != week || self.calendar != calendar {
             self.week = week;
             self.calendar = calendar;
@@ -245,8 +271,10 @@ impl Today {
                 self.week_deadlines.clear();
             }
         }
-        self.sources_on =
+        let sources_on =
             enabled.contains(&extensions::NOTICES) || enabled.contains(&extensions::CYBERCAMPUS);
+        let sources_changed = self.sources_on != sources_on;
+        self.sources_on = sources_on;
         self.archive_empty = archive_empty;
         self.sources = sources.clone();
         let recommendations = enabled.contains(&extensions::RECOMMENDATIONS);
@@ -257,20 +285,31 @@ impl Today {
             } else {
                 self.generation += 1;
                 self.picks = None;
+                self.subscribed_empty = None;
+                self.cold_start = false;
                 self.error = None;
                 self.picks_refused = false;
             }
+        } else if recommendations && sources_changed {
+            self.load(cx);
         }
     }
 
     pub(crate) fn refresh(&mut self, cx: &mut Context<Self>) {
         self.load(cx);
+        self.load_campus(cx);
         if self.week {
             self.load_week(cx);
         }
     }
 
     pub(crate) fn tick(&mut self, cx: &mut Context<Self>) {
+        if self
+            .campus_checked
+            .is_some_and(|at| at.elapsed() >= std::time::Duration::from_secs(60))
+        {
+            self.load_campus(cx);
+        }
         if !self.week {
             return;
         }
@@ -286,6 +325,44 @@ impl Today {
         }
     }
 
+    fn load_campus(&mut self, cx: &mut Context<Self>) {
+        let meals = self.enabled.contains(&extensions::MEALS);
+        let seats = self.enabled.contains(&extensions::STUDIUM);
+        self.campus_generation += 1;
+        let generation = self.campus_generation;
+        self.campus_checked = (meals || seats).then(std::time::Instant::now);
+        if !meals && !seats {
+            self.campus = campus::Glance::default();
+            return;
+        }
+        let now = crate::clock::local_now();
+        let clock = self.clock.unwrap_or(ClockFormat::Twelve);
+        let task = cx.global::<Backend>().run(move |app| async move {
+            let meal = if meals {
+                app.meals().weeks().await.ok()
+            } else {
+                None
+            };
+            let seats = if seats {
+                app.studium().snapshot().await.ok()
+            } else {
+                None
+            };
+            Ok(campus::glance(meal.as_ref(), seats.as_ref(), &now, clock))
+        });
+        cx.spawn(async move |this, cx| {
+            if let Ok(glance) = task.await {
+                let _ = this.update(cx, |this, cx| {
+                    if generation == this.campus_generation {
+                        this.campus = glance;
+                        cx.notify();
+                    }
+                });
+            }
+        })
+        .detach();
+    }
+
     fn load_week(&mut self, cx: &mut Context<Self>) {
         let today = crate::clock::local_now().date();
         self.week_day = Some(today);
@@ -294,16 +371,10 @@ impl Today {
         let calendar_on = self.calendar;
         let task = cx.global::<Backend>().run(move |app| async move {
             let from = today.to_string();
-            let last = format::week_days(today)[6].to_string();
+            let last = (today + 7.days()).to_string();
             let later = (today + 62.days()).to_string();
             let calendar = app.calendar();
-            let query = ArchiveQuery {
-                subscribed_only: true,
-                limit: Some(PAGE_SIZE),
-                ..ArchiveQuery::default()
-            };
-            let (notices, todos, dates) = tokio::join!(
-                async { app.archive().query(query).await },
+            let (todos, dates) = tokio::join!(
                 async {
                     if calendar_on {
                         calendar.todos(&from, &last).await
@@ -315,17 +386,12 @@ impl Today {
             );
             // Each layer can fail on its own; keep the others visible, but
             // never let a failed one pass for a free day.
-            let failed = notices.is_err() || todos.is_err() || dates.is_err();
-            let maintenance = [
-                notices.as_ref().err(),
-                todos.as_ref().err(),
-                dates.as_ref().err(),
-            ]
-            .into_iter()
-            .flatten()
-            .any(|error| is_maintenance(error));
+            let failed = todos.is_err() || dates.is_err();
+            let maintenance = [todos.as_ref().err(), dates.as_ref().err()]
+                .into_iter()
+                .flatten()
+                .any(|error| is_maintenance(error));
             Ok(WeekData {
-                notices: notices.map(|page| page.items).unwrap_or_default(),
                 todos: todos.unwrap_or_default(),
                 dates: dates.ok(),
                 failed,
@@ -344,10 +410,9 @@ impl Today {
                 if generation != this.week_generation {
                     return;
                 }
-                let Some(data) = load.for_day(crate::clock::local_now().date()) else {
+                if load.for_day(crate::clock::local_now().date()).is_none() {
                     return;
-                };
-                this.week_all_deadlines = data.all_deadlines(this.week_all_deadlines);
+                }
                 let refused = load.data.maintenance;
                 this.week_load = Some(load);
                 if refused {
@@ -378,9 +443,47 @@ impl Today {
         // The alert, and a 다시 시도 that may hold focus, stay until the
         // result arrives; one raised meanwhile (a failed feedback) stays.
         let shown = self.error.clone();
-        let task = cx
-            .global::<Backend>()
-            .run(|app| async move { app.personalization().recommendations(8).await });
+        let sources_on = self.sources_on;
+        let task = cx.global::<Backend>().run(move |app| async move {
+            let picks = app.personalization().recommendations(8).await?;
+            let no_interests =
+                app.personalization()
+                    .snapshot()
+                    .await
+                    .ok()
+                    .is_some_and(|snapshot| {
+                        snapshot.interests.is_empty()
+                            && snapshot.profile.university.is_empty()
+                            && snapshot.profile.department.is_empty()
+                            && snapshot.profile.study_level.is_empty()
+                    });
+            let recent = if sources_on && (picks.items.is_empty() || no_interests) {
+                app.archive()
+                    .query(ArchiveQuery {
+                        subscribed_only: true,
+                        limit: Some(8),
+                        ..ArchiveQuery::default()
+                    })
+                    .await
+                    .ok()
+            } else {
+                None
+            };
+            let empty = picks
+                .items
+                .is_empty()
+                .then(|| recent.as_ref().map(|page| page.total == 0))
+                .flatten();
+            let cold = no_interests
+                && !picks.items.is_empty()
+                && recent.as_ref().is_some_and(|page| {
+                    page.items
+                        .iter()
+                        .map(|item| &item.published_at)
+                        .eq(picks.items.iter().map(|pick| &pick.item.published_at))
+                });
+            Ok((picks, empty, cold))
+        });
         cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |this, cx| {
@@ -392,11 +495,13 @@ impl Today {
                     cx.emit(TodayEvent::Refused);
                 }
                 match result {
-                    Ok(picks) => {
+                    Ok((picks, empty, cold)) => {
                         if this.error == shown {
                             this.error = None;
                         }
                         this.picks = Some(picks);
+                        this.subscribed_empty = empty;
+                        this.cold_start = cold;
                         let listed = this.picked();
                         if let Some(after) = Removal::settle(&mut this.removal, generation, &listed)
                         {
@@ -405,6 +510,8 @@ impl Today {
                     }
                     Err(error) => {
                         this.picks = None;
+                        this.subscribed_empty = None;
+                        this.cold_start = false;
                         this.removal = None;
                         this.error = Some(archive_error(&error));
                     }

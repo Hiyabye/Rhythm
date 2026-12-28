@@ -447,7 +447,6 @@ async fn disabling_calendar_removes_its_page_and_the_reader_todo_action(cx: &mut
     harness.finish(cx).await;
 }
 
-const OVERFLOW: &str = "외 1개 · 받은 소식에서 모두 보기";
 const COURSE: &str = "자료구조실습";
 const WEEK_TASK: &str = "주간 실습 과제";
 
@@ -460,79 +459,46 @@ fn week_link(window: &mut Window, label: &str) -> Option<ElementSnapshot> {
 }
 
 #[gpui_kit::test]
-async fn week_overflow_opens_inbox_only_when_the_unfiltered_page_is_shown(cx: &mut TestAppContext) {
-    let day = today();
-    let seed = |store: &Store, _: &str| {
-        store.subscribe("cybercampus", true)?;
-        for index in 0..6 {
-            let mut article = notice(index, &format!("강의 공지 {index}"));
-            article.published_at = day.to_string();
-            article.canonical_url = format!("https://eclass.sogang.ac.kr/notice/{index}");
-            store.upsert_article("cybercampus", &article, false)?;
-        }
-        Ok(())
-    };
+async fn the_week_does_not_repeat_published_notices(cx: &mut TestAppContext) {
     let harness = Harness::open(
         cx,
         Start {
-            extensions: &[
-                extensions::WEEK,
-                extensions::CYBERCAMPUS,
-                extensions::NOTICES,
-            ],
-            seed: Some(&seed),
+            extensions: &[extensions::WEEK, extensions::NOTICES],
+            notices: &["새 공지"],
             ..Start::default()
         },
     )
     .await;
     harness
-        .until(cx, |window, _| week_link(window, OVERFLOW).is_some())
-        .await;
-    harness.settle_motion(cx);
-    harness.read(cx, |window, cx| click_in(window, "page", OVERFLOW, cx));
-    harness
         .until(cx, |window, _| {
-            title(window).as_deref() == Some("받은 소식")
+            window.try_find("week-heading").is_some() && window.try_find("week-loading").is_none()
         })
         .await;
     harness.read(cx, |window, _| {
-        assert_eq!(window.find("board-cybercampus").selected(), Some(false));
-    });
-
-    harness.core(async |app| {
-        app.settings()
-            .set_extension(extensions::NOTICES, false)
-            .await
-    });
-    harness.reload(cx);
-    harness
-        .until(cx, |window, _| {
-            window.try_find("week-heading").is_some()
-                && window
-                    .within("page")
-                    .find_all_by_role(Role::Label)
-                    .iter()
-                    .any(|note| note.value() == Some(OVERFLOW))
-        })
-        .await;
-    harness.read(cx, |window, _| {
-        assert!(week_link(window, OVERFLOW).is_none())
+        assert!(!shown(window, "새 공지"));
+        assert!(window
+            .try_find_by_label("외 1개 · 받은 소식에서 모두 보기")
+            .is_none());
     });
     harness.finish(cx).await;
 }
 
 #[gpui_kit::test]
 async fn week_days_open_the_named_calendar_day_by_keyboard_and_mouse(cx: &mut TestAppContext) {
-    let first = today();
-    let second = first.tomorrow().ok().unwrap();
-    let weekday = ["일", "월", "화", "수", "목", "금", "토"]
-        [second.weekday().to_sunday_zero_offset() as usize];
-    let first_label = format!("오늘 {}", first.day());
-    let second_label = format!("{weekday} {}", second.day());
+    let first = today() + 1.days();
+    let second = first + 1.days();
+    let label = |day: Date| {
+        let weekday = ["일", "월", "화", "수", "목", "금", "토"]
+            [day.weekday().to_sunday_zero_offset() as usize];
+        format!("{weekday} {}, 일정 없음", day.day())
+    };
+    let first_label = label(first);
+    let second_label = label(second);
     let harness = Harness::open(
         cx,
         Start {
             extensions: &[extensions::WEEK, extensions::CALENDAR],
+            notices: &["확인 공지"],
             ..Start::default()
         },
     )
@@ -544,9 +510,6 @@ async fn week_days_open_the_named_calendar_day_by_keyboard_and_mouse(cx: &mut Te
         .await;
     harness.read(cx, |window, _| {
         assert!(week_link(window, &first_label).is_some());
-        let status = window.within(format!("week-day-{first}")).find("empty-day");
-        assert_eq!(status.role(), Some(Role::Label));
-        assert_eq!(status.value(), Some("일정 없음"));
     });
     for _ in 0..24 {
         if harness.read(cx, |window, _| {

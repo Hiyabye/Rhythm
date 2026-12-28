@@ -305,10 +305,18 @@ async fn review_summary_failure_keeps_snapshot_setup_and_restore_report(cx: &mut
 }
 
 #[gpui_kit::test]
-async fn review_context_sync_completion_reloads_today_picks_and_week(cx: &mut TestAppContext) {
+async fn review_context_sync_completion_reloads_today_picks(cx: &mut TestAppContext) {
     use crate::window::TestArchiveContextRead;
     use rhythm_core::archive::model::SyncMode;
 
+    let seed = |store: &Store, board: &str| {
+        for index in 0..6 {
+            let mut item = super::notice(index, &format!("동기화 전 공지 {index}"));
+            item.published_at = crate::clock::local_now().date().to_string();
+            store.upsert_article(board, &item, false)?;
+        }
+        Ok(())
+    };
     let harness = Harness::open(
         cx,
         Start {
@@ -317,13 +325,15 @@ async fn review_context_sync_completion_reloads_today_picks_and_week(cx: &mut Te
                 extensions::RECOMMENDATIONS,
                 extensions::WEEK,
             ],
-            seed: Some(&|_, _| Ok(())),
+            seed: Some(&seed),
             ..Start::default()
         },
     )
     .await;
     harness
-        .until(cx, |window, _| shown(window, "아직 받은 공지가 없습니다"))
+        .until(cx, |window, _| {
+            shown(window, "동기화 전 공지 5 관심 없어요")
+        })
         .await;
     let board = harness
         .core(async |app| app.archive().sources().await)
@@ -340,10 +350,6 @@ async fn review_context_sync_completion_reloads_today_picks_and_week(cx: &mut Te
         })
         .unwrap();
     };
-    // Today shows five notices per day before the accessible overflow note.
-    for index in 0..6 {
-        insert(index, &format!("동기화 전 공지 {index}"));
-    }
     let mut running = harness.core(async |app| app.archive().status().await);
     assert!(!running.running);
     running.running = true;
@@ -363,22 +369,18 @@ async fn review_context_sync_completion_reloads_today_picks_and_week(cx: &mut Te
     harness
         .until(cx, |window, _| {
             shown(window, "동기화 전 공지 5 관심 없어요")
-                && window
-                    .try_find("외 1개 · 받은 소식에서 모두 보기")
-                    .is_some()
+                && window.try_find("week-heading").is_some()
         })
         .await;
     insert(6, "동기화로 받은 공지");
     release.send(()).unwrap();
     settle(
         cx,
-        "context sync completion reloads Today's picks and week with the committed notice",
+        "context sync completion reloads Today's picks with the committed notice",
         |cx| {
             harness.read(cx, |window, _| {
                 shown(window, "동기화로 받은 공지 관심 없어요")
-                    && window
-                        .try_find("외 2개 · 받은 소식에서 모두 보기")
-                        .is_some()
+                    && window.try_find("week-heading").is_some()
             })
         },
     )

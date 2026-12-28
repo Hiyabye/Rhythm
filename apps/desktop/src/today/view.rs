@@ -8,7 +8,6 @@ use crate::a11y::RevealExt as _;
 use crate::theme::text::Tabular as _;
 use crate::{
     a11y::{self, Press as _},
-    archive::PAGE_SIZE,
     calendar::{
         entry::{EntryKind, EntryRow},
         format::{
@@ -19,7 +18,7 @@ use crate::{
     clock::ClockFormat,
     icon::{icon, Name},
     motion::{self, Enter, EnterExt as _, FlipExt as _, HoverOpacityExt as _},
-    nav::{self, Link, Page, Pane},
+    nav::{Link, Pane},
     preview::{Preview, Subject},
     reader::{self, notice_date_mark},
     sidebar::link_target,
@@ -30,12 +29,13 @@ use gpui_kit::{
     base::Disableable as _,
     component::{
         button::{Button, ButtonVariants as _},
+        tooltip::Tooltip,
         Selectable as _, Sizable as _, StyledExt as _,
     },
     prelude::FluentBuilder as _,
     *,
 };
-use jiff::{civil::Date, ZonedDateTime};
+use jiff::{civil::Date, ToSpan as _, ZonedDateTime};
 use rhythm_core::storage::{
     notice_dates::NoticeDate,
     personalization::{PersonalizationRecommendations, PersonalizedRecommendation},
@@ -51,10 +51,15 @@ impl Render for Today {
         self.entry_focus.prune(window);
         self.apply_focus(window, cx);
         let palette = theme::palette(cx);
-        if !self.recommendations && !self.week {
+        if !self.recommendations
+            && !self.week
+            && self.campus.meal.is_none()
+            && self.campus.seats.is_none()
+        {
             return self.blank(cx).into_any_element();
         }
         let maintenance = self.maintenance();
+        let first_run_only = self.first_run_only();
         // Every part is scrolled into view as keyboard focus reaches it.
         div()
             .v_flex()
@@ -65,7 +70,7 @@ impl Render for Today {
                     .map(|message| a11y::announce_only("today-feedback-status", message)),
             )
             .when(self.archive_empty, |this| {
-                this.section("today-first-run", first_run(palette, cx))
+                this.section("today-first-run", first_run(self.receiving, palette, cx))
             })
             // Maintenance refuses every read: one neutral status stands in
             // for the page's failure alerts, whose retries would fail again.
@@ -116,6 +121,34 @@ impl Render for Today {
                     )
                 },
             )
+            .when(self.week && !first_run_only, |this| {
+                this.section("today-agenda", self.today_agenda(cx))
+            })
+            .when(
+                self.campus.meal.is_some() || self.campus.seats.is_some(),
+                |this| {
+                    this.section(
+                        "today-campus",
+                        div()
+                            .v_flex()
+                            .gap_1()
+                            .text_size(px(13.))
+                            .text_color(palette.secondary)
+                            .children(self.campus.meal.as_ref().map(|meal| {
+                                a11y::text_node(
+                                    div().min_w_0().max_w_full().truncate(),
+                                    format!("다음 식사 · {meal}"),
+                                )
+                            }))
+                            .children(self.campus.seats.as_ref().map(|seats| {
+                                a11y::text_node(
+                                    div().min_w_0().max_w_full().truncate(),
+                                    format!("열람실 · {seats}"),
+                                )
+                            })),
+                    )
+                },
+            )
             .when(self.recommendations, |this| {
                 this.when_some(
                     self.error.clone().filter(|_| !maintenance),
@@ -140,18 +173,21 @@ impl Render for Today {
                         )
                     },
                 )
-                .when_some(self.picks.as_ref(), |this, picks| {
-                    if picks.items.is_empty() {
-                        this.when(self.error.is_none(), |this| {
-                            this.section("today-empty", self.empty(picks.has_preferences, cx))
-                        })
-                    } else {
-                        this.section("today-picks", self.picks(picks, window, cx))
-                    }
-                })
+                .when_some(
+                    self.picks.as_ref().filter(|_| !self.archive_empty),
+                    |this, picks| {
+                        if picks.items.is_empty() {
+                            this.when(self.error.is_none(), |this| {
+                                this.section("today-empty", self.empty(picks.has_preferences, cx))
+                            })
+                        } else {
+                            this.section("today-picks", self.picks(picks, window, cx))
+                        }
+                    },
+                )
             })
             .when(
-                self.week && self.side_week_width(window).is_none(),
+                self.week && !first_run_only && self.side_week_width(window).is_none(),
                 |page| page.section("today-week", self.week_pane(cx)),
             )
             .into_any_element()
@@ -164,11 +200,34 @@ fn week_width(window: &Window) -> Option<Pixels> {
 }
 
 impl Today {
+    fn first_run_only(&self) -> bool {
+        if !self.archive_empty
+            || self.tasks_failed
+            || self.context_error.is_some()
+            || self.campus.meal.is_some()
+            || self.campus.seats.is_some()
+        {
+            return false;
+        }
+        if self.tasks.as_ref().is_some_and(|tasks| !tasks.is_empty()) {
+            return false;
+        }
+        self.week_load.as_ref().is_none_or(|load| {
+            !load.data.failed
+                && load.data.todos.is_empty()
+                && load
+                    .data
+                    .dates
+                    .as_ref()
+                    .is_none_or(|dates| dates.dates.is_empty() && dates.events.is_empty())
+        })
+    }
+
     /// The width of the week pane beside the page, or `None` when the week
     /// belongs in the page: in a narrow window, and without the picks, which
     /// would leave the page empty.
     fn side_week_width(&self, window: &Window) -> Option<Pixels> {
-        week_width(window).filter(|_| self.week && self.recommendations)
+        week_width(window).filter(|_| self.week && self.recommendations && !self.archive_empty)
     }
 
     pub(crate) fn wide_week(
@@ -216,7 +275,7 @@ impl Today {
             .line("Rhythm은 필요한 기능만 켜서 씁니다. 학교 공지나 사이버캠퍼스를 연결하고, 나를 위한 소식이나 앞으로 7일을 켜면 이곳에 나타납니다.")
             .action(
                 Button::new("open-extensions")
-                    .outline()
+                    .primary()
                     .label("확장 기능 설정 열기")
                     .child(icon(Name::Arrow).size(px(16.)))
                     .on_click(cx.listener(|_, _: &ClickEvent, _, cx| {
@@ -227,6 +286,18 @@ impl Today {
 
     fn empty(&self, has_preferences: bool, cx: &mut Context<Self>) -> Div {
         let palette = theme::palette(cx);
+        let subscribed = self.sources.iter().any(|source| {
+            source.subscribed
+                && source
+                    .extension
+                    .as_deref()
+                    .is_some_and(|extension| self.enabled.contains(&extension))
+        });
+        let boards = if self.enabled.contains(&rhythm_core::extensions::NOTICES) {
+            Pane::Boards
+        } else {
+            Pane::Cybercampus
+        };
         div()
             .v_flex()
             .items_start()
@@ -238,9 +309,44 @@ impl Today {
             )
             .child(a11y::text_node(
                 div().text_color(palette.secondary),
-                format::empty_message(self.sources_on, has_preferences),
+                if !self.sources_on {
+                    "공지를 받으려면 서강대학교 공지나 사이버캠퍼스를 켜세요."
+                } else if !subscribed {
+                    "구독한 게시판이 없습니다."
+                } else if self.subscribed_empty == Some(true) {
+                    "구독한 게시판에 아직 공지가 없습니다."
+                } else if self.subscribed_empty == Some(false) && has_preferences {
+                    "관심사와 맞는 새 소식이 없습니다."
+                } else {
+                    "추천할 소식이 없습니다."
+                },
             ))
-            .when(!has_preferences, |this| {
+            .when(!self.sources_on, |this| {
+                this.child(
+                    Button::new("today-enable-sources")
+                        .link()
+                        .role(Role::Button)
+                        .label("확장 기능 설정 열기")
+                        .on_click(cx.listener(|_, _: &ClickEvent, _, cx| {
+                            cx.emit(TodayEvent::Settings(Pane::Extensions))
+                        })),
+                )
+            })
+            .when(
+                self.sources_on && (!subscribed || self.subscribed_empty == Some(true)),
+                |this| {
+                    this.child(
+                        Button::new("today-choose-boards")
+                            .link()
+                            .role(Role::Button)
+                            .label("게시판 고르기")
+                            .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
+                                cx.emit(TodayEvent::Settings(boards))
+                            })),
+                    )
+                },
+            )
+            .when(self.sources_on && subscribed && !has_preferences, |this| {
                 this.child(personalization_link(cx))
             })
     }
@@ -268,19 +374,18 @@ impl Today {
                     .border_color(palette.line)
                     .child(
                         text::HEADLINE
-                            .apply(a11y::heading("picks-heading", 2, "나를 위한 소식"))
+                            .apply(a11y::heading(
+                                "picks-heading",
+                                2,
+                                if self.cold_start {
+                                    "최근 공지"
+                                } else {
+                                    "나를 위한 소식"
+                                },
+                            ))
                             .track_focus(&self.heading_focus),
                     )
-                    .child(a11y::text_node(
-                        text::META
-                            .apply(div())
-                            .flex_1()
-                            .text_color(palette.secondary),
-                        format::note(picks.has_preferences),
-                    ))
-                    .when(!picks.has_preferences, |this| {
-                        this.child(personalization_link(cx))
-                    }),
+                    .when(self.cold_start, |this| this.child(personalization_link(cx))),
             )
             // Keyed by notice, so a dropped pick does not shift the units;
             // the picks below it move up into its place.
@@ -333,6 +438,8 @@ impl Today {
             }
         });
         let published = format::pick_date(Some(&item.published_at), now);
+        let compact = window.viewport_size().width <= px(800.);
+        let source_name = SharedString::from(format!("{} · {}", item.title, item.source_name));
         let about = feedback
             .into_iter()
             .chain([item.source_name.as_str(), published.as_str()])
@@ -369,6 +476,11 @@ impl Today {
                     .role(accesskit::Role::Button)
                     .aria_label(format!("{} {read_status}", item.title))
                     .aria_description(about)
+                    .when(compact, |title| {
+                        title.tooltip(move |window, cx| {
+                            Tooltip::new(source_name.clone()).build(window, cx)
+                        })
+                    })
                     .focus_visible(|this| a11y::focus_ring(this, palette.accent))
                     .on_press(cx.listener(move |_, _: &ClickEvent, _, cx| {
                         cx.stop_propagation();
@@ -414,17 +526,20 @@ impl Today {
                     })
                     .child(
                         div()
+                            .id(("today-source", key))
                             .size(px(8.))
                             .flex_shrink_0()
                             .rounded(radius::BAR)
                             .bg(palette.family_color(family)),
                     )
-                    .child(
-                        div()
-                            .max_w(px(148.))
-                            .truncate()
-                            .child(item.source_name.clone()),
-                    )
+                    .when(!compact, |meta| {
+                        meta.child(
+                            div()
+                                .max_w(px(148.))
+                                .truncate()
+                                .child(item.source_name.clone()),
+                        )
+                    })
                     .child(
                         div()
                             .flex_shrink_0()
@@ -484,7 +599,7 @@ fn personalization_link(cx: &mut Context<Today>) -> Button {
         .small()
         .link()
         .role(Role::Button)
-        .label("관심사 설정 열기")
+        .label("관심사 정하기")
         .on_click(cx.listener(|_, _: &ClickEvent, _, cx| {
             cx.emit(TodayEvent::Settings(Pane::Personalization));
         }))
@@ -492,7 +607,7 @@ fn personalization_link(cx: &mut Context<Today>) -> Button {
 
 /// While the archive is empty: one action that resumes setup instead of a
 /// written guide (#588).
-fn first_run(palette: &Palette, cx: &mut Context<Today>) -> Div {
+fn first_run(receiving: bool, palette: &Palette, cx: &mut Context<Today>) -> Div {
     div()
         .h_flex()
         .flex_wrap()
@@ -511,24 +626,77 @@ fn first_run(palette: &Palette, cx: &mut Context<Today>) -> Div {
                 .apply(a11y::heading(
                     "first-run-heading",
                     2,
-                    "아직 받은 공지가 없습니다",
+                    if receiving {
+                        "공지를 받는 중입니다…"
+                    } else {
+                        "아직 받은 공지가 없습니다"
+                    },
                 ))
                 .text_color(palette.text),
         )
-        .child(
-            Button::new("today-open-setup")
-                .primary()
-                .label("초기 설정 이어서 하기")
-                .on_click(cx.listener(|_, _: &ClickEvent, _, cx| cx.emit(TodayEvent::Setup))),
-        )
+        .when(!receiving, |card| {
+            card.child(
+                Button::new("today-open-setup")
+                    .primary()
+                    .label("초기 설정 이어서 하기")
+                    .on_click(cx.listener(|_, _: &ClickEvent, _, cx| cx.emit(TodayEvent::Setup))),
+            )
+        })
 }
 
 impl Today {
+    fn today_agenda(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let palette = theme::palette(cx);
+        let now = crate::clock::local_now();
+        let day = now.date();
+        let current = self.week_load.as_ref().and_then(|load| load.for_day(day));
+        let clock = self.clock.unwrap_or(ClockFormat::Twelve);
+        let items = current.map(|data| {
+            data.items(
+                day,
+                &now,
+                self.tasks.as_deref().unwrap_or_default(),
+                self.calendar,
+            )
+            .into_iter()
+            .filter(|entry| match entry {
+                DayEntry::Task(..) | DayEntry::Todo(..) => true,
+                DayEntry::Date(date, _) => date.kind == "deadline",
+                _ => false,
+            })
+            .collect::<Vec<_>>()
+        });
+        div()
+            .id("today-agenda")
+            .test_support()
+            .v_flex()
+            .child(text::HEADLINE.apply(a11y::heading("today-agenda-heading", 2, "오늘 할 일")))
+            .when_some(items, |this, items| {
+                let empty = items.is_empty();
+                this.children(
+                    items
+                        .into_iter()
+                        .map(|entry| self.week_entry(entry, day, clock, cx)),
+                )
+                .when(
+                    empty && !self.tasks_failed && current.is_some_and(|data| !data.failed),
+                    |this| {
+                        this.child(
+                            text::META
+                                .apply(div())
+                                .text_color(palette.secondary)
+                                .child("오늘 할 일이 없습니다."),
+                        )
+                    },
+                )
+            })
+    }
+
     fn week_pane(&self, cx: &mut Context<Self>) -> Div {
         let palette = theme::palette(cx);
         let now = crate::clock::local_now();
         let today = now.date();
-        let days = format::week_days(today);
+        let days = format::week_days(today + 1.day());
         let last = days[6];
         let empty = format::WeekData::default();
         let current = self.week_load.as_ref().and_then(|load| load.for_day(today));
@@ -558,8 +726,11 @@ impl Today {
                     .border_color(palette.line)
                     .child(text::HEADLINE.apply(a11y::heading("week-heading", 2, "앞으로 7일")))
                     .child(a11y::text_node(
-                        text::META.apply(div()).text_color(palette.secondary).tabular(),
-                        format::range_note(today, last),
+                        text::META
+                            .apply(div())
+                            .text_color(palette.secondary)
+                            .tabular(),
+                        format::range_note(days[0], last),
                     )),
             )
             // 오늘 shows maintenance once, as a status, above the picks.
@@ -600,57 +771,43 @@ impl Today {
                     .h_flex()
                     .items_start()
                     .gap(px(6.))
-                    .py(px(6.))
-                    .when(day != last, |row| row.border_b_1().border_color(palette.line))
-                    .child(Self::day_label(day, today, empty, linked.then_some(link), palette, cx))
+                    .py(if empty { px(2.) } else { px(6.) })
+                    .when(day != last, |row| {
+                        row.border_b_1().border_color(palette.line)
+                    })
+                    .child(Self::day_label(
+                        day,
+                        today,
+                        empty,
+                        linked.then_some(link),
+                        palette,
+                        cx,
+                    ))
                     .child(
-                        div()
-                            .v_flex()
-                            .flex_1()
-                            .min_w_0()
-                            .gap(px(2.))
-                            .when(empty, |list| {
-                                let status = text::META
-                                    .apply(div())
-                                    .h(px(30.))
-                                    .h_flex()
-                                    .items_center()
-                                    .px(px(6.))
-                                    .text_color(palette.muted);
-                                if linked {
-                                    list.child(status.child(a11y::label("empty-day", "일정 없음")))
-                                } else {
-                                    // The plain day label already includes the status.
-                                    list.child(status.child("일정 없음"))
-                                }
-                            })
-                            .children(
-                                items
-                                    .into_iter()
-                                    .map(|entry| self.week_entry(entry, day, clock, cx)),
-                            ),
+                        div().v_flex().flex_1().min_w_0().gap(px(2.)).children(
+                            items
+                                .into_iter()
+                                .map(|entry| self.week_entry(entry, day, clock, cx)),
+                        ),
                     );
                 a11y::reveal(id, row)
             }))
-            .when(data.truncated(&now), |pane| {
-                pane.section(
-                    "week-truncated",
-                    footnote(format!(
-                        "오늘 공지가 많아 최근 {PAGE_SIZE}개만 표시합니다. 전체는 받은 소식에서 볼 수 있습니다."
-                    ), palette),
-                )
-            })
             .when(later_dates.peek().is_some(), |pane| {
-                pane.section("week-later-title",
+                pane.section(
+                    "week-later-title",
                     div()
                         .mt_3()
                         .pt_3()
                         .pb_1()
                         .border_t_1()
                         .border_color(palette.line)
-                        .child(states::section_heading("week-later-heading", "이후 공지 날짜").level(3)),
+                        .child(
+                            states::section_heading("week-later-heading", "이후 공지 날짜")
+                                .level(3),
+                        ),
                 )
-                .section("week-later-dates",
+                .section(
+                    "week-later-dates",
                     div()
                         .id("week-later-dates")
                         .v_flex()
@@ -658,11 +815,24 @@ impl Today {
                         .gap(px(2.))
                         .children(keyed_notice_dates(later_dates).map(|(date, key)| {
                             let prefix = crate::clock::day(&date.day).map(format::short_day);
-                            week_notice_date(self, date, format!("week-later-{key}"), prefix.as_deref(), clock, cx)
+                            week_notice_date(
+                                self,
+                                date,
+                                format!("week-later-{key}"),
+                                prefix.as_deref(),
+                                clock,
+                                cx,
+                            )
                         })),
                 )
             })
-            .section("week-note", footnote(data.footnote(self.tasks.is_some(), self.calendar, self.week_all_deadlines), palette))
+            .section(
+                "week-note",
+                footnote(
+                    "공지에서 찾은 날짜는 틀릴 수 있으니 원문에서 확인하세요.",
+                    palette,
+                ),
+            )
     }
 
     fn week_entry(
@@ -713,53 +883,6 @@ impl Today {
                 TodayEvent::CalendarDay(day.to_string()),
                 None,
             ),
-            DayEntry::Notice(item) => (
-                format!("week-{}", item.id),
-                EntryRow {
-                    kind: EntryKind::Published(
-                        theme::palette(cx).family_color(self.family(&item.source_id)),
-                    ),
-                    mark: None,
-                    title: &item.title,
-                    meta: item.source_name.clone(),
-                    unread: !item.is_read,
-                },
-                TodayEvent::Open(item.id),
-                Some(Subject::Notice(item.id)),
-            ),
-            DayEntry::More(count) => {
-                let palette = theme::palette(cx);
-                let label = format!("외 {count}개 · 받은 소식에서 모두 보기");
-                let note = states::footnote_style(palette)
-                    .pl(px(17.))
-                    .pr(px(6.))
-                    .pt(px(2.))
-                    .pb_1();
-                let note = if nav::shown(Page::Inbox, &self.enabled, 0) {
-                    note.h_flex()
-                        .child(
-                            Button::new(SharedString::from(label.clone()))
-                                .link()
-                                .max_w_full()
-                                .accessibility_label(label.clone())
-                                .child(
-                                    div()
-                                        .min_w_0()
-                                        .whitespace_normal()
-                                        .text_size(px(11.))
-                                        .line_height(relative(1.6))
-                                        .child(label),
-                                )
-                                .on_click(cx.listener(|_, _: &ClickEvent, _, cx| {
-                                    cx.emit(TodayEvent::Inbox);
-                                })),
-                        )
-                        .into_any_element()
-                } else {
-                    a11y::text_node(note.text_color(palette.secondary), label).into_any_element()
-                };
-                return a11y::reveal("week-more", note);
-            }
             DayEntry::Date(date, key) => {
                 // A ranged date shows on each of its days.
                 let id = format!("week-{day}-{key}");
@@ -864,11 +987,28 @@ impl Today {
             })
             .child(day.day().to_string());
         if let Some(link) = link {
+            let group = SharedString::from(format!("week-day-link-{day}"));
             let link = Button::new("day-link")
-                .link()
+                .ghost()
+                .role(Role::Link)
                 .small()
-                .accessibility_label(format!("{label} {}", day.day()))
-                .child(div().h_flex().gap_1().child(weekday).child(number))
+                .group(group.clone())
+                .accessibility_label(format!(
+                    "{label} {}{}",
+                    day.day(),
+                    if empty { ", 일정 없음" } else { "" }
+                ))
+                .child(
+                    div()
+                        .v_flex()
+                        .child(div().h_flex().gap_1().child(weekday).child(number))
+                        .child(
+                            div()
+                                .h(px(1.))
+                                .bg(palette.secondary)
+                                .hover_opacity(group, 0., 1.),
+                        ),
+                )
                 .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
                     cx.emit(TodayEvent::Link(link.clone()));
                 }));

@@ -38,6 +38,48 @@ fn day_names(window: &mut Window) -> Vec<String> {
 }
 
 #[gpui_kit::test]
+async fn today_agenda_precedes_the_week_and_shows_only_open_work(cx: &mut TestAppContext) {
+    let held = hold_today();
+    let day = held.date;
+    let seed = |store: &Store, board: &str| {
+        seed_todo(store, "오늘 제출", day, false)?;
+        seed_todo(store, "끝낸 할 일", day, true)?;
+        dated_notice(
+            store,
+            board,
+            1,
+            "오늘 마감 공지",
+            day - 1.days(),
+            &format!("신청 마감: {}까지", written_day(day)),
+            true,
+        )?;
+        Ok(())
+    };
+    let harness = Harness::open(
+        cx,
+        Start {
+            extensions: &[extensions::WEEK, extensions::CALENDAR, extensions::NOTICES],
+            seed: Some(&seed),
+            ..Start::default()
+        },
+    )
+    .await;
+    ready(&harness, cx).await;
+    harness.read(cx, |window, _| {
+        let agenda = window.within("today-agenda");
+        assert!(agenda.try_find_by_label("할 일 오늘 제출").is_some());
+        assert!(agenda.try_find_by_label("마감 오늘 마감 공지").is_some());
+        assert!(agenda.try_find_by_label("할 일 끝낸 할 일").is_none());
+        assert!(
+            window.find("today-agenda-heading").bounds().top()
+                < window.find("week-heading").bounds().top()
+        );
+        assert!(window.try_find(format!("week-day-{day}")).is_none());
+    });
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
 async fn the_week_keeps_an_ongoing_notice_span_and_links_back_to_its_reader(
     cx: &mut TestAppContext,
 ) {
@@ -71,15 +113,13 @@ async fn the_week_keeps_an_ongoing_notice_span_and_links_back_to_its_reader(
     .await;
     ready(&harness, cx).await;
     harness.read(cx, |window, cx| {
-        let first = buttons_on(window, day);
-        assert_eq!(first.len(), 1);
-        assert_eq!(first[0].label(), Some(IN_PROGRESS));
+        assert!(window.try_find(format!("week-day-{day}")).is_none());
         let second = buttons_on(window, day + 1.days());
         assert_eq!(second.len(), 1);
         assert_eq!(second[0].label(), Some(IN_PROGRESS));
         assert!(second[0].description().unwrap().contains("오후 5:00"));
         assert!(buttons_on(window, day + 2.days()).is_empty());
-        click_on(window, &first[0], cx);
+        click_on(window, &second[0], cx);
     });
     harness
         .until(cx, |window, _| {
@@ -92,7 +132,7 @@ async fn the_week_keeps_an_ongoing_notice_span_and_links_back_to_its_reader(
     harness
         .until(cx, |window, _| {
             window.try_find("reader-title").is_none()
-                && buttons_on(window, day)
+                && buttons_on(window, day + 1.days())
                     .into_iter()
                     .any(|row| row.label() == Some(IN_PROGRESS) && focused(row))
         })
@@ -142,27 +182,13 @@ async fn the_week_lists_seven_days_and_puts_future_notice_dates_in_later(cx: &mu
     )
     .await;
     ready(&harness, cx).await;
-    let ordinary = harness.read(cx, |window, _| {
+    harness.read(cx, |window, _| {
         let names = day_names(window);
         assert_eq!(names.len(), 7);
-        assert!(names[0].contains("오늘"));
-        assert!(names[1..].iter().all(|name| !name.contains("오늘")));
-        let rows = buttons_on(window, day);
-        assert_eq!(rows.len(), 5);
-        assert!(rows
-            .iter()
-            .all(|row| row.label().unwrap().starts_with("오늘 소식")));
-        assert_eq!(
-            window
-                .find_by_label("외 2개 · 받은 소식에서 모두 보기")
-                .role(),
-            Some(Role::Link)
-        );
-        assert!(has_entry(window, day + 4.days(), "예약 게시 공지"));
-        let last = buttons_on(window, day + 6.days());
-        assert_eq!(last.len(), 1);
-        assert_eq!(last[0].label(), Some("마감 이번 주 공지"));
-        assert!(last[0].description().unwrap().contains("원문 확인"));
+        assert!(names.iter().all(|name| !name.contains("오늘")));
+        assert!(window.try_find(format!("week-day-{day}")).is_none());
+        assert!(!shown(window, "예약 게시 공지"));
+        assert!(has_entry(window, day + 6.days(), "마감 이번 주 공지"));
         assert_eq!(
             window.find("week-later-heading").label(),
             Some("이후 공지 날짜")
@@ -172,26 +198,7 @@ async fn the_week_lists_seven_days_and_puts_future_notice_dates_in_later(cx: &mu
             .find_all_by_role(Role::Button);
         assert_eq!(later.len(), 1);
         assert!(later[0].label().unwrap().ends_with("마감 다음 주 공지"));
-        rows[3].label().unwrap().to_owned()
     });
-    // An ordinary publication row opens its reader and takes focus back.
-    harness.read(cx, |window, cx| click_in(window, "page", &ordinary, cx));
-    harness
-        .until(cx, |window, _| {
-            window
-                .try_find("reader-title")
-                .is_some_and(|node| node.label() == Some(ordinary.as_str()))
-        })
-        .await;
-    harness.press(cx, "escape");
-    harness
-        .until(cx, |window, _| {
-            window.try_find("reader-title").is_none()
-                && buttons_on(window, day)
-                    .into_iter()
-                    .any(|row| row.label() == Some(ordinary.as_str()) && focused(row))
-        })
-        .await;
     harness.read(cx, |window, cx| {
         let later = window
             .within("week-later-dates")
@@ -342,6 +349,90 @@ async fn a_populated_today_omits_the_first_run_guide(cx: &mut TestAppContext) {
     harness.finish(cx).await;
 }
 
+#[gpui_kit::test]
+async fn today_without_sources_offers_to_turn_them_on(cx: &mut TestAppContext) {
+    let harness = Harness::open(
+        cx,
+        Start {
+            extensions: &[extensions::RECOMMENDATIONS],
+            notices: &["받지 않는 공지"],
+            ..Start::default()
+        },
+    )
+    .await;
+    harness
+        .until(cx, |window, _| {
+            window.find_all_by_role(Role::Label).iter().any(|node| {
+                node.value() == Some("공지를 받으려면 서강대학교 공지나 사이버캠퍼스를 켜세요.")
+            })
+        })
+        .await;
+    harness.read(cx, |window, _| {
+        assert!(!window
+            .find_all_by_role(Role::Label)
+            .iter()
+            .any(|node| node.value() == Some("구독한 게시판이 없습니다.")));
+        assert_eq!(
+            window
+                .within("page")
+                .find_by_label("확장 기능 설정 열기")
+                .role(),
+            Some(Role::Button)
+        );
+    });
+    harness.settle_motion(cx);
+    harness.read(cx, |window, cx| {
+        click_in(window, "page", "확장 기능 설정 열기", cx)
+    });
+    harness
+        .until(cx, |window, _| {
+            window
+                .try_find("settings-pane-title")
+                .is_some_and(|node| node.label() == Some("확장 기능"))
+        })
+        .await;
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
+async fn a_today_without_a_page_feature_offers_extension_settings(cx: &mut TestAppContext) {
+    let harness = Harness::open(
+        cx,
+        Start {
+            notices: &["저장된 공지"],
+            ..Start::default()
+        },
+    )
+    .await;
+    harness
+        .until(cx, |window, _| {
+            shown(window, "오늘을 채울 확장 기능을 켜 보세요")
+        })
+        .await;
+    harness.read(cx, |window, _| {
+        assert!(window.try_find("today-first-run").is_none());
+        assert_eq!(
+            window
+                .within("page")
+                .find_by_label("확장 기능 설정 열기")
+                .role(),
+            Some(Role::Button)
+        );
+    });
+    harness.settle_motion(cx);
+    harness.read(cx, |window, cx| {
+        click_in(window, "page", "확장 기능 설정 열기", cx)
+    });
+    harness
+        .until(cx, |window, _| {
+            window
+                .try_find("settings-pane-title")
+                .is_some_and(|node| node.label() == Some("확장 기능"))
+        })
+        .await;
+    harness.finish(cx).await;
+}
+
 #[cfg(target_os = "macos")]
 #[gpui_kit::test]
 async fn the_week_rolls_over_at_local_midnight(cx: &mut TestAppContext) {
@@ -368,8 +459,8 @@ async fn the_week_rolls_over_at_local_midnight(cx: &mut TestAppContext) {
     .await;
     ready(&harness, cx).await;
     harness.read(cx, |window, _| {
-        assert!(has_entry(window, day, "어제의 공지"));
-        assert!(day_names(window)[0].contains("오늘"));
+        assert!(!shown(window, "어제의 공지"));
+        assert!(day_names(window)[0].contains("25일"));
     });
     let tomorrow = day + 1.days();
     clock.set(local(tomorrow, 0, 1));
@@ -379,15 +470,15 @@ async fn the_week_rolls_over_at_local_midnight(cx: &mut TestAppContext) {
             window.try_find("week-loading").is_none()
                 && day_names(window)
                     .first()
-                    .is_some_and(|name| name.contains("25일"))
+                    .is_some_and(|name| name.contains("26일"))
         })
         .await;
     harness.read(cx, |window, _| {
         let names = day_names(window);
         assert_eq!(names.len(), 7);
-        assert!(names[0].contains("오늘"));
-        assert!(names[6].contains("31일"));
-        assert!(names[1..].iter().all(|name| !name.contains("오늘")));
+        assert!(names[0].contains("26일"));
+        assert!(names[6].contains("1일"));
+        assert!(names.iter().all(|name| !name.contains("오늘")));
         assert!(!shown(window, "어제의 공지"));
     });
     harness.finish(cx).await;
@@ -425,7 +516,10 @@ fn week_alert(window: &mut Window) -> bool {
 /// name.
 fn free_days(window: &mut Window) -> usize {
     let page = window.within("page");
-    page.find_all("empty-day").len()
+    page.find_all_by_role(Role::Link)
+        .iter()
+        .filter(|node| node.label().is_some_and(|name| name.ends_with("일정 없음")))
+        .count()
         + page
             .find_all("day-label")
             .iter()
@@ -469,9 +563,10 @@ async fn a_failed_todo_read_never_reads_as_a_free_day_and_retries(cx: &mut TestA
         .await;
     harness.read(cx, |window, _| {
         assert!(window
-            .within(format!("week-day-{day}"))
-            .try_find("empty-day")
-            .is_some());
+            .within(format!("week-day-{}", day + 2.days()))
+            .find_all_by_role(Role::Link)
+            .iter()
+            .any(|node| node.label().is_some_and(|name| name.ends_with("일정 없음"))));
     });
     harness.finish(cx).await;
 }
