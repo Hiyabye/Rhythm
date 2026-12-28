@@ -133,6 +133,41 @@ impl Archive<'_> {
         .map_err(|_| "공지 목록을 불러오지 못했습니다.")?
     }
 
+    /// Reads one reader navigation page, keeping notices opened during this
+    /// unread-only session in its original candidate set.
+    pub async fn reader_page(
+        &self,
+        query: ArchiveQuery,
+        ranked: bool,
+        visited: Vec<i64>,
+    ) -> Result<ArchivePage, String> {
+        let app = self.0;
+        let _lease = app.operation_gate.shared().await?;
+        crate::storage::search_terms(&query.query)?;
+        let semantic = if ranked {
+            app.classifier
+                .query_vector(&app.store, &app.models, &app.data_root, &query.query)
+                .await
+        } else {
+            None
+        };
+        let store = app.store.clone();
+        tokio::task::spawn_blocking(move || {
+            with_store(&store, |s| {
+                s.archive_reader_page(
+                    &query,
+                    semantic
+                        .as_ref()
+                        .map(|(model, vector)| (model.as_str(), vector.as_slice())),
+                    &visited,
+                    ranked,
+                )
+            })
+        })
+        .await
+        .map_err(|_| "공지 목록을 불러오지 못했습니다.")?
+    }
+
     pub async fn document(
         &self,
         id: i64,

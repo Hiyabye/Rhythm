@@ -400,6 +400,8 @@ impl MainWindow {
         // The setup flow moves focus to its own step headings.
         self.focus_to = None;
         self.reader_return = None;
+        self.reader_generation += 1;
+        self.reader_sequence = None;
         self.reader = None;
         self.list = None;
         self.today = None;

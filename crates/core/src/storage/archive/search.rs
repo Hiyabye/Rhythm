@@ -94,7 +94,11 @@ fn id_list(ids: &[i64]) -> String {
 
 impl Store {
     /// Source, category and state filters; text conditions are added separately.
-    fn archive_filters(&self, query: &ArchiveQuery) -> Result<(Vec<String>, Vec<Value>), String> {
+    fn archive_filters_with(
+        &self,
+        query: &ArchiveQuery,
+        visited: &[i64],
+    ) -> Result<(Vec<String>, Vec<Value>), String> {
         let mut filters = vec![trash_scope(query)];
         let mut values: Vec<Value> = Vec::new();
         match (&query.source_id, &query.group_id) {
@@ -152,13 +156,24 @@ impl Store {
             filters.push("COALESCE(u.saved,0)=1".into());
         }
         if query.unread_only {
-            filters.push("COALESCE(u.is_read,0)=0".into());
+            filters.push(if visited.is_empty() {
+                "COALESCE(u.is_read,0)=0".into()
+            } else {
+                format!(
+                    "(COALESCE(u.is_read,0)=0 OR d.id IN ({}))",
+                    id_list(visited)
+                )
+            });
         }
         if query.subscribed_only {
             filters.push("d.source_id IN (SELECT id FROM sources WHERE subscribed=1)".into());
         }
         Ok((filters, values))
     }
+    fn archive_filters(&self, query: &ArchiveQuery) -> Result<(Vec<String>, Vec<Value>), String> {
+        self.archive_filters_with(query, &[])
+    }
+
     /// Marks the chosen notices or every match as read in one transaction.
     /// Returns only rows whose state changed, for undo.
     pub fn mark_read_batch(
@@ -179,7 +194,7 @@ impl Store {
         push_text_filters(&terms, &mut filters, &mut values);
         let semantic_ids = if ids.is_none() && !terms.is_empty() {
             match semantic {
-                Some((model, vector)) => self.semantic_ids(query, model, vector)?,
+                Some((model, vector)) => self.semantic_ids(query, model, vector, &[])?,
                 None => Vec::new(),
             }
         } else {
@@ -238,8 +253,16 @@ impl Store {
     }
 
     pub fn archive_query(&self, query: &ArchiveQuery) -> Result<ArchivePage, String> {
+        self.archive_query_with(query, &[])
+    }
+
+    fn archive_query_with(
+        &self,
+        query: &ArchiveQuery,
+        visited: &[i64],
+    ) -> Result<ArchivePage, String> {
         let terms = search_terms(&query.query)?;
-        let (mut filters, mut values) = self.archive_filters(query)?;
+        let (mut filters, mut values) = self.archive_filters_with(query, visited)?;
         push_text_filters(&terms, &mut filters, &mut values);
         let condition = filters.join(" AND ");
         let total: u64 = self
@@ -415,6 +438,7 @@ impl Store {
         query: &ArchiveQuery,
         terms: &[&str],
         extra: &str,
+        visited: &[i64],
     ) -> Result<(String, Vec<Value>, String, Vec<Value>), String> {
         let mut from = ITEM_FROM.to_string();
         let mut values = Vec::new();
@@ -423,7 +447,7 @@ impl Store {
             from.push_str(" JOIN (SELECT rowid AS fts_id,bm25(documents_fts) AS fts_rank FROM documents_fts WHERE documents_fts MATCH ?) f ON f.fts_id=d.id");
             values.push(expression.clone().into());
         }
-        let (mut filters, filter_values) = self.archive_filters(query)?;
+        let (mut filters, filter_values) = self.archive_filters_with(query, visited)?;
         values.extend(filter_values);
         push_like_filters(terms, &mut filters, &mut values);
         filters.push(extra.to_owned());
@@ -454,9 +478,10 @@ impl Store {
         extra: &str,
         limit: usize,
         offset: usize,
+        visited: &[i64],
     ) -> Result<Vec<i64>, String> {
         let (source, mut values, order, order_values) =
-            self.ranked_text_sql(query, terms, extra)?;
+            self.ranked_text_sql(query, terms, extra, visited)?;
         values.extend(order_values);
         values.push((limit as i64).into());
         values.push((offset as i64).into());
@@ -482,11 +507,12 @@ impl Store {
         query: &ArchiveQuery,
         model_sha256: &str,
         vector: &[f32],
+        visited: &[i64],
     ) -> Result<Vec<i64>, String> {
         if !is_sha256_hex(model_sha256) {
             return Err("검색 모델 식별자가 올바르지 않습니다.".into());
         }
-        let (filters, filter_values) = self.archive_filters(query)?;
+        let (filters, filter_values) = self.archive_filters_with(query, visited)?;
         let mut values: Vec<Value> =
             vec![FEED_MODEL.to_owned().into(), model_sha256.to_owned().into()];
         values.extend(filter_values);
@@ -541,13 +567,36 @@ impl Store {
         query: &ArchiveQuery,
         semantic: Option<(&str, &[f32])>,
     ) -> Result<ArchivePage, String> {
+        self.archive_ranked_query_with(query, semantic, &[])
+    }
+
+    pub fn archive_reader_page(
+        &self,
+        query: &ArchiveQuery,
+        semantic: Option<(&str, &[f32])>,
+        visited: &[i64],
+        ranked: bool,
+    ) -> Result<ArchivePage, String> {
+        if ranked {
+            self.archive_ranked_query_with(query, semantic, visited)
+        } else {
+            self.archive_query_with(query, visited)
+        }
+    }
+
+    fn archive_ranked_query_with(
+        &self,
+        query: &ArchiveQuery,
+        semantic: Option<(&str, &[f32])>,
+        visited: &[i64],
+    ) -> Result<ArchivePage, String> {
         let terms = search_terms(&query.query)?;
         if terms.is_empty() {
-            return self.archive_query(query);
+            return self.archive_query_with(query, visited);
         }
-        let text_head = self.ranked_text_ids(query, &terms, "1=1", RANKED_TEXT_HEAD, 0)?;
+        let text_head = self.ranked_text_ids(query, &terms, "1=1", RANKED_TEXT_HEAD, 0, visited)?;
         let text_total: u64 = {
-            let (source, values, _, _) = self.ranked_text_sql(query, &terms, "1=1")?;
+            let (source, values, _, _) = self.ranked_text_sql(query, &terms, "1=1", visited)?;
             self.connection
                 .query_row(
                     &format!("SELECT COUNT(*) FROM {source}"),
@@ -557,7 +606,9 @@ impl Store {
                 .map_err(|e| e.to_string())? as u64
         };
         let semantic_hits = match semantic {
-            Some((model_sha256, vector)) => self.semantic_ids(query, model_sha256, vector)?,
+            Some((model_sha256, vector)) => {
+                self.semantic_ids(query, model_sha256, vector, visited)?
+            }
             None => Vec::new(),
         };
         let semantic_text = if semantic_hits.is_empty() {
@@ -569,6 +620,7 @@ impl Store {
                 &format!("d.id IN ({})", id_list(&semantic_hits)),
                 semantic_hits.len(),
                 0,
+                visited,
             )?
         };
         let mut fused = std::collections::HashMap::<i64, f64>::new();
@@ -601,6 +653,7 @@ impl Store {
                 &format!("d.id NOT IN ({})", id_list(&head)),
                 limit - ids.len(),
                 offset + ids.len() - head.len(),
+                visited,
             )?);
         }
         let mut items = if ids.is_empty() {

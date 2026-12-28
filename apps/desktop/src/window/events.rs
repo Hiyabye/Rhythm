@@ -169,6 +169,8 @@ impl MainWindow {
                     self.focus_to = Some(PageFocus::Main);
                 }
                 self.page = page;
+                self.reader_generation += 1;
+                self.reader_sequence = None;
                 self.reader = None;
                 self.reader_return = None;
             }

@@ -70,6 +70,7 @@ pub(crate) enum ReaderEvent {
     Calendar(TodoPrefill),
     Link(Link),
     Settings,
+    Navigate(i32),
 }
 
 impl EventEmitter<ReaderEvent> for NoticeReader {}
@@ -158,6 +159,7 @@ pub(crate) struct NoticeReader {
     /// The resource whose 다시 내려받기 job is running. One job runs at a
     /// time, so every row's button waits, but only this row says so.
     retrying: Option<i64>,
+    navigation: Option<(bool, bool, bool)>,
     /// A write of the header's controls is running; they wait for it.
     busy: bool,
     /// 관심 있어요 (`interested`) or 관심 없어요 (`not_interested`).
@@ -241,6 +243,7 @@ impl NoticeReader {
             revised: false,
             retrying: None,
             busy: false,
+            navigation: None,
             interest: None,
             interest_writes: 0,
             interest_pending: false,
@@ -295,6 +298,17 @@ impl NoticeReader {
             self.load_similar(cx);
         }
         self.request_missing(cx);
+        cx.notify();
+    }
+
+    pub(crate) fn set_navigation(
+        &mut self,
+        previous: bool,
+        next: bool,
+        pending: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.navigation = Some((previous, next, pending));
         cx.notify();
     }
 

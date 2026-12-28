@@ -236,6 +236,8 @@ The page header is the view title (26 px) alone, followed on 검색, 기회, 과
 
 A page change scrolls the page column to the top and focuses it. Each list starts without filters, drops answers older than the newest request and returns visible focus to the opened row on reader close, or to the list heading if that row disappeared. A page past the last after a state change shows the last page instead, including after late automatic read writes.
 
+The notice and mail readers offer 이전 and 다음 controls when opened from a list. They follow its visible order and load adjacent pages as needed; returning to the list focuses the last opened row when it is still present. A notice opened elsewhere has no list navigation.
+
 
 ### Words
 

@@ -588,7 +588,49 @@ impl MailPage {
             .id("mail-reader")
             .v_flex()
             .gap(px(14.))
-            .child(back)
+            .child(
+                div()
+                    .h_flex()
+                    .flex_wrap()
+                    .justify_between()
+                    .items_center()
+                    .gap(px(10.))
+                    .child(back)
+                    .when_some(
+                        self.reader_navigation(),
+                        |reader, (previous, next, busy)| {
+                            reader.child(
+                                div()
+                                    .h_flex()
+                                    .gap(px(10.))
+                                    .child(
+                                        Button::new("mail-previous")
+                                            .small()
+                                            .outline()
+                                            .label("이전 메일")
+                                            .disabled(!previous || busy)
+                                            .on_click(cx.listener(
+                                                |this, _: &ClickEvent, _, cx| {
+                                                    this.navigate_message(-1, cx)
+                                                },
+                                            )),
+                                    )
+                                    .child(
+                                        Button::new("mail-next")
+                                            .small()
+                                            .outline()
+                                            .label("다음 메일")
+                                            .disabled(!next || busy)
+                                            .on_click(cx.listener(
+                                                |this, _: &ClickEvent, _, cx| {
+                                                    this.navigate_message(1, cx)
+                                                },
+                                            )),
+                                    ),
+                            )
+                        },
+                    ),
+            )
             .child(
                 states::READER_TITLE
                     .apply(div())

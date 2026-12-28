@@ -28,6 +28,8 @@ impl MainWindow {
         opener: a11y::Opener,
         cx: &mut Context<Self>,
     ) {
+        self.reader_generation += 1;
+        self.reader_sequence = None;
         let enabled = self.enabled();
         let clock = self.clock();
         let scroll = self.scroll.clone();
@@ -65,6 +67,7 @@ impl MainWindow {
             ReaderEvent::Calendar(prefill) => this.open_calendar_prefill(prefill, cx),
             ReaderEvent::Link(link) => this.open_link(link, cx),
             ReaderEvent::Settings => this.open_settings(Pane::Extensions, cx),
+            ReaderEvent::Navigate(direction) => this.navigate_reader(*direction, cx),
         });
         self.reader = Some((reader, subscription));
         self.reader_return = Some((opener, id));
@@ -80,10 +83,154 @@ impl MainWindow {
         self.scroll.set_offset(point(px(0.), px(0.)));
     }
 
+    fn sync_reader_navigation(&mut self, cx: &mut Context<Self>) {
+        let Some(sequence) = &self.reader_sequence else {
+            return;
+        };
+        let Some((_, current)) = self.reader_return else {
+            return;
+        };
+        let Some(index) = sequence.rows.iter().position(|id| *id == current) else {
+            return;
+        };
+        let previous = index > 0 || sequence.offset > 0;
+        let next = index + 1 < sequence.rows.len()
+            || u64::from(sequence.offset) + u64::from(archive::PAGE_SIZE) < sequence.total;
+        if let Some((reader, _)) = &self.reader {
+            reader.update(cx, |reader, cx| {
+                reader.set_navigation(previous, next, sequence.pending, cx)
+            });
+        }
+    }
+
+    fn navigate_reader(&mut self, direction: i32, cx: &mut Context<Self>) {
+        let Some((_, current)) = self.reader_return else {
+            return;
+        };
+        let Some(sequence) = &mut self.reader_sequence else {
+            return;
+        };
+        if sequence.pending {
+            return;
+        }
+        let Some(index) = sequence.rows.iter().position(|id| *id == current) else {
+            return;
+        };
+        let adjacent = if direction < 0 {
+            index
+                .checked_sub(1)
+                .and_then(|i| sequence.rows.get(i))
+                .copied()
+        } else {
+            sequence.rows.get(index + 1).copied()
+        };
+        if let Some(id) = adjacent {
+            self.open_reader_neighbor(id, cx);
+            return;
+        }
+        let offset = if direction < 0 {
+            sequence.offset.checked_sub(archive::PAGE_SIZE)
+        } else if u64::from(sequence.offset) + u64::from(archive::PAGE_SIZE) < sequence.total {
+            sequence.offset.checked_add(archive::PAGE_SIZE)
+        } else {
+            None
+        };
+        let Some(offset) = offset else {
+            return;
+        };
+        sequence.pending = true;
+        let mut query = sequence.query.clone();
+        query.offset = offset;
+        let (ranked, ai, visited) = (
+            sequence.ranked,
+            sequence.ai,
+            sequence.visited.iter().copied().collect::<Vec<_>>(),
+        );
+        let generation = self.reader_generation;
+        let task = cx
+            .global::<crate::backend::Backend>()
+            .run(move |app| async move {
+                let page = app.archive().reader_page(query, ranked, visited).await?;
+                let ids = page.items.iter().map(|item| item.id).collect::<Vec<_>>();
+                let duplicates = if ai && !ids.is_empty() {
+                    app.ai().duplicate_notices(&ids).await.unwrap_or_default()
+                } else {
+                    Vec::new()
+                };
+                Ok((page, duplicates))
+            });
+        self.sync_reader_navigation(cx);
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            let _ = this.update(cx, |this, cx| {
+                if this.reader_generation != generation {
+                    return;
+                }
+                let Some(sequence) = &mut this.reader_sequence else {
+                    return;
+                };
+                sequence.pending = false;
+                match result {
+                    Ok((page, duplicates)) => {
+                        let ids = page.items.iter().map(|item| item.id).collect::<Vec<_>>();
+                        let rows = sequence.rows_for(&ids, &duplicates);
+                        if let Some(id) = if direction < 0 {
+                            rows.last()
+                        } else {
+                            rows.first()
+                        }
+                        .copied()
+                        {
+                            sequence.rows = rows;
+                            sequence.offset = offset;
+                            sequence.total = page.total;
+                            this.open_reader_neighbor(id, cx);
+                            return;
+                        }
+                        if direction > 0 {
+                            sequence.total = u64::from(offset);
+                        } else {
+                            sequence.offset = 0;
+                        }
+                    }
+                    Err(error) => {
+                        this.context_error = Some(crate::reader::archive_error(&error).into());
+                    }
+                }
+                this.sync_reader_navigation(cx);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn open_reader_neighbor(&mut self, id: i64, cx: &mut Context<Self>) {
+        let Some(mut sequence) = self.reader_sequence.take() else {
+            return;
+        };
+        if sequence.query.unread_only {
+            sequence.visited.insert(id);
+        }
+        self.open_reader(id, None, a11y::Opener::default(), cx);
+        self.reader_sequence = Some(sequence);
+        self.sync_reader_navigation(cx);
+    }
+
     /// Closes the reader (목록으로 돌아가기, Escape, ⌘[): focus returns to
     /// what opened it and the page to where it was scrolled.
     pub(super) fn close_reader(&mut self, cx: &mut Context<Self>) {
         self.set_notice(None);
+        self.reader_generation += 1;
+        if let Some(sequence) = self.reader_sequence.take() {
+            if sequence.offset != sequence.origin {
+                if let Some((list, _)) = &self.list {
+                    if let Some((_, id)) = self.reader_return {
+                        list.update(cx, |list, _| list.return_to_page(sequence.offset, id));
+                    }
+                }
+                self.page_offset = Some(point(px(0.), px(0.)));
+            }
+        }
         self.reader = None;
         self.route = None;
         self.focus_to = Some(match self.reader_return.take() {
@@ -176,7 +323,13 @@ impl MainWindow {
         let subscription =
             cx.subscribe_in(&list, window, |this, _, event, window, cx| match event {
                 ListEvent::Open(id) => {
+                    let sequence = this
+                        .list
+                        .as_ref()
+                        .and_then(|(list, _)| list.read(cx).reader_sequence(*id));
                     this.open_row(*id, a11y::Opener::record(window, cx), cx);
+                    this.reader_sequence = sequence;
+                    this.sync_reader_navigation(cx);
                 }
                 ListEvent::Link(link) => this.open_link(link, cx),
                 ListEvent::Done(message, ids) => {
@@ -477,6 +630,8 @@ impl MainWindow {
         self.scope = scope;
         self.scope_category = category;
         self.route = None;
+        self.reader_generation += 1;
+        self.reader_sequence = None;
         self.reader = None;
         self.list = None;
         self.page_offset = None;
@@ -589,6 +744,8 @@ impl MainWindow {
             self.page = Page::Today;
             self.scope.clear();
             self.scope_category.clear();
+            self.reader_generation += 1;
+            self.reader_sequence = None;
             self.reader = None;
             self.reader_return = None;
             self.focus_to = Some(PageFocus::Main);

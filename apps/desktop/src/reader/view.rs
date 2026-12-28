@@ -1067,12 +1067,57 @@ impl Render for NoticeReader {
             .w_full()
             .child(a11y::reveal(
                 "reader-back-unit",
-                states::reader_back(
-                    Button::new("reader-back"),
-                    cx.listener(|_, _: &ClickEvent, _, cx| cx.emit(ReaderEvent::Close)),
-                    palette,
-                )
-                .mb(px(10.)),
+                div()
+                    .h_flex()
+                    .flex_wrap()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(10.))
+                    .mb(px(10.))
+                    .child(states::reader_back(
+                        Button::new("reader-back"),
+                        cx.listener(|_, _: &ClickEvent, _, cx| cx.emit(ReaderEvent::Close)),
+                        palette,
+                    ))
+                    .when_some(self.navigation, |row, (previous, next, pending)| {
+                        row.child(
+                            div()
+                                .h_flex()
+                                .gap(px(10.))
+                                .child(
+                                    Button::new("reader-previous")
+                                        .small()
+                                        .outline()
+                                        .label("이전 공지")
+                                        .disabled(
+                                            !previous
+                                                || pending
+                                                || self.busy
+                                                || self.loading
+                                                || self.retrying.is_some(),
+                                        )
+                                        .on_click(cx.listener(|_, _: &ClickEvent, _, cx| {
+                                            cx.emit(ReaderEvent::Navigate(-1))
+                                        })),
+                                )
+                                .child(
+                                    Button::new("reader-next")
+                                        .small()
+                                        .outline()
+                                        .label("다음 공지")
+                                        .disabled(
+                                            !next
+                                                || pending
+                                                || self.busy
+                                                || self.loading
+                                                || self.retrying.is_some(),
+                                        )
+                                        .on_click(cx.listener(|_, _: &ClickEvent, _, cx| {
+                                            cx.emit(ReaderEvent::Navigate(1))
+                                        })),
+                                ),
+                        )
+                    }),
             ))
             .when(detail.is_none(), |this| this.children(error.take()))
             .children(
