@@ -49,6 +49,9 @@ pub(crate) enum CalendarEvent {
     Open(i64),
     /// A deadline in the day panel: 과제·마감 reveals its row.
     Tasks(TaskKey),
+    /// The reminder caveat's 알림 켜기: 설정's notifications pane, or the
+    /// extensions hub while its extension is off.
+    Reminders,
 }
 
 impl EventEmitter<CalendarEvent> for Calendar {}
@@ -91,6 +94,9 @@ pub(crate) struct Calendar {
     grid_focus: FocusHandle,
     clock: ClockFormat,
     notices: bool,
+    /// Whether the proactive extension and notifications are both on, so a
+    /// todo reminder can actually be delivered.
+    reminders_on: bool,
     todos: Vec<CalendarTodo>,
     dates: CalendarNoticeDates,
     tasks: Arc<[CybercampusTask]>,
@@ -138,6 +144,7 @@ impl Calendar {
             grid_focus: cx.focus_handle().tab_stop(true),
             clock: ClockFormat::Twelve,
             notices: false,
+            reminders_on: false,
             todos: Vec::new(),
             dates: CalendarNoticeDates {
                 all_deadlines: false,
@@ -213,6 +220,7 @@ impl Calendar {
         active: bool,
         notices: bool,
         clock: ClockFormat,
+        reminders_on: bool,
         cx: &mut Context<Self>,
     ) {
         if self.active != active {
@@ -233,9 +241,10 @@ impl Calendar {
                 }
             }
         }
-        if self.notices != notices || self.clock != clock {
+        if self.notices != notices || self.clock != clock || self.reminders_on != reminders_on {
             self.notices = notices;
             self.clock = clock;
+            self.reminders_on = reminders_on;
             cx.notify();
         }
     }
@@ -388,7 +397,13 @@ impl Calendar {
                 .map(|&(index, state)| (&self.tasks[index], state))
                 .filter(|(task, _)| task_day(task) == Some(&day))
                 .collect(),
-            todos: self.todos.iter().filter(|todo| todo.day == day).collect(),
+            todos: {
+                let mut todos: Vec<_> = self.todos.iter().filter(|todo| todo.day == day).collect();
+                // Finished work goes after what is still open, keeping the
+                // store's time order within each group.
+                todos.sort_by_key(|todo| todo.done);
+                todos
+            },
             events: self
                 .dates
                 .events
@@ -576,25 +591,11 @@ impl Calendar {
     fn set_layer(&mut self, layer: Layer, enabled: bool, cx: &mut Context<Self>) {
         self.write(cx, move |app| async move {
             let calendar = app.calendar();
-            let message = match layer {
-                Layer::AllDeadlines => {
-                    calendar.set_all_deadlines(enabled).await?;
-                    if enabled {
-                        "모든 공지의 마감을 표시합니다."
-                    } else {
-                        "저장한 공지의 날짜만 표시합니다."
-                    }
-                }
-                Layer::Academic => {
-                    calendar.set_academic(enabled).await?;
-                    if enabled {
-                        "학사 일정을 표시합니다."
-                    } else {
-                        "학사 일정을 숨깁니다."
-                    }
-                }
+            match layer {
+                Layer::AllDeadlines => calendar.set_all_deadlines(enabled).await?,
+                Layer::Academic => calendar.set_academic(enabled).await?,
             };
-            Ok(Write::Reload(Some(message)))
+            Ok(Write::Reload(None))
         });
     }
 
@@ -605,15 +606,14 @@ impl Calendar {
         });
     }
 
-    fn remove(&mut self, todo: &CalendarTodo, window: &mut Window, cx: &mut Context<Self>) {
+    fn remove(&mut self, id: i64, title: String, window: &mut Window, cx: &mut Context<Self>) {
         if self.busy() {
             return;
         }
         self.activity = Activity::Writing;
-        let id = todo.id;
         let from = Opener::record(window, cx);
         let confirmed = dialog::confirm_with_error(
-            &format!("'{}' 할 일을 삭제할까요?", todo.title),
+            &format!("'{title}' 할 일을 삭제할까요?"),
             "",
             "삭제",
             dialog::Kind::Destructive,
@@ -628,6 +628,8 @@ impl Calendar {
                     Ok(true) => {
                         // Its row goes, so focus goes to the day's heading.
                         if this.active {
+                            this.close_form();
+                            this.focus_after = Some((from.clone(), None));
                             this.delete_from = Some(from);
                         }
                         this.write(cx, move |app| async move {
@@ -643,6 +645,16 @@ impl Calendar {
         })
         .detach();
         cx.notify();
+    }
+
+    fn remove_from_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((id, title)) = self.form.as_ref().and_then(|form| {
+            form.id
+                .map(|id| (id, form.title.read(cx).value().to_string()))
+        }) else {
+            return;
+        };
+        self.remove(id, title, window, cx);
     }
 
     fn export(&mut self, cx: &mut Context<Self>) {

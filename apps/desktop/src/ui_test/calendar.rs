@@ -114,6 +114,69 @@ async fn a_todo_is_added_on_the_selected_day_with_its_time(cx: &mut TestAppConte
 }
 
 #[gpui_kit::test]
+async fn escape_closes_the_todo_form_and_returns_to_its_opener(cx: &mut TestAppContext) {
+    let harness = calendar(cx, None).await;
+    add_form(&harness, cx).await;
+    harness.read(cx, |window, cx| click_in(window, "page", "제목", cx));
+    harness.press(cx, "escape");
+    harness.settle_motion(cx);
+    harness
+        .until(cx, |window, _| {
+            !shown(window, "제목") && enabled(window, "할 일 추가")
+        })
+        .await;
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
+async fn return_on_the_selected_day_opens_the_add_form(cx: &mut TestAppContext) {
+    let harness = calendar(cx, None).await;
+    let day = today();
+    harness.read(cx, |window, cx| window.click(day.to_string(), cx));
+    harness.press(cx, "enter");
+    harness.until(cx, |window, _| shown(window, "제목")).await;
+    harness.settle_motion(cx);
+    harness.read(cx, |window, cx| click_in(window, "page", "제목", cx));
+    harness.press(cx, "escape");
+    harness.settle_motion(cx);
+    harness.until(cx, |window, _| !shown(window, "제목")).await;
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
+async fn done_todos_list_after_open_ones(cx: &mut TestAppContext) {
+    let day = today();
+    let seed = |store: &Store, _: &str| {
+        let done = store.calendar_create_todo(&TodoInput {
+            title: "끝낸 일".into(),
+            day: day.to_string(),
+            time: Some("09:00".into()),
+            ..TodoInput::default()
+        })?;
+        store.calendar_set_todo_done(done.id, true)?;
+        store.calendar_create_todo(&TodoInput {
+            title: "남은 일".into(),
+            day: day.to_string(),
+            time: Some("17:00".into()),
+            ..TodoInput::default()
+        })?;
+        Ok(())
+    };
+    let harness = calendar(cx, Some(&seed)).await;
+    harness
+        .until(cx, |window, _| {
+            todo(window, "오전 9:00 끝낸 일, 완료함") && todo(window, "오후 5:00 남은 일")
+        })
+        .await;
+    harness.read(cx, |window, _| {
+        let open = window.find_by_label("오후 5:00 남은 일");
+        let done = window.find_by_label("오전 9:00 끝낸 일, 완료함");
+        assert!(open.bounds().origin.y < done.bounds().origin.y);
+    });
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
 async fn a_todo_completes_and_reopens_with_the_checkbox(cx: &mut TestAppContext) {
     let day = today().to_string();
     let harness = calendar(cx, Some(&seed_todo)).await;
@@ -140,7 +203,11 @@ async fn a_todo_completes_and_reopens_with_the_checkbox(cx: &mut TestAppContext)
 #[gpui_kit::test]
 async fn deleting_a_todo_requires_confirmation(cx: &mut TestAppContext) {
     let harness = calendar(cx, Some(&seed_todo)).await;
+    let edit = format!("{TODO} 수정");
     let delete = format!("{TODO} 삭제");
+    harness.until(cx, |window, _| enabled(window, &edit)).await;
+    harness.read(cx, |window, cx| click_in(window, "page", &edit, cx));
+    harness.settle_motion(cx);
     harness
         .until(cx, |window, _| enabled(window, &delete))
         .await;

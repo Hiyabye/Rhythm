@@ -208,7 +208,7 @@ pub(crate) fn notice_date_todo(date: &NoticeDate) -> TodoPrefill {
             document_id: Some(date.document_id),
             ..TodoInput::default()
         },
-        caution: "공지 본문에서 찾은 날짜입니다. 연도나 의미가 틀릴 수 있으니 원문에서 날짜와 시간을 확인한 뒤 저장하세요.",
+        caution: "본문에서 찾은 날짜입니다. 원문에서 날짜와 시간을 확인한 뒤 저장하세요.",
     }
 }
 
@@ -219,7 +219,7 @@ pub(super) fn calendar_event_todo(event: &CalendarEvent) -> TodoPrefill {
             day: event.start_day.clone(),
             ..TodoInput::default()
         },
-        caution: "학사 일정을 옮겨 만든 할 일입니다. 학사 일정이 바뀌어도 이 할 일은 바뀌지 않으니 캘린더에서 확인하세요.",
+        caution: "학사 일정이 바뀌어도 이 할 일은 바뀌지 않습니다.",
     }
 }
 
@@ -298,7 +298,7 @@ pub(crate) fn task_todo(task: &CybercampusTask) -> Option<TodoPrefill> {
             memo: task.course_name.clone(),
             ..TodoInput::default()
         },
-        caution: "사이버캠퍼스 마감을 옮겨 만든 할 일입니다. 마감이 바뀌어도 이 할 일은 바뀌지 않으니 과제·마감에서 확인하세요.",
+        caution: "사이버캠퍼스 마감이 바뀌어도 이 할 일은 바뀌지 않습니다.",
     })
 }
 
@@ -309,7 +309,7 @@ pub(super) fn exported(todos: usize, deadlines: usize) -> String {
         .map(|(count, name)| format!("{name} {count}개"))
         .collect();
     format!(
-        "{}를 내보냈습니다. 내보낸 파일은 Rhythm이 관리하지 않습니다. 일정이 바뀌면 다시 내보내 주세요.",
+        "{}를 내보냈습니다. 바뀐 일정은 다시 내보내야 반영됩니다.",
         parts.join("와 ")
     )
 }
@@ -539,7 +539,7 @@ mod tests {
         assert_eq!(timed.todo.document_id, None);
         assert_eq!(
             timed.caution,
-            "사이버캠퍼스 마감을 옮겨 만든 할 일입니다. 마감이 바뀌어도 이 할 일은 바뀌지 않으니 과제·마감에서 확인하세요."
+            "사이버캠퍼스 마감이 바뀌어도 이 할 일은 바뀌지 않습니다."
         );
         let mut untimed = task("2026-11-28");
         untimed.title = format!(" {} ", "가".repeat(201));
