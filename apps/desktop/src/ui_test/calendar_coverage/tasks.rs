@@ -143,7 +143,7 @@ async fn an_eclass_deadline_prefills_an_unlinked_todo_with_time_and_course(
         assert_eq!(window.find_by_label("분").value(), Some("59분"));
         assert!(value_containing(
             window,
-            "마감이 바뀌어도 이 할 일은 바뀌지 않으니"
+            "사이버캠퍼스 마감이 바뀌어도 이 할 일은 바뀌지 않습니다."
         ));
     });
     // The form grows in before its buttons take clicks.

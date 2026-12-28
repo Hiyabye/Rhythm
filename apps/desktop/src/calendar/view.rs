@@ -16,8 +16,8 @@ use crate::{
     icon::{icon, Name},
     motion::{self, Enter, EnterExt as _, GlideTargetExt as _},
     preview::{Preview, Subject},
-    reader::notice_date_mark,
-    settings::widgets::Hint,
+    reader::{notice_date_kind, notice_date_mark},
+    settings::widgets::{popover, Hint},
     states::{error_line, footnote_style},
     theme::{self, radius, Palette},
 };
@@ -37,7 +37,7 @@ use gpui_kit::{
 use jiff::{civil::Date, ToSpan as _};
 use rhythm_core::storage::calendar::CalendarTodo;
 
-const CELL_LIMIT: usize = 3;
+const CELL_LIMIT: usize = 2;
 
 /// The selection indicator gliding between the days of a month; each month
 /// has its own, so a new month slides in with the selection already on its
@@ -82,6 +82,7 @@ impl Calendar {
                             })),
                     )
                     .child(self.month_button(true, cx))
+                    .child(self.layer_options(cx))
                     .child(
                         Button::new("calendar-export")
                             .small()
@@ -116,39 +117,59 @@ impl Calendar {
             }))
     }
 
-    /// The two layer checkboxes. 모든 공지의 마감 표시 explains itself in its
-    /// ⓘ and, while on, keeps in view that found dates can be wrong (the
-    /// month grid names them without 원문 확인); 학사 일정 표시 shows a line
+    /// The two layer checkboxes in the toolbar's 표시 popover. 모든 공지의
+    /// 마감 표시 explains itself in its ⓘ; 학사 일정 표시 carries the note
     /// only while 서강대학교 공지 is off, when what it shows is no longer
     /// kept current.
-    fn layer_options(&self, cx: &mut Context<Self>) -> impl IntoIterator<Item = a11y::Reveal> {
+    fn layer_options(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = theme::palette(cx);
-        [
-            (
-                Layer::AllDeadlines,
+        let all = div()
+            .h_flex()
+            .min_w_0()
+            .items_center()
+            .gap(px(2.))
+            .child(
+                Checkbox::new("모든 공지의 마감 표시")
+                    .label("모든 공지의 마감 표시")
+                    .checked(self.dates.all_deadlines)
+                    .disabled(self.busy())
+                    .on_click(cx.listener(|this, checked, _, cx| {
+                        this.set_layer(Layer::AllDeadlines, *checked, cx)
+                    })),
+            )
+            .child(Hint::new(
                 "모든 공지의 마감 표시",
-                self.dates.all_deadlines,
-                Some("끄면 저장한 공지의 본문에서 찾은 날짜만, 켜면 모든 공지의 마감도 함께 표시합니다."),
-                self.dates.all_deadlines.then_some("찾은 날짜는 틀릴 수 있으니 원문에서 확인하세요."),
-            ),
-            (
-                Layer::Academic,
-                "학사 일정 표시",
-                self.dates.academic,
-                None,
-                (!self.notices).then_some(
+                "구독한 게시판 공지의 본문에서 찾은 마감도 표시합니다. 찾은 날짜는 틀릴 수 있으니 원문에서 확인하세요.",
+            ));
+        let academic = div()
+            .v_flex()
+            .min_w_0()
+            .gap_1()
+            .child(
+                Checkbox::new("학사 일정 표시")
+                    .label("학사 일정 표시")
+                    .checked(self.dates.academic)
+                    .disabled(self.busy())
+                    .on_click(cx.listener(|this, checked, _, cx| {
+                        this.set_layer(Layer::Academic, *checked, cx)
+                    })),
+            )
+            .when(!self.notices, |row| {
+                row.child(a11y::text_node(
+                    footnote_style(palette),
                     "학사 일정은 서강대학교 공지가 켜져 있을 때 받습니다. 지금 보이는 일정은 마지막으로 받은 것입니다.",
-                ),
-            ),
-        ].map(|(layer, label, checked, hint, note)| {
-            let option = div().h_flex().w_full().min_w_0().flex_wrap().items_center().gap_x_3().gap_y_1()
-                .child(div().h_flex().flex_none().items_center().gap(px(2.))
-                    .child(Checkbox::new(label).label(label).checked(checked).disabled(self.busy())
-                        .on_click(cx.listener(move |this, checked, _, cx| this.set_layer(layer, *checked, cx))))
-                    .children(hint.map(|hint| Hint::new(label, hint))))
-                .children(note.map(|note| a11y::text_node(footnote_style(palette), note)));
-            a11y::reveal(label, option)
-        })
+                ))
+            });
+        popover("calendar-layers", false, palette)
+            .anchor(Anchor::TopRight)
+            .trigger(
+                Button::new("calendar-layers-trigger")
+                    .small()
+                    .outline()
+                    .label("표시")
+                    .disabled(self.busy()),
+            )
+            .child(div().v_flex().gap_2().child(all).child(academic))
     }
 
     fn grid(&self, narrow: bool, cx: &mut Context<Self>) -> a11y::Node {
@@ -239,28 +260,31 @@ impl Calendar {
         let selected = day == self.selected;
         let today = day == self.today;
         let items = self.items(day);
-        let entries = items
+        let entries: Vec<(EntryKind, String, bool)> = items
             .tasks
             .iter()
-            .map(|(task, _)| (EntryKind::Task, &task.title, false))
+            .map(|(task, _)| (EntryKind::Task, task.title.clone(), false))
             .chain(
                 items
                     .todos
                     .iter()
-                    .map(|todo| (EntryKind::Todo, &todo.title, todo.done)),
+                    .map(|todo| (EntryKind::Todo, todo.title.clone(), todo.done)),
             )
             .chain(
                 items
                     .events
                     .iter()
-                    .map(|event| (EntryKind::Academic, &event.title, false)),
+                    .map(|event| (EntryKind::Academic, event.title.clone(), false)),
             )
-            .chain(
-                items
-                    .dates
-                    .iter()
-                    .map(|date| (EntryKind::Notice, &date.title, false)),
-            );
+            .chain(items.dates.iter().map(|date| {
+                let label = if date.label.is_empty() {
+                    notice_date_kind(date).to_owned()
+                } else {
+                    date.label.clone()
+                };
+                (EntryKind::Notice, label, false)
+            }))
+            .collect();
         div()
             .id(SharedString::from(day.to_string()))
             .test_support()
@@ -273,6 +297,19 @@ impl Calendar {
                     .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                         let day = this.selected;
                         let weekday = i64::from(day.weekday().to_sunday_zero_offset());
+                        if matches!(event.keystroke.key.as_str(), "enter" | "return") {
+                            cx.stop_propagation();
+                            window.prevent_default();
+                            // The same key's selection press would close a
+                            // form opened now, so open it after that frame.
+                            let calendar = cx.entity().downgrade();
+                            window.defer(cx, move |window, cx| {
+                                if let Some(calendar) = calendar.upgrade() {
+                                    calendar.update(cx, |this, cx| this.add(window, cx));
+                                }
+                            });
+                            return;
+                        }
                         let next = match event.keystroke.key.as_str() {
                             "left" => day - 1.day(),
                             "right" => day + 1.day(),
@@ -330,18 +367,17 @@ impl Calendar {
                             })
                             .child(day.day().to_string()),
                     )
-                    .children(entries.take(CELL_LIMIT).map(|(kind, label, done)| {
-                        div()
-                            .flex()
-                            .min_w_0()
-                            .items_stretch()
-                            .gap_1()
-                            .child(kind.bar(palette))
-                            .child(
-                                div()
+                    .children(
+                        entries
+                            .into_iter()
+                            .take(CELL_LIMIT)
+                            .map(|(kind, label, done)| {
+                                let text = div()
                                     .min_w_0()
                                     .flex_1()
-                                    .truncate()
+                                    .whitespace_normal()
+                                    .line_clamp(2)
+                                    .text_ellipsis()
                                     .text_size(px(11.))
                                     .line_height(px(16.))
                                     .when(matches!(kind, EntryKind::Notice), |text| {
@@ -350,9 +386,45 @@ impl Calendar {
                                     .when(done, |text| {
                                         text.line_through().text_color(palette.muted)
                                     })
-                                    .child(label.clone()),
-                            )
-                    }))
+                                    .child(label);
+                                let content = if matches!(kind, EntryKind::Todo) {
+                                    div()
+                                        .h_flex()
+                                        .items_start()
+                                        .gap(px(4.))
+                                        .min_w_0()
+                                        .flex_1()
+                                        .child(if done {
+                                            icon(Name::Check)
+                                                .size(px(10.))
+                                                .mt(px(3.))
+                                                .flex_shrink_0()
+                                                .text_color(palette.secondary)
+                                                .into_any_element()
+                                        } else {
+                                            div()
+                                                .size(px(9.))
+                                                .mt(px(4.))
+                                                .flex_shrink_0()
+                                                .rounded_full()
+                                                .border_1()
+                                                .border_color(palette.secondary)
+                                                .into_any_element()
+                                        })
+                                        .child(text)
+                                        .into_any_element()
+                                } else {
+                                    text.into_any_element()
+                                };
+                                div()
+                                    .flex()
+                                    .min_w_0()
+                                    .items_stretch()
+                                    .gap_1()
+                                    .child(kind.bar(palette))
+                                    .child(content)
+                            }),
+                    )
                     .when(items.len() > CELL_LIMIT, |content| {
                         content.child(
                             small(palette, format!("+{}", items.len() - CELL_LIMIT))
@@ -369,7 +441,7 @@ impl Calendar {
         let form = self
             .form
             .as_mut()
-            .map(|form| render_form(form, self.clock, busy, window, cx));
+            .map(|form| render_form(form, self.clock, busy, self.reminders_on, window, cx));
         let editing = self.form.as_ref().and_then(|form| form.id);
         let adding = self.form.is_some() && editing.is_none();
         // The add form grows in under the header and folds away when it
@@ -382,7 +454,7 @@ impl Calendar {
             .closing
             .as_mut()
             .filter(|_| add_form.is_some() && !adding)
-            .map(|closing| render_form(closing, self.clock, busy, window, cx));
+            .map(|closing| render_form(closing, self.clock, busy, self.reminders_on, window, cx));
         let items = self.items(self.selected);
         let disabled = busy || self.form.is_some();
         // Every part is scrolled into view as keyboard focus reaches it.
@@ -589,11 +661,14 @@ impl Calendar {
             ))
             .disabled(self.busy())
             .on_click(cx.listener(move |this, done, _, cx| this.toggle(id, *done, cx)));
-        let title = div()
+        let disabled = self.busy() || self.form.is_some();
+        let edit_focus = self.control(format!("todo-{id}:edit"), cx);
+        let title_body = div()
             .h_flex()
             .flex_wrap()
             .items_start()
             .gap_1()
+            .w_full()
             .text_size(px(12.5))
             .font_weight(FontWeight::MEDIUM)
             .when_some(todo.time.as_deref(), |title, time| {
@@ -609,12 +684,26 @@ impl Calendar {
                     })
                     .child(todo.title.clone()),
             );
-        let disabled = self.busy() || self.form.is_some();
-        let buttons = div()
-            .h_flex()
-            .flex_shrink_0()
-            .gap(px(2.))
-            .when_some(todo.document_id, |buttons, id| {
+        let title = Button::new(("calendar-todo-title", id as u64))
+            .track_focus(&edit_focus)
+            .small()
+            .compact()
+            .ghost()
+            .min_w_0()
+            .w_full()
+            .justify_start()
+            .px(px(2.))
+            .py(px(1.))
+            .accessibility_label(format!("{} 수정", todo.title))
+            .disabled(disabled)
+            .on_click(cx.listener({
+                let todo = todo.clone();
+                move |this, _, window, cx| this.edit(&todo, window, cx)
+            }))
+            .child(title_body);
+        let buttons = div().h_flex().flex_shrink_0().gap(px(2.)).when_some(
+            todo.document_id,
+            |buttons, id| {
                 let focus = self.control(format!("todo-{}:open", todo.id), cx);
                 buttons.child(Preview::new(
                     "todo-open-preview",
@@ -626,25 +715,8 @@ impl Calendar {
                         .disabled(self.form.is_some())
                         .on_click(cx.listener(move |_, _, _, cx| cx.emit(CalendarEvent::Open(id)))),
                 ))
-            })
-            .child(
-                text_button("수정", format!("{} 수정", todo.title))
-                    .track_focus(&self.control(format!("todo-{id}:edit"), cx))
-                    .disabled(disabled)
-                    .on_click(cx.listener({
-                        let todo = todo.clone();
-                        move |this, _, window, cx| this.edit(&todo, window, cx)
-                    })),
-            )
-            .child(
-                text_button("삭제", format!("{} 삭제", todo.title))
-                    .text_color(palette.danger)
-                    .disabled(disabled)
-                    .on_click(cx.listener({
-                        let todo = todo.clone();
-                        move |this, _, window, cx| this.remove(&todo, window, cx)
-                    })),
-            );
+            },
+        );
         // Named by its time, title and state; the reminder and memo lines
         // are its description.
         let name = format!(
@@ -740,7 +812,6 @@ impl Render for Calendar {
             .gap(px(10.))
             .when(!narrow, |month| month.flex_1())
             .child(a11y::reveal("calendar-toolbar-unit", self.toolbar(cx)))
-            .children(self.layer_options(cx))
             .section("calendar-grid", self.grid(narrow, cx));
         let panel = self
             .day_panel(window, cx)
@@ -750,10 +821,21 @@ impl Render for Calendar {
                 panel.w(px(340.)).min_w(px(260.)).max_w(relative(0.42))
             });
         div()
+            .id("calendar-page")
             .flex()
             .items_start()
             .gap_6()
             .when(narrow, |page| page.flex_col())
+            .when(self.form.is_some(), |page| {
+                page.on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                    if event.keystroke.key == "escape" {
+                        cx.stop_propagation();
+                        window.prevent_default();
+                        this.end_form(Opener::record(window, cx));
+                        cx.notify();
+                    }
+                }))
+            })
             .child(month.when(narrow, |month| month.w_full()))
             .child(panel.when(narrow, |panel| panel.w_full()))
     }
@@ -825,6 +907,7 @@ fn render_form(
     form: &mut Form,
     clock: clock::ClockFormat,
     busy: bool,
+    reminders_on: bool,
     window: &mut Window,
     cx: &mut Context<Calendar>,
 ) -> Div {
@@ -842,6 +925,17 @@ fn render_form(
     form.time
         .update(cx, |time, cx| time.configure(clock, busy, cx));
     let title_blank = form.title.read(cx).value().trim().is_empty();
+    let delete = form.id.map(|_| {
+        let title = form.title.read(cx).value().to_string();
+        Button::new("calendar-delete")
+            .small()
+            .ghost()
+            .label("삭제")
+            .text_color(palette.danger)
+            .accessibility_label(format!("{title} 삭제"))
+            .disabled(busy)
+            .on_click(cx.listener(|this, _, window, cx| this.remove_from_form(window, cx)))
+    });
     // Every field is scrolled into view as keyboard focus reaches it.
     div().v_flex().gap_2().p(px(10.)).border_1().border_color(palette.line)
         .rounded(radius::PANEL).bg(palette.surface)
@@ -857,29 +951,53 @@ fn render_form(
                     .child(DatePicker::new(date).small().w(px(124.)).disabled(busy));
                 row.child(field("날짜", picker, palette).flex_none())
             })
-            .child(field("시간 (선택)", form.time.clone(), palette).flex_none())
+            .child(field("시간", form.time.clone(), palette).flex_none())
             .child(div().v_flex().gap_1().flex_none()
                 .child(div().h_flex().items_center().gap(px(2.)).child(small(palette, "알림"))
                     // Negative margins keep the ⓘ from pushing this select
                     // below the 날짜 and 시간 fields beside it.
-                    .child(div().my(px(-5.)).child(Hint::new("알림", "앱이 꺼져 있던 사이의 알림은 할 일 시간 전이면 다음 실행 때 보냅니다."))))
+                    .child(div().my(px(-5.)).child(Hint::new("알림", "Rhythm이 열려 있을 때 보냅니다. 꺼져 있던 사이의 알림은 할 일 시간 전이면 다음 실행 때 보냅니다."))))
                 .child(Select::new(&form.reminder.state).small().w(px(138.))
                     .accessibility_label("알림").disabled(busy))))
-        // Reminders are not guaranteed: when they go out stays visible.
-        .when(form.draft.reminder_minutes.is_some(), |form| {
-            form.section("todo-reminder-note", a11y::text_node(footnote_style(palette), "알림·백그라운드에서 알림을 켜 두고 Rhythm이 열려 있는 동안 보냅니다."))
+        // The caveat appears only when the reminder cannot be delivered, and
+        // leads to where that can change.
+        .when(form.draft.reminder_minutes.is_some() && !reminders_on, |form| {
+            form.section(
+                "todo-reminder-note",
+                div()
+                    .h_flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap_2()
+                    .child(a11y::text_node(
+                        footnote_style(palette),
+                        "알림이 꺼져 있어 이 알림은 보내지 않습니다.",
+                    ))
+                    .child(
+                        Button::new("calendar-reminders")
+                            .small()
+                            .link()
+                            .role(Role::Button)
+                            .label("알림 켜기")
+                            .on_click(cx.listener(|_, _, _, cx| {
+                                cx.emit(CalendarEvent::Reminders);
+                            })),
+                    ),
+            )
         })
         .section("todo-memo", field("메모 (선택)", a11y::multi_line(Textarea::new(&form.memo).aria_label("메모 (선택)").disabled(busy)), palette))
-        .section("todo-actions", div().h_flex().justify_end().gap(px(6.))
-            .child(Button::new("calendar-cancel").small().outline().label("취소").disabled(busy)
-                .on_click(cx.listener(|this, _, window, cx| {
-                    this.end_form(Opener::record(window, cx));
-                    cx.notify();
-                })))
-            .child(Button::new("calendar-save").small().primary()
-                .label(if form.id.is_some() { "저장" } else { "추가" })
-                .disabled(busy || title_blank)
-                .on_click(cx.listener(|this, _, window, cx| this.submit(window, cx)))))
+        .section("todo-actions", div().h_flex().items_center().justify_between().gap(px(6.))
+            .child(div().h_flex().when_some(delete, |left, delete| left.child(delete)))
+            .child(div().h_flex().gap(px(6.))
+                .child(Button::new("calendar-cancel").small().outline().label("취소").disabled(busy)
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.end_form(Opener::record(window, cx));
+                        cx.notify();
+                    })))
+                .child(Button::new("calendar-save").small().primary()
+                    .label(if form.id.is_some() { "저장" } else { "추가" })
+                    .disabled(busy || title_blank)
+                    .on_click(cx.listener(|this, _, window, cx| this.submit(window, cx))))))
 }
 
 fn field(label: &'static str, control: impl IntoElement, palette: &Palette) -> Div {

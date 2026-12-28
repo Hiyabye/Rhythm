@@ -202,9 +202,14 @@ impl MainWindow {
         self.apply_focus(window, cx);
         let calendar_visible = self.page == Page::Calendar && self.snapshot.is_some();
         let notices = self.enabled().contains(&extensions::NOTICES);
+        let reminders_on = self
+            .snapshot
+            .as_ref()
+            .is_some_and(|snapshot| snapshot.proactive.notifications_enabled)
+            && self.enabled().contains(&extensions::PROACTIVE);
         let clock = self.clock();
         self.calendar.update(cx, |calendar, cx| {
-            calendar.set_visible(calendar_visible, notices, clock, cx);
+            calendar.set_visible(calendar_visible, notices, clock, reminders_on, cx);
         });
         let reader = self.reader.as_ref().map(|(reader, _)| reader.clone());
         let list = self.list.as_ref().map(|(list, _)| list.clone());
@@ -416,7 +421,7 @@ impl MainWindow {
         self.personalization = None;
         let clock = self.clock();
         self.calendar.update(cx, |calendar, cx| {
-            calendar.set_visible(false, false, clock, cx)
+            calendar.set_visible(false, false, clock, false, cx)
         });
         self.sync_setup(window, cx);
         let body = self.setup_view(window, cx);

@@ -300,16 +300,35 @@ async fn all_deadlines_adds_only_the_unsaved_deadline_and_persists(cx: &mut Test
     // Found dates can be wrong: said beside the option only while it shows
     // every notice's deadline.
     let caveat = "찾은 날짜는 틀릴 수 있으니 원문에서 확인하세요.";
+    press_button(&harness, cx, "표시").await;
+    harness.settle_motion(cx);
     harness.read(cx, |window, _| {
         assert_eq!(window.find_by_label(toggle).checked(), Some(false));
         assert!(!cell_mentions(window, day, "공지 날짜"));
         assert!(!value_containing(window, caveat));
+        assert_eq!(
+            window.find_by_label("모든 공지의 마감 표시 설명").role(),
+            Some(Role::Button)
+        );
     });
+    press_button(&harness, cx, "모든 공지의 마감 표시 설명").await;
+    harness
+        .until(cx, |window, _| {
+            window
+                .try_find("hint-text")
+                .is_some_and(|node| node.label().is_some_and(|label| label.contains(caveat)))
+        })
+        .await;
+    press_button(&harness, cx, "모든 공지의 마감 표시 설명").await;
     press_button(&harness, cx, toggle).await;
     harness
         .until(cx, |window, _| cell_mentions(window, day, "공지 날짜 1개"))
         .await;
-    harness.read(cx, |window, _| assert!(value_containing(window, caveat)));
+    harness.read(cx, |window, _| {
+        assert!(!value_containing(window, "모든 공지의 마감을 표시합니다."));
+        assert!(shown(window, "모든 공지의 마감 표시 설명"));
+    });
+    press_button(&harness, cx, "표시").await;
     set_cell(&harness, cx, day);
     harness.read(cx, |window, _| {
         assert!(shown(window, "마감 오후 6:00 저장하지 않은 공지"));
@@ -317,6 +336,7 @@ async fn all_deadlines_adds_only_the_unsaved_deadline_and_persists(cx: &mut Test
     });
     harness.read(cx, |window, cx| open_page(window, "오늘", cx));
     harness.read(cx, |window, cx| open_page(window, "캘린더", cx));
+    press_button(&harness, cx, "표시").await;
     harness
         .until(cx, |window, _| {
             window.find_by_label(toggle).checked() == Some(true)
@@ -349,6 +369,8 @@ async fn cached_academic_events_span_days_and_can_be_hidden_without_notices(
         })
         .await;
     set_cell(&harness, cx, first + 1.days());
+    press_button(&harness, cx, "표시").await;
+    harness.settle_motion(cx);
     harness.read(cx, |window, _| {
         assert!(value_containing(
             window,
@@ -369,8 +391,10 @@ async fn cached_academic_events_span_days_and_can_be_hidden_without_notices(
                 && value_containing(window, "일정 없음")
         })
         .await;
+    press_button(&harness, cx, "표시").await;
     harness.read(cx, |window, cx| open_page(window, "오늘", cx));
     harness.read(cx, |window, cx| open_page(window, "캘린더", cx));
+    press_button(&harness, cx, "표시").await;
     harness
         .until(cx, |window, _| {
             enabled(window, toggle) && window.find_by_label(toggle).checked() == Some(false)
@@ -402,6 +426,8 @@ async fn an_academic_event_creates_a_todo_on_its_first_day_after_confirmation(
     harness
         .until(cx, |window, _| cell_mentions(window, last, "학사 일정 1개"))
         .await;
+    press_button(&harness, cx, "표시").await;
+    harness.settle_motion(cx);
     harness.read(cx, |window, _| {
         // With 서강대학교 공지 on, the option says nothing beside its label,
         // and 모든 공지의 마감 표시 explains itself in its ⓘ.
@@ -414,6 +440,7 @@ async fn an_academic_event_creates_a_todo_on_its_first_day_after_confirmation(
         );
         assert!(!shown(window, "학사 일정 표시 설명"));
     });
+    press_button(&harness, cx, "표시").await;
     set_cell(&harness, cx, last);
     press_button(&harness, cx, "중간시험 할 일로 추가").await;
     finish_prefill(&harness, cx).await;
@@ -422,7 +449,7 @@ async fn an_academic_event_creates_a_todo_on_its_first_day_after_confirmation(
         assert_eq!(input.value(), Some(SCHOOL_EVENT));
         assert!(value_containing(
             window,
-            "학사 일정을 옮겨 만든 할 일입니다."
+            "학사 일정이 바뀌어도 이 할 일은 바뀌지 않습니다."
         ));
     });
     assert!(harness
@@ -537,7 +564,7 @@ async fn timed_reminder_choices_clear_with_the_time_and_persist_on_save(cx: &mut
         assert_eq!(window.find_by_label("알림").value(), Some("10분 전"));
         assert!(value_containing(
             window,
-            "알림·백그라운드에서 알림을 켜 두고"
+            "알림이 꺼져 있어 이 알림은 보내지 않습니다."
         ));
         // When a missed reminder goes out is the field's ⓘ.
         assert!(!value_containing(window, "앱이 꺼져 있던 사이의 알림"));
@@ -548,7 +575,7 @@ async fn timed_reminder_choices_clear_with_the_time_and_persist_on_save(cx: &mut
         assert_eq!(window.find_by_label("알림").value(), Some("알림 없음"));
         assert!(!value_containing(
             window,
-            "알림·백그라운드에서 알림을 켜 두고"
+            "알림이 꺼져 있어 이 알림은 보내지 않습니다."
         ));
     });
     choose(&harness, cx, "시", "down", 2).await;
@@ -573,6 +600,82 @@ async fn timed_reminder_choices_clear_with_the_time_and_persist_on_save(cx: &mut
                 .is_some_and(|node| node.value() == Some("10분 전"))
         })
         .await;
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
+async fn reminder_caveat_offers_the_notifications_pane_while_notifications_are_off(
+    cx: &mut TestAppContext,
+) {
+    let harness = calendar(cx, &[extensions::CALENDAR, extensions::PROACTIVE], None).await;
+    press_button(&harness, cx, "할 일 추가").await;
+    harness.settle_motion(cx);
+    choose(&harness, cx, "알림", "down", 1).await;
+    harness.read(cx, |window, _| {
+        assert!(value_containing(
+            window,
+            "알림이 꺼져 있어 이 알림은 보내지 않습니다."
+        ));
+        assert_eq!(window.find_by_label("알림 켜기").role(), Some(Role::Button));
+    });
+    harness.read(cx, |window, cx| {
+        click_in(window, "page", "알림 켜기", cx);
+    });
+    harness
+        .until(cx, |window, _| {
+            window
+                .try_find("settings-pane-title")
+                .is_some_and(|node| node.label() == Some("알림·백그라운드"))
+        })
+        .await;
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
+async fn reminder_caveat_offers_the_extensions_hub_while_its_extension_is_off(
+    cx: &mut TestAppContext,
+) {
+    let harness = calendar(cx, &[extensions::CALENDAR], None).await;
+    press_button(&harness, cx, "할 일 추가").await;
+    harness.settle_motion(cx);
+    choose(&harness, cx, "알림", "down", 1).await;
+    harness.read(cx, |window, cx| {
+        click_in(window, "page", "알림 켜기", cx);
+    });
+    harness
+        .until(cx, |window, _| {
+            window
+                .try_find("settings-pane-title")
+                .is_some_and(|node| node.label() == Some("확장 기능"))
+        })
+        .await;
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
+async fn reminder_caveat_is_absent_when_notifications_can_be_delivered(cx: &mut TestAppContext) {
+    let seed = |store: &Store, _: &str| {
+        let mut settings = store.proactive_settings()?;
+        settings.notifications_enabled = true;
+        store.proactive_save_settings(&settings).map(drop)
+    };
+    let harness = calendar(
+        cx,
+        &[extensions::CALENDAR, extensions::PROACTIVE],
+        Some(&seed),
+    )
+    .await;
+    press_button(&harness, cx, "할 일 추가").await;
+    harness.settle_motion(cx);
+    choose(&harness, cx, "알림", "down", 1).await;
+    harness.read(cx, |window, _| {
+        assert!(!value_containing(
+            window,
+            "알림이 꺼져 있어 이 알림은 보내지 않습니다."
+        ));
+        assert!(!shown(window, "알림 켜기"));
+        assert_eq!(window.find_by_label("알림 설명").role(), Some(Role::Button));
+    });
     harness.finish(cx).await;
 }
 
@@ -644,7 +747,7 @@ async fn notice_prefills_from_calendar_and_reader_keep_the_link_after_editing(
     let select_all = harness.read(cx, |window, cx| {
         assert!(day_selected(window, day));
         assert!(window.try_find("reader-title").is_none());
-        assert!(value_containing(window, "공지 본문에서 찾은 날짜입니다."));
+        assert!(value_containing(window, "본문에서 찾은 날짜입니다."));
         if cx.platform_info().is_mac() {
             "cmd-a"
         } else {

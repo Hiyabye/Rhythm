@@ -330,6 +330,14 @@ impl MainWindow {
                 CalendarEvent::Notice(message) => this.confirm_action(message.clone(), None, cx),
                 CalendarEvent::Open(id) => this.open_row(*id, a11y::Opener::record(window, cx), cx),
                 CalendarEvent::Tasks(key) => this.reveal_task(key.clone(), cx),
+                CalendarEvent::Reminders => {
+                    let pane = if this.enabled().contains(&rhythm_core::extensions::PROACTIVE) {
+                        crate::nav::Pane::Notifications
+                    } else {
+                        crate::nav::Pane::Extensions
+                    };
+                    this.open_settings(pane, cx);
+                }
             },
         );
         let backup = cx.new(BackupPane::new);
