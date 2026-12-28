@@ -73,6 +73,18 @@ impl Fixture {
         assert_eq!(code, 0, "{reply}");
         reply["data"].clone()
     }
+
+    async fn data_at(&self, command: Command, now: ZonedDateTime) -> Value {
+        let reply = self
+            .app
+            .cli()
+            .respond_at(command.request().as_bytes(), now)
+            .await;
+        let code = reply.exit_code();
+        let reply: Value = serde_json::from_str(reply.json()).unwrap();
+        assert_eq!(code, 0, "{reply}");
+        reply["data"].clone()
+    }
 }
 
 impl Drop for Fixture {
@@ -428,6 +440,14 @@ async fn today_lists_open_tasks_and_todos_of_the_coming_week() {
 async fn meals_follow_the_korean_day() {
     use rhythm_feed::record::{Meal, MealCell, MealDay, MealStatus, MealWeek};
     let fixture = Fixture::new(&[CLI, MEALS]).await;
+    // Keep the seed inside feed retention while testing a Monday in Korea
+    // that is still Sunday in UTC.
+    let today = KST.to_datetime(Timestamp::now()).date();
+    let monday = today - i64::from(today.weekday().to_monday_zero_offset()).days();
+    let now = KST
+        .to_timestamp(monday.at(0, 30, 0, 0))
+        .unwrap()
+        .to_zoned_datetime(jiff::tz::TimeZone::fixed(jiff::tz::Offset::UTC));
     let meal = |items: &[&str]| Meal {
         status: if items.is_empty() {
             MealCell::Unknown
@@ -437,9 +457,9 @@ async fn meals_follow_the_korean_day() {
         items: items.iter().map(|item| item.to_string()).collect(),
         time: None,
     };
-    let days: Vec<MealDay> = (14..=20)
-        .map(|day| MealDay {
-            day: format!("2026-12-{day}"),
+    let days: Vec<MealDay> = (0..7)
+        .map(|offset| MealDay {
+            day: (monday + offset.days()).to_string(),
             breakfast_korean: meal(&["미역국"]),
             breakfast_simple: meal(&[]),
             cup_rice: meal(&[]),
@@ -447,7 +467,7 @@ async fn meals_follow_the_korean_day() {
         })
         .collect();
     let week = MealWeek {
-        week: "2026-12-14".into(),
+        week: monday.to_string(),
         source_id: "dorm-menu".into(),
         external_id: "1".into(),
         image_url: "https://new-cms.sogang.ac.kr/menu.jpg".into(),
@@ -459,18 +479,18 @@ async fn meals_follow_the_korean_day() {
     };
     with_store(fixture.app.store_for_test(), |s| s.meal_week_for_test(week)).unwrap();
 
-    let today = fixture.data(Command::Today).await;
+    let today = fixture.data_at(Command::Today, now.clone()).await;
     assert_eq!(
         today["meals"],
         json!({
-            "day": "2026-12-14",
+            "day": monday.to_string(),
             "menu": days[0],
             "low_resolution": false,
             "image_url": "https://new-cms.sogang.ac.kr/menu.jpg",
         })
     );
-    let meals = fixture.data(Command::Meals).await;
-    assert_eq!(meals["today"], "2026-12-14");
+    let meals = fixture.data_at(Command::Meals, now).await;
+    assert_eq!(meals["today"], monday.to_string());
     assert_eq!(meals["weeks"][0]["days"], json!(days));
 }
 

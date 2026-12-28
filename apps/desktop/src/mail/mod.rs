@@ -102,6 +102,7 @@ pub(crate) struct MailPage {
     /// draw, which has the window it needs.
     clear_field: bool,
     open: Option<Open>,
+    reader_navigation_busy: bool,
     syncing: bool,
     /// The last 새로고침's result, shown for [`NOTICE_FOR`], and each
     /// account that failed with its error.
@@ -161,6 +162,7 @@ impl MailPage {
             search,
             clear_field: false,
             open: None,
+            reader_navigation_busy: false,
             syncing: false,
             sync_notice: None,
             sync_errors: Vec::new(),
@@ -225,6 +227,7 @@ impl MailPage {
             .or_else(|| format::first_inbox(accounts));
         if self.open.take().is_some() {
             self.open_generation += 1;
+            self.reader_navigation_busy = false;
         }
         let left_search = self.query.take().is_some();
         self.clear_field |= left_search;
@@ -313,6 +316,7 @@ impl MailPage {
                     // The folder is gone with its account, or none was open.
                     if this.open.take().is_some() {
                         this.open_generation += 1;
+                        this.reader_navigation_busy = false;
                     }
                     this.folder = format::first_folder(&accounts);
                     if this.query.is_none() {
@@ -421,6 +425,8 @@ impl MailPage {
         self.folder = Some(id);
         self.query = None;
         self.open = None;
+        self.open_generation += 1;
+        self.reader_navigation_busy = false;
         self.load_list(Read::Fresh, cx);
     }
 
@@ -432,6 +438,8 @@ impl MailPage {
         self.query = Some(query);
         self.searches += 1;
         self.open = None;
+        self.open_generation += 1;
+        self.reader_navigation_busy = false;
         self.load_list(Read::Fresh, cx);
     }
 
@@ -441,12 +449,15 @@ impl MailPage {
             .update(cx, |field, cx| field.set_value("", window, cx));
         self.query = None;
         self.open = None;
+        self.open_generation += 1;
+        self.reader_navigation_busy = false;
         self.focus_to = Some(Focus::Heading);
         self.load_list(Read::Fresh, cx);
     }
 
     fn open_message(&mut self, id: i64, cx: &mut Context<Self>) {
         self.open_generation += 1;
+        self.reader_navigation_busy = false;
         let generation = self.open_generation;
         self.open = Some(Open { id, message: None });
         self.tables.borrow_mut().clear();
@@ -484,6 +495,131 @@ impl MailPage {
         cx.notify();
     }
 
+    fn navigate_message(&mut self, direction: i32, cx: &mut Context<Self>) {
+        let Some(open) = &self.open else {
+            return;
+        };
+        if open.message.is_none()
+            || self.reader_navigation_busy
+            || self.list.loading
+            || self.list.reloading
+        {
+            return;
+        }
+        let Some(index) = self.list.items.iter().position(|item| item.id == open.id) else {
+            return;
+        };
+        let target = if direction < 0 {
+            index
+                .checked_sub(1)
+                .and_then(|i| self.list.items.get(i))
+                .map(|item| item.id)
+        } else {
+            self.list.items.get(index + 1).map(|item| item.id)
+        };
+        let generation = self.open_generation;
+        let list_generation = self.list_generation;
+        if let Some(id) = target {
+            self.reader_navigation_busy = true;
+            let task = cx
+                .global::<Backend>()
+                .run(move |app| async move { app.mail().message(id).await });
+            cx.spawn(async move |this, cx| {
+                let result = task.await;
+                let _ = this.update(cx, |this, cx| {
+                    if this.open_generation != generation {
+                        return;
+                    }
+                    this.reader_navigation_busy = false;
+                    if this.list_generation != list_generation {
+                        cx.notify();
+                        return;
+                    }
+                    match result {
+                        Ok(message) => {
+                            let document = message
+                                .body_html
+                                .as_deref()
+                                .map(Document::parse)
+                                .unwrap_or_default();
+                            this.open_generation += 1;
+                            this.open = Some(Open {
+                                id,
+                                message: Some((Box::new(message), document)),
+                            });
+                            this.tables.borrow_mut().clear();
+                            this.focus_to = Some(Focus::Reader);
+                            this.error = None;
+                        }
+                        Err(error) => this.error = Some(archive_error(&error)),
+                    }
+                    cx.notify();
+                });
+            })
+            .detach();
+        } else if direction > 0 && self.query.is_none() && self.list.more {
+            let Some(folder) = self.folder else {
+                return;
+            };
+            let before = self.list.items.last().map(MailMessageItem::cursor);
+            self.reader_navigation_busy = true;
+            let task = cx
+                .global::<Backend>()
+                .run(move |app| async move { app.mail().messages(folder, before, PAGE).await });
+            cx.spawn(async move |this, cx| {
+                let result = task.await;
+                let _ = this.update(cx, |this, cx| {
+                    if this.open_generation != generation {
+                        return;
+                    }
+                    this.reader_navigation_busy = false;
+                    if this.list_generation != list_generation {
+                        cx.notify();
+                        return;
+                    }
+                    match result {
+                        Ok(items) => {
+                            this.list.more = items.len() == PAGE as usize;
+                            let existing: std::collections::HashSet<_> =
+                                this.list.items.iter().map(|item| item.id).collect();
+                            let items: Vec<_> = items
+                                .into_iter()
+                                .filter(|item| !existing.contains(&item.id))
+                                .collect();
+                            let has_next = !items.is_empty();
+                            this.list.items.extend(items);
+                            if has_next {
+                                this.navigate_message(1, cx);
+                                return;
+                            }
+                            this.list.more = false;
+                        }
+                        Err(error) => this.error = Some(archive_error(&error)),
+                    }
+                    cx.notify();
+                });
+            })
+            .detach();
+        } else {
+            return;
+        }
+        cx.notify();
+    }
+
+    fn reader_navigation(&self) -> Option<(bool, bool, bool)> {
+        let open = self.open.as_ref()?;
+        let index = self.list.items.iter().position(|item| item.id == open.id)?;
+        let busy = self.reader_navigation_busy
+            || open.message.is_none()
+            || self.list.loading
+            || self.list.reloading;
+        Some((
+            index > 0,
+            index + 1 < self.list.items.len() || (self.query.is_none() && self.list.more),
+            busy,
+        ))
+    }
+
     /// 목록으로 돌아가기, Escape or ⌘[: focus returns to the message's row.
     /// `false` when no message was open.
     pub(crate) fn close_message(&mut self, cx: &mut Context<Self>) -> bool {
@@ -491,6 +627,7 @@ impl MailPage {
             return false;
         };
         self.open_generation += 1;
+        self.reader_navigation_busy = false;
         self.focus_to = Some(Focus::Row(open.id));
         cx.notify();
         true

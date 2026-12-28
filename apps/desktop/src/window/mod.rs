@@ -172,6 +172,8 @@ pub(crate) struct MainWindow {
     /// The open notice, shown in place of its page until it is closed or
     /// the page changes.
     reader: Option<(Entity<NoticeReader>, Subscription)>,
+    reader_sequence: Option<crate::archive::ReaderSequence>,
+    reader_generation: u64,
     /// The list page under the reader, made when a list page first renders.
     list: Option<(Entity<ArchiveList>, Subscription)>,
     list_memory: Vec<(Page, crate::archive::ListMemory)>,
@@ -386,6 +388,8 @@ impl MainWindow {
             calendar,
             _calendar_subscription: calendar_subscription,
             reader: None,
+            reader_sequence: None,
+            reader_generation: 0,
             list: None,
             list_memory: Vec::new(),
             read_busy: false,

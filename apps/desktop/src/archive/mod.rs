@@ -29,6 +29,7 @@ use gpui_kit::{
     *,
 };
 use rhythm_core::{
+    app::DuplicateNotices,
     archive::model::{ArchivePage, ArchiveQuery, DocumentItem, SourceGroup, SourceInfo},
     extensions,
     storage::{
@@ -129,6 +130,37 @@ struct Filter<D: 'static + gpui_kit::component::searchable_list::SearchableListD
     shown: Vec<(SharedString, Vec<Choice>)>,
 }
 
+pub(crate) struct ReaderSequence {
+    pub query: ArchiveQuery,
+    pub ranked: bool,
+    pub ai: bool,
+    pub expanded: HashSet<i64>,
+    pub rows: Vec<i64>,
+    pub offset: u32,
+    pub origin: u32,
+    pub total: u64,
+    pub visited: HashSet<i64>,
+    pub pending: bool,
+}
+
+impl ReaderSequence {
+    pub fn rows_for(&self, ids: &[i64], duplicates: &[DuplicateNotices]) -> Vec<i64> {
+        let duplicates = duplicates
+            .iter()
+            .map(|row| {
+                (
+                    row.document_id,
+                    row.duplicates.iter().map(|copy| copy.document_id).collect(),
+                )
+            })
+            .collect();
+        format::fold_rows(ids, &duplicates, &self.expanded)
+            .into_iter()
+            .map(|row| row.id)
+            .collect()
+    }
+}
+
 #[derive(Clone)]
 pub(crate) struct ListMemory {
     query: String,
@@ -204,6 +236,7 @@ pub(crate) struct ArchiveList {
     /// A removal waiting for the read that shows it, then where focus goes.
     removal: Option<Removal<i64>>,
     focus_after: Option<(Opener, AfterRemoval<i64>)>,
+    reader_return_focus: Option<i64>,
     /// A removal succeeded and selecting ends when it settles.
     bulk_ending: bool,
     scope_filter: Filter<Grouped>,
@@ -322,6 +355,7 @@ impl ArchiveList {
             source_focus: a11y::Handles::default(),
             removal: None,
             focus_after: None,
+            reader_return_focus: None,
             bulk_ending: false,
             scope_filter: Filter {
                 state: scope,
@@ -408,6 +442,48 @@ impl ArchiveList {
         (self.source.clone(), self.category.clone())
     }
 
+    pub(crate) fn reader_sequence(&self, id: i64) -> Option<ReaderSequence> {
+        if self.loading || self.read_failed {
+            return None;
+        }
+        let (query, ranked) = self.archive_query();
+        let duplicates = self
+            .duplicates
+            .iter()
+            .filter(|_| self.ai_on())
+            .map(|(id, copies)| (*id, copies.iter().map(|copy| copy.document_id).collect()))
+            .collect();
+        let rows: Vec<i64> = format::fold_rows(&self.listed(), &duplicates, &self.expanded)
+            .into_iter()
+            .map(|row| row.id)
+            .collect();
+        if !rows.contains(&id) {
+            return None;
+        }
+        let visited = if query.unread_only {
+            [id].into_iter().collect()
+        } else {
+            HashSet::new()
+        };
+        Some(ReaderSequence {
+            offset: query.offset,
+            origin: query.offset,
+            total: self.result.total,
+            query,
+            ranked,
+            ai: self.ai_on(),
+            expanded: self.expanded.clone(),
+            rows,
+            visited,
+            pending: false,
+        })
+    }
+
+    pub(crate) fn return_to_page(&mut self, offset: u32, id: i64) {
+        self.offset = offset;
+        self.reader_return_focus = Some(id);
+    }
+
     pub(crate) fn page(&self) -> Page {
         self.page
     }
@@ -438,6 +514,20 @@ impl ArchiveList {
     /// Moves focus after a removal once its read has drawn the rows, unless
     /// the user has moved focus meanwhile.
     fn apply_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.loading {
+            if let Some(id) = self.reader_return_focus.take() {
+                if !self.heading_focus.is_focused(window) {
+                    return;
+                }
+                let target = if self.listed().contains(&id) {
+                    self.row_focus.get(id, cx)
+                } else {
+                    self.heading_focus.clone()
+                };
+                a11y::focus(&target, window, cx);
+                return;
+            }
+        }
         let Some((from, after)) = self.focus_after.take() else {
             return;
         };

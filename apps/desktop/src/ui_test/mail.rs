@@ -1270,3 +1270,113 @@ async fn both_readers_go_back_through_the_same_button(cx: &mut TestAppContext) {
     assert_eq!(mail, notice);
     harness.finish(cx).await;
 }
+
+#[gpui_kit::test]
+async fn reader_loads_one_more_mail_page_and_handles_an_empty_tail(cx: &mut TestAppContext) {
+    for count in [50, 51] {
+        let script = naver(Login::Accept);
+        let day = today();
+        script.mailboxes.set(
+            "INBOX",
+            Mailbox {
+                uid_validity: 1,
+                messages: (1..=count)
+                    .map(|uid| {
+                        Message::new(
+                            uid,
+                            day,
+                            plain(&format!("메일 {uid}"), "a@naver.com", "본문"),
+                        )
+                    })
+                    .collect(),
+            },
+        );
+        let (harness, _) = open(cx, script).await;
+        seed(&harness, true);
+        go(&harness, cx, Page::Mail);
+        harness
+            .until(cx, |window, _| subjects(window).len() == 50)
+            .await;
+        let last = harness.read(cx, |window, _| subjects(window)[49].clone());
+        harness.read(cx, |window, cx| {
+            window.scroll(
+                "page",
+                gpui_kit::ScrollDelta::Pixels(gpui_kit::point(
+                    gpui_kit::px(0.),
+                    gpui_kit::px(-9000.),
+                )),
+                cx,
+            );
+        });
+        harness.read(cx, |window, cx| {
+            let target = row(window, &last);
+            click_on(window, &target, cx);
+        });
+        harness
+            .until(cx, |window, _| {
+                window
+                    .try_find("mail-next")
+                    .is_some_and(|button| button.disabled() != Some(true))
+            })
+            .await;
+        harness.read(cx, |window, cx| window.click("mail-next", cx));
+        if count == 51 {
+            harness
+                .until(cx, |window, _| {
+                    window
+                        .try_find("mail-subject")
+                        .is_some_and(|node| node.label() != Some(last.as_str()))
+                })
+                .await;
+        } else {
+            harness
+                .until(cx, |window, _| {
+                    window
+                        .try_find("mail-next")
+                        .is_some_and(|button| button.disabled() == Some(true))
+                })
+                .await;
+            harness.read(cx, |window, _| {
+                assert_eq!(window.find("mail-subject").label(), Some(last.as_str()))
+            });
+        }
+        harness.finish(cx).await;
+    }
+}
+
+#[gpui_kit::test]
+async fn reader_follows_the_mail_list_and_returns_to_the_last_row(cx: &mut TestAppContext) {
+    let (harness, _) = open(cx, naver(Login::Accept)).await;
+    seed(&harness, true);
+    go(&harness, cx, Page::Mail);
+    harness
+        .until(cx, |window, _| subjects(window).len() == 4)
+        .await;
+    let order = harness.read(cx, |window, _| subjects(window));
+    harness.read(cx, |window, cx| {
+        let target = row(window, &order[0]);
+        click_on(window, &target, cx);
+    });
+    harness
+        .until(cx, |window, _| {
+            window
+                .try_find("mail-next")
+                .is_some_and(|button| button.disabled() != Some(true))
+        })
+        .await;
+    harness.read(cx, |window, cx| window.click("mail-next", cx));
+    harness
+        .until(cx, |window, _| {
+            window
+                .try_find("mail-subject")
+                .is_some_and(|node| node.label() == Some(order[1].as_str()))
+        })
+        .await;
+    harness.press(cx, "escape");
+    harness
+        .until(cx, |window, _| {
+            window.try_find("mail-subject").is_none() && focused(row(window, &order[1]))
+        })
+        .await;
+    harness.finish(cx).await;
+}

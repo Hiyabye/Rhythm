@@ -2690,3 +2690,55 @@ fn bulk_read_rolls_back_when_a_write_fails() {
         )
         .is_err());
 }
+
+#[test]
+fn reader_pages_keep_only_visited_unread_notices_in_the_sequence() {
+    let (_dir, store) = database();
+    let ids: Vec<_> = (0..35)
+        .map(|n| {
+            store
+                .upsert_article(
+                    "one",
+                    &article(&n.to_string(), "공통 안내", "본문", "2026-10-01"),
+                    true,
+                )
+                .unwrap()
+                .0
+        })
+        .collect();
+    store.set_document_state(ids[0], Some(true), None).unwrap();
+    let query = ArchiveQuery {
+        query: "공통".into(),
+        unread_only: true,
+        limit: Some(30),
+        ..Default::default()
+    };
+    for ranked in [false, true] {
+        let original = store
+            .archive_reader_page(&query, None, &[], ranked)
+            .unwrap();
+        let visited = original.items[0].id;
+        store.set_document_state(visited, Some(true), None).unwrap();
+        let retained = store
+            .archive_reader_page(&query, None, &[visited], ranked)
+            .unwrap();
+        assert_eq!(
+            retained
+                .items
+                .iter()
+                .map(|item| item.id)
+                .collect::<Vec<_>>(),
+            original
+                .items
+                .iter()
+                .map(|item| item.id)
+                .collect::<Vec<_>>()
+        );
+        assert_eq!(retained.total, 34);
+        assert!(!retained.items.iter().any(|item| item.id == ids[0]));
+        assert_eq!(store.archive_query(&query).unwrap().total, 33);
+        store
+            .set_document_state(visited, Some(false), None)
+            .unwrap();
+    }
+}

@@ -1237,3 +1237,128 @@ async fn selected_read_clamps_the_last_unread_page(cx: &mut TestAppContext) {
         .await;
     harness.finish(cx).await;
 }
+
+#[gpui_kit::test]
+async fn reader_crosses_unread_page_boundary_and_returns_to_previous_notice(
+    cx: &mut TestAppContext,
+) {
+    let titles = titles(35);
+    let notices: Vec<&str> = titles.iter().map(String::as_str).collect();
+    let harness = Harness::open(
+        cx,
+        Start {
+            page: Page::Inbox,
+            extensions: &[extensions::NOTICES],
+            notices: &notices,
+            ..Start::default()
+        },
+    )
+    .await;
+    harness
+        .until(cx, |window, _| {
+            range(window).as_deref() == Some("1–30 / 35")
+        })
+        .await;
+    harness.read(cx, |window, cx| window.click("unread-only", cx));
+    harness
+        .until(cx, |window, _| {
+            window.find("mark-all-read").disabled() != Some(true)
+        })
+        .await;
+    harness.read(cx, |window, cx| {
+        window.scroll("page", ScrollDelta::Pixels(point(px(0.), px(-5000.))), cx)
+    });
+    harness
+        .until(cx, |window, _| row(window, &titles[29]).visible())
+        .await;
+    harness.read(cx, |window, cx| {
+        let target = row(window, &titles[29]);
+        click_on(window, &target, cx);
+    });
+    harness
+        .until(cx, |window, _| {
+            window
+                .try_find("reader-next")
+                .is_some_and(|button| button.disabled() != Some(true))
+        })
+        .await;
+    harness.read(cx, |window, cx| window.click("reader-next", cx));
+    harness
+        .until(cx, |window, _| {
+            window
+                .try_find("reader-title")
+                .is_some_and(|title| title.label() == Some(titles[30].as_str()))
+        })
+        .await;
+    harness
+        .until(cx, |window, _| {
+            window.find("reader-previous").disabled() != Some(true)
+        })
+        .await;
+    harness.read(cx, |window, cx| window.click("reader-previous", cx));
+    harness
+        .until(cx, |window, _| {
+            window
+                .try_find("reader-title")
+                .is_some_and(|title| title.label() == Some(titles[29].as_str()))
+        })
+        .await;
+    harness.press(cx, "escape");
+    harness
+        .until(cx, |window, _| window.try_find("reader-title").is_none())
+        .await;
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
+async fn reader_returns_focus_after_crossing_a_page(cx: &mut TestAppContext) {
+    let titles = titles(35);
+    let notices: Vec<&str> = titles.iter().map(String::as_str).collect();
+    let harness = Harness::open(
+        cx,
+        Start {
+            page: Page::Inbox,
+            extensions: &[extensions::NOTICES],
+            notices: &notices,
+            ..Start::default()
+        },
+    )
+    .await;
+    harness
+        .until(cx, |window, _| {
+            range(window).as_deref() == Some("1–30 / 35")
+        })
+        .await;
+    harness.read(cx, |window, cx| {
+        window.scroll("page", ScrollDelta::Pixels(point(px(0.), px(-5000.))), cx)
+    });
+    harness
+        .until(cx, |window, _| row(window, &titles[29]).visible())
+        .await;
+    harness.read(cx, |window, cx| {
+        let target = row(window, &titles[29]);
+        click_on(window, &target, cx);
+    });
+    harness
+        .until(cx, |window, _| {
+            window
+                .try_find("reader-next")
+                .is_some_and(|button| button.disabled() != Some(true))
+        })
+        .await;
+    harness.read(cx, |window, cx| window.click("reader-next", cx));
+    harness
+        .until(cx, |window, _| {
+            window
+                .try_find("reader-title")
+                .is_some_and(|title| title.label() == Some(titles[30].as_str()))
+        })
+        .await;
+    harness.press(cx, "escape");
+    harness
+        .until(cx, |window, _| {
+            range(window).as_deref() == Some("31–35 / 35") && focused(row(window, &titles[30]))
+        })
+        .await;
+    harness.finish(cx).await;
+}

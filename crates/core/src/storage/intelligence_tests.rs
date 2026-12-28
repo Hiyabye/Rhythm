@@ -1629,3 +1629,39 @@ fn bulk_read_includes_semantic_only_hits() {
     assert_eq!(changed, expected);
     assert!(!store.document(other, None).unwrap().item.is_read);
 }
+
+#[test]
+fn reader_ranked_query_keeps_visited_semantic_hits() {
+    let (_directory, store) = database();
+    let model = "a".repeat(64);
+    let (text, _) = embedded_notice(&store, "test", "a", "세미나", "안내", &[0.0, 1.0], &model);
+    let (meaning, _) = embedded_notice(&store, "test", "b", "발표회", "일정", &[1.0, 0.0], &model);
+    let (already_read, _) =
+        embedded_notice(&store, "test", "c", "발표회", "일정", &[1.0, 0.0], &model);
+    store
+        .set_document_state(already_read, Some(true), None)
+        .unwrap();
+    let mut query = ranked("세미나");
+    query.unread_only = true;
+    let original = store
+        .archive_reader_page(&query, Some((&model, &[1.0, 0.0])), &[], true)
+        .unwrap();
+    store.set_document_state(meaning, Some(true), None).unwrap();
+    let retained = store
+        .archive_reader_page(&query, Some((&model, &[1.0, 0.0])), &[meaning], true)
+        .unwrap();
+    assert_eq!(
+        original
+            .items
+            .iter()
+            .map(|item| item.id)
+            .collect::<Vec<_>>(),
+        retained
+            .items
+            .iter()
+            .map(|item| item.id)
+            .collect::<Vec<_>>()
+    );
+    assert!(retained.items.iter().any(|item| item.id == text));
+    assert!(!retained.items.iter().any(|item| item.id == already_read));
+}
