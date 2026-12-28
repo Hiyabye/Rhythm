@@ -34,6 +34,7 @@ async fn sidebar_width_and_page_padding_follow_the_window(cx: &mut TestAppContex
         cx,
         Start {
             extensions: &[extensions::WEEK],
+            notices: &["저장된 공지"],
             ..Start::default()
         },
     )

@@ -421,11 +421,6 @@ impl MainWindow {
                         this.open_row(*id, a11y::Opener::record(window, cx), cx)
                     }
                     TodayEvent::Tasks(key) => this.reveal_task(key.clone(), cx),
-                    TodayEvent::Inbox => {
-                        if nav::shown(Page::Inbox, &this.enabled(), this.trashed()) {
-                            this.navigate(Page::Inbox, String::new(), String::new(), cx);
-                        }
-                    }
                     TodayEvent::Link(link) => this.open_link(link, cx),
                     TodayEvent::CalendarDay(day) => this.open_link(&Link::Day(day.clone()), cx),
                     TodayEvent::Settings(pane) => this.open_settings(*pane, cx),
@@ -456,6 +451,11 @@ impl MainWindow {
                 cx,
             );
             today.set_tasks_failed(tasks_failed, cx);
+            today.set_receiving(
+                self.feed.as_ref().is_some_and(|feed| feed.running)
+                    || self.sync.as_ref().is_some_and(|sync| sync.running),
+                cx,
+            );
             today.update_context(
                 &enabled,
                 archive_empty,

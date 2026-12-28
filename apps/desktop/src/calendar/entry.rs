@@ -13,7 +13,6 @@ pub(crate) enum EntryKind {
     Todo,
     Academic,
     Notice,
-    Published(Rgba),
 }
 
 impl EntryKind {
@@ -23,7 +22,6 @@ impl EntryKind {
             Self::Todo => palette.text_2,
             Self::Academic => palette.secondary,
             Self::Notice => palette.muted,
-            Self::Published(color) => color,
         }
     }
 
@@ -43,7 +41,6 @@ impl EntryKind {
                     .gap(px(3.))
                     .children((0..12).map(|_| div().h(px(3.)).bg(color))),
             ),
-            Self::Published(_) => bar.rounded(radius::BAR).bg(color),
         }
     }
 

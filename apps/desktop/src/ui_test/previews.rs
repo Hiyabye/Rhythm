@@ -350,7 +350,7 @@ async fn a_todo_s_original_link_previews_its_notice(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-async fn a_week_pane_notice_previews_it(cx: &mut TestAppContext) {
+async fn a_today_deadline_previews_its_notice(cx: &mut TestAppContext) {
     let harness = Harness::open(
         cx,
         Start {
@@ -360,17 +360,23 @@ async fn a_week_pane_notice_previews_it(cx: &mut TestAppContext) {
         },
     )
     .await;
-    // The notice published today, not its deadline's entry (also there).
     let entry = |window: &mut Window| {
         window
             .within("page")
             .find_all_by_role(Role::Button)
             .into_iter()
-            .find(|button| button.label() == Some(NOTICE))
+            .find(|button| {
+                button
+                    .label()
+                    .is_some_and(|label| label.starts_with("마감") && label.ends_with(NOTICE))
+            })
     };
     harness.until(cx, |window, _| entry(window).is_some()).await;
     harness.settle_motion(cx);
-    tab_until(&harness, cx, NOTICE, |window| {
+    let label = harness.read(cx, |window, _| {
+        entry(window).unwrap().label().unwrap().to_owned()
+    });
+    tab_until(&harness, cx, &label, |window| {
         entry(window).is_some_and(focused)
     });
     notice_card_by_keyboard(&harness, cx).await;

@@ -36,6 +36,121 @@ fn seed_interest(store: &Store, _: &str) -> Result<(), String> {
         .map(drop)
 }
 
+#[gpui_kit::test]
+async fn today_names_a_chronological_cold_start_and_offers_interest_settings(
+    cx: &mut TestAppContext,
+) {
+    for personalized in [false, true] {
+        let seed: Option<Seed<'_>> = if personalized {
+            Some(&seed_interest)
+        } else {
+            None
+        };
+        let harness = Harness::open(
+            cx,
+            Start {
+                extensions: &[extensions::NOTICES, extensions::RECOMMENDATIONS],
+                notices: &["최근 공지 테스트"],
+                seed,
+                ..Start::default()
+            },
+        )
+        .await;
+        let expected = if personalized {
+            "나를 위한 소식"
+        } else {
+            "최근 공지"
+        };
+        harness
+            .until(cx, |window, _| {
+                window
+                    .try_find("picks-heading")
+                    .is_some_and(|node| node.label() == Some(expected))
+            })
+            .await;
+        harness.read(cx, |window, _| {
+            assert_eq!(shown(window, "관심사 정하기"), !personalized)
+        });
+        harness.finish(cx).await;
+    }
+}
+
+#[gpui_kit::test]
+async fn today_distinguishes_an_empty_subscription_from_no_matching_interests(
+    cx: &mut TestAppContext,
+) {
+    let seed = |store: &Store, board: &str| {
+        let group = store.source(board)?.definition.group;
+        let empty_board = store
+            .sources()?
+            .into_iter()
+            .find(|source| {
+                source.definition.id != board
+                    && source.definition.supported
+                    && source.extension.as_deref() == Some(extensions::NOTICES)
+                    && source.definition.group == group
+            })
+            .ok_or("another board in the same group")?
+            .definition
+            .id;
+        store.subscribe(board, false)?;
+        store.subscribe(&empty_board, true)?;
+        seed_interest(store, board)
+    };
+    let harness = Harness::open(
+        cx,
+        Start {
+            extensions: &[extensions::NOTICES, extensions::RECOMMENDATIONS],
+            notices: &["구독하지 않은 공지"],
+            seed: Some(&seed),
+            ..Start::default()
+        },
+    )
+    .await;
+    let page = harness.core(async |app| {
+        app.archive()
+            .query(rhythm_core::archive::model::ArchiveQuery {
+                subscribed_only: true,
+                limit: Some(8),
+                ..Default::default()
+            })
+            .await
+    });
+    assert_eq!(page.total, 0, "the subscribed board has no notices");
+    let picks = harness.core(async |app| app.personalization().recommendations(8).await);
+    assert!(picks.items.is_empty(), "there are no recommendations");
+    harness
+        .until(cx, |window, _| {
+            window
+                .find_all_by_role(Role::Label)
+                .iter()
+                .any(|node| node.value() == Some("구독한 게시판에 아직 공지가 없습니다."))
+        })
+        .await;
+    harness.read(cx, |window, _| {
+        assert!(!window
+            .find_all_by_role(Role::Label)
+            .iter()
+            .any(|node| node.value() == Some("관심사와 맞는 새 소식이 없습니다.")));
+        assert_eq!(
+            window.find_by_label("게시판 고르기").role(),
+            Some(Role::Button)
+        );
+    });
+    harness.settle_motion(cx);
+    harness.read(cx, |window, cx| {
+        click_in(window, "page", "게시판 고르기", cx)
+    });
+    harness
+        .until(cx, |window, _| {
+            window
+                .try_find("settings-pane-title")
+                .is_some_and(|node| node.label() == Some("게시판"))
+        })
+        .await;
+    harness.finish(cx).await;
+}
+
 /// Renamed rows and headings keep the element IDs they had before the #742
 /// glossary, beside their new names.
 #[gpui_kit::test]
