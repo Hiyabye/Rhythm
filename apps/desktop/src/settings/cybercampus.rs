@@ -23,8 +23,7 @@ use rhythm_core::archive::cybercampus::Status;
 const TITLE: &str = "사이버캠퍼스 로그인";
 const HINT: &str = "학번과 SAINT 비밀번호로 이번 학기 강좌의 공지와 과제·마감을 가져옵니다. 비밀번호는 운영체제 보안 저장소에만 저장하고 백업에는 넣지 않습니다. 제출이나 게시는 하지 않지만, 받은 공지는 사이버캠퍼스에 읽은 것으로 기록됩니다.";
 const HANGUL_ERROR: &str = "비밀번호에 한글이 들어 있습니다. 영문 입력으로 바꿔 입력해 주세요.";
-const SAVED: &str =
-    "로그인 정보를 저장했습니다. 강의 공지를 구독하고 지금 받기를 누르면 가져옵니다.";
+const SAVED: &str = "로그인 정보를 저장했습니다. 지금 받기를 누르면 강의 공지를 가져옵니다.";
 const FORGOTTEN: &str = "로그인 정보를 삭제했습니다. 받은 공지와 과제는 남습니다.";
 
 fn saved_id(status: Option<&Status>) -> Option<&str> {
@@ -102,7 +101,12 @@ fn validity(busy: bool, locked: bool, id: &str, password: impl Iterator<Item = c
     }
 }
 
-pub(super) struct LoginEvent(pub(super) Option<SharedString>);
+pub(super) struct LoginEvent {
+    pub(super) notice: Option<SharedString>,
+    /// A successful save subscribes 강의 공지 again (#742 D6), so the
+    /// board manager rereads its boards and the sidebar.
+    pub(super) saved: bool,
+}
 
 impl EventEmitter<LoginEvent> for LoginForm {}
 
@@ -254,7 +258,10 @@ impl LoginForm {
         cx.default_global::<LoginMutation>().begin();
         self.mutation_error = None;
         self.read_error = None;
-        cx.emit(LoginEvent(None));
+        cx.emit(LoginEvent {
+            notice: None,
+            saved: false,
+        });
         cx.notify();
     }
 
@@ -262,12 +269,16 @@ impl LoginForm {
         &mut self,
         result: Result<Status, String>,
         notice: &'static str,
+        saved: bool,
         cx: &mut Context<Self>,
     ) {
         match result {
             Ok(status) => {
                 self.status = Some(status);
-                cx.emit(LoginEvent(Some(notice.into())));
+                cx.emit(LoginEvent {
+                    notice: Some(notice.into()),
+                    saved,
+                });
             }
             Err(reason) => self.mutation_error = Some(archive_error(&reason).into()),
         }
@@ -305,7 +316,7 @@ impl LoginForm {
                             this.id
                                 .update(cx, |field, cx| field.set_value("", window, cx));
                         }
-                        this.finish(result, SAVED, cx);
+                        this.finish(result, SAVED, true, cx);
                     });
                 });
             });
@@ -326,7 +337,7 @@ impl LoginForm {
             let result = task.await;
             cx.update(|cx| {
                 cx.global_mut::<LoginMutation>().settle();
-                let _ = this.update(cx, |this, cx| this.finish(result, FORGOTTEN, cx));
+                let _ = this.update(cx, |this, cx| this.finish(result, FORGOTTEN, false, cx));
             });
         })
         .detach();

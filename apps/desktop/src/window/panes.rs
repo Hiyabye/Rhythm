@@ -23,6 +23,9 @@ pub(crate) struct BoardPanes {
     pane: Pane,
     pub(crate) feed: Option<Entity<FeedPane>>,
     pub(crate) sources: Entity<SourcesPane>,
+    /// The Cybercampus pane's 자동 확인 section while `proactive` is on
+    /// (#742 C5).
+    pub(crate) sync: Option<(Entity<ProactivePane>, Subscription)>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -259,6 +262,7 @@ impl MainWindow {
                 pane,
                 feed,
                 sources,
+                sync: None,
                 _subscriptions: subscriptions,
             }
         });
@@ -266,6 +270,23 @@ impl MainWindow {
         sources.update(cx, |sources, cx| sources.set_context(enabled, clock, cx));
         if let Some(feed) = feed {
             feed.update(cx, |feed, cx| feed.set_context(enabled, clock, cx));
+        }
+        let proactive = self.enabled().contains(&extensions::PROACTIVE);
+        let want_sync = pane == Pane::Cybercampus && proactive;
+        let Some(boards) = self.boards.as_mut() else {
+            return;
+        };
+        if want_sync && boards.sync.is_none() {
+            let sync = cx.new(|cx| ProactivePane::new(Part::Sync, false, clock, cx));
+            let subscription = cx.subscribe(&sync, |this, _, event: &PaneEvent, cx| {
+                this.sync_event(event, cx)
+            });
+            boards.sync = Some((sync, subscription));
+        } else if !want_sync {
+            boards.sync = None;
+        }
+        if let Some((sync, _)) = &boards.sync {
+            sync.update(cx, |sync, cx| sync.set_clock(clock, cx));
         }
     }
 
@@ -282,6 +303,21 @@ impl MainWindow {
             }
             // The sidebar lists the subscribed boards and their groups.
             BoardsEvent::Changed => self.refresh_context(cx),
+        }
+        cx.notify();
+    }
+
+    /// The Cybercampus pane's 자동 확인 part: its notice shows only on that
+    /// pane, and its activations route as the notifications part's do.
+    pub(crate) fn sync_event(&mut self, event: &PaneEvent, cx: &mut Context<Self>) {
+        match event {
+            PaneEvent::Notice(notice) => {
+                if self.shows_notice_of(Page::Settings(Pane::Cybercampus)) {
+                    self.set_notice(notice.clone());
+                }
+            }
+            PaneEvent::Open(activation) => self.follow(Route::Notice(activation.clone()), cx),
+            PaneEvent::Activation(activation) => self.follow_activation(activation, cx),
         }
         cx.notify();
     }

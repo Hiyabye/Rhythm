@@ -53,7 +53,6 @@ async fn general_settings_rows_fit_at_narrow_widths(cx: &mut TestAppContext) {
         &[
             ("화면 테마", &["라이트", "다크", "시스템"]),
             ("시간 표시", &["12시간", "24시간"]),
-            ("전원 모드", &["전원 모드 설명", "절전", "균형", "성능"]),
             ("초기 설정", &["초기 설정 설명", "다시 실행"]),
         ],
     )
@@ -180,6 +179,14 @@ async fn quiet_hours_can_be_enabled_and_disabled_without_enabling_notifications(
                 quiet(window).checked() == Some(checked) && quiet(window).disabled() != Some(true)
             })
             .await;
+        harness.read(cx, |window, _| {
+            // #742 B21: the range shows only while quiet hours are on.
+            assert_eq!(
+                window.find_all_by_label("시").is_empty(),
+                !checked,
+                "time fields with quiet hours {checked}"
+            );
+        });
         let read = harness.core(async |app| app.proactive().snapshot().await);
         assert_eq!(read.settings.quiet_hours.enabled, checked);
         assert!(!read.settings.notifications_enabled);
@@ -196,6 +203,7 @@ async fn quiet_hours_keep_an_off_step_minute_through_an_hour_change_and_reopen(
 ) {
     let seed = |store: &Store, _: &str| {
         let mut settings = store.proactive_settings()?;
+        settings.quiet_hours.enabled = true;
         settings.quiet_hours.start = "22:07".into();
         settings.quiet_hours.end = "07:00".into();
         store.proactive_save_settings(&settings).map(drop)
@@ -308,11 +316,15 @@ async fn background_switches_are_named_by_their_visible_labels(cx: &mut TestAppC
     let harness = settings(cx, Pane::Notifications, &[extensions::PROACTIVE]).await;
     harness
         .until(cx, |window, _| {
-            window.try_find("scheduler-paused").is_some()
-                && window.try_find("notifications-enabled").is_some()
+            window.try_find("notifications-enabled").is_some()
+                && window.try_find("quiet-hours").is_some()
         })
         .await;
     harness.read(cx, |window, _| {
+        // #742 C5: the automatic check moved to the Cybercampus pane and
+        // the pause control is gone.
+        assert!(window.try_find("scheduler-enabled").is_none());
+        assert!(window.try_find("scheduler-paused").is_none());
         for (id, visible, name) in [
             (
                 "close-to-background",
@@ -325,16 +337,6 @@ async fn background_switches_are_named_by_their_visible_labels(cx: &mut TestAppC
                 "로그인 시 자동 시작",
             ),
             ("start-hidden", "로그인 후 창 숨기기", "로그인 후 창 숨기기"),
-            (
-                "scheduler-enabled",
-                "새 공지 자동 확인",
-                "새 공지 자동 확인",
-            ),
-            (
-                "scheduler-paused",
-                "일시 중지",
-                "일시 중지 (새 공지 자동 확인)",
-            ),
             ("notifications-enabled", "알림", "알림 활성화"),
             ("quiet-hours", "방해 금지 시간", "방해 금지 시간"),
         ] {
@@ -984,6 +986,160 @@ async fn the_cybercampus_status_names_skipped_notices_by_title(cx: &mut TestAppC
             !node.label().is_some_and(|text| text.contains("https://"))
                 && !node.value().is_some_and(|text| text.contains("https://"))
         }));
+    });
+    harness.finish(cx).await;
+}
+
+/// #742 C5: the power mode row left 일반, the automatic check lives in the
+/// Cybercampus pane with explicit intervals and no pause, and both saved
+/// values survive reopening the pane.
+#[gpui_kit::test]
+async fn cybercampus_automatic_check_lives_in_its_pane_and_persists(cx: &mut TestAppContext) {
+    let harness = Harness::open(
+        cx,
+        Start {
+            page: Page::Settings(Pane::Cybercampus),
+            extensions: &[extensions::CYBERCAMPUS, extensions::PROACTIVE],
+            ..Start::default()
+        },
+    )
+    .await;
+    harness
+        .until(cx, |window, _| {
+            window.try_find("scheduler-enabled").is_some()
+                && window.try_find("cybercampus-save").is_some()
+                && window
+                    .try_find_by_label("서강대학교 · 사이버캠퍼스 강의 공지 상태")
+                    .is_some()
+        })
+        .await;
+    harness.read(cx, |window, _| {
+        assert!(window.try_find_by_label("전원 모드").is_none());
+        assert!(window.try_find_by_label("전원 모드 설명").is_none());
+        assert!(window.try_find("scheduler-paused").is_none());
+        let login = window.find("cybercampus-save").bounds();
+        let board = window
+            .find_by_label("서강대학교 · 사이버캠퍼스 강의 공지 상태")
+            .bounds();
+        let automatic = window.find("scheduler-enabled").bounds();
+        assert!(
+            login.top() < board.top() && board.top() < automatic.top(),
+            "order should be 계정 → 강의 공지 → 자동 확인: {login:?} {board:?} {automatic:?}"
+        );
+        let heading = window.find("group-title-자동 확인");
+        assert_eq!(heading.role(), Some(Role::Heading));
+        assert_eq!(heading.label(), Some("자동 확인"));
+        let switch = window.find("scheduler-enabled");
+        assert_eq!(switch.role(), Some(Role::Switch));
+        assert_eq!(switch.label(), Some("자동으로 확인"));
+        assert!(window
+            .find_all_by_role(Role::Label)
+            .iter()
+            .any(|label| label.value() == Some("자동으로 확인")));
+        let interval = window.find_by_label("확인 간격");
+        assert_eq!(interval.role(), Some(Role::ComboBox));
+        assert_eq!(interval.value(), Some("30분"));
+        assert!(window
+            .find_all_by_role(Role::Label)
+            .iter()
+            .any(|label| label.value() == Some("확인 간격")));
+    });
+    harness
+        .until(cx, |window, _| {
+            window.try_find_by_label("자동 확인 설명").is_some()
+        })
+        .await;
+    harness.settle_motion(cx);
+    harness.read(cx, |window, cx| {
+        assert_eq!(
+            window.find_by_label("자동 확인 설명").role(),
+            Some(Role::Button)
+        );
+        window.press("escape", cx);
+        let target = window.find("scheduler-enabled");
+        click_on(window, &target, cx);
+    });
+    harness
+        .until(cx, |window, _| {
+            window.find("scheduler-enabled").checked() == Some(true) && enabled(window, "확인 간격")
+        })
+        .await;
+    harness.read(cx, |window, cx| {
+        click_in(window, "page", "확인 간격", cx);
+    });
+    harness.press(cx, "down");
+    harness.press(cx, "enter");
+    harness
+        .until(cx, |window, _| {
+            window.find_by_label("확인 간격").value() == Some("1시간")
+        })
+        .await;
+    let read = harness.core(async |app| app.proactive().snapshot().await);
+    assert!(read.settings.scheduler_enabled);
+    assert!(!read.settings.scheduler_paused);
+    assert_eq!(read.settings.scheduler_interval_minutes, 60);
+
+    // Leave and reopen the pane: both choices come back from the store.
+    let open_pane = |harness: &Harness, cx: &mut TestAppContext, pane: &str| {
+        harness.read(cx, |window, cx| {
+            let button = window
+                .find_all_by_label(pane)
+                .into_iter()
+                .find(|node| node.role() == Some(Role::Button))
+                .expect("the pane button");
+            click_on(window, &button, cx);
+        });
+        harness.settle_motion(cx);
+    };
+    open_pane(&harness, cx, "일반");
+    harness.read(cx, |window, _| {
+        assert_eq!(window.find("settings-pane-title").label(), Some("일반"));
+        assert!(window.try_find_by_label("전원 모드").is_none());
+    });
+    open_pane(&harness, cx, "사이버캠퍼스");
+    harness
+        .until(cx, |window, _| {
+            window.try_find("scheduler-enabled").is_some()
+                && window.find("scheduler-enabled").checked() == Some(true)
+                && window.find_by_label("확인 간격").value() == Some("1시간")
+        })
+        .await;
+    harness.finish(cx).await;
+}
+
+/// #742 C5: the automatic check shows only while both extensions are on.
+#[gpui_kit::test]
+async fn cybercampus_automatic_check_needs_both_extensions(cx: &mut TestAppContext) {
+    let harness = settings(cx, Pane::Cybercampus, &[extensions::CYBERCAMPUS]).await;
+    harness
+        .until(cx, |window, _| {
+            window.try_find("cybercampus-save").is_some()
+                && window
+                    .try_find_by_label("서강대학교 · 사이버캠퍼스 강의 공지 상태")
+                    .is_some()
+        })
+        .await;
+    harness.read(cx, |window, _| {
+        assert!(window.try_find("scheduler-enabled").is_none());
+        assert!(window.try_find("group-title-자동 확인").is_none());
+    });
+    harness.finish(cx).await;
+}
+
+/// #742 B21: the notification card has its own 알림 heading, and 알림 기록
+/// stays below it.
+#[gpui_kit::test]
+async fn the_notification_card_has_an_alarm_heading(cx: &mut TestAppContext) {
+    let harness = settings(cx, Pane::Notifications, &[extensions::PROACTIVE]).await;
+    harness
+        .until(cx, |window, _| window.try_find("quiet-hours").is_some())
+        .await;
+    harness.read(cx, |window, _| {
+        let heading = window.find("group-title-알림");
+        assert_eq!(heading.role(), Some(Role::Heading));
+        assert_eq!(heading.label(), Some("알림"));
+        assert!(window.try_find("group-title-시작과 종료").is_some());
+        assert!(window.try_find("group-title-자동 동기화").is_none());
     });
     harness.finish(cx).await;
 }

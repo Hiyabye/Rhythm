@@ -64,7 +64,7 @@ impl Connector {
     /// The user's explicit save: logs in first (this attempt ignores the
     /// account-lock guard; success clears it) and stores the login only when
     /// eClass accepts it, the extension is still on and the login was not
-    /// forgotten meanwhile.
+    /// forgotten meanwhile. A saved login also subscribes 강의 공지 (#742 D6).
     pub async fn save_login<H: Http>(
         &self,
         http: &H,
@@ -81,7 +81,19 @@ impl Connector {
             } else if *forgotten != seen {
                 Err("저장하는 동안 로그인 정보를 삭제해서 저장하지 않았습니다.".to_string())
             } else {
-                self.vault.save(credentials)
+                match self.vault.save(credentials) {
+                    // #742 D6: a saved login also subscribes the only board.
+                    Ok(()) => match with_store(store, |s| {
+                        s.subscribe(crate::extensions::CYBERCAMPUS, true)
+                    }) {
+                        Ok(()) => Ok(()),
+                        Err(error) => {
+                            let _ = self.vault.clear();
+                            Err(error)
+                        }
+                    },
+                    Err(error) => Err(error),
+                }
             }
         };
         if outcome.is_err() {

@@ -275,9 +275,8 @@ impl Store {
         &self,
         settings: &ProactiveSettings,
     ) -> Result<ProactiveSettings, String> {
-        if (settings.scheduler_interval_minutes != 0
-            && !(MIN_SCHEDULER_INTERVAL..=MAX_SCHEDULER_INTERVAL)
-                .contains(&settings.scheduler_interval_minutes))
+        if !(MIN_SCHEDULER_INTERVAL..=MAX_SCHEDULER_INTERVAL)
+            .contains(&settings.scheduler_interval_minutes)
             || !(MIN_SCHEDULER_RETRY..=MAX_SCHEDULER_RETRY)
                 .contains(&settings.scheduler_retry_minutes)
         {

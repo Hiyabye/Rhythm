@@ -343,3 +343,87 @@ async fn setup_summary_never_warns_without_a_board_read(cx: &mut TestAppContext)
     });
     harness.finish(cx).await;
 }
+
+/// #742 C5: the first step has no power mode, the Cybercampus step holds
+/// its automatic check after 계정 and 강의 공지, and the background step
+/// keeps only the lifecycle switches.
+#[gpui_kit::test]
+async fn setup_moves_the_cybercampus_check_into_its_step(cx: &mut TestAppContext) {
+    let harness = Harness::open_first_run(cx).await;
+    harness.read(cx, |window, _| {
+        assert!(window.try_find_by_label("전원 모드").is_none());
+        assert!(window.try_find_by_label("전원 모드 설명").is_none());
+    });
+    go(&harness, cx, "다음", FEATURES).await;
+    for id in ["사이버캠퍼스 사용 설정", "알림·백그라운드 사용 설정"] {
+        harness
+            .until(cx, |window, _| {
+                window
+                    .try_find_by_label(id)
+                    .is_some_and(|switch| switch.disabled() != Some(true))
+            })
+            .await;
+        harness.read(cx, |window, cx| {
+            click_in(window, "setup-flow", id, cx);
+        });
+        harness
+            .until(cx, |window, _| {
+                window.find_by_label(id).checked() == Some(true)
+            })
+            .await;
+    }
+    go(&harness, cx, "다음", "사이버캠퍼스 연결").await;
+    harness
+        .until(cx, |window, _| {
+            window.try_find("scheduler-enabled").is_some()
+                && window.try_find("cybercampus-save").is_some()
+                && window
+                    .try_find_by_label("서강대학교 · 사이버캠퍼스 강의 공지 상태")
+                    .is_some()
+        })
+        .await;
+    harness.read(cx, |window, cx| {
+        assert!(window.try_find("scheduler-paused").is_none());
+        let switch = window.find("scheduler-enabled");
+        assert_eq!(switch.role(), Some(Role::Switch));
+        assert_eq!(switch.label(), Some("자동으로 확인"));
+        let account = window.find("cybercampus-save").bounds();
+        let board = window
+            .find_by_label("서강대학교 · 사이버캠퍼스 강의 공지 상태")
+            .bounds();
+        let automatic = switch.bounds();
+        assert!(
+            account.top() < board.top() && board.top() < automatic.top(),
+            "order should be 계정 → 강의 공지 → 자동 확인: {account:?} {board:?} {automatic:?}"
+        );
+        click_on(window, &switch, cx);
+    });
+    harness
+        .until(cx, |window, _| {
+            window.find("scheduler-enabled").checked() == Some(true)
+        })
+        .await;
+    go(&harness, cx, "다음", "백그라운드 실행").await;
+    harness
+        .until(cx, |window, _| {
+            window.try_find("close-to-background").is_some()
+        })
+        .await;
+    harness.read(cx, |window, _| {
+        assert!(window.try_find("launch-at-login").is_some());
+        assert!(window.try_find("scheduler-enabled").is_none());
+        assert!(window.try_find("group-title-자동 확인").is_none());
+    });
+    go(&harness, cx, "다음", "알림").await;
+    harness
+        .until(cx, |window, _| {
+            window.try_find("notifications-enabled").is_some()
+        })
+        .await;
+    harness.read(cx, |window, _| {
+        assert!(window.try_find("group-title-알림").is_some());
+        assert!(window.try_find("scheduler-enabled").is_none());
+    });
+    finish_setup(&harness, cx, "나중에 설정하기").await;
+    harness.finish(cx).await;
+}

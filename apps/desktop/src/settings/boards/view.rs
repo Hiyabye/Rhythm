@@ -43,7 +43,7 @@ use gpui_kit::{
 };
 use rhythm_core::{
     archive::model::{SkippedArticle, SourceInfo, SyncMode},
-    extensions::NOTICES,
+    extensions::{CYBERCAMPUS, NOTICES},
 };
 use std::{
     collections::{HashMap, HashSet},
@@ -1023,6 +1023,38 @@ impl Render for SourcesPane {
             .filter(|source| matched(source, matches))
             .collect();
         let (supported, unsupported) = ungrouped(&shown_sources);
+        let cybercampus = self.extension == CYBERCAMPUS;
+        // #742 C5: 계정 comes before 강의 공지 on the Cybercampus pane.
+        let login = (cybercampus && collected(&sources)).then(|| {
+            let login = self
+                .login
+                .get_or_insert_with(|| {
+                    let sources = cx.entity();
+                    let login = cx.new(|cx| LoginForm::new(&sources, window, cx));
+                    cx.subscribe(&login, |this, _, event: &LoginEvent, cx| {
+                        if event.saved {
+                            this.refresh(false, cx).detach();
+                            cx.emit(BoardsEvent::Changed);
+                        }
+                        cx.emit(BoardsEvent::Notice(event.notice.clone()));
+                    })
+                    .detach();
+                    // Redraws only on a change: the form observes
+                    // this pane, so an unconditional notify would
+                    // bounce between the two for ever.
+                    cx.observe(&login, |this, login, cx| {
+                        let saved = login.read(cx).saved();
+                        if this.login_saved != saved {
+                            this.login_saved = saved;
+                            cx.notify();
+                        }
+                    })
+                    .detach();
+                    login
+                })
+                .clone();
+            a11y::reveal(format!("source-login-{}", self.extension), login)
+        });
         let unsupported_count: usize = unsupported.iter().map(|(_, members)| members.len()).sum();
         let nothing_found = matches.is_some()
             && shown_tree.is_empty()
@@ -1042,45 +1074,23 @@ impl Render for SourcesPane {
             .iter()
             .enumerate()
             .flat_map(|(index, (organization, members))| {
-                let tiles = [
+                let grid = a11y::reveal(
+                    format!("source-grid-{organization}"),
+                    self.grid(&catalog, members, organization, "board-grid", look, cx),
+                );
+                if cybercampus {
+                    // The page and the lit 강의 공지 tile name it already.
+                    return vec![grid];
+                }
+                vec![
                     a11y::reveal(
                         format!("source-title-{organization}"),
                         group_title(organization_label(organization).to_owned(), None)
                             // `.board-group + .settings-group-title`
                             .when(index == 0 && !cards.is_empty(), |title| title.mt(px(22.))),
                     ),
-                    a11y::reveal(
-                        format!("source-grid-{organization}"),
-                        self.grid(&catalog, members, organization, "board-grid", look, cx),
-                    ),
-                ];
-                let login = collected(members).then(|| {
-                    let login = self
-                        .login
-                        .get_or_insert_with(|| {
-                            let sources = cx.entity();
-                            let login = cx.new(|cx| LoginForm::new(&sources, window, cx));
-                            cx.subscribe(&login, |_, _, event: &LoginEvent, cx| {
-                                cx.emit(BoardsEvent::Notice(event.0.clone()));
-                            })
-                            .detach();
-                            // Redraws only on a change: the form observes
-                            // this pane, so an unconditional notify would
-                            // bounce between the two for ever.
-                            cx.observe(&login, |this, login, cx| {
-                                let saved = login.read(cx).saved();
-                                if this.login_saved != saved {
-                                    this.login_saved = saved;
-                                    cx.notify();
-                                }
-                            })
-                            .detach();
-                            login
-                        })
-                        .clone();
-                    a11y::reveal(format!("source-login-{organization}"), login)
-                });
-                tiles.into_iter().chain(login)
+                    grid,
+                ]
             })
             .collect();
         // Built only while open or folding away.
@@ -1132,6 +1142,7 @@ impl Render for SourcesPane {
             .role(Role::Group)
             .aria_label("구독 관리")
             .v_flex()
+            .when_some(login, |pane, login| pane.section("source-login", login))
             .when_some(collect_bar, |pane, bar| pane.section("source-collect", bar))
             .when_some(self.error.clone(), |pane, error| {
                 pane.section(

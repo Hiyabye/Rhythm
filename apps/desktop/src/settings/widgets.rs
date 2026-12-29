@@ -157,6 +157,8 @@ pub(crate) struct Row {
     /// The element ID's key, when it is not the label.
     key: Option<SharedString>,
     hint: Option<Hint>,
+    /// Controls drawn on the title line, beside the label and its hint.
+    title_controls: Vec<AnyElement>,
     /// Each `.row-detail` line, and whether it is an `.error-text` one.
     details: Vec<(SharedString, bool)>,
     controls: Vec<AnyElement>,
@@ -173,6 +175,7 @@ impl Row {
             label: label.into(),
             key: None,
             hint: None,
+            title_controls: Vec::new(),
             details: Vec::new(),
             controls: Vec::new(),
             stacked: false,
@@ -215,6 +218,12 @@ impl Row {
         self
     }
 
+    /// A control beside the label on the title line (#742 B21).
+    pub(crate) fn title_control(mut self, control: impl IntoElement) -> Self {
+        self.title_controls.push(control.into_any_element());
+        self
+    }
+
     /// Fades the label and its lines, as for a feature that needs another
     /// one turned on first (#742 D7).
     pub(crate) fn dimmed(mut self) -> Self {
@@ -252,7 +261,8 @@ impl RenderOnce for Row {
                     .font_weight(fonts::weight(500))
                     .text_color(palette.text)
                     .child(a11y::label("row-label", self.label))
-                    .children(self.hint),
+                    .children(self.hint)
+                    .children(self.title_controls),
             )
             .children(
                 self.details

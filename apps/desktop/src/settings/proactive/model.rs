@@ -13,7 +13,7 @@ use rhythm_core::{
     proactive::NotificationActivation,
     storage::proactive::{
         NotificationSensitivity, ProactiveEventKind, ProactiveEventState, ProactiveHistoryItem,
-        ProactiveSchedulerStatus, ProactiveSettings, SchedulerOutcome,
+        ProactiveSettings,
     },
 };
 
@@ -27,7 +27,7 @@ pub(super) const HISTORY_CLEARED: &str = "알림 기록을 비웠습니다.";
 pub(super) const CLEAR_QUESTION: &str = "알림 기록을 모두 지울까요?";
 pub(super) const CLEAR_DETAIL: &str =
     "되돌릴 수 없습니다.\n\n받은 공지, 알림 설정, 같은 공지를 다시 알리지 않는 정보는 남습니다.";
-pub(super) const SYNC_HINT: &str = "앱이 켜져 있을 때 사이버캠퍼스의 새 공지와 과제를 확인합니다. 기본 간격은 전원 모드를 따릅니다(절전 60분, 균형 30분, 성능 15분). 학교 공지는 이 설정과 관계없이 30분마다 받습니다.";
+pub(super) const SYNC_HINT: &str = "앱이 켜져 있을 때 사이버캠퍼스의 새 공지와 과제를 확인합니다. 학교 공지는 이 설정과 관계없이 30분마다 받습니다.";
 pub(super) const HISTORY_HINT: &str =
     "기록은 이 기기에만 남습니다. 보낸 알림이 실제로 표시됐는지는 알 수 없습니다.";
 
@@ -36,9 +36,8 @@ pub(super) const HISTORY_PREVIEW: usize = 10;
 /// The full history the pane reads (`proactive_history`'s `limit`).
 pub(super) const HISTORY_LIMIT: usize = 200;
 
-/// The 확인 간격 options; 0 follows the power mode.
-pub(super) const INTERVALS: [(u32, &str); 7] = [
-    (0, "전원 모드 기본값"),
+/// The 확인 간격 options.
+pub(super) const INTERVALS: [(u32, &str); 6] = [
     (15, "15분"),
     (30, "30분"),
     (60, "1시간"),
@@ -189,17 +188,6 @@ pub(super) fn history_label(item: &ProactiveHistoryItem) -> String {
     format!("{kind} · {state}")
 }
 
-/// The last run's outcome.
-pub(super) fn outcome_label(outcome: SchedulerOutcome) -> &'static str {
-    match outcome {
-        SchedulerOutcome::Success => "완료",
-        SchedulerOutcome::Partial => "일부 완료",
-        SchedulerOutcome::Skipped => "건너뜀",
-        SchedulerOutcome::Failure => "실패",
-        SchedulerOutcome::Cancelled => "중단",
-    }
-}
-
 /// `26. 11. 29. 오후 9:30` (two-digit year, month and day, then the time
 /// in the clock setting); `fallback` when there is no value, the value
 /// itself when it is no time.
@@ -226,40 +214,6 @@ pub(super) fn local_timestamp_in(
 
 pub(super) fn local_timestamp(value: Option<&str>, fallback: &str, format: ClockFormat) -> String {
     local_timestamp_in(value, fallback, format, &TimeZone::system())
-}
-
-/// The 상태 row's line.
-pub(super) fn scheduler_line_in(
-    scheduler: &ProactiveSchedulerStatus,
-    format: ClockFormat,
-    zone: &TimeZone,
-) -> String {
-    let state = if scheduler.paused {
-        "일시 중지"
-    } else if scheduler.enabled {
-        "사용 중"
-    } else {
-        "꺼짐"
-    };
-    let last = local_timestamp_in(scheduler.last_run_at.as_deref(), "없음", format, zone);
-    let outcome = scheduler.last_outcome.map_or(String::new(), |outcome| {
-        format!(" ({})", outcome_label(outcome))
-    });
-    let next = local_timestamp_in(scheduler.next_task_at.as_deref(), "예약 없음", format, zone);
-    format!(
-        "{state} · 최근 실행 {last}{outcome} · 다음 확인 {next} · 대기 중인 알림 {}개",
-        scheduler.pending_events
-    )
-}
-
-/// The 상태 row's error line.
-pub(super) fn scheduler_error(scheduler: &ProactiveSchedulerStatus) -> Option<String> {
-    scheduler.last_error.as_deref().map(|error| {
-        format!(
-            "최근 오류: {} · 다음 확인 때 다시 시도합니다.",
-            archive_error(error)
-        )
-    })
 }
 
 /// What `save` sends: the change over freshly read settings, so one part
