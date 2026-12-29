@@ -11,7 +11,7 @@ use crate::{
     nav::{self, Link, Page, Pane, Route},
     reader::{NoticeReader, ReaderEvent},
     sidebar,
-    studium::{StudiumEvent, StudiumPage},
+    studium::StudiumPage,
     tasks::{TaskKey, TasksEvent, TasksPage},
     today::{Today, TodayEvent},
 };
@@ -618,25 +618,13 @@ impl MainWindow {
             self.studium = None;
             return;
         }
-        let proactive = self.enabled().contains(&extensions::PROACTIVE);
         let clock = self.clock();
-        let (page, _) = self.studium.get_or_insert_with(|| {
-            let page = cx.new(|cx| StudiumPage::new(proactive, clock, window, cx));
-            let subscription = cx.subscribe(&page, |this, _, event, cx| match event {
-                StudiumEvent::Saved(message) => this.announce(message, cx),
-                StudiumEvent::Settings => {
-                    let pane = if this.enabled().contains(&extensions::PROACTIVE) {
-                        Pane::Notifications
-                    } else {
-                        Pane::Extensions
-                    };
-                    this.open_settings(pane, cx);
-                }
-                StudiumEvent::Activation(activation) => this.follow_activation(activation, cx),
-            });
-            (page, subscription)
-        });
-        page.update(cx, |page, cx| page.set_context(proactive, clock, cx));
+        if self.studium.is_none() {
+            self.studium = Some(cx.new(|cx| StudiumPage::new(clock, window, cx)));
+        }
+        if let Some(page) = &self.studium {
+            page.update(cx, |page, cx| page.set_clock(clock, cx));
+        }
     }
 
     pub(super) fn sync_meals(&mut self, cx: &mut Context<Self>) {

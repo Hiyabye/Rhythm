@@ -1,4 +1,4 @@
-//! Local drafts and display rules for the Studium page.
+//! Local drafts and display rules for the Studium page and its settings pane.
 
 #[cfg(test)]
 mod tests;
@@ -30,77 +30,7 @@ pub(super) const ALERT_KINDS: [(AlertKind, &str); 2] = [
     (AlertKind::Preferred, "선호 좌석 중 빈자리"),
 ];
 
-#[derive(Clone, Copy, Default)]
-pub(super) struct Reset {
-    pub targets: bool,
-    pub interval: bool,
-    pub favorites: bool,
-    pub alert: bool,
-    pub search: bool,
-}
-
-#[derive(Default)]
-pub(super) struct Drafts {
-    pub targets: Vec<String>,
-    pub interval: String,
-    pub interval_editing: bool,
-    pub favorites: String,
-    pub favorites_editing: bool,
-    pub search: String,
-    pub alert: AlertDraft,
-}
-
-impl Drafts {
-    pub fn apply(&mut self, previous_room: Option<&str>, value: &Snapshot, reset: Reset) {
-        let room = &value.preferences.view_room;
-        if previous_room != Some(room) || reset.favorites {
-            self.favorites_editing = false;
-        }
-        if previous_room != Some(room) || reset.alert {
-            self.alert.editing = false;
-        }
-        if previous_room != Some(room) || reset.search {
-            self.search.clear();
-        }
-        if reset.targets {
-            self.targets.clone_from(&value.preferences.room_ids);
-        }
-        if reset.interval || !self.interval_editing {
-            self.reset_interval(value);
-        }
-        if !self.favorites_editing {
-            self.reset_favorites(value);
-        }
-        if !self.alert.editing {
-            self.alert = AlertDraft::saved(saved_alert(value));
-        }
-    }
-
-    pub fn reset_interval(&mut self, value: &Snapshot) {
-        self.interval_editing = false;
-        self.interval = value.automatic.interval_minutes.to_string();
-    }
-
-    pub fn reset_favorites(&mut self, value: &Snapshot) {
-        self.favorites_editing = false;
-        self.favorites = join_numbers(saved_favorites(value));
-    }
-
-    pub fn targets_dirty(&self, value: &Snapshot) -> bool {
-        let saved = &value.preferences.room_ids;
-        self.targets.len() != saved.len() || self.targets.iter().any(|id| !saved.contains(id))
-    }
-
-    pub fn interval_value(&self) -> Option<u32> {
-        whole_number(&self.interval).filter(|minutes| (2..=60).contains(minutes))
-    }
-
-    pub fn interval_dirty(&self, value: &Snapshot) -> bool {
-        self.interval_value() != Some(value.automatic.interval_minutes)
-    }
-}
-
-fn whole_number(value: &str) -> Option<u32> {
+pub(super) fn whole_number(value: &str) -> Option<u32> {
     // Number inputs accept decimal/exponent spelling if the value is integral.
     let mantissa = value.split(['e', 'E']).next()?;
     if value.starts_with('+') || mantissa.ends_with('.') {
@@ -138,7 +68,7 @@ impl AlertDraft {
         }
     }
 
-    fn effective_minimum(&self) -> Option<u32> {
+    pub(super) fn effective_minimum(&self) -> Option<u32> {
         match self.kind {
             AlertKind::Remaining => whole_number(&self.minimum),
             AlertKind::Preferred => Some(1),
@@ -186,14 +116,6 @@ pub(super) fn saved_alert(value: &Snapshot) -> Option<&AlertRule> {
     value.alert_rules.get(&value.preferences.view_room)
 }
 
-pub(super) fn saved_alert_label(rule: Option<&AlertRule>) -> String {
-    match rule.filter(|rule| rule.enabled) {
-        Some(rule) if rule.kind == "preferred" => "켜짐 · 선호 좌석 중 빈자리".into(),
-        Some(rule) => format!("켜짐 · 빈 좌석 {}석 이상", rule.minimum),
-        None => "꺼짐".into(),
-    }
-}
-
 fn digits(value: &str) -> Option<u32> {
     value
         .bytes()
@@ -231,21 +153,20 @@ pub(super) fn parse_favorites(value: &str, capacity: u32) -> Result<Vec<u32>, St
     Ok(numbers)
 }
 
-/// The 선호 좌석 번호 draft with `number` added or removed, or `None`
-/// while the draft does not parse (its own error then shows).
-pub(super) fn toggle_favorite(draft: &str, number: u32, capacity: u32) -> Option<String> {
-    let mut numbers = parse_favorites(draft, capacity).ok()?;
+/// The saved favorite seat numbers with `number` added or removed.
+pub(super) fn toggled_seat(favorites: &[u32], number: u32) -> (Vec<u32>, bool) {
+    let mut numbers = favorites.to_vec();
+    numbers.sort_unstable();
     match numbers.binary_search(&number) {
         Ok(index) => {
             numbers.remove(index);
+            (numbers, false)
         }
-        Err(index) => numbers.insert(index, number),
+        Err(index) => {
+            numbers.insert(index, number);
+            (numbers, true)
+        }
     }
-    Some(join_numbers(&numbers))
-}
-
-pub(super) fn favorites_dirty(parsed: &Result<Vec<u32>, String>, saved: &[u32]) -> bool {
-    parsed.as_ref().map_or(true, |numbers| numbers != saved)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -320,6 +241,7 @@ pub(super) fn seoul_clock(value: Option<&str>, format: ClockFormat) -> String {
     )
 }
 
+#[cfg(test)]
 pub(super) fn seoul_time(value: Option<&str>, format: ClockFormat) -> String {
     let Some(at) = value.and_then(|at| at.parse::<Timestamp>().ok()) else {
         return "확인할 수 없음".into();
@@ -368,13 +290,20 @@ pub(super) fn automatic_status(value: &Snapshot, format: ClockFormat) -> String 
         .into();
     }
     if value.running {
-        return format!(
-            "자동 확인이 켜져 있습니다. 진행 중인 확인이 끝나면 {}분 뒤에 다음 확인을 시작합니다.",
-            automatic.interval_minutes
-        );
+        return "자동 확인 중".into();
     }
     match automatic.next_check_at.as_deref() {
-        Some(at) => format!("다음 자동 확인: {}", seoul_time(Some(at), format)),
+        Some(at) => {
+            let Some(at) = at.parse::<Timestamp>().ok() else {
+                return "자동 확인을 준비하고 있습니다.".into();
+            };
+            let seoul = clock::KST.to_datetime(at);
+            format!(
+                "{}분마다 · 다음 확인 {}",
+                automatic.interval_minutes,
+                clock::time(seoul.time(), false, format)
+            )
+        }
         None => "자동 확인을 준비하고 있습니다.".into(),
     }
 }
@@ -410,26 +339,55 @@ pub(super) fn cycle_status(value: &Snapshot) -> String {
     format!("열람실 확인이 끝났습니다. {}.", counts.join(", "))
 }
 
-pub(super) fn notification_policy_status(
+/// Where the blocking alert policy can be fixed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum NotificationFix {
+    /// 알림·백그라운드 is off: open 확장 기능.
+    Extensions,
+    /// Global notifications are off or the OS permission is missing: open
+    /// 알림·백그라운드.
+    Notifications,
+}
+
+/// The one policy line shown only while it blocks seat alerts, with the
+/// place that fixes it. A healthy state, a loading context and an
+/// environment without OS notifications say nothing unless they block
+/// (the last two have no fix inside the app).
+pub(super) fn notification_block(
     proactive: bool,
     notifications_enabled: Option<bool>,
     authorization: Authorization,
-) -> &'static str {
+) -> Option<(&'static str, Option<NotificationFix>)> {
     if !proactive {
-        return "알림·백그라운드 확장 기능이 꺼져 있어 좌석 알림을 보내지 않습니다.";
+        return Some((
+            "알림·백그라운드가 꺼져 있어 좌석 알림을 보내지 않습니다.",
+            Some(NotificationFix::Extensions),
+        ));
     }
     match notifications_enabled {
-        None => return "전체 알림 설정을 확인하지 못했습니다.",
-        Some(false) => return "전체 운영체제 알림이 꺼져 있어 좌석 알림을 보내지 않습니다.",
+        None => return None,
+        Some(false) => {
+            return Some((
+                "전체 운영체제 알림이 꺼져 있어 좌석 알림을 보내지 않습니다.",
+                Some(NotificationFix::Notifications),
+            ))
+        }
         Some(true) => {}
     }
     match authorization {
-        Authorization::Authorized | Authorization::Provisional | Authorization::Ephemeral =>
-            "운영체제 알림 권한이 허용되어 있습니다.",
-        Authorization::Denied => "운영체제 알림 권한이 거부되어 있습니다. 알림 설정에서 허용해 주세요.",
-        Authorization::NotDetermined => "운영체제 알림 권한을 아직 허용하지 않았습니다. 알림 설정에서 직접 권한을 확인해 주세요.",
-        Authorization::Unavailable => "이 환경에서는 운영체제 알림을 사용할 수 없습니다.",
-        Authorization::Unknown => "운영체제 알림 권한을 확인할 수 없습니다.",
+        Authorization::Authorized | Authorization::Provisional | Authorization::Ephemeral => None,
+        Authorization::Denied => Some((
+            "운영체제 알림 권한이 거부되어 있습니다.",
+            Some(NotificationFix::Notifications),
+        )),
+        Authorization::NotDetermined => Some((
+            "운영체제 알림 권한을 아직 허용하지 않았습니다.",
+            Some(NotificationFix::Notifications),
+        )),
+        Authorization::Unavailable => {
+            Some(("이 환경에서는 운영체제 알림을 사용할 수 없습니다.", None))
+        }
+        Authorization::Unknown => Some(("운영체제 알림 권한을 확인할 수 없습니다.", None)),
     }
 }
 
@@ -437,15 +395,15 @@ pub(super) fn favorite_availability(
     favorites: &[u32],
     result: Option<&SeatData>,
     now: Timestamp,
-) -> String {
+) -> Option<String> {
     if favorites.is_empty() {
-        return "선호 좌석을 저장하면 확인된 빈 번호를 ★로 강조합니다.".into();
+        return None;
     }
     let Some(data) = result else {
-        return "이번 확인에서 선호 좌석의 빈자리 여부를 알지 못했습니다.".into();
+        return Some("선호 좌석의 빈자리를 아직 확인하지 않았습니다.".into());
     };
     let Some(numbers) = &data.seat_numbers else {
-        return "번호를 확인하지 못해 선호 좌석의 빈자리 여부를 알 수 없습니다.".into();
+        return Some("번호를 확인하지 못해 선호 좌석의 빈자리를 알 수 없습니다.".into());
     };
     let available: Vec<_> = numbers
         .iter()
@@ -458,12 +416,13 @@ pub(super) fn favorite_availability(
         } else {
             format!("{}번", join_numbers(&available))
         };
-        format!("이전 확인 기준 빈 선호 좌석: {label}. 현재 빈자리 여부는 확인되지 않았습니다.")
-    } else if available.is_empty() {
-        "이번 확인에서 빈 선호 좌석이 없습니다.".into()
-    } else {
-        format!("이번 확인에서 빈 선호 좌석: {}번", join_numbers(&available))
+        return Some(format!("이전 확인 기준 빈 선호 좌석: {label}"));
     }
+    Some(if available.is_empty() {
+        "빈 선호 좌석 없음".into()
+    } else {
+        format!("빈 선호 좌석: {}번", join_numbers(&available))
+    })
 }
 
 pub(super) fn seat_number_line(

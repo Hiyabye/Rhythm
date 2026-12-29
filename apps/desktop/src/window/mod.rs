@@ -28,7 +28,7 @@ use crate::{
         self, ai::AiPane, mail::MailPane, personalization::PersonalizationPane, TrashSelect,
     },
     setup::{self, Setup},
-    studium::StudiumPage,
+    studium::{settings::StudiumSettingsPane, StudiumPage},
     tasks::{TaskKey, TasksPage},
     theme,
     today::Today,
@@ -171,6 +171,8 @@ pub(crate) struct MainWindow {
     ai: Option<(Entity<AiPane>, Subscription)>,
     /// 메일 while its pane is open, read again at each opening.
     mail_pane: Option<(Entity<MailPane>, Subscription)>,
+    /// 설정 › 열람실 while its pane is open, read again at each opening.
+    studium_settings: Option<(Entity<StudiumSettingsPane>, Subscription)>,
     /// 게시판 or 사이버캠퍼스 while its pane is open; dropping them ends
     /// their polls.
     boards: Option<BoardPanes>,
@@ -213,7 +215,7 @@ pub(crate) struct MainWindow {
     /// 과제·마감 reads its stored rows on entry and ticks only while shown.
     tasks_page: Option<(Entity<TasksPage>, Subscription)>,
     /// 열람실 keeps its own drafts and observation timers only while shown.
-    studium: Option<(Entity<StudiumPage>, Subscription)>,
+    studium: Option<Entity<StudiumPage>>,
     /// 식단 reads the stored menu weeks on entry, only while shown.
     meals: Option<(Entity<MealsPage>, Subscription)>,
     /// 메일 reads the stored accounts and messages on entry, only while
@@ -333,8 +335,11 @@ impl MainWindow {
                 if let Some((page, _)) = &this.tasks_page {
                     page.update(cx, |page, cx| page.tick(cx));
                 }
-                if let Some((page, _)) = &this.studium {
+                if let Some(page) = &this.studium {
                     page.update(cx, |page, cx| page.tick(cx));
+                }
+                if let Some((pane, _)) = &this.studium_settings {
+                    pane.update(cx, |pane, cx| pane.window_activated(cx));
                 }
                 // The open notifications part rereads the OS permission,
                 // which may have been answered outside the window.
@@ -439,6 +444,7 @@ impl MainWindow {
             today: None,
             tasks_page: None,
             studium: None,
+            studium_settings: None,
             meals: None,
             mail: None,
             page_offset: None,

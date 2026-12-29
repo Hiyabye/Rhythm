@@ -22,8 +22,16 @@ const K: &str = "/SEAT/roomview5.asp?room_no=6";
 const PA: &str = "/SEAT/roomview5.asp?room_no=11";
 const START: &str = "지금 확인";
 const CANCEL: &str = "확인 취소";
-const AUTOMATIC: &str = "자동 확인 시작";
-const PAUSE: &str = "자동 확인 일시 중지";
+fn automatic_on(window: &Window) -> bool {
+    window
+        .try_find("studium-automatic-switch")
+        .is_some_and(|switch| switch.checked() == Some(true))
+}
+
+fn click_id(window: &mut Window, id: &'static str, cx: &mut App) {
+    let target = window.find(id);
+    click_on(window, &target, cx);
+}
 
 pub(super) struct Gate {
     entered: AtomicBool,
@@ -215,18 +223,22 @@ async fn automatic_start_checks_now_and_waits_across_navigation(cx: &mut TestApp
     let harness = open(cx, &["5"], network).await;
     let views = start_display_worker(&harness, cx);
     assert!(requests.lock().unwrap().is_empty());
-    harness.read(cx, |window, cx| click_in(window, "page", AUTOMATIC, cx));
+    harness.read(cx, |window, cx| {
+        click_id(window, "studium-automatic-switch", cx)
+    });
     harness
-        .until(cx, |window, _| gate.entered() && enabled(window, PAUSE))
+        .until(cx, |window, _| {
+            gate.entered() && automatic_on(window) && enabled(window, CANCEL)
+        })
         .await;
     gate.release();
     let waiting = |window: &mut Window, _: &mut App| {
-        enabled(window, PAUSE)
+        automatic_on(window)
             && window
                 .try_find("studium-automatic-status")
                 .is_some_and(|node| {
                     node.label()
-                        .is_some_and(|label| label.starts_with("다음 자동 확인: "))
+                        .is_some_and(|label| label.starts_with("5분마다 · 다음 확인 "))
                 })
     };
     harness.until(cx, waiting).await;
@@ -241,10 +253,10 @@ async fn automatic_start_checks_now_and_waits_across_navigation(cx: &mut TestApp
         |cx| harness.read(cx, waiting),
     )
     .await;
-    harness.read(cx, |window, cx| click_in(window, "page", PAUSE, cx));
-    harness
-        .until(cx, |window, _| enabled(window, AUTOMATIC))
-        .await;
+    harness.read(cx, |window, cx| {
+        click_id(window, "studium-automatic-switch", cx)
+    });
+    harness.until(cx, |window, _| !automatic_on(window)).await;
     let snapshot = harness.core(async |app| app.studium().snapshot().await);
     assert!(!snapshot.automatic.active);
     assert_eq!(snapshot.results[0].status, RoomStatus::Ready);
@@ -271,11 +283,18 @@ async fn automatic_adopts_manual_work_but_only_cancels_its_own_cycle(cx: &mut Te
     let job = harness
         .core(async |app| app.studium().snapshot().await)
         .job_id;
-    harness.read(cx, |window, cx| click_in(window, "page", AUTOMATIC, cx));
-    harness.until(cx, |window, _| enabled(window, PAUSE)).await;
-    harness.read(cx, |window, cx| click_in(window, "page", PAUSE, cx));
+    harness.read(cx, |window, cx| {
+        click_id(window, "studium-automatic-switch", cx)
+    });
+    harness.until(cx, |window, _| automatic_on(window)).await;
+    harness.read(cx, |window, cx| {
+        click_id(window, "studium-automatic-switch", cx)
+    });
     harness
-        .until(cx, |window, _| enabled(window, AUTOMATIC))
+        .until(cx, |window, _| {
+            !automatic_on(window)
+                && window.find("studium-automatic-switch").disabled() != Some(true)
+        })
         .await;
     let after_pause = harness.core(async |app| app.studium().snapshot().await);
     assert!(after_pause.running);
@@ -284,16 +303,18 @@ async fn automatic_adopts_manual_work_but_only_cancels_its_own_cycle(cx: &mut Te
     manual.release();
     harness.until(cx, |window, _| enabled(window, START)).await;
 
-    harness.read(cx, |window, cx| click_in(window, "page", AUTOMATIC, cx));
+    harness.read(cx, |window, cx| {
+        click_id(window, "studium-automatic-switch", cx)
+    });
     harness
-        .until(cx, |window, _| {
-            automatic.entered() && enabled(window, PAUSE)
-        })
+        .until(cx, |window, _| automatic.entered() && automatic_on(window))
         .await;
-    harness.read(cx, |window, cx| click_in(window, "page", PAUSE, cx));
+    harness.read(cx, |window, cx| {
+        click_id(window, "studium-automatic-switch", cx)
+    });
     harness
         .until(cx, |window, _| {
-            enabled(window, START) && enabled(window, AUTOMATIC)
+            enabled(window, START) && !automatic_on(window)
         })
         .await;
     let stopped = harness.core(async |app| app.studium().snapshot().await);
@@ -312,21 +333,28 @@ async fn server_refusal_leaves_automatic_off_on_reopen(cx: &mut TestAppContext) 
         script([(COMMON, Err(FetchError::http(429, "요청 제한".into())), None)]);
     let harness = open(cx, &["5"], network).await;
     let views = start_display_worker(&harness, cx);
-    harness.read(cx, |window, cx| click_in(window, "page", AUTOMATIC, cx));
+    harness.read(cx, |window, cx| {
+        click_id(window, "studium-automatic-switch", cx)
+    });
     harness
         .until(cx, |window, _| {
-            enabled(window, AUTOMATIC)
-                && status(
-                    window,
-                    "studium-automatic-status",
-                    "자동 확인이 중단되었습니다.",
-                )
+            status(
+                window,
+                "studium-automatic-status",
+                "자동 확인이 중단되었습니다.",
+            ) && !automatic_on(window)
         })
         .await;
     harness.read(cx, |window, cx| open_page(window, "오늘", cx));
     harness.read(cx, |window, cx| open_page(window, "열람실", cx));
     harness
-        .until(cx, |window, _| enabled(window, AUTOMATIC))
+        .until(cx, |window, _| {
+            status(
+                window,
+                "studium-automatic-status",
+                "자동 확인이 중단되었습니다.",
+            ) && !automatic_on(window)
+        })
         .await;
     assert_eq!(*requests.lock().unwrap(), ["/robots.txt", COMMON]);
     assert!(
@@ -396,15 +424,14 @@ async fn repeat_alerts_refresh_the_same_room_without_starting_a_lookup(cx: &mut 
     let harness = open(cx, &["5", "6"], network).await;
     harness.read(cx, |window, cx| open_page(window, "오늘", cx));
     const SEARCH: &str = "빈 좌석 번호 검색";
-    const FAVORITES: &str = "선호 좌석 번호";
-    harness.core(async |app| app.studium().save_favorites("6", &[12]).await);
     harness.core(async |app| app.studium().set_view_room("6").await);
     cx.update(|cx| window::apply_event(Event::StudiumClicked("6".into()), cx));
     harness
         .until(cx, |window, _| {
             window
-                .try_find_by_label(FAVORITES)
-                .is_some_and(|field| field.value() == Some("12"))
+                .try_find("studium-room-title")
+                .and_then(|title| title.label().map(str::to_owned))
+                .is_some_and(|label| label == "K관 열람실")
         })
         .await;
     harness.read(cx, |window, cx| {
@@ -417,13 +444,10 @@ async fn repeat_alerts_refresh_the_same_room_without_starting_a_lookup(cx: &mut 
         })
         .await;
 
-    harness.core(async |app| app.studium().save_favorites("6", &[42]).await);
     cx.update(|cx| window::apply_event(Event::StudiumClicked("6".into()), cx));
     harness
         .until(cx, |window, _| {
-            window
-                .try_find_by_label(FAVORITES)
-                .is_some_and(|field| field.value() == Some("42"))
+            window.find_by_label(SEARCH).value() == Some("")
         })
         .await;
     harness.read(cx, |window, _| {
@@ -656,11 +680,14 @@ async fn starting_a_new_cycle_removes_the_old_map_and_restores_room_focus(cx: &m
     });
     harness.core(async |app| app.studium().save_favorites("5", &[42]).await);
     cx.update(window::refresh_studium);
-    harness
-        .until(cx, |window, _| {
-            window.find_by_label("선호 좌석 번호").value() == Some("42")
+    settle(cx, "the page reflected the saved favorites", |cx| {
+        harness.read(cx, |window, _| {
+            window
+                .try_find("studium-map-viewport")
+                .is_some_and(|viewport| viewport.focused() == Some(true))
         })
-        .await;
+    })
+    .await;
     harness.read(cx, |window, _| {
         assert!(focused(window.find("studium-map-viewport")));
         assert_eq!(window.find("studium-map-toggle").expanded(), Some(true));
@@ -949,57 +976,73 @@ async fn mini_keeps_a_clock_event_that_arrives_during_its_first_read(cx: &mut Te
     harness.finish(cx).await;
 }
 
-#[gpui_kit::test]
-async fn saving_a_seat_alert_does_not_enable_notifications_or_query_seats(cx: &mut TestAppContext) {
-    const TOGGLE: &str = "이 열람실 좌석 알림";
-    const SAVE: &str = "알림 조건 저장";
-    const POLICY: &str = "알림·백그라운드 확장 기능이 꺼져 있어 좌석 알림을 보내지 않습니다.";
-    let (network, requests) = script([]);
-    let harness = open(cx, &["5"], network).await;
-    harness.read(cx, |window, cx| {
-        assert_eq!(window.find_by_label(TOGGLE).checked(), Some(false));
-        assert!(!enabled(window, SAVE));
-        assert!(status(window, "studium-notification-policy", POLICY));
-        click_in(window, "page", TOGGLE, cx);
-    });
-    harness.read(cx, |window, cx| click_in(window, "page", SAVE, cx));
+/// Opens 설정 › 열람실 on a seeded profile, with optional extra extensions.
+async fn open_settings(
+    cx: &mut TestAppContext,
+    room_ids: &[&str],
+    network: TestNetwork,
+    extra: &[&str],
+    notifications_enabled: bool,
+) -> Harness {
+    let room_ids = room_ids
+        .iter()
+        .map(|id| (*id).to_owned())
+        .collect::<Vec<_>>();
+    let seed = move |store: &Store, _: &str| {
+        store.studium_save_preferences(&room_ids, &room_ids[0])?;
+        if notifications_enabled {
+            let mut settings = store.proactive_settings()?;
+            settings.notifications_enabled = true;
+            store.proactive_save_settings(&settings)?;
+        }
+        Ok(())
+    };
+    let mut extensions_on = vec![extensions::STUDIUM];
+    extensions_on.extend_from_slice(extra);
+    let harness = Harness::open(
+        cx,
+        Start {
+            page: Page::Settings(Pane::Studium),
+            extensions: &extensions_on,
+            network: Some(network),
+            seed: Some(&seed),
+            ..Start::default()
+        },
+    )
+    .await;
     harness
         .until(cx, |window, _| {
-            window
-                .try_find("저장한 조건: 켜짐 · 빈 좌석 1석 이상")
-                .is_some_and(|node| node.role() == Some(Role::Label))
+            window.try_find("studium-alert-toggle").is_some()
         })
         .await;
-    // With maintenance holding admission, any notification read the refresh
-    // started (the proactive snapshot and the OS authorization run in one
-    // task) would come back as the maintenance error. None may start.
-    let maintenance = harness
-        .app
-        .studium_view_parts()
-        .gate
-        .close()
-        .expect("maintenance closes admission");
-    harness.read(cx, |window, cx| {
-        assert_eq!(window.find_by_label(TOGGLE).checked(), Some(true));
-        click_in(window, "page", "알림 상태 새로 확인", cx);
-    });
-    // Long enough for the permission test's identical gated read to fail.
-    for _ in 0..20 {
-        cx.run_until_parked();
-        cx.executor().timer(Duration::from_millis(10)).await;
-    }
+    harness.read(cx, |window, _| window.activate_window());
+    harness
+}
+
+#[gpui_kit::test]
+async fn enabling_a_seat_alert_saves_at_once_without_notifications_or_a_lookup(
+    cx: &mut TestAppContext,
+) {
+    const TOGGLE: &str = "이 열람실 좌석 알림 사용 설정";
+    const POLICY: &str = "알림·백그라운드가 꺼져 있어 좌석 알림을 보내지 않습니다.";
+    let (network, requests) = script([]);
+    let harness = open_settings(cx, &["5"], network, &[], false).await;
     harness.read(cx, |window, _| {
-        assert!(enabled(window, "알림 상태 새로 확인"));
-        assert!(status(window, "studium-notification-policy", POLICY));
-        assert!(
-            window.try_find("studium-notification-error").is_none(),
-            "the refresh reads nothing while 알림·백그라운드 is off"
-        );
-        assert!(window.find_all_by_role(Role::Alert).is_empty());
+        assert_eq!(window.find_by_label(TOGGLE).checked(), Some(false));
+        assert!(window.try_find("studium-alert-save").is_none());
+        assert!(!shown(window, "알림 조건 선택"));
     });
-    drop(maintenance);
+    harness.read(cx, |window, cx| click_in(window, "page", TOGGLE, cx));
+    harness
+        .until(cx, |window, _| {
+            window.find_by_label(TOGGLE).checked() == Some(true)
+                && enabled(window, "알림 조건 선택")
+                && status(window, "studium-notification-policy", POLICY)
+        })
+        .await;
     let snapshot = harness.core(async |app| app.studium().snapshot().await);
     assert!(snapshot.alert_rules["5"].enabled);
+    assert_eq!(snapshot.alert_rules["5"].minimum, 1);
     assert!(!snapshot.running && !snapshot.automatic.active);
     let foundation = harness.core(async |app| app.settings().snapshot().await);
     assert!(foundation
@@ -1007,57 +1050,80 @@ async fn saving_a_seat_alert_does_not_enable_notifications_or_query_seats(cx: &m
         .iter()
         .any(|extension| { extension.id == extensions::PROACTIVE && !extension.enabled }));
     assert!(requests.lock().unwrap().is_empty());
+    harness.read(cx, |window, cx| {
+        assert!(enabled(window, "확장 기능 설정 열기"));
+        click_in(window, "page", "확장 기능 설정 열기", cx);
+    });
+    harness
+        .until(cx, |window, _| {
+            window
+                .try_find("settings-pane-title")
+                .is_some_and(|title| title.label() == Some("확장 기능"))
+        })
+        .await;
+    assert!(requests.lock().unwrap().is_empty());
     harness.finish(cx).await;
 }
 
 #[gpui_kit::test]
-async fn permission_refresh_reports_admission_failure_and_recovers(cx: &mut TestAppContext) {
-    const REFRESH: &str = "알림 상태 새로 확인";
-    const POLICY: &str = "전체 운영체제 알림이 꺼져 있어 좌석 알림을 보내지 않습니다.";
+async fn a_blocked_alert_opens_notification_settings_and_rereads_permission_on_activation(
+    cx: &mut TestAppContext,
+) {
+    use rhythm_core::notification::permission::Authorization;
     let (network, requests) = script([]);
-    let harness = open(cx, &["5"], network).await;
-    harness.core(async |app| {
-        app.settings()
-            .set_extension(extensions::PROACTIVE, true)
-            .await
+    let harness = open_settings(cx, &["5"], network, &[extensions::PROACTIVE], true).await;
+    // Every OS notification switch is off, so enabling the alert shows
+    // where to turn them on.
+    harness
+        .app
+        .script_permission_for_test(Authorization::Denied);
+    harness.read(cx, |window, cx| {
+        click_in(window, "page", "이 열람실 좌석 알림 사용 설정", cx)
     });
-    harness.reload(cx);
     harness
         .until(cx, |window, _| {
-            enabled(window, REFRESH) && status(window, "studium-notification-policy", POLICY)
+            window
+                .find_by_label("이 열람실 좌석 알림 사용 설정")
+                .checked()
+                == Some(true)
+                && status(
+                    window,
+                    "studium-notification-policy",
+                    "운영체제 알림 권한이 거부되어 있습니다.",
+                )
         })
         .await;
-
-    let gate = harness.app.studium_view_parts().gate;
-    let maintenance = gate.close().expect("maintenance closes admission");
-    harness.read(cx, |window, cx| click_in(window, "page", REFRESH, cx));
-    settle(
-        cx,
-        "permission refresh displays the asynchronous maintenance error",
-        |cx| {
-            harness.read(cx, |window, _| {
-                enabled(window, REFRESH)
-                    && window
-                        .try_find("studium-notification-error")
-                        .is_some_and(|node| {
-                            node.role() == Some(Role::Alert)
-                                && node
-                                    .label()
-                                    .is_some_and(|label| label.contains("백업, 복원 또는 업데이트"))
-                        })
-            })
-        },
-    )
-    .await;
-    assert!(requests.lock().unwrap().is_empty());
-
-    drop(maintenance);
-    harness.read(cx, |window, cx| click_in(window, "page", REFRESH, cx));
-    settle(cx, "the retried refresh clears the error", |cx| {
+    harness.read(cx, |window, cx| {
+        assert!(enabled(window, "알림 설정 열기"));
+        click_in(window, "page", "알림 설정 열기", cx);
+    });
+    harness
+        .until(cx, |window, _| {
+            window
+                .try_find("settings-pane-title")
+                .is_some_and(|title| title.label() == Some("알림·백그라운드"))
+        })
+        .await;
+    // Back on the Studium pane, an answered permission read on window
+    // activation clears the blocking line without a refresh button.
+    harness.read(cx, |window, cx| {
+        let pane = window.within("page").find_by_label("열람실");
+        assert_eq!(pane.role(), Some(Role::Button));
+        click_on(window, &pane, cx);
+    });
+    harness
+        .until(cx, |window, _| {
+            window.try_find("studium-alert-toggle").is_some()
+        })
+        .await;
+    harness
+        .app
+        .script_permission_for_test(Authorization::Authorized);
+    gpui_kit::VisualTestContext::from_window(harness.window, cx).deactivate_window();
+    harness.read(cx, |window, _| window.activate_window());
+    settle(cx, "the blocking line cleared after activation", |cx| {
         harness.read(cx, |window, _| {
-            enabled(window, REFRESH)
-                && status(window, "studium-notification-policy", POLICY)
-                && window.try_find("studium-notification-error").is_none()
+            window.try_find("studium-notification-policy").is_none()
         })
     })
     .await;
@@ -1157,10 +1223,6 @@ async fn source_time_turns_stale_on_the_page_clock_without_a_lookup(cx: &mut Tes
         })
         .await;
     harness.read(cx, |window, _| {
-        assert!(
-            window.try_find("studium-stale").is_none(),
-            "a source time within five minutes is fresh"
-        );
         // One relative freshness line, the absolute time in its name.
         let freshness = window.find("studium-freshness");
         assert_eq!(freshness.role(), Some(Role::Status));
@@ -1179,8 +1241,9 @@ async fn source_time_turns_stale_on_the_page_clock_without_a_lookup(cx: &mut Tes
         |cx| {
             harness.read(cx, |window, _| {
                 window
-                    .try_find("studium-stale")
-                    .is_some_and(|node| node.role() == Some(Role::Status))
+                    .find("studium-freshness")
+                    .label()
+                    .is_some_and(|label| label.starts_with("오래된 정보 · "))
             })
         },
     )
@@ -1207,7 +1270,7 @@ async fn source_time_turns_stale_on_the_page_clock_without_a_lookup(cx: &mut Tes
 }
 
 #[gpui_kit::test]
-async fn clicking_map_seats_edits_the_favorite_draft_until_it_is_saved(cx: &mut TestAppContext) {
+async fn clicking_map_seats_saves_favorites_at_once_with_confirmation(cx: &mut TestAppContext) {
     let time = source_clock();
     let (network, requests) = script([
         (COMMON, Ok(common(&time)), None),
@@ -1231,44 +1294,94 @@ async fn clicking_map_seats_edits_the_favorite_draft_until_it_is_saved(cx: &mut 
                 .is_some_and(|viewport| viewport.visible())
         })
         .await;
+    // The map opens at a fit zoom. Take it to 50% and back to 100% so the
+    // test's pixel positions match the canvas scale.
+    for _ in 0..6 {
+        let at_min = harness.read(cx, |window, _| {
+            window.find("studium-map-zoom").label() == Some("배치도 확대 비율 50%")
+        });
+        if at_min {
+            break;
+        }
+        harness.read(cx, |window, cx| {
+            let zoom_out = window.find("studium-map-zoom-out");
+            click_on(window, &zoom_out, cx);
+        });
+        settle(cx, "the map zoomed out one step", |cx| {
+            harness.read(cx, |window, _| {
+                window.find("studium-map-zoom-out").disabled() == Some(true)
+                    || window.find("studium-map-zoom").label() != Some("배치도 확대 비율 100%")
+            })
+        })
+        .await;
+    }
+    harness
+        .until(cx, |window, _| {
+            window.find("studium-map-zoom").label() == Some("배치도 확대 비율 50%")
+        })
+        .await;
+    for expected in ["배치도 확대 비율 75%", "배치도 확대 비율 100%"] {
+        harness.read(cx, |window, cx| {
+            let zoom_in = window.find("studium-map-zoom-in");
+            click_on(window, &zoom_in, cx);
+        });
+        harness
+            .until(cx, |window, _| {
+                window.find("studium-map-zoom").label() == Some(expected)
+            })
+            .await;
+    }
     // Seat 1 sits in the canvas's 24 px padding corner (inside the 1 px
     // border), seat 2 75 px to its right; between them is no seat.
     let seat_1 = gpui_kit::point(px(25.), px(31.));
     let seat_2 = gpui_kit::point(px(100.), px(31.));
     let between = gpui_kit::point(px(62.), px(31.));
-    for (at, draft) in [
-        (seat_1, "1"),
-        (seat_2, "1, 2"),
-        (seat_1, "2"),
-        (between, "2"),
+    for (at, numbers, message) in [
+        (seat_1, &[1u32][..], "1번을 선호 좌석에 넣었습니다."),
+        (seat_2, &[1, 2][..], "2번을 선호 좌석에 넣었습니다."),
+        (seat_1, &[2][..], "1번을 선호 좌석에서 뺐습니다."),
     ] {
         harness.read(cx, |window, cx| {
             window.click_at("studium-map-viewport", at, cx)
         });
         harness
             .until(cx, |window, _| {
-                window.find_by_label("선호 좌석 번호").value() == Some(draft)
+                window
+                    .try_find("studium-favorite-notice")
+                    .is_some_and(|notice| notice.label() == Some(message))
+                    && harness
+                        .core(async |app| app.studium().snapshot().await)
+                        .favorites
+                        .get("5")
+                        .map(Vec::as_slice)
+                        == Some(numbers)
             })
             .await;
     }
-    let saved = harness.core(async |app| app.studium().snapshot().await);
-    assert!(
-        saved.favorites.get("5").is_none_or(Vec::is_empty),
-        "a click saves nothing"
-    );
+    // A click with no seat does not change the saved favorites.
     harness.read(cx, |window, cx| {
-        click_in(window, "page", "선호 좌석 저장", cx)
+        window.click_at("studium-map-viewport", between, cx)
     });
-    harness
-        .until(cx, |window, _| {
+    settle(cx, "the empty click saved nothing", |cx| {
+        harness.read(cx, |window, _| {
             window
-                .try_find("save-notice")
-                .is_some_and(|notice| notice.label() == Some("선호 좌석을 저장했습니다."))
+                .try_find("studium-favorite-notice")
+                .is_some_and(|notice| notice.label() == Some("1번을 선호 좌석에서 뺐습니다."))
+                && harness
+                    .core(async |app| app.studium().snapshot().await)
+                    .favorites
+                    .get("5")
+                    .map(Vec::as_slice)
+                    == Some(&[2][..])
         })
-        .await;
-    let saved = harness.core(async |app| app.studium().snapshot().await);
-    assert_eq!(saved.favorites.get("5").map(Vec::as_slice), Some(&[2][..]));
-    // Picking seats asks the school for nothing.
+    })
+    .await;
+    // Picking seats asks the school for nothing, and there is no save
+    // button on the page: the click itself saved.
+    harness.read(cx, |window, _| {
+        assert!(window.try_find_by_label("선호 좌석 저장").is_none());
+        assert!(window.try_find_by_label("선호 좌석 번호").is_none());
+    });
     assert_eq!(*requests.lock().unwrap(), ["/robots.txt", COMMON, LOYOLA]);
     harness.finish(cx).await;
 }
@@ -1538,7 +1651,7 @@ async fn mini_automatic_switch_runs_the_pages_session_and_reads_off_after_studiu
     );
     // The page's control follows the same session.
     cx.update(window::refresh_studium);
-    harness.until(cx, |window, _| enabled(window, PAUSE)).await;
+    harness.until(cx, |window, _| automatic_on(window)).await;
     // Turning it on checks at once, as 자동 확인 시작 does.
     settle(cx, "the session's first check completed", |_| {
         requests.lock().unwrap().len() == 3
@@ -1562,9 +1675,7 @@ async fn mini_automatic_switch_runs_the_pages_session_and_reads_off_after_studiu
             .active
     );
     cx.update(window::refresh_studium);
-    harness
-        .until(cx, |window, _| enabled(window, AUTOMATIC))
-        .await;
+    harness.until(cx, |window, _| !automatic_on(window)).await;
 
     // On again, then Studium off and on: the session ended and the switch
     // reads off, with no request since.

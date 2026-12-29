@@ -1,6 +1,6 @@
 use super::{
-    layout_issue, legend, mark, seat_at, summary, valid_layout, SeatMark, SeatPositions, ViewState,
-    Zoom, MAX_EXTENT, MAX_SEATS,
+    first_free_scroll, fit_zoom, layout_issue, legend, mark, seat_at, summary, valid_layout,
+    SeatMark, SeatPositions, ViewState, Zoom, MAX_EXTENT, MAX_SEATS,
 };
 use gpui_kit::{point, px, size};
 use rhythm_core::studium::model::{SeatData, SeatLayout, SeatPoint};
@@ -413,16 +413,40 @@ fn arrow_keys_pan_the_viewport_and_repeat_reset_keeps_keyboard_focus(
         window.press("enter", cx);
         window.render_frame(cx);
         assert_eq!(window.find("studium-map-toggle").expanded(), Some(true));
-        let zoom_in = entity.read(cx).zoom_in_focus.clone();
-        zoom_in.focus(window, cx);
-        window.render_frame(cx);
-        window.press("enter", cx);
-        window.render_frame(cx);
+        // Opening fits the whole room in the viewport, clamped to 50–100%.
         assert_eq!(
             window.find("studium-map-zoom").label(),
-            Some("배치도 확대 비율 125%"),
+            Some("배치도 확대 비율 50%"),
         );
-        for _ in 0..2 {
+        let zoom_in = entity.read(cx).zoom_in_focus.clone();
+        zoom_in.focus(window, cx);
+        for expected in [
+            "배치도 확대 비율 75%",
+            "배치도 확대 비율 100%",
+            "배치도 확대 비율 125%",
+        ] {
+            window.render_frame(cx);
+            window.press("enter", cx);
+            window.render_frame(cx);
+            assert_eq!(window.find("studium-map-zoom").label(), Some(expected));
+        }
+        for iteration in 0..2 {
+            if iteration > 0 {
+                // The reset returns to the fit zoom (50% here), where the
+                // canvas is no wider than the viewport; zoom in again so
+                // both axes can pan.
+                let zoom_in = entity.read(cx).zoom_in_focus.clone();
+                zoom_in.focus(window, cx);
+                for _ in 0..3 {
+                    window.render_frame(cx);
+                    window.press("enter", cx);
+                    window.render_frame(cx);
+                }
+                assert_eq!(
+                    window.find("studium-map-zoom").label(),
+                    Some("배치도 확대 비율 125%"),
+                );
+            }
             let viewport = entity.read(cx).viewport_focus.clone();
             viewport.focus(window, cx);
             window.render_frame(cx);
@@ -433,8 +457,14 @@ fn arrow_keys_pan_the_viewport_and_repeat_reset_keeps_keyboard_focus(
             // node carries the position, and the clamp needs the laid-out
             // `max_offset`. This focused map test reads the handle instead.
             let offset = entity.read(cx).scroll.offset();
-            assert!(offset.x < px(0.), "Right pans the map horizontally");
-            assert!(offset.y < px(0.), "Down pans the map vertically");
+            assert!(
+                offset.x < px(0.),
+                "Right pans the map horizontally: offset {offset:?}"
+            );
+            assert!(
+                offset.y < px(0.),
+                "Down pans the map vertically: offset {offset:?}"
+            );
             let viewport = window.find("studium-map-viewport");
             assert_eq!(viewport.role(), Some(Role::Region));
             assert_eq!(viewport.focused(), Some(true));
@@ -446,7 +476,7 @@ fn arrow_keys_pan_the_viewport_and_repeat_reset_keeps_keyboard_focus(
             assert_eq!(entity.read(cx).scroll.offset(), point(px(0.), px(0.)));
             assert_eq!(
                 window.find("studium-map-zoom").label(),
-                Some("배치도 확대 비율 100%"),
+                Some("배치도 확대 비율 50%"),
             );
             assert_eq!(window.find("studium-map-reset").focused(), Some(true));
         }
@@ -470,4 +500,36 @@ fn a_click_picks_the_nearest_seat_within_reach_at_any_zoom() {
     // At 200% every distance doubles, reach included.
     assert_eq!(at(200, 48., 61.), Some(1));
     assert_eq!(at(200, 48., 140.), None);
+}
+
+#[test]
+fn opening_the_map_fits_the_room_and_shows_the_first_free_seat() {
+    let layout = layout();
+    // The whole room fits: 68 x 88 source-scaled pixels.
+    assert_eq!(fit_zoom(&layout, 100., 100.), Zoom(100));
+    // A smaller viewport shrinks it, never past 50%.
+    assert_eq!(fit_zoom(&layout, 60., 100.), Zoom(88));
+    assert_eq!(fit_zoom(&layout, 34., 44.), Zoom(50));
+    assert_eq!(fit_zoom(&layout, 10., 10.), Zoom(50));
+    // A room smaller than its source size never grows past 100%.
+    assert_eq!(fit_zoom(&layout, 1000., 1000.), Zoom(100));
+
+    // Seat 1 is free at (24, 30.5) on the 68 x 88 canvas. In a small
+    // viewport the first free seat is scrolled to the middle, clamped to
+    // the canvas; with no free seat the top left stays.
+    let first = HashSet::from([1]);
+    let offset = first_free_scroll(&layout, &first, Zoom(100), 40., 40.);
+    assert_eq!(offset, point(px(-4.), px(-10.5)));
+    let third = HashSet::from([3]);
+    let offset = first_free_scroll(&layout, &third, Zoom(100), 40., 40.);
+    assert_eq!(offset, point(px(-14.5), px(-26.)));
+    assert_eq!(
+        first_free_scroll(&layout, &HashSet::new(), Zoom(100), 40., 40.),
+        point(px(0.), px(0.))
+    );
+    // A viewport larger than the canvas clamps to the top left.
+    assert_eq!(
+        first_free_scroll(&layout, &first, Zoom(100), 400., 400.),
+        point(px(0.), px(0.))
+    );
 }

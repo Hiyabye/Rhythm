@@ -606,27 +606,39 @@ async fn the_empty_tasks_page_opens_the_cybercampus_pane(cx: &mut TestAppContext
 }
 
 #[gpui_kit::test]
-async fn studium_opens_with_targets_and_automatic_checks_off(cx: &mut TestAppContext) {
+async fn studium_opens_answer_first_with_checks_off(cx: &mut TestAppContext) {
     let harness = studium(cx).await;
     let stored = harness.core(async |app| app.studium().snapshot().await);
     harness.read(cx, |window, _| {
-        let group = window.find("studium-targets");
-        assert_eq!(group.role(), Some(Role::Group));
-        let targets = window
-            .within("studium-targets")
-            .find_all_by_role(Role::CheckBox);
-        assert_eq!(targets.len(), stored.rooms.len());
-        // The capacity is named as a capacity, not a count of free seats.
-        assert_eq!(targets[0].label(), Some("로욜라 인벤툼 I, 전체 113석"));
-        assert_eq!(
-            targets
-                .iter()
-                .filter(|room| room.checked() == Some(true))
-                .count(),
-            1
-        );
-        assert!(enabled(window, "자동 확인 시작"));
-        assert_eq!(window.find_by_label("간격 저장").disabled(), Some(true));
+        assert!(window.try_find("studium-toolbar").is_some());
+        assert!(enabled(window, "지금 확인"));
+        let switch = window.find("studium-automatic-switch");
+        assert_eq!(switch.role(), Some(Role::Switch));
+        assert_eq!(switch.label(), Some("자동 확인"));
+        assert_eq!(switch.checked(), Some(false));
+        assert!(studium_status(
+            window,
+            "studium-automatic-status",
+            "자동 확인이 꺼져 있습니다."
+        ));
+        let rows = window
+            .within("studium-rooms")
+            .find_all_by_role(Role::ListItem);
+        assert_eq!(rows.len(), stored.preferences.room_ids.len());
+        let selected = rows
+            .iter()
+            .filter(|row| row.selected() == Some(true))
+            .count();
+        assert_eq!(selected, 1);
+        // Configuration lives in 설정 › 열람실, not on the answer page.
+        for gone in [
+            "확인할 열람실",
+            "선호 좌석 번호",
+            "알림을 보낼 최소 빈 좌석 수",
+            "자동 확인 간격 선택",
+        ] {
+            assert!(!shown(window, gone), "{gone} is not on the page");
+        }
     });
     assert!(!stored.running);
     assert!(!stored.automatic.active);
@@ -634,47 +646,229 @@ async fn studium_opens_with_targets_and_automatic_checks_off(cx: &mut TestAppCon
 }
 
 #[gpui_kit::test]
-async fn studium_rejects_an_invalid_interval_and_saves_a_valid_one_without_lookup(
-    cx: &mut TestAppContext,
-) {
-    let harness = studium(cx).await;
-    const FIELD: &str = "자동 확인 간격 (2–60분)";
-    let select_all = harness.read(cx, |_, cx| {
-        if cx.platform_info().is_mac() {
-            "cmd-a"
-        } else {
-            "ctrl-a"
-        }
-    });
+async fn studium_room_rows_switch_the_shown_room_without_a_lookup(cx: &mut TestAppContext) {
+    let harness = studium_with_rooms(cx, &["5", "6"]).await;
     harness.read(cx, |window, cx| {
-        click_in(window, "page", FIELD, cx);
-        window.press(select_all, cx);
-        window.input("1", cx);
-    });
-    harness.read(cx, |window, _| {
-        assert!(shown(window, "2부터 60 사이의 정수를 입력해 주세요."));
-        assert_eq!(window.find_by_label("간격 저장").disabled(), Some(true));
-    });
-    harness.read(cx, |window, cx| {
-        window.press(select_all, cx);
-        window.input("17", cx);
-    });
-    harness.read(cx, |window, cx| {
-        assert_eq!(window.find_by_label(FIELD).value(), Some("17"));
-        assert!(enabled(window, "간격 저장"));
-        click_in(window, "page", "간격 저장", cx);
+        let row = window.find("studium-room-6");
+        assert_eq!(row.role(), Some(Role::ListItem));
+        assert_eq!(row.selected(), Some(false));
+        click_on(window, &row, cx);
     });
     harness
         .until(cx, |window, _| {
-            window.find_by_label(FIELD).value() == Some("17")
-                && window.find_by_label("간격 저장").disabled() == Some(true)
-                && enabled(window, "자동 확인 시작")
+            window.find("studium-room-6").selected() == Some(true)
+                && window.find("studium-room-5").selected() == Some(false)
+                && window.find("studium-room-title").label() == Some("K관 열람실")
         })
         .await;
     let stored = harness.core(async |app| app.studium().snapshot().await);
-    assert_eq!(stored.automatic.interval_minutes, 17);
-    assert!(!stored.running);
-    assert!(!stored.automatic.active);
+    assert_eq!(stored.preferences.view_room, "6");
+    assert!(!stored.running && !stored.automatic.active);
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
+async fn studium_settings_rooms_save_on_toggle_and_keep_one_checked(cx: &mut TestAppContext) {
+    let harness = studium_settings(cx, &["5"], &[extensions::STUDIUM]).await;
+    // Room 5 is 로욜라 인벤툼 II (102석); room 19 is 로욜라 인벤툼 I (113석).
+    const SELECTED: &str = "로욜라 인벤툼 II, 전체 102석";
+    const OTHER: &str = "로욜라 인벤툼 I, 전체 113석";
+    let stored = harness.core(async |app| app.studium().snapshot().await);
+    assert_eq!(stored.preferences.room_ids, ["5"]);
+    harness.read(cx, |window, _| {
+        let boxes = window
+            .within("group-studium-rooms")
+            .find_all_by_role(Role::CheckBox);
+        assert_eq!(boxes.len(), 7);
+        assert_eq!(window.find_by_label(SELECTED).checked(), Some(true));
+        assert_eq!(window.find_by_label(OTHER).checked(), Some(false));
+        assert_eq!(
+            window.find_by_label(SELECTED).disabled(),
+            Some(true),
+            "the last checked room cannot be unchecked"
+        );
+    });
+    harness.read(cx, |window, cx| click_in(window, "page", OTHER, cx));
+    harness
+        .until(cx, |window, _| {
+            window.find_by_label(OTHER).checked() == Some(true)
+                && window.find_by_label(SELECTED).disabled() != Some(true)
+                && window
+                    .try_find("save-notice")
+                    .is_some_and(|notice| notice.label() == Some("확인할 열람실을 저장했습니다."))
+        })
+        .await;
+    let stored = harness.core(async |app| app.studium().snapshot().await);
+    assert_eq!(stored.preferences.room_ids, ["19", "5"]);
+    assert_eq!(stored.preferences.view_room, "5");
+    harness.read(cx, |window, cx| click_in(window, "page", SELECTED, cx));
+    harness
+        .until(cx, |window, _| {
+            window.find_by_label(SELECTED).checked() == Some(false)
+                && window.find_by_label(OTHER).disabled() == Some(true)
+        })
+        .await;
+    let stored = harness.core(async |app| app.studium().snapshot().await);
+    assert_eq!(stored.preferences.room_ids, ["19"]);
+    assert_eq!(
+        stored.preferences.view_room, "19",
+        "the shown room moves to the remaining selection"
+    );
+    assert!(!stored.running && !stored.automatic.active);
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
+async fn studium_settings_interval_preset_saves_on_pick_without_a_lookup(cx: &mut TestAppContext) {
+    let harness = studium_settings(cx, &["5"], &[extensions::STUDIUM]).await;
+    let stored = harness.core(async |app| app.studium().snapshot().await);
+    assert_eq!(stored.automatic.interval_minutes, 5);
+    harness.read(cx, |window, cx| {
+        click_in(window, "page", "자동 확인 간격 선택", cx)
+    });
+    harness
+        .until(cx, |window, _| shown(window, "10분마다"))
+        .await;
+    harness.read(cx, |window, cx| click(window, "10분마다", cx));
+    harness
+        .until(cx, |window, _| {
+            window
+                .try_find("save-notice")
+                .is_some_and(|notice| notice.label() == Some("자동 확인 간격을 저장했습니다."))
+        })
+        .await;
+    let stored = harness.core(async |app| app.studium().snapshot().await);
+    assert_eq!(stored.automatic.interval_minutes, 10);
+    assert!(!stored.running && !stored.automatic.active);
+    // No input field or save button for the interval remains.
+    harness.read(cx, |window, _| {
+        assert!(window
+            .try_find_by_label("자동 확인 간격 (2–60분)")
+            .is_none());
+        assert!(window.try_find_by_label("간격 저장").is_none());
+    });
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
+async fn studium_settings_favorites_save_explicitly_and_confirm_with_the_shared_notice(
+    cx: &mut TestAppContext,
+) {
+    let harness = studium_settings(cx, &["5"], &[extensions::STUDIUM]).await;
+    const FIELD: &str = "선호 좌석 번호 입력";
+    harness.read(cx, |window, _| {
+        assert_eq!(window.find_by_label(FIELD).value(), Some(""));
+        assert!(window.try_find_by_label("선호 좌석 저장").is_none());
+        assert!(window.try_find_by_label("선호 좌석 변경 취소").is_none());
+        // The field reads as typing a few numbers, not a full-width form.
+        assert!(window.find_by_label(FIELD).bounds().size.width <= gpui_kit::px(200.));
+    });
+    harness.read(cx, |window, cx| {
+        click_in(window, "page", FIELD, cx);
+        window.input("42, 7", cx);
+    });
+    harness
+        .until(cx, |window, _| enabled(window, "선호 좌석 저장"))
+        .await;
+    harness.read(cx, |window, cx| {
+        click_in(window, "page", "선호 좌석 저장", cx)
+    });
+    harness
+        .until(cx, |window, _| {
+            window
+                .try_find("save-notice")
+                .is_some_and(|notice| notice.label() == Some("선호 좌석을 저장했습니다."))
+                && window.try_find_by_label("선호 좌석 저장").is_none()
+                && window
+                    .try_find("studium-favorites-availability")
+                    .is_some_and(|node| {
+                        node.label() == Some("선호 좌석의 빈자리를 아직 확인하지 않았습니다.")
+                    })
+        })
+        .await;
+    let stored = harness.core(async |app| app.studium().snapshot().await);
+    assert_eq!(
+        stored.favorites.get("5").map(Vec::as_slice),
+        Some(&[7, 42][..])
+    );
+    assert!(!stored.running && !stored.automatic.active);
+    // Reopening the pane shows the saved numbers and no editing controls.
+    harness.read(cx, |window, cx| open_page(window, "오늘", cx));
+    harness
+        .until(cx, |window, _| title(window).as_deref() == Some("오늘"))
+        .await;
+    harness.read(cx, |window, cx| open_page(window, "설정", cx));
+    harness
+        .until(cx, |window, _| {
+            window
+                .try_find_by_label(FIELD)
+                .is_some_and(|field| field.value() == Some("7, 42"))
+        })
+        .await;
+    harness.finish(cx).await;
+}
+
+fn studium_status(window: &Window, id: &'static str, label: &str) -> bool {
+    window
+        .try_find(id)
+        .is_some_and(|node| node.role() == Some(Role::Status) && node.label() == Some(label))
+}
+
+#[gpui_kit::test]
+async fn studium_settings_alert_kind_saves_on_pick_and_hides_the_minimum(cx: &mut TestAppContext) {
+    let harness = studium_settings(cx, &["5"], &[extensions::STUDIUM]).await;
+    // A favorites save from elsewhere reaches the open pane through the
+    // same change signal the display worker sends.
+    harness.core(async |app| app.studium().save_favorites("5", &[1, 42]).await);
+    cx.update(window::refresh_studium);
+    harness
+        .until(cx, |window, _| {
+            window
+                .try_find_by_label("선호 좌석 번호 입력")
+                .is_some_and(|field| field.value() == Some("1, 42"))
+        })
+        .await;
+    harness.read(cx, |window, cx| {
+        click_in(window, "page", "이 열람실 좌석 알림 사용 설정", cx)
+    });
+    harness
+        .until(cx, |window, _| {
+            window
+                .find_by_label("이 열람실 좌석 알림 사용 설정")
+                .checked()
+                == Some(true)
+                && enabled(window, "알림 조건 선택")
+                && shown(window, "알림을 보낼 최소 빈 좌석 수 입력")
+        })
+        .await;
+    harness.read(cx, |window, cx| {
+        click_in(window, "page", "알림 조건 선택", cx)
+    });
+    harness
+        .until(cx, |window, _| shown(window, "선호 좌석 중 빈자리"))
+        .await;
+    harness.read(cx, |window, cx| click(window, "선호 좌석 중 빈자리", cx));
+    harness
+        .until(cx, |window, _| {
+            let rule = harness
+                .core(async |app| app.studium().snapshot().await)
+                .alert_rules
+                .get("5")
+                .cloned();
+            rule.is_some_and(|rule| rule.enabled && rule.kind == "preferred" && rule.minimum == 1)
+                && window
+                    .try_find_by_label("알림을 보낼 최소 빈 좌석 수 입력")
+                    .is_none()
+                && window.try_find_by_label("알림 조건 저장").is_none()
+        })
+        .await;
+    assert!(
+        harness
+            .core(async |app| app.studium().snapshot().await)
+            .automatic
+            .interval_minutes
+            == 5
+    );
     harness.finish(cx).await;
 }
 
@@ -689,7 +883,67 @@ async fn studium(cx: &mut TestAppContext) -> Harness {
     )
     .await;
     harness
-        .until(cx, |window, _| enabled(window, "자동 확인 간격 (2–60분)"))
+        .until(cx, |window, _| {
+            window.try_find("studium-toolbar").is_some() && enabled(window, "지금 확인")
+        })
+        .await;
+    harness
+}
+
+async fn studium_with_rooms(cx: &mut TestAppContext, room_ids: &[&str]) -> Harness {
+    let room_ids = room_ids
+        .iter()
+        .map(|id| (*id).to_owned())
+        .collect::<Vec<_>>();
+    let seed = move |store: &Store, _: &str| {
+        store.studium_save_preferences(&room_ids, &room_ids[0])?;
+        Ok(())
+    };
+    let harness = Harness::open(
+        cx,
+        Start {
+            page: Page::Studium,
+            extensions: &[extensions::STUDIUM],
+            seed: Some(&seed),
+            ..Start::default()
+        },
+    )
+    .await;
+    harness
+        .until(cx, |window, _| {
+            window.try_find("studium-toolbar").is_some() && enabled(window, "지금 확인")
+        })
+        .await;
+    harness
+}
+
+async fn studium_settings(
+    cx: &mut TestAppContext,
+    room_ids: &[&str],
+    extensions_on: &[&str],
+) -> Harness {
+    let room_ids = room_ids
+        .iter()
+        .map(|id| (*id).to_owned())
+        .collect::<Vec<_>>();
+    let seed = move |store: &Store, _: &str| {
+        store.studium_save_preferences(&room_ids, &room_ids[0])?;
+        Ok(())
+    };
+    let harness = Harness::open(
+        cx,
+        Start {
+            page: Page::Settings(Pane::Studium),
+            extensions: extensions_on,
+            seed: Some(&seed),
+            ..Start::default()
+        },
+    )
+    .await;
+    harness
+        .until(cx, |window, _| {
+            window.try_find("studium-alert-toggle").is_some()
+        })
         .await;
     harness
 }
@@ -756,13 +1010,13 @@ async fn single_column_pages_stop_at_the_content_width(cx: &mut TestAppContext) 
 
     harness.read(cx, |window, cx| open_page(window, "열람실", cx));
     harness
-        .until(cx, |window, _| window.try_find("studium-targets").is_some())
+        .until(cx, |window, _| window.try_find("studium-rooms").is_some())
         .await;
     harness.settle_motion(cx);
     harness.read(cx, |window, _| {
         let edge = left(window) + spacing::CONTENT_MAX;
-        let card = window.find("studium-targets").bounds();
-        near(card.right(), edge, "the room card's right edge");
+        let card = window.find("studium-rooms").bounds();
+        near(card.right(), edge, "the room list's right edge");
     });
     harness.finish(cx).await;
 }

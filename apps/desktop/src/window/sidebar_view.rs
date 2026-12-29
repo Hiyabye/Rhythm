@@ -1047,7 +1047,7 @@ mod tests {
             let icon = pane_icon(pane);
             let page = pages.iter().find(|page| page_icon(**page) == icon);
             assert!(
-                page.is_none() || pane == Pane::Mail,
+                page.is_none() || matches!(pane, Pane::Mail | Pane::Studium),
                 "{pane:?} shares its icon with {page:?}"
             );
         }
