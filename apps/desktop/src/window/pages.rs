@@ -1,7 +1,7 @@
 //! The page under the sidebar: making each page's view when it opens, the
 //! reader over it, navigation and where focus lands.
 
-use super::{MainWindow, PageFocus, Undo};
+use super::{CalendarOrigin, MainWindow, NoticeAction, PageFocus, ParkedReader, Undo};
 use crate::{
     a11y,
     archive::{self, ArchiveList, ListEvent},
@@ -64,7 +64,7 @@ impl MainWindow {
                 this.open_reader(*id, None, a11y::Opener::default(), cx);
                 cx.notify();
             }
-            ReaderEvent::Calendar(prefill) => this.open_calendar_prefill(prefill, cx),
+            ReaderEvent::Calendar(prefill) => this.open_calendar_from_reader(prefill, cx),
             ReaderEvent::Link(link) => this.open_link(link, cx),
             ReaderEvent::Settings => this.open_settings(Pane::Extensions, cx),
             ReaderEvent::Navigate(direction) => this.navigate_reader(*direction, cx),
@@ -489,13 +489,95 @@ impl MainWindow {
         }
     }
 
-    fn open_calendar_prefill(&mut self, prefill: &TodoPrefill, cx: &mut Context<Self>) {
-        if self.reachable(Page::Calendar) {
-            self.navigate(Page::Calendar, String::new(), String::new(), cx);
-            self.scroll.set_offset(Point::default());
-            self.calendar
-                .update(cx, |calendar, cx| calendar.prefill(prefill.clone(), cx));
+    /// 할 일로 추가 in the reader: park the reader and the page under it,
+    /// show the calendar's form, and return to the same reader (same scroll
+    /// position, same loaded version) when the form is saved or cancelled.
+    fn open_calendar_from_reader(&mut self, prefill: &TodoPrefill, cx: &mut Context<Self>) {
+        if !self.reachable(Page::Calendar) {
+            return;
         }
+        let origin = self.reader.take().map(|reader| {
+            CalendarOrigin::Reader(Box::new(ParkedReader {
+                page: self.page,
+                scope: std::mem::take(&mut self.scope),
+                scope_category: std::mem::take(&mut self.scope_category),
+                reader,
+                reader_sequence: self.reader_sequence.take(),
+                reader_return: self.reader_return.take(),
+                list: self.list.take(),
+                page_offset: self.page_offset.take(),
+                scroll: self.scroll.offset(),
+            }))
+        });
+        self.navigate(Page::Calendar, String::new(), String::new(), cx);
+        self.calendar
+            .update(cx, |calendar, cx| calendar.prefill(prefill.clone(), cx));
+        self.calendar_origin = origin;
+    }
+
+    /// 할 일로 추가 in 과제·마감: remember the row that asked and come back
+    /// to it when the form is saved or cancelled.
+    fn open_calendar_from_tasks(
+        &mut self,
+        prefill: &TodoPrefill,
+        key: &TaskKey,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.reachable(Page::Calendar) {
+            return;
+        }
+        self.navigate(Page::Calendar, String::new(), String::new(), cx);
+        self.calendar
+            .update(cx, |calendar, cx| calendar.prefill(prefill.clone(), cx));
+        self.calendar_origin = Some(CalendarOrigin::Tasks(key.clone()));
+    }
+
+    /// The calendar's form (opened from the reader or 과제·마감) finished:
+    /// restore the place it came from. `saved` is the confirmation to show
+    /// there with its optional calendar day, or `None` for a cancel.
+    pub(super) fn return_from_calendar(
+        &mut self,
+        saved: Option<(&'static str, Option<String>)>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(origin) = self.calendar_origin.take() else {
+            if let Some((message, _)) = saved {
+                self.confirm_action(message.into(), None, cx);
+            }
+            return;
+        };
+        match origin {
+            CalendarOrigin::Reader(parked) => {
+                if !self.reachable(parked.page) {
+                    self.navigate(Page::Today, String::new(), String::new(), cx);
+                } else {
+                    self.navigate(
+                        parked.page,
+                        parked.scope.clone(),
+                        parked.scope_category.clone(),
+                        cx,
+                    );
+                    // navigate reset the page; put the parked reader, its
+                    // list and its place back over it.
+                    self.list = parked.list;
+                    self.reader = Some(parked.reader);
+                    self.reader_sequence = parked.reader_sequence;
+                    self.reader_return = parked.reader_return;
+                    self.page_offset = parked.page_offset;
+                    self.scroll.set_offset(parked.scroll);
+                    self.focus_to = None;
+                    if let Some((reader, _)) = &self.reader {
+                        reader.update(cx, |reader, cx| reader.resume(cx));
+                    }
+                }
+            }
+            CalendarOrigin::Tasks(key) => self.reveal_task(key, cx),
+        }
+        if let Some((message, day)) = saved {
+            self.set_notice(Some(message.into()));
+            self.notice_action = day.map(NoticeAction::Calendar);
+        }
+        cx.notify();
     }
 
     pub(super) fn sync_tasks_page(&mut self, cx: &mut Context<Self>) {
@@ -510,7 +592,9 @@ impl MainWindow {
             let page = cx.new(|cx| TasksPage::new(calendar, clock, cx));
             let subscription = cx.subscribe(&page, |this, _, event, cx| match event {
                 TasksEvent::Settings => this.open_settings(Pane::Cybercampus, cx),
-                TasksEvent::Calendar(prefill) => this.open_calendar_prefill(prefill, cx),
+                TasksEvent::Calendar(prefill, key) => {
+                    this.open_calendar_from_tasks(prefill, key, cx)
+                }
                 TasksEvent::Link(link) => this.open_link(link, cx),
             });
             (page, subscription)
@@ -594,6 +678,9 @@ impl MainWindow {
         category: String,
         cx: &mut Context<Self>,
     ) {
+        if page != Page::Calendar {
+            self.calendar_origin = None;
+        }
         if page != Page::Tasks {
             self.tasks_page = None;
         }
@@ -748,6 +835,7 @@ impl MainWindow {
             self.reader_sequence = None;
             self.reader = None;
             self.reader_return = None;
+            self.calendar_origin = None;
             self.focus_to = Some(PageFocus::Main);
         }
     }

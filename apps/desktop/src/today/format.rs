@@ -1,11 +1,14 @@
 //! Recommendation labels and the rolling agenda.
 
 use crate::{
-    calendar::format::{
-        calendar_event_on, deadline_state, due_instant, keyed_notice_dates, notice_date_on,
-        task_day, DeadlineState, WEEKDAYS,
+    calendar::{
+        entry::{order_key, EntryKind},
+        format::{
+            calendar_event_on, deadline_state, due_instant, keyed_notice_dates, notice_date_on,
+            task_day, task_time, todo_about, DeadlineState, WEEKDAYS,
+        },
     },
-    clock::{archive_date, local_time},
+    clock::{archive_date, local_time, wall_time},
 };
 use jiff::{civil::Date, ToSpan as _, ZonedDateTime};
 use rhythm_core::storage::{
@@ -27,6 +30,30 @@ pub(super) fn pick_date(value: Option<&str>, today: &ZonedDateTime) -> String {
 }
 
 const LATER_DATE_LIMIT: usize = 5;
+
+/// An overdue todo's original date, in 오늘's row: "어제" for the day
+/// before, otherwise the local date with its year once it differs.
+pub(super) fn overdue_day_label(day: Date, today: Date) -> String {
+    if day == today - 1.day() {
+        "어제".into()
+    } else if day.year() == today.year() {
+        short_day(day)
+    } else {
+        format!("{}년 {}", day.year(), short_day(day))
+    }
+}
+
+/// An overdue todo's secondary line: its original time and the reminder or
+/// memo line a today todo shows.
+pub(super) fn overdue_meta(todo: &CalendarTodo, clock: crate::clock::ClockFormat) -> String {
+    let time = todo.time.as_deref().map(|time| wall_time(time, clock));
+    let about = todo_about(todo, clock);
+    [time, (!about.is_empty()).then_some(about)]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(" · ")
+}
 
 pub(super) fn week_days(today: Date) -> [Date; 7] {
     std::array::from_fn(|i| today + (i as i64).days())
@@ -79,6 +106,8 @@ impl WeekLoad {
 #[derive(Default)]
 pub(super) struct WeekData {
     pub(super) todos: Vec<CalendarTodo>,
+    /// Undone todos from days before today, at most the core's bound.
+    pub(super) overdue: Vec<CalendarTodo>,
     pub(super) dates: Option<CalendarNoticeDates>,
     /// Whether a layer (or the whole read) failed, so a day without
     /// entries may not be free.
@@ -137,6 +166,21 @@ impl WeekData {
             )
             .map(|(date, id)| DayEntry::Date(date, id)),
         );
+        // One time order across kinds: tasks, todos, academic events and
+        // notice dates mix by their wall-clock time; date-only entries after
+        // the timed ones.
+        items.sort_by_key(|entry| match entry {
+            DayEntry::Task(task, _) => order_key(false, task_time(task), EntryKind::Task),
+            DayEntry::Todo(todo) => order_key(false, todo.time.as_deref(), EntryKind::Todo),
+            DayEntry::Academic(_) => order_key(false, None, EntryKind::Academic),
+            DayEntry::Date(date, _) => order_key(
+                false,
+                (date.end_day.is_none())
+                    .then_some(date.time.as_deref())
+                    .flatten(),
+                EntryKind::Notice,
+            ),
+        });
         items
     }
 
@@ -174,6 +218,7 @@ pub(super) fn week_deadlines(
 mod tests {
     use super::*;
     use crate::calendar::format::task_meta;
+    use crate::clock::ClockFormat;
     use jiff::tz::{Offset, TimeZone};
 
     fn seoul() -> TimeZone {
@@ -336,6 +381,7 @@ mod tests {
                 todo(2, "2026-11-29", true),
                 todo(3, "2026-11-30", false),
             ],
+            overdue: Vec::new(),
             dates: Some(CalendarNoticeDates {
                 all_deadlines: false,
                 dates: vec![
@@ -465,6 +511,61 @@ mod tests {
                 meta
             );
         }
+    }
+
+    #[test]
+    fn overdue_labels_name_yesterday_or_their_original_date() {
+        let today = day("2026-12-29");
+        assert_eq!(overdue_day_label(day("2026-12-28"), today), "어제");
+        assert_eq!(overdue_day_label(day("2026-12-22"), today), "12월 22일");
+        assert_eq!(
+            overdue_day_label(day("2025-12-30"), day("2026-01-01")),
+            "2025년 12월 30일"
+        );
+    }
+
+    #[test]
+    fn overdue_meta_keeps_the_original_time_and_reminder_or_memo() {
+        let mut item = todo(1, "2026-11-28", false);
+        item.time = Some("18:30".into());
+        assert_eq!(overdue_meta(&item, ClockFormat::Twelve), "오후 6:30");
+        item.memo = "도서관\n돈 챙기기".into();
+        item.reminder_minutes = Some(30);
+        assert_eq!(
+            overdue_meta(&item, ClockFormat::Twelve),
+            "오후 6:30 · 알림 30분 전 · 도서관"
+        );
+    }
+
+    #[test]
+    fn entries_of_a_day_are_ordered_by_time_not_by_kind() {
+        let now = now();
+        let today = now.date();
+        let task = task("2", "2026-11-29T12:00", None, false);
+        let mut early = date(10, "2026-11-29", None);
+        early.time = Some("08:00".into());
+        let data = WeekData {
+            todos: vec![todo(1, "2026-11-29", false)],
+            dates: Some(CalendarNoticeDates {
+                all_deadlines: false,
+                dates: vec![early],
+                academic: false,
+                events: vec![],
+            }),
+            ..WeekData::default()
+        };
+        let labels = data
+            .items(today, &now, std::slice::from_ref(&task), true)
+            .into_iter()
+            .map(|entry| match entry {
+                DayEntry::Task(task, _) => format!("task {}", task.item_id),
+                DayEntry::Todo(todo) => format!("todo {}", todo.id),
+                DayEntry::Date(date, _) => format!("date {}", date.document_id),
+                DayEntry::Academic(_) => unreachable!(),
+            })
+            .collect::<Vec<_>>();
+        // 08:00 notice date, 12:00 task, 13:00 todo.
+        assert_eq!(labels, ["date 10", "task 2", "todo 1"]);
     }
 
     #[test]

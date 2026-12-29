@@ -211,7 +211,8 @@ fn todo(row: &Row) -> rusqlite::Result<CalendarTodo> {
 // A trashed notice hides its link; restoring the notice brings it back.
 const COLUMNS: &str = "id,title,day,time,memo,done,
     CASE WHEN EXISTS(SELECT 1 FROM trashed_documents trash WHERE trash.document_id=calendar_todos.document_id)
-      THEN NULL ELSE document_id END,reminder_minutes";
+      THEN NULL ELSE document_id END AS document_id,reminder_minutes";
+const PLAIN_COLUMNS: &str = "id,title,day,time,memo,done,document_id,reminder_minutes";
 const NOT_FOUND: &str = "할 일을 찾을 수 없습니다. 이미 삭제되었을 수 있습니다.";
 
 impl Store {
@@ -242,6 +243,37 @@ impl Store {
             .map_err(|e| e.to_string())?;
         let rows = statement
             .query_map([from, to], todo)
+            .map_err(|e| e.to_string())?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| e.to_string());
+        rows
+    }
+    /// Undone todos dated before `before`, at most `limit` of them: the
+    /// latest days are kept and the result is in day and time order. A bounded
+    /// read for 오늘, which carries overdue todos into today.
+    pub fn calendar_overdue_todos(
+        &self,
+        before: &str,
+        limit: usize,
+    ) -> Result<Vec<CalendarTodo>, String> {
+        if day_number(before).is_none() {
+            return Err("달력 범위를 확인해 주세요.".into());
+        }
+        let limit = i64::try_from(limit).unwrap_or(i64::MAX).min(MAX_TODOS);
+        let mut statement = self
+            .connection
+            .prepare(&format!(
+                "SELECT {PLAIN_COLUMNS} FROM (
+                     SELECT {COLUMNS} FROM calendar_todos
+                     WHERE NOT done AND day < ?1
+                     ORDER BY day DESC, time IS NULL, time DESC, id DESC
+                     LIMIT ?2
+                 )
+                 ORDER BY day, time IS NOT NULL, time, id"
+            ))
+            .map_err(|e| e.to_string())?;
+        let rows = statement
+            .query_map(params![before, limit], todo)
             .map_err(|e| e.to_string())?
             .collect::<Result<Vec<_>, _>>()
             .map_err(|e| e.to_string());
@@ -606,6 +638,49 @@ mod tests {
             .calendar_create_todo(&input("지난 일", "2025-01-05", Some("08:00")))
             .unwrap();
         assert_eq!(store.calendar_open_todos().unwrap(), [past, later]);
+    }
+
+    #[test]
+    fn overdue_todos_are_bounded_to_earlier_days_and_keep_their_order() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = open(&directory.path().join("rhythm.db"));
+        let oldest = store
+            .calendar_create_todo(&input("가장 오래된 일", "2025-01-04", Some("08:00")))
+            .unwrap();
+        let untimed = store
+            .calendar_create_todo(&input("시간 없는 일", "2025-01-05", None))
+            .unwrap();
+        let evening = store
+            .calendar_create_todo(&input("저녁 일", "2025-01-05", Some("18:00")))
+            .unwrap();
+        let done = store
+            .calendar_create_todo(&input("끝낸 일", "2025-01-05", Some("09:00")))
+            .unwrap();
+        store.calendar_set_todo_done(done.id, true).unwrap();
+        let today = store
+            .calendar_create_todo(&input("오늘 일", "2025-01-06", None))
+            .unwrap();
+        let future = store
+            .calendar_create_todo(&input("내일 일", "2025-01-07", None))
+            .unwrap();
+        // The latest days are kept: day 5 first, then the one from day 4.
+        assert_eq!(
+            store.calendar_overdue_todos("2025-01-06", 2).unwrap(),
+            [untimed.clone(), evening.clone()]
+        );
+        assert_eq!(
+            store.calendar_overdue_todos("2025-01-06", 10).unwrap(),
+            [oldest, untimed, evening]
+        );
+        let limited = store.calendar_overdue_todos("2025-01-06", 1).unwrap();
+        assert_eq!(limited.len(), 1);
+        assert_ne!(limited[0].id, today.id);
+        assert_ne!(limited[0].id, future.id);
+        assert!(store
+            .calendar_overdue_todos("2025-01-06", 0)
+            .unwrap()
+            .is_empty());
+        assert!(store.calendar_overdue_todos("not-a-day", 5).is_err());
     }
 
     #[test]

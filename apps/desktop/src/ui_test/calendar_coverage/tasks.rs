@@ -149,9 +149,27 @@ async fn an_eclass_deadline_prefills_an_unlinked_todo_with_time_and_course(
     // The form grows in before its buttons take clicks.
     harness.settle_motion(cx);
     press_button(&harness, cx, "추가").await;
+    // The form was opened from 과제·마감: adding returns there, with the
+    // confirmation and the row focused again.
     harness
-        .until(cx, |window, _| shown(window, "오후 11:59 실습 과제 2"))
+        .until(cx, |window, _| {
+            shown(window, "실습 과제 2 할 일로 추가")
+                && window.try_find("save-notice").is_some_and(|node| {
+                    node.role() == Some(Role::Status)
+                        && node.label() == Some("할 일을 추가했습니다.")
+                })
+                && shown(window, "캘린더에서 보기")
+                && window.try_find("제목").is_none()
+        })
         .await;
+    // The row that asked is focused again, like any revealed task row.
+    harness.settle_motion(cx);
+    for _ in 0..3 {
+        harness.read(cx, |window, cx| window.simulate_next_frame(cx));
+    }
+    harness.read(cx, |window, _| {
+        assert!(focused(window.find("A1-report-1")));
+    });
     let todos = harness.core(async |app| {
         app.calendar()
             .todos(&day.to_string(), &day.to_string())

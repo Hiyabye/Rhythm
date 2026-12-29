@@ -44,7 +44,7 @@ const DAY: SignedDuration = SignedDuration::from_hours(24);
 
 pub(crate) enum TasksEvent {
     Settings,
-    Calendar(TodoPrefill),
+    Calendar(TodoPrefill, TaskKey),
     Link(Link),
 }
 
@@ -360,6 +360,7 @@ impl TasksPage {
             .when_some(
                 (open && self.calendar).then(|| task_todo(task)).flatten(),
                 |row, prefill| {
+                    let key = TaskKey::from(task);
                     row.child(
                         Button::new("task-calendar")
                             .small()
@@ -370,7 +371,7 @@ impl TasksPage {
                             .label("할 일로 추가")
                             .accessibility_label(format!("{} 할 일로 추가", task.title))
                             .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
-                                cx.emit(TasksEvent::Calendar(prefill.clone()));
+                                cx.emit(TasksEvent::Calendar(prefill.clone(), key.clone()));
                             })),
                     )
                 },
@@ -436,7 +437,14 @@ impl Render for TasksPage {
             // The next frame can reveal the row against the full scroll range.
             let row = self.row_focus.clone();
             window.on_next_frame(move |window, cx| {
-                if from.is_focused(window) && row.is_rendered(window) {
+                // A form opened from this row returns here while the
+                // calendar's own focused button is gone; focus on an element
+                // that no longer renders counts as unmoved, like `from`.
+                let unmoved = from.is_focused(window)
+                    || window
+                        .focused(cx)
+                        .is_none_or(|focused| !focused.is_rendered(window));
+                if unmoved && row.is_rendered(window) {
                     a11y::focus(&row, window, cx);
                 }
             });

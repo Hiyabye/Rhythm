@@ -1,14 +1,14 @@
 //! The page column's banners (the window's error, a finished restore, an
 //! available update) and the save notice.
 
-use super::MainWindow;
+use super::{MainWindow, NoticeAction};
 use crate::{
     a11y::{self, LiveRegion as _},
     archive::count,
     backend::Backend,
     icon::{icon, Name},
     motion::{self, Enter, EnterExt as _},
-    nav::Page,
+    nav::{Link, Page},
     reader,
     theme::{self, radius, text, Palette},
 };
@@ -37,6 +37,7 @@ fn toast_status(notice: SharedString) -> a11y::Live {
 fn toast(
     shown: &motion::Presence<(SharedString, u64)>,
     undo: bool,
+    action: Option<NoticeAction>,
     cx: &mut Context<MainWindow>,
 ) -> impl IntoElement {
     let (notice, key) = shown.value.clone();
@@ -70,6 +71,20 @@ fn toast(
                         }
                     })),
             )
+        })
+        .when_some(action, |toast, action| match action {
+            NoticeAction::Calendar(day) => toast.child(
+                Button::new("notice-calendar")
+                    .small()
+                    .link()
+                    .role(Role::Button)
+                    .label("캘린더에서 보기")
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        if this.notice_key == key {
+                            this.open_link(&Link::Day(day.clone()), cx);
+                        }
+                    })),
+            ),
         })
         .map(|notice| shown.fade_out(notice))
         .enter(("save-notice", key), Enter::fade(motion::FLY).from(0., 8.))
@@ -376,8 +391,19 @@ impl MainWindow {
         cx: &mut Context<Self>,
     ) -> Option<impl IntoElement> {
         let notice = self.notice.clone().map(|notice| (notice, self.notice_key));
-        motion::presence("save-notice-presence", notice, window, cx)
-            .map(|shown| toast(&shown, self.notice.is_some() && self.undo.is_some(), cx))
+        let action = if self.notice.is_some() {
+            self.notice_action.clone()
+        } else {
+            None
+        };
+        motion::presence("save-notice-presence", notice, window, cx).map(|shown| {
+            toast(
+                &shown,
+                self.notice.is_some() && self.undo.is_some(),
+                action,
+                cx,
+            )
+        })
     }
 
     /// The version the update banner offers, unless it was put off or the

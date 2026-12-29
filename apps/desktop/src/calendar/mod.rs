@@ -52,6 +52,13 @@ pub(crate) enum CalendarEvent {
     /// The reminder caveat's 알림 켜기: 설정's notifications pane, or the
     /// extensions hub while its extension is off.
     Reminders,
+    /// A todo form opened from outside the calendar (the reader or 과제·마감)
+    /// was added: the window returns to where the person was.
+    ExternalTodoSaved(String),
+    /// That form was cancelled (취소, Escape): back to its origin, silently.
+    ExternalFormCancelled,
+    /// That form gave way to a day or month chosen in the calendar itself.
+    ExternalFormAbandoned,
 }
 
 impl EventEmitter<CalendarEvent> for Calendar {}
@@ -67,6 +74,8 @@ struct Form {
     /// The key (in `Calendar::controls`) of the button that opened the
     /// form, which focus returns to when it closes.
     opener: Option<SharedString>,
+    /// Opened from the reader or 과제·마감 rather than from this page.
+    external: bool,
     draft: TodoInput,
     caution: Option<&'static str>,
     title: Entity<InputState>,
@@ -75,6 +84,18 @@ struct Form {
     time: Entity<TimeField>,
     reminder: Filter,
     _subscriptions: Vec<Subscription>,
+}
+
+/// Who asked for a todo form: a control on the calendar page, or the
+/// reader / 과제·마감, which the window returns to after save or cancel.
+enum FormOwner {
+    Internal(Option<SharedString>),
+    External,
+}
+
+struct PendingForm {
+    prefill: TodoPrefill,
+    owner: FormOwner,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -108,9 +129,9 @@ pub(crate) struct Calendar {
     activity: Activity,
     load_error: Option<SharedString>,
     error: Option<SharedString>,
-    /// A prefill to open the form with, and the key of the button that
-    /// asked for it (none from outside the calendar).
-    pending: Option<(TodoPrefill, Option<SharedString>)>,
+    /// A prefill waiting for the next render, with the control or outside
+    /// page that asked for it.
+    pending: Option<PendingForm>,
     form: Option<Form>,
     /// The add form after it closed, drawn while it folds away and dropped
     /// once it is gone.
@@ -208,11 +229,16 @@ impl Calendar {
     }
 
     /// Closes the form the user ended, with focus going back to the button
-    /// that opened it.
-    fn end_form(&mut self, from: Opener) {
+    /// that opened it. A form opened from the reader or 과제·마감 tells the
+    /// window to take the person back there.
+    fn end_form(&mut self, from: Opener, cx: &mut Context<Self>) {
+        let external = self.form.as_ref().is_some_and(|form| form.external);
         let opener = self.form.as_ref().and_then(|form| form.opener.clone());
         self.close_form();
         self.focus_after = Some((from, opener));
+        if external {
+            cx.emit(CalendarEvent::ExternalFormCancelled);
+        }
     }
 
     pub(crate) fn set_visible(
@@ -287,25 +313,24 @@ impl Calendar {
     }
 
     /// Opens the form prefilled, from outside the calendar (a notice's
-    /// date, a task).
+    /// date, a task). Saving or cancelling returns to where the person was.
     pub(crate) fn prefill(&mut self, prefill: TodoPrefill, cx: &mut Context<Self>) {
-        self.prefill_from(prefill, None, cx);
+        self.prefill_from(prefill, FormOwner::External, cx);
     }
 
-    fn prefill_from(
-        &mut self,
-        prefill: TodoPrefill,
-        opener: Option<SharedString>,
-        cx: &mut Context<Self>,
-    ) {
+    fn prefill_from(&mut self, prefill: TodoPrefill, owner: FormOwner, cx: &mut Context<Self>) {
         self.show_day(&prefill.todo.day, cx);
-        self.pending = Some((prefill, opener));
+        self.pending = Some(PendingForm { prefill, owner });
         cx.notify();
     }
 
     fn select(&mut self, day: civil::Date, cx: &mut Context<Self>) {
         let range_changed = self.move_to(day);
+        let external = self.form.as_ref().is_some_and(|form| form.external);
         self.close_form();
+        if external {
+            cx.emit(CalendarEvent::ExternalFormAbandoned);
+        }
         self.reveal_day = false;
         if range_changed {
             self.reload(cx);
@@ -425,7 +450,7 @@ impl Calendar {
             ..TodoInput::default()
         };
         let opener = self.focused_control(window, cx);
-        self.open_form(None, draft, None, opener, window, cx);
+        self.open_form(None, draft, None, FormOwner::Internal(opener), window, cx);
     }
 
     fn edit(&mut self, todo: &CalendarTodo, window: &mut Window, cx: &mut Context<Self>) {
@@ -438,7 +463,14 @@ impl Calendar {
             document_id: todo.document_id,
         };
         let opener = self.focused_control(window, cx);
-        self.open_form(Some(todo.id), draft, None, opener, window, cx);
+        self.open_form(
+            Some(todo.id),
+            draft,
+            None,
+            FormOwner::Internal(opener),
+            window,
+            cx,
+        );
     }
 
     /// Opens the todo form with focus in its 제목.
@@ -447,10 +479,14 @@ impl Calendar {
         id: Option<i64>,
         draft: TodoInput,
         caution: Option<&'static str>,
-        opener: Option<SharedString>,
+        owner: FormOwner,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let (opener, external) = match owner {
+            FormOwner::Internal(opener) => (opener, false),
+            FormOwner::External => (None, true),
+        };
         let title = cx.new(|cx| {
             InputState::new(window, cx)
                 .placeholder("예: 장학금 서류 내기")
@@ -554,6 +590,7 @@ impl Calendar {
         self.form = Some(Form {
             id,
             opener,
+            external,
             draft,
             caution,
             title,
@@ -709,12 +746,23 @@ impl Calendar {
                                 this.form_generation,
                                 editing,
                             ) {
-                                let from = this.save_from.take().unwrap_or_default();
-                                this.end_form(from);
-                                if let Some(day) = clock::day(&day) {
-                                    this.move_to(day);
+                                let external = this.form.as_ref().is_some_and(|form| form.external);
+                                if external {
+                                    // The window returns to the reader or
+                                    // 과제·마감 and confirms there.
+                                    this.close_form();
+                                    if let Some(day) = clock::day(&day) {
+                                        this.move_to(day);
+                                    }
+                                    cx.emit(CalendarEvent::ExternalTodoSaved(day));
+                                } else {
+                                    let from = this.save_from.take().unwrap_or_default();
+                                    this.end_form(from, cx);
+                                    if let Some(day) = clock::day(&day) {
+                                        this.move_to(day);
+                                    }
+                                    cx.emit(CalendarEvent::Notice(message.into()));
                                 }
-                                cx.emit(CalendarEvent::Notice(message.into()));
                             }
                             this.activity = Activity::Refreshing;
                             this.reload(cx);

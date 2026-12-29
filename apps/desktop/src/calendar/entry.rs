@@ -16,6 +16,17 @@ pub(crate) enum EntryKind {
 }
 
 impl EntryKind {
+    /// Tie order when two entries of one day share a time: tasks, then
+    /// todos, then academic events, then notice dates.
+    pub(crate) fn rank(self) -> u8 {
+        match self {
+            Self::Task => 0,
+            Self::Todo => 1,
+            Self::Academic => 2,
+            Self::Notice => 3,
+        }
+    }
+
     pub(crate) fn color(self, palette: &Palette) -> Rgba {
         match self {
             Self::Task => palette.accent,
@@ -61,6 +72,22 @@ impl EntryKind {
     }
 }
 
+/// Where an agenda row sorts within its day: a finished todo last, then by
+/// its wall-clock time (a date-only or untimed row after every timed one),
+/// then by kind. The order is the same on 오늘 and in the calendar's day panel.
+pub(crate) fn order_key(done: bool, time: Option<&str>, kind: EntryKind) -> (bool, bool, u32, u8) {
+    let minutes = time.and_then(|time| {
+        let bytes = time.as_bytes();
+        if bytes.len() < 5 || bytes[2] != b':' {
+            return None;
+        }
+        let hour = time[..2].parse::<u32>().ok()?;
+        let minute = time[3..5].parse::<u32>().ok()?;
+        (hour < 24 && minute < 60).then_some(hour * 60 + minute)
+    });
+    (done, minutes.is_none(), minutes.unwrap_or(0), kind.rank())
+}
+
 pub(crate) struct EntryRow<'a> {
     pub(crate) kind: EntryKind,
     pub(crate) mark: Option<String>,
@@ -99,7 +126,9 @@ impl EntryRow<'_> {
                     .track_focus(focus)
                     .role(Role::Button)
                     .aria_label(label)
-                    .aria_description(self.meta.clone())
+                    .when(!self.meta.is_empty(), |button| {
+                        button.aria_description(self.meta.clone())
+                    })
                     .relative()
                     .child(motion::hover_layer("hover", palette.hover, radius::ROW))
                     .focus_visible(|button| a11y::focus_ring(button, palette.accent))
