@@ -3,9 +3,9 @@
 
 use super::{
     labels::{
-        alert, category_label, feed_label, group_count, history_label, recent_attempt,
-        running_label, source_status, ARCHIVED_SKIP, COLLECT_HINT, FILTER_EMPTY, FILTER_LABEL,
-        LOADING, NOT_RECEIVED, SKIPPED_NOTE, UNSUPPORTED_NOTE,
+        alert, category_label, feed_label, group_count, history_label, running_label,
+        source_status, ARCHIVED_SKIP, COLLECT_HINT, FILTER_EMPTY, FILTER_LABEL, LOADING,
+        NOT_RECEIVED, SKIPPED_NOTE, UNSUPPORTED_NOTE,
     },
     tree::{
         chips, collected, holds_match, is_open, matched, matching, nodes, normalize, open_matches,
@@ -42,12 +42,11 @@ use gpui_kit::{
     *,
 };
 use rhythm_core::{
-    archive::model::{SourceInfo, SyncMode},
+    archive::model::{SkippedArticle, SourceInfo, SyncMode},
     extensions::NOTICES,
 };
 use std::{
     collections::{HashMap, HashSet},
-    f32::consts::FRAC_PI_4,
     sync::Arc,
 };
 
@@ -520,11 +519,11 @@ impl SourcesPane {
                                 .tabular()
                                 .child(format!("{}/{}", node.on(), node.total.len())),
                         )
-                        .child(
-                            icon(Name::Plus)
-                                .size(px(13.))
-                                .when(expanded, |plus| plus.rotate(radians(FRAC_PI_4))),
-                        )
+                        .child(motion::turning(
+                            SharedString::from(format!("category-chevron-{}", node.group.id)),
+                            icon(Name::DisclosureClosed).size(px(13.)),
+                            expanded,
+                        ))
                         .on_press(cx.listener(move |this, _: &ClickEvent, _, cx| {
                             this.press_category(&id, cx)
                         }));
@@ -535,6 +534,10 @@ impl SourcesPane {
                 let supported = source.definition.supported;
                 let index = position(catalog, source);
                 let warning = alert(source);
+                // The status popover asks for attention only on a failing
+                // board; a healthy board needs no button beside its toggle.
+                let info =
+                    warning.and_then(|_| self.info(catalog, index, chip.parent, true, look, cx));
                 let clicked = source.definition.id.clone();
                 let locked = look.switches_locked;
                 let toggle = div()
@@ -553,7 +556,7 @@ impl SourcesPane {
                     .min_h(px(32.))
                     .py(px(6.))
                     .pl(px(12.))
-                    .pr(px(if supported { 2. } else { 14. }))
+                    .pr(px(if info.is_some() { 2. } else { 14. }))
                     .rounded_full()
                     // Both states carry a same-size icon, so a toggle never
                     // changes the chip's width.
@@ -622,7 +625,7 @@ impl SourcesPane {
                     // `disabled` while unsupported, `aria-disabled` while a
                     // change saves: both are announced as disabled.
                     .child(toggle.a11y_disabled(!supported || locked))
-                    .children(self.info(catalog, index, chip.parent, true, look, cx))
+                    .children(info)
                     .into_any_element()
             }
         }
@@ -784,21 +787,12 @@ fn status_body(source: &SourceInfo, look: Look, pane: &WeakEntity<SourcesPane>) 
             None => body.child(a11y::text_node(div(), NOT_RECEIVED)),
         }
     } else {
-        let mut rows = vec![
+        let rows = vec![
             ("마지막 시도", date(&source.last_attempt)),
             ("마지막 성공", date(&source.last_success)),
         ];
-        if recent_attempt(source) {
-            rows.push((
-                "최근 시도",
-                format!(
-                    "발견 {} · 보관 {} · 실패 {}",
-                    source.discovered, source.archived, source.failed
-                ),
-            ));
-        }
-        body.child(a11y::text_node(
-            div(),
+        body.child(a11y::label(
+            "board-state",
             format!(
                 "{} · {}",
                 source_status(source.status),
@@ -859,19 +853,7 @@ fn status_body(source: &SourceInfo, look: Look, pane: &WeakEntity<SourcesPane>) 
             )
         })
     };
-    body.child(
-        // `.popover-code`
-        div()
-            .mt(px(6.))
-            .px(px(8.))
-            .py(px(6.))
-            .rounded(radius::ROW)
-            .bg(palette.pane)
-            .font_family(fonts::MONO)
-            .text_size(px(11.))
-            .text_color(palette.secondary)
-            .child(source.definition.url.clone()),
-    )
+    body
 }
 
 /// `.popover-facts`: each term with its value at the right.
@@ -883,6 +865,7 @@ fn facts(rows: Vec<(&'static str, String)>, palette: &Palette) -> Div {
         .children(rows.into_iter().map(|(term, value)| {
             div()
                 .id(term)
+                .test_support()
                 .role(Role::Label)
                 .aria_value(format!("{term} {value}"))
                 .h_flex()
@@ -894,7 +877,7 @@ fn facts(rows: Vec<(&'static str, String)>, palette: &Palette) -> Div {
 }
 
 /// The skipped notices of a collected board: at most what core returns,
-/// each with 원문 열기.
+/// each named by its title with 원문 열기.
 fn skipped(body: Div, source: &SourceInfo, look: Look, pane: &WeakEntity<SourcesPane>) -> Div {
     let palette = look.palette;
     let shown = source.skipped.len();
@@ -917,6 +900,7 @@ fn skipped(body: Div, source: &SourceInfo, look: Look, pane: &WeakEntity<Sources
                 "skipped-{}",
                 source.definition.id
             )))
+            .test_support()
             .role(Role::List)
             .v_flex()
             .gap(px(4.))
@@ -924,25 +908,24 @@ fn skipped(body: Div, source: &SourceInfo, look: Look, pane: &WeakEntity<Sources
             .children(source.skipped.iter().enumerate().map(|(index, item)| {
                 let url = item.url.clone();
                 let pane = pane.clone();
+                let title = skipped_title(item);
+                let status = if item.archived {
+                    ARCHIVED_SKIP.to_owned()
+                } else {
+                    archive_error(&item.reason)
+                };
                 div()
                     .id(("skipped-item", index))
+                    .test_support()
                     .role(Role::ListItem)
-                    .aria_label(format!(
-                        "공지 {} · {}",
-                        item.external_id,
-                        if item.archived {
-                            ARCHIVED_SKIP.to_owned()
-                        } else {
-                            archive_error(&item.reason)
-                        }
-                    ))
+                    .aria_label(format!("{title} · {status}"))
                     .v_flex()
                     .gap(px(1.))
                     .child(
                         div().h_flex().child(
                             Button::new(("skipped-open", index))
                                 .link()
-                                .label(format!("공지 {} 원문 열기", item.external_id))
+                                .label(format!("{title} 원문 열기"))
                                 .child(icon(Name::External).size(px(14.)))
                                 .on_click(move |_, _, cx| {
                                     let _ =
@@ -950,16 +933,23 @@ fn skipped(body: Div, source: &SourceInfo, look: Look, pane: &WeakEntity<Sources
                                 }),
                         ),
                     )
-                    .child(div().text_color(palette.secondary).child(if item.archived {
-                        ARCHIVED_SKIP.to_owned()
-                    } else {
-                        archive_error(&item.reason)
-                    }))
+                    .child(div().text_color(palette.secondary).child(status))
             })),
     )
     .when(source.skipped_count > shown as u64, |body| {
         body.child(footnote(format!("최근 {shown}개만 표시합니다."), &palette))
     })
+}
+
+/// A skipped notice's title; rows recorded before schema 50 have none and
+/// keep their number.
+fn skipped_title(item: &SkippedArticle) -> String {
+    let title = item.title.trim();
+    if title.is_empty() {
+        format!("공지 {}", item.external_id)
+    } else {
+        title.to_owned()
+    }
 }
 
 impl Render for SourcesPane {

@@ -16,17 +16,12 @@ use crate::{
     backend::Backend,
     clock::{self, ClockFormat},
     fonts,
-    icon::{icon, Name},
     reader::archive_error,
     theme::{self, Palette},
 };
 use gpui_kit::{
     base::Disableable as _,
-    component::{
-        button::{Button, ButtonVariants as _},
-        spinner::Spinner,
-        Sizable as _, StyledExt as _,
-    },
+    component::{button::Button, spinner::Spinner, Sizable as _, StyledExt as _},
     prelude::FluentBuilder as _,
     *,
 };
@@ -35,7 +30,7 @@ use std::time::Duration;
 
 const HINT: &str = "서버가 30분마다 학교 게시판을 모아 서명한 공지 목록입니다. Rhythm은 서명을 확인한 뒤에만 반영합니다. 본문과 첨부 파일은 공지를 열 때 학교 사이트에서 받습니다.";
 const OFFLINE: &str = "인터넷에 연결되지 않았습니다. 연결되면 다시 받습니다.";
-const FAILING_TITLE: &str = "서버가 계속 가져오지 못하는 게시판";
+const FAILING_TITLE: &str = "요즘 새 소식을 받지 못한 게시판";
 
 const TICK: Duration = Duration::from_secs(1);
 
@@ -66,17 +61,25 @@ struct StateLine {
     text: String,
 }
 
-fn state_line(feed: Option<&FeedStatus>, clock: ClockFormat) -> Option<StateLine> {
+fn state_line(
+    feed: Option<&FeedStatus>,
+    now: &jiff::ZonedDateTime,
+    clock: ClockFormat,
+) -> Option<StateLine> {
     let feed = feed?;
     let (spinner, text) = if feed.running {
         (true, "받는 중".to_owned())
-    } else if let Some(generated) = &feed.generated_at {
+    } else {
         (
             false,
-            format!("{} 기준", clock::archive_date(Some(generated), Some(clock))),
+            match feed.checked_at.as_deref() {
+                Some(checked) => format!(
+                    "마지막 확인 {}",
+                    crate::sidebar::checked_label(checked, now, clock)
+                ),
+                None => "아직 받지 않음".to_owned(),
+            },
         )
-    } else {
-        (false, "아직 받지 않음".to_owned())
     };
     Some(StateLine { spinner, text })
 }
@@ -88,7 +91,6 @@ struct Notes<'a> {
     error: Option<&'a str>,
     offline: bool,
     stale: bool,
-    checked: Option<&'a str>,
     failing: &'a [FeedBoard],
 }
 
@@ -103,7 +105,6 @@ fn notes(feed: &FeedStatus) -> Option<Notes<'_>> {
             .flatten(),
         offline: result == Some("offline"),
         stale: feed.stale && !matches!(result, Some("offline" | "update_required")),
-        checked: feed.checked_at.as_deref(),
         failing: &feed.failing_boards,
     })
 }
@@ -116,11 +117,13 @@ fn stale_line(feed: &FeedStatus, clock: ClockFormat) -> String {
 }
 
 fn failing_line(board: &FeedBoard, clock: ClockFormat) -> String {
-    format!(
-        "연속 {}회 실패 · 마지막 성공 {}",
-        board.consecutive_failures,
-        clock::archive_date(board.last_success_at.as_deref(), Some(clock))
-    )
+    match board.last_success_at.as_deref() {
+        Some(value) => format!(
+            "{} 이후 소식 없음",
+            clock::archive_date(Some(value), Some(clock))
+        ),
+        None => "아직 받은 소식 없음".to_owned(),
+    }
 }
 
 pub(crate) enum FeedEvent {
@@ -281,15 +284,6 @@ impl FeedPane {
                             .child(stale_line(feed, clock)),
                     )
                 })
-                .when_some(notes.checked, |body, checked| {
-                    body.child(footnote_line(
-                        format!(
-                            "마지막 확인: {}",
-                            clock::archive_date(Some(checked), Some(clock))
-                        ),
-                        cx,
-                    ))
-                })
                 .when(!notes.failing.is_empty(), |body| {
                     body.child(
                         // `.popover-subtitle`
@@ -306,38 +300,31 @@ impl FeedPane {
                         // `.feed-failing`
                         div()
                             .id("feed-failing")
+                            .test_support()
                             .role(Role::List)
-                            .aria_label("서버가 가져오지 못하는 게시판")
+                            .aria_label(FAILING_TITLE)
                             .v_flex()
-                            .gap(px(6.))
+                            .gap(px(4.))
                             .mt(px(6.))
                             .text_size(px(13.))
                             .children(notes.failing.iter().enumerate().map(|(index, board)| {
+                                let line = failing_line(board, clock);
                                 div()
                                     .id(("feed-failing-board", index))
+                                    .test_support()
                                     .role(Role::ListItem)
-                                    .aria_label(format!(
-                                        "{} {}",
-                                        board.name,
-                                        failing_line(board, clock)
-                                    ))
+                                    .aria_label(format!("{} · {}", board.name, line))
                                     .h_flex()
                                     .flex_wrap()
                                     .items_center()
-                                    .gap(px(6.))
-                                    .child(
-                                        icon(Name::Warning)
-                                            .size(px(14.))
-                                            .flex_shrink_0()
-                                            .text_color(palette.danger),
-                                    )
+                                    .gap(px(4.))
                                     .child(board.name.clone())
                                     .child(
                                         // `.muted`
                                         div()
                                             .text_size(px(12.5))
                                             .text_color(palette.secondary)
-                                            .child(failing_line(board, clock)),
+                                            .child(format!("· {line}")),
                                     )
                             })),
                     )
@@ -355,7 +342,8 @@ impl Render for FeedPane {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = *theme::palette(cx);
         let running = self.running();
-        let state = state_line(self.feed.as_ref(), self.clock);
+        let now = clock::local_now();
+        let state = state_line(self.feed.as_ref(), &now, self.clock);
         let error = self.error.clone().or_else(|| self.status_error.clone());
         let notes = self
             .feed
@@ -388,18 +376,18 @@ impl Render for FeedPane {
                     )
                     .child(
                         Button::new("feed-sync")
-                            .primary()
+                            .outline()
                             .small()
                             .label("지금 받기")
                             .disabled(!self.enabled || self.busy || running)
                             // The only way this pane starts a sync.
                             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.sync(cx))),
                     )
-                    .child(Hint::new("공지 받기", HINT).key("공지 피드"))
                     .child(
                         // `.feed-state`
                         div()
                             .id("feed-state")
+                            .test_support()
                             // Named, not live: it ages with the clock.
                             .role(Role::Status)
                             .when_some(state.as_ref(), |line, state| {
@@ -418,7 +406,8 @@ impl Render for FeedPane {
                                 line.when(state.spinner, |line| line.child(Spinner::new().xsmall()))
                                     .child(state.text)
                             }),
-                    ),
+                    )
+                    .child(Hint::new("공지 받기", HINT).key("공지 피드")),
             )
             .when_some(error, |pane, error| {
                 pane.section(
@@ -433,8 +422,8 @@ impl Render for FeedPane {
 #[cfg(test)]
 mod tests {
     use super::{
-        clock, failing_line, notes, stale_line, state_line, Cadence, ClockFormat, FeedBoard,
-        FeedStatus, StateLine,
+        failing_line, notes, stale_line, state_line, Cadence, ClockFormat, FeedBoard, FeedStatus,
+        StateLine,
     };
 
     fn feed() -> FeedStatus {
@@ -468,37 +457,66 @@ mod tests {
         assert!(cadence.due(false));
     }
 
+    /// 2026-11-29 15:00 in Seoul, the afternoon of the checked labels.
+    fn now() -> jiff::ZonedDateTime {
+        jiff::civil::date(2026, 11, 29)
+            .at(15, 0, 0, 0)
+            .to_zoned_datetime(jiff::tz::TimeZone::fixed(jiff::tz::Offset::constant(9)))
+            .unwrap()
+    }
+
     #[test]
-    fn the_state_line_follows_the_feed() {
+    fn the_state_line_names_the_last_check() {
         let clock = ClockFormat::TwentyFour;
-        assert_eq!(state_line(None, clock), None);
+        assert_eq!(state_line(None, &now(), clock), None);
         assert_eq!(
-            state_line(Some(&feed()), clock),
+            state_line(Some(&feed()), &now(), clock),
             Some(StateLine {
                 spinner: false,
                 text: "아직 받지 않음".into()
             })
         );
+        // The manifest's publication time belongs to the stale warning, not
+        // to the standing line beside the button.
         let generated = FeedStatus {
             generated_at: Some("2026-11-20".into()),
             ..feed()
         };
         assert_eq!(
-            state_line(Some(&generated), clock),
+            state_line(Some(&generated), &now(), clock),
             Some(StateLine {
                 spinner: false,
-                text: format!(
-                    "{} 기준",
-                    clock::archive_date(Some("2026-11-20"), Some(clock))
-                )
+                text: "아직 받지 않음".into()
+            })
+        );
+        let checked = FeedStatus {
+            checked_at: Some("2026-11-29T03:05:00Z".into()),
+            ..generated
+        };
+        assert_eq!(
+            state_line(Some(&checked), &now(), clock),
+            Some(StateLine {
+                spinner: false,
+                text: "마지막 확인 오늘 12:05".into()
+            })
+        );
+        let yesterday = FeedStatus {
+            checked_at: Some("2026-11-28T03:05:00Z".into()),
+            ..feed()
+        };
+        assert_eq!(
+            state_line(Some(&yesterday), &now(), ClockFormat::Twelve),
+            Some(StateLine {
+                spinner: false,
+                text: "마지막 확인 11월 28일".into()
             })
         );
         let running = FeedStatus {
             running: true,
-            ..generated
+            ..checked
         };
         assert_eq!(
-            state_line(Some(&running), clock),
+            state_line(Some(&running), &now(), clock),
             Some(StateLine {
                 spinner: true,
                 text: "받는 중".into()
@@ -542,6 +560,12 @@ mod tests {
                 "{result} {stale}"
             );
         }
+        // The check time is no longer a note: the bar names it.
+        let checked = FeedStatus {
+            checked_at: Some("2026-11-20 03:00:00".into()),
+            ..feed()
+        };
+        assert_eq!(notes(&checked).unwrap(), notes(&feed()).unwrap());
         // Before the first attempt a stale feed still warns.
         let first = FeedStatus {
             stale: true,
@@ -551,23 +575,33 @@ mod tests {
     }
 
     #[test]
-    fn notes_carry_the_check_and_the_failing_boards() {
+    fn notes_carry_the_failing_boards_and_name_the_last_news() {
         let status = FeedStatus {
-            checked_at: Some("2026-11-20 03:00:00".into()),
-            failing_boards: vec![FeedBoard {
-                source_id: "a".into(),
-                name: "학사공지".into(),
-                last_success_at: None,
-                consecutive_failures: 4,
-            }],
+            failing_boards: vec![
+                FeedBoard {
+                    source_id: "a".into(),
+                    name: "학사공지".into(),
+                    last_success_at: None,
+                    consecutive_failures: 4,
+                },
+                FeedBoard {
+                    source_id: "b".into(),
+                    name: "장학공지".into(),
+                    last_success_at: Some("2026-11-20 03:00:00".into()),
+                    consecutive_failures: 3,
+                },
+            ],
             ..feed()
         };
         let notes = notes(&status).unwrap();
-        assert_eq!(notes.checked, Some("2026-11-20 03:00:00"));
-        assert_eq!(notes.failing.len(), 1);
+        assert_eq!(notes.failing.len(), 2);
         assert_eq!(
             failing_line(&notes.failing[0], ClockFormat::Twelve),
-            "연속 4회 실패 · 마지막 성공 기록 없음"
+            "아직 받은 소식 없음"
+        );
+        assert_eq!(
+            failing_line(&notes.failing[1], ClockFormat::Twelve),
+            "2026년 11월 20일 오후 12:00 이후 소식 없음"
         );
     }
 

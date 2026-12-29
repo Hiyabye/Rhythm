@@ -795,3 +795,195 @@ async fn meals_without_notices_offers_to_turn_them_on(cx: &mut TestAppContext) {
         .any(|extension| extension.id == extensions::NOTICES && extension.enabled));
     harness.finish(cx).await;
 }
+
+/// #742 B19: the 공지 받기 bar names the last check once, beside an outline
+/// button, and the failing list names each board with when it last had news.
+#[gpui_kit::test]
+async fn the_feed_settings_name_the_last_check_and_the_failing_boards(cx: &mut TestAppContext) {
+    let harness = Harness::open(
+        cx,
+        Start {
+            page: Page::Settings(Pane::Boards),
+            extensions: &[extensions::NOTICES],
+            seed: Some(&|store, board| {
+                store.feed_status_with_boards_for_test(
+                    "2026-11-29T00:00:00Z",
+                    rhythm_core::storage::feed::FeedResult::Ok,
+                    &[(board, Some("2026-11-20T03:00:00Z"), 4, true)],
+                )
+            }),
+            ..Start::default()
+        },
+    )
+    .await;
+    let sources = harness.core(async |app| app.archive().sources().await);
+    let failing = sources
+        .iter()
+        .find(|source| source.subscribed && source.feed.as_ref().is_some_and(|feed| feed.failing))
+        .expect("the failing subscribed board");
+    let failing_id = failing.definition.id.clone();
+    let healthy = sources
+        .iter()
+        .find(|source| {
+            source.definition.supported
+                && source.definition.id != failing_id
+                && source.definition.group == failing.definition.group
+                && source.feed.as_ref().is_none_or(|feed| !feed.failing)
+        })
+        .expect("a healthy board in the same open card");
+    let healthy_id = healthy.definition.id.clone();
+    let failing_chip = format!("chip-b-{failing_id}");
+    let healthy_chip = format!("chip-b-{healthy_id}");
+    let status = harness.core(async |app| app.feed().status().await);
+    let failing_name = status
+        .failing_boards
+        .first()
+        .expect("the failing board is in the status")
+        .name
+        .clone();
+    harness
+        .until(cx, |window, _| {
+            window.try_find("feed-failing").is_some()
+                && window.try_find(failing_chip.clone()).is_some()
+                && window.try_find(healthy_chip.clone()).is_some()
+        })
+        .await;
+    let expected_row = format!(
+        "{failing_name} · {} 이후 소식 없음",
+        crate::clock::archive_date(
+            Some("2026-11-20T03:00:00Z"),
+            Some(crate::clock::ClockFormat::Twelve)
+        )
+    );
+    harness.read(cx, |window, _| {
+        let line = window.find("feed-state");
+        assert_eq!(line.role(), Some(Role::Status));
+        let label = line.label().expect("the check line");
+        assert!(label.starts_with("마지막 확인 "), "{label}");
+        assert!(!label.contains("기준"), "{label}");
+        assert_eq!(window.find("feed-sync").label(), Some("지금 받기"));
+        assert_eq!(
+            window.find(("feed-failing-board", 0_usize)).label(),
+            Some(expected_row.as_str())
+        );
+    });
+    // Only the failing board carries the status button inside its chip.
+    harness.read(cx, |window, _| {
+        assert!(
+            window
+                .try_find(format!("board-info-{failing_id}"))
+                .is_some(),
+            "the failing board shows its status button"
+        );
+        assert!(
+            window
+                .try_find(format!("board-info-{healthy_id}"))
+                .is_none(),
+            "a healthy board keeps its chip to the toggle alone"
+        );
+    });
+    harness.finish(cx).await;
+}
+
+/// #742 B19: the Cybercampus popover gives one state line, the two times,
+/// skipped notices by title and no raw counters or URL.
+#[gpui_kit::test]
+async fn the_cybercampus_status_names_skipped_notices_by_title(cx: &mut TestAppContext) {
+    use rhythm_core::archive::cybercampus::SOURCE_ID;
+    use rhythm_core::archive::model::{ListingEntry, SourceStatus};
+    let hash = "0".repeat(64);
+    let seed_hash = hash.clone();
+    let harness = Harness::open(
+        cx,
+        Start {
+            page: Page::Settings(Pane::Cybercampus),
+            extensions: &[extensions::CYBERCAMPUS],
+            seed: Some(&move |store, _| {
+                store.subscribe(SOURCE_ID, true)?;
+                store.source_progress(
+                    SOURCE_ID,
+                    SourceStatus::Completed,
+                    1,
+                    true,
+                    2,
+                    1,
+                    0,
+                    None,
+                    true,
+                )?;
+                let entry = |id: &str, title: Option<&str>| ListingEntry {
+                    external_id: id.into(),
+                    url: "https://eclass.sogang.ac.kr/ilos/main.acl".into(),
+                    pinned: false,
+                    modified_at: None,
+                    title: title.map(Into::into),
+                };
+                store.record_skipped(
+                    SOURCE_ID,
+                    &entry("A-1", Some("자료구조 중간고사 안내")),
+                    false,
+                    "본문을 읽지 못했습니다.",
+                    &seed_hash,
+                )?;
+                store.record_skipped(
+                    SOURCE_ID,
+                    &entry("B-2", None),
+                    false,
+                    "본문을 해석하지 못했습니다.",
+                    &seed_hash,
+                )
+            }),
+            ..Start::default()
+        },
+    )
+    .await;
+    let trigger = "서강대학교 · 사이버캠퍼스 강의 공지 상태";
+    harness
+        .until(cx, |window, _| enabled(window, trigger))
+        .await;
+    harness.read(cx, |window, cx| click_in(window, "page", trigger, cx));
+    harness
+        .until(cx, |window, _| {
+            window.try_find("skipped-cybercampus").is_some()
+        })
+        .await;
+    harness.read(cx, |window, _| {
+        assert_eq!(
+            window.find("board-state").value(),
+            Some("완료 · 공개된 이전 공지 모두 가져옴")
+        );
+        assert!(window
+            .find("마지막 시도")
+            .value()
+            .is_some_and(|value| value.starts_with("마지막 시도 ")));
+        assert!(window
+            .find("마지막 성공")
+            .value()
+            .is_some_and(|value| value.starts_with("마지막 성공 ")));
+        assert!(
+            window.try_find("최근 시도").is_none(),
+            "the discovered/archived/failed counters are gone"
+        );
+        assert!(
+            window
+                .try_find_by_label("자료구조 중간고사 안내 원문 열기")
+                .is_some(),
+            "a skipped notice is named by its title"
+        );
+        assert!(
+            window.try_find_by_label("공지 B-2 원문 열기").is_some(),
+            "a row recorded without a title keeps its number"
+        );
+        assert!(window
+            .try_find_by_label("자료구조 중간고사 안내 · 본문을 읽지 못했습니다.")
+            .is_some());
+        assert!(window
+            .try_find_by_label("공지 B-2 · 본문을 해석하지 못했습니다.")
+            .is_some());
+        assert!(window.elements().iter().all(|node| {
+            !node.label().is_some_and(|text| text.contains("https://"))
+                && !node.value().is_some_and(|text| text.contains("https://"))
+        }));
+    });
+    harness.finish(cx).await;
+}

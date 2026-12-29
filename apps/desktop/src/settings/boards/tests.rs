@@ -1,8 +1,7 @@
 use super::{
     labels::{
         alert, category_label, feed_label, group_count, group_feedback, history_label, mode_label,
-        recent_attempt, running_label, source_status, subscribe_feedback, CANCELLED, COLLECT_ALERT,
-        FEED_ALERT,
+        running_label, source_status, subscribe_feedback, CANCELLED, COLLECT_ALERT, FEED_ALERT,
     },
     polled,
     tree::{
@@ -364,17 +363,6 @@ fn source_statuses_read_in_korean() {
     ] {
         assert_eq!(source_status(status), label);
     }
-}
-
-#[test]
-fn the_recent_attempt_shows_with_counts_or_while_running() {
-    let mut source = cybercampus();
-    assert!(!recent_attempt(&source));
-    source.failed = 1;
-    assert!(recent_attempt(&source));
-    source.failed = 0;
-    source.status = SourceStatus::Running;
-    assert!(recent_attempt(&source));
 }
 
 #[test]

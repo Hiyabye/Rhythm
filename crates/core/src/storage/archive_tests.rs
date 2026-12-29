@@ -107,7 +107,7 @@ fn studium_interval_upgrade_preserves_released_trash_state_and_settings() {
         .connection
         .execute_batch(
             &format!("INSERT INTO deleted_notices(source_id,external_id) VALUES('one','removed');
-             {UNDO_MAIL_OPENED}{UNDO_MAIL_NOTIFY}{UNDO_MAIL}{UNDO_LEGACY_INTERESTS}{UNDO_LOGIN_GUARD}{UNDO_MEALS}{UNDO_CALENDAR_EVENTS}{UNDO_KNOWN_BOARDS}{UNDO_PREVIOUS_MANIFEST}{UNDO_BODY_HASH}{UNDO_FEED_SYNC}{UNDO_FEED}{UNDO_REMINDERS}{UNDO_DATES}{UNDO_TODO_DOCUMENT}{UNDO_MINI_GEOMETRY}{UNDO_ALERTS}{UNDO_FAVORITES}{UNDO_INTERVAL}
+             {UNDO_SKIPPED_TITLE}{UNDO_MAIL_OPENED}{UNDO_MAIL_NOTIFY}{UNDO_MAIL}{UNDO_LEGACY_INTERESTS}{UNDO_LOGIN_GUARD}{UNDO_MEALS}{UNDO_CALENDAR_EVENTS}{UNDO_KNOWN_BOARDS}{UNDO_PREVIOUS_MANIFEST}{UNDO_BODY_HASH}{UNDO_FEED_SYNC}{UNDO_FEED}{UNDO_REMINDERS}{UNDO_DATES}{UNDO_TODO_DOCUMENT}{UNDO_MINI_GEOMETRY}{UNDO_ALERTS}{UNDO_FAVORITES}{UNDO_INTERVAL}
              PRAGMA user_version=26;"),
         )
         .unwrap();
@@ -1661,9 +1661,14 @@ fn skipped_articles_persist_validate_and_clear_on_archive() {
         modified_at: None,
         title: None,
     };
+    let titled = |id: &str, title: &str| ListingEntry {
+        title: Some(title.into()),
+        ..entry(id)
+    };
     let hash = "a".repeat(64);
     let uppercase = "A".repeat(64);
     let not_hex = format!("{}a", "가".repeat(21));
+    let long_title = "가".repeat(513);
     for (source, entry, reason, sha) in [
         ("unsupported", entry("7"), "형식", hash.as_str()),
         ("one", entry("bad/id"), "형식", hash.as_str()),
@@ -1672,17 +1677,19 @@ fn skipped_articles_persist_validate_and_clear_on_archive() {
         // 64 bytes, but not a SHA-256 as Rhythm writes it.
         ("one", entry("7"), "형식", &uppercase),
         ("one", entry("7"), "형식", &not_hex),
+        ("one", titled("7", &long_title), "형식", hash.as_str()),
     ] {
         assert!(store
             .record_skipped(source, &entry, true, reason, sha)
             .is_err());
     }
     store
-        .record_skipped("one", &entry("7"), true, "형식", &hash)
+        .record_skipped("one", &titled("7", "처음 제목"), true, "형식", &hash)
         .unwrap();
-    // A repeated rejection updates the reason but keeps the original marking.
+    // A repeated rejection updates the reason and title but keeps the
+    // original marking.
     store
-        .record_skipped("one", &entry("7"), false, "다른 형식", &hash)
+        .record_skipped("one", &titled("7", "고친 제목"), false, "다른 형식", &hash)
         .unwrap();
     store
         .record_skipped("two", &entry("8"), false, "형식", &hash)
@@ -1700,8 +1707,12 @@ fn skipped_articles_persist_validate_and_clear_on_archive() {
         .skipped;
     assert_eq!(listed.len(), 1);
     assert_eq!(
-        (listed[0].reason.as_str(), listed[0].archived),
-        ("다른 형식", false)
+        (
+            listed[0].reason.as_str(),
+            listed[0].archived,
+            listed[0].title.as_str()
+        ),
+        ("다른 형식", false, "고친 제목")
     );
     let historical: bool = store
         .connection
@@ -1728,6 +1739,72 @@ fn skipped_articles_persist_validate_and_clear_on_archive() {
         "other sources are isolated"
     );
 }
+#[test]
+fn schema_49_upgrade_keeps_skipped_articles_and_adds_their_titles() {
+    let (directory, store) = database();
+    let path = directory.path().join("db");
+    let entry = |id: &str, title: Option<&str>| ListingEntry {
+        external_id: id.into(),
+        url: format!("https://www.sogang.ac.kr/ko/detail/{id}"),
+        pinned: false,
+        modified_at: None,
+        title: title.map(Into::into),
+    };
+    let hash = "a".repeat(64);
+    // An older row keeps its data; only its title starts empty.
+    store
+        .record_skipped("one", &entry("7", None), false, "형식", &hash)
+        .unwrap();
+    store
+        .connection
+        .execute_batch(&format!("{UNDO_SKIPPED_TITLE}PRAGMA user_version=49;"))
+        .unwrap();
+    drop(store);
+
+    let upgraded = Store::open(&path).unwrap();
+    assert_eq!(upgraded.info().unwrap().schema_version, SCHEMA_VERSION);
+    let old = upgraded.source("one").unwrap();
+    assert_eq!(old.skipped_count, 1);
+    let listed = upgraded
+        .sources()
+        .unwrap()
+        .into_iter()
+        .find(|source| source.definition.id == "one")
+        .unwrap();
+    assert_eq!(
+        (
+            listed.skipped[0].external_id.as_str(),
+            listed.skipped[0].reason.as_str(),
+            listed.skipped[0].title.as_str()
+        ),
+        ("7", "형식", "")
+    );
+    // New rows carry the listing's title across a reopen.
+    upgraded
+        .record_skipped(
+            "one",
+            &entry("8", Some("장학금 안내")),
+            false,
+            "형식",
+            &hash,
+        )
+        .unwrap();
+    drop(upgraded);
+    let reopened = Store::open(&path).unwrap();
+    let source = reopened
+        .sources()
+        .unwrap()
+        .into_iter()
+        .find(|source| source.definition.id == "one")
+        .unwrap();
+    let titled = source
+        .skipped
+        .iter()
+        .find(|item| item.external_id == "8")
+        .unwrap();
+    assert_eq!(titled.title, "장학금 안내");
+}
+
 #[test]
 fn schema_ten_upgrade_keeps_archive_and_adds_skipped_articles() {
     let directory = tempfile::tempdir().unwrap();
@@ -1821,7 +1898,7 @@ fn schema_eleven_upgrade_retries_mislabeled_and_newly_allowed_resources() {
                  ALTER TABLE ai_preferences DROP COLUMN classification_enabled;
                  DROP TABLE IF EXISTS cybercampus_tasks; DROP TABLE IF EXISTS cybercampus_courses;
                  ALTER TABLE settings DROP COLUMN onboarding_completed;
-                 {UNDO_GROUPS}{UNDO_MAIL_OPENED}{UNDO_MAIL_NOTIFY}{UNDO_MAIL}{UNDO_LEGACY_INTERESTS}{UNDO_LOGIN_GUARD}{UNDO_MEALS}{UNDO_CALENDAR_EVENTS}{UNDO_KNOWN_BOARDS}{UNDO_PREVIOUS_MANIFEST}{UNDO_BODY_HASH}{UNDO_FEED_SYNC}{UNDO_FEED}{UNDO_REMINDERS}{UNDO_DATES}{UNDO_TODOS}{UNDO_MINI_GEOMETRY}{UNDO_ALERTS}{UNDO_FAVORITES}{UNDO_STUDIUM}{UNDO_CLOCK}{UNDO_TRASH}{UNDO_AUTO_TRASH}
+                 {UNDO_GROUPS}{UNDO_SKIPPED_TITLE}{UNDO_MAIL_OPENED}{UNDO_MAIL_NOTIFY}{UNDO_MAIL}{UNDO_LEGACY_INTERESTS}{UNDO_LOGIN_GUARD}{UNDO_MEALS}{UNDO_CALENDAR_EVENTS}{UNDO_KNOWN_BOARDS}{UNDO_PREVIOUS_MANIFEST}{UNDO_BODY_HASH}{UNDO_FEED_SYNC}{UNDO_FEED}{UNDO_REMINDERS}{UNDO_DATES}{UNDO_TODOS}{UNDO_MINI_GEOMETRY}{UNDO_ALERTS}{UNDO_FAVORITES}{UNDO_STUDIUM}{UNDO_CLOCK}{UNDO_TRASH}{UNDO_AUTO_TRASH}
                  PRAGMA user_version=11;"
             ))
             .unwrap();
@@ -1854,7 +1931,7 @@ fn retired_eng_newsletter_row_is_removed_but_archived_data_is_kept() {
             .execute_batch(
                 &format!("DROP TABLE cybercampus_tasks; DROP TABLE cybercampus_courses;
                  ALTER TABLE settings DROP COLUMN onboarding_completed;
-                 {UNDO_GROUPS}{UNDO_MAIL_OPENED}{UNDO_MAIL_NOTIFY}{UNDO_MAIL}{UNDO_LEGACY_INTERESTS}{UNDO_LOGIN_GUARD}{UNDO_MEALS}{UNDO_CALENDAR_EVENTS}{UNDO_KNOWN_BOARDS}{UNDO_PREVIOUS_MANIFEST}{UNDO_BODY_HASH}{UNDO_FEED_SYNC}{UNDO_FEED}{UNDO_REMINDERS}{UNDO_DATES}{UNDO_TODOS}{UNDO_MINI_GEOMETRY}{UNDO_ALERTS}{UNDO_FAVORITES}{UNDO_STUDIUM}{UNDO_CLOCK}{UNDO_TRASH}{UNDO_AUTO_TRASH}
+                 {UNDO_GROUPS}{UNDO_SKIPPED_TITLE}{UNDO_MAIL_OPENED}{UNDO_MAIL_NOTIFY}{UNDO_MAIL}{UNDO_LEGACY_INTERESTS}{UNDO_LOGIN_GUARD}{UNDO_MEALS}{UNDO_CALENDAR_EVENTS}{UNDO_KNOWN_BOARDS}{UNDO_PREVIOUS_MANIFEST}{UNDO_BODY_HASH}{UNDO_FEED_SYNC}{UNDO_FEED}{UNDO_REMINDERS}{UNDO_DATES}{UNDO_TODOS}{UNDO_MINI_GEOMETRY}{UNDO_ALERTS}{UNDO_FAVORITES}{UNDO_STUDIUM}{UNDO_CLOCK}{UNDO_TRASH}{UNDO_AUTO_TRASH}
                  PRAGMA user_version=16"),
             )
             .unwrap();
@@ -2155,7 +2232,7 @@ fn schema_twenty_upgrade_keeps_every_subscription_with_groups_on() {
         store
             .connection
             .execute_batch(
-                &format!("{UNDO_GROUPS}{UNDO_MAIL_OPENED}{UNDO_MAIL_NOTIFY}{UNDO_MAIL}{UNDO_LEGACY_INTERESTS}{UNDO_LOGIN_GUARD}{UNDO_MEALS}{UNDO_CALENDAR_EVENTS}{UNDO_KNOWN_BOARDS}{UNDO_PREVIOUS_MANIFEST}{UNDO_BODY_HASH}{UNDO_FEED_SYNC}{UNDO_FEED}{UNDO_REMINDERS}{UNDO_DATES}{UNDO_TODOS}{UNDO_MINI_GEOMETRY}{UNDO_ALERTS}{UNDO_FAVORITES}{UNDO_STUDIUM}{UNDO_CLOCK}{UNDO_TRASH}{UNDO_AUTO_TRASH}
+                &format!("{UNDO_GROUPS}{UNDO_SKIPPED_TITLE}{UNDO_MAIL_OPENED}{UNDO_MAIL_NOTIFY}{UNDO_MAIL}{UNDO_LEGACY_INTERESTS}{UNDO_LOGIN_GUARD}{UNDO_MEALS}{UNDO_CALENDAR_EVENTS}{UNDO_KNOWN_BOARDS}{UNDO_PREVIOUS_MANIFEST}{UNDO_BODY_HASH}{UNDO_FEED_SYNC}{UNDO_FEED}{UNDO_REMINDERS}{UNDO_DATES}{UNDO_TODOS}{UNDO_MINI_GEOMETRY}{UNDO_ALERTS}{UNDO_FAVORITES}{UNDO_STUDIUM}{UNDO_CLOCK}{UNDO_TRASH}{UNDO_AUTO_TRASH}
                  PRAGMA user_version=20;"),
             )
             .unwrap();
@@ -2247,7 +2324,7 @@ fn schema_40_clears_public_board_crawl_state_and_keeps_cybercampus() {
         store
             .connection
             .execute_batch(&format!(
-                "{UNDO_MAIL_OPENED}{UNDO_MAIL_NOTIFY}{UNDO_MAIL}{UNDO_LEGACY_INTERESTS}{UNDO_LOGIN_GUARD}{UNDO_MEALS}{UNDO_CALENDAR_EVENTS}{UNDO_KNOWN_BOARDS}{UNDO_PREVIOUS_MANIFEST}PRAGMA user_version=39;"
+                "{UNDO_SKIPPED_TITLE}{UNDO_MAIL_OPENED}{UNDO_MAIL_NOTIFY}{UNDO_MAIL}{UNDO_LEGACY_INTERESTS}{UNDO_LOGIN_GUARD}{UNDO_MEALS}{UNDO_CALENDAR_EVENTS}{UNDO_KNOWN_BOARDS}{UNDO_PREVIOUS_MANIFEST}PRAGMA user_version=39;"
             ))
             .unwrap();
     }
