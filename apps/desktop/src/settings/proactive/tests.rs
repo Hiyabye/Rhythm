@@ -1,9 +1,8 @@
 // Not `super::*`, which brings GPUI's `test` attribute.
 use super::model::{
     availability_detail, confirm_failed, delivers, history_label, local_timestamp_in, login_detail,
-    merged, notifications_locked, outcome_label, row_activation, scheduler_error,
-    scheduler_line_in, status, status_detail, status_label, tray_name, Sender, Status, INTERVALS,
-    SENSITIVITIES,
+    merged, notifications_locked, row_activation, status, status_detail, status_label, tray_name,
+    Sender, Status, INTERVALS, SENSITIVITIES, SYNC_HINT,
 };
 use crate::clock::ClockFormat;
 use jiff::tz::{Offset, TimeZone};
@@ -11,8 +10,7 @@ use rhythm_core::{
     notification::permission::Authorization,
     storage::proactive::{
         NotificationSensitivity, ProactiveEvent, ProactiveEventKind, ProactiveEventState,
-        ProactiveHistoryItem, ProactiveSchedulerStatus, ProactiveSettings, QuietHours,
-        SchedulerOutcome,
+        ProactiveHistoryItem, ProactiveSettings,
     },
 };
 
@@ -211,15 +209,6 @@ fn history_rows_name_the_event_and_its_state() {
 }
 
 #[test]
-fn outcomes_read_in_korean() {
-    use SchedulerOutcome::*;
-    assert_eq!(
-        [Success, Partial, Skipped, Failure, Cancelled].map(outcome_label),
-        ["완료", "일부 완료", "건너뜀", "실패", "중단"]
-    );
-}
-
-#[test]
 fn timestamps_follow_the_clock_setting_in_the_local_zone() {
     let seoul = TimeZone::fixed(Offset::constant(9));
     let at = Some("2026-01-01T12:05:00.000Z");
@@ -252,70 +241,22 @@ fn timestamps_follow_the_clock_setting_in_the_local_zone() {
     );
 }
 
-fn scheduler() -> ProactiveSchedulerStatus {
-    ProactiveSchedulerStatus {
-        enabled: true,
-        paused: false,
-        interval_minutes: 0,
-        retry_minutes: 15,
-        notifications_enabled: false,
-        notification_sensitivity: NotificationSensitivity::Important,
-        quiet_hours: QuietHours::default(),
-        pending_events: 3,
-        due_tasks: 0,
-        next_task_at: None,
-        last_run_at: None,
-        last_outcome: None,
-        last_error: None,
-        consecutive_failures: 0,
-    }
-}
-
 #[test]
-fn the_scheduler_line_says_its_state_runs_and_waiting_notices() {
-    let utc = TimeZone::UTC;
-    let mut status = scheduler();
-    assert_eq!(
-        scheduler_line_in(&status, ClockFormat::TwentyFour, &utc),
-        "사용 중 · 최근 실행 없음 · 다음 확인 예약 없음 · 대기 중인 알림 3개"
-    );
-    status.last_run_at = Some("2026-03-04T05:06:00.000Z".into());
-    status.last_outcome = Some(SchedulerOutcome::Partial);
-    status.next_task_at = Some("2026-03-04T05:36:00.000Z".into());
-    assert_eq!(
-        scheduler_line_in(&status, ClockFormat::TwentyFour, &utc),
-        "사용 중 · 최근 실행 26. 03. 04. 05:06 (일부 완료) · 다음 확인 26. 03. 04. 05:36 · 대기 중인 알림 3개"
-    );
-    status.paused = true;
-    assert!(scheduler_line_in(&status, ClockFormat::Twelve, &utc).starts_with("일시 중지 · "));
-    status.paused = false;
-    status.enabled = false;
-    assert!(scheduler_line_in(&status, ClockFormat::Twelve, &utc).starts_with("꺼짐 · "));
-    assert_eq!(scheduler_error(&status), None);
-    status.last_error = Some("사이버캠퍼스에 연결하지 못했습니다.".into());
-    assert_eq!(
-        scheduler_error(&status).as_deref(),
-        Some("최근 오류: 사이버캠퍼스에 연결하지 못했습니다. · 다음 확인 때 다시 시도합니다.")
-    );
+fn the_sync_hint_names_cybercampus_and_not_the_removed_power_mode() {
+    assert!(SYNC_HINT.contains("사이버캠퍼스"));
+    assert!(!SYNC_HINT.contains("전원 모드"));
+    assert!(!SYNC_HINT.contains("절전") && !SYNC_HINT.contains("균형"));
 }
 
 #[test]
 fn the_choices_are_the_stored_options() {
     assert_eq!(
         INTERVALS.map(|(minutes, _)| minutes),
-        [0, 15, 30, 60, 120, 240, 720]
+        [15, 30, 60, 120, 240, 720]
     );
     assert_eq!(
         INTERVALS.map(|(_, label)| label),
-        [
-            "전원 모드 기본값",
-            "15분",
-            "30분",
-            "1시간",
-            "2시간",
-            "4시간",
-            "12시간"
-        ]
+        ["15분", "30분", "1시간", "2시간", "4시간", "12시간"]
     );
     assert_eq!(
         SENSITIVITIES,

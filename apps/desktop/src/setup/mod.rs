@@ -219,6 +219,7 @@ impl MainWindow {
             return;
         };
         let clock = self.clock();
+        let proactive_enabled = self.enabled().contains(&extensions::PROACTIVE);
         let entered = self
             .setup
             .as_mut()
@@ -259,6 +260,17 @@ impl MainWindow {
                 }
                 if let Some((pane, _)) = &setup.sources {
                     pane.update(cx, |pane, cx| pane.set_context(true, clock, cx));
+                }
+                if step.id == StepId::Cybercampus && proactive_enabled {
+                    if setup.proactive.is_none() {
+                        let pane = cx.new(|cx| ProactivePane::new(Part::Sync, true, clock, cx));
+                        let subscription = cx
+                            .subscribe(&pane, |this, _, event, cx| this.proactive_event(event, cx));
+                        setup.proactive = Some((pane, subscription));
+                    }
+                    if let Some((pane, _)) = &setup.proactive {
+                        pane.update(cx, |pane, cx| pane.set_clock(clock, cx));
+                    }
                 }
             }
             StepId::Interests => {

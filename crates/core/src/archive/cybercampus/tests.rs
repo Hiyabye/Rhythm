@@ -1092,6 +1092,33 @@ async fn a_save_does_not_store_the_login_after_a_forget_or_a_disable_meanwhile()
     assert!(setup.connector.vault.load().unwrap().is_none());
 }
 
+/// #742 D6: saving a login subscribes 강의 공지 again; a refused login does
+/// not change the subscription.
+#[tokio::test]
+async fn a_saved_login_subscribes_the_cybercampus_board() {
+    let setup = setup_enabled();
+    with_store(&setup.store, |s| s.subscribe(SOURCE_ID, false)).unwrap();
+    let cancel = AtomicBool::new(false);
+    setup
+        .connector
+        .save_login(&setup.fake, &setup.store, &credentials("wrong"), &cancel)
+        .await
+        .unwrap_err();
+    assert!(
+        !with_store(&setup.store, |s| s.source(SOURCE_ID))
+            .unwrap()
+            .subscribed
+    );
+    setup
+        .connector
+        .save_login(&setup.fake, &setup.store, &credentials("right"), &cancel)
+        .await
+        .unwrap();
+    let source = with_store(&setup.store, |s| s.source(SOURCE_ID)).unwrap();
+    assert!(source.subscribed);
+    assert!(source.selected);
+}
+
 const VIEW: &str = "/ilos/cls/st/notice/notice_view_pop.acl";
 fn views_of(setup: &Setup, seq: &str) -> usize {
     setup

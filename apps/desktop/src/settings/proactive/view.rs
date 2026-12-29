@@ -1,12 +1,11 @@
-//! Drawing the two parts: 시작과 종료 and 자동 동기화, the 알림 switch with
-//! its permission, sensitivity and quiet hours, and 알림 기록.
+//! Drawing the parts: 시작과 종료, the Cybercampus pane's 자동 확인, the 알림
+//! switch with its permission, sensitivity and quiet hours, and 알림 기록.
 
 use super::{
     model::{
         availability_detail, history_label, local_timestamp, login_detail, notifications_locked,
-        row_activation, scheduler_error, scheduler_line_in, status_detail, status_label, tray_name,
-        Sender, Status, HISTORY_HINT, HISTORY_PREVIEW, INTERVALS, INTERVAL_WIDTH, SENSITIVITIES,
-        SENSITIVITY_WIDTH, SYNC_HINT,
+        row_activation, status_detail, status_label, tray_name, Sender, Status, HISTORY_HINT,
+        HISTORY_PREVIEW, INTERVALS, INTERVAL_WIDTH, SENSITIVITIES, SENSITIVITY_WIDTH, SYNC_HINT,
     },
     ChoiceSelect, LifecycleChange, PaneEvent, Part, ProactivePane,
 };
@@ -31,7 +30,6 @@ use gpui_kit::{
     prelude::FluentBuilder as _,
     *,
 };
-use jiff::tz::TimeZone;
 use rhythm_core::storage::proactive::{NotificationSensitivity, QuietHours};
 
 impl ProactivePane {
@@ -43,7 +41,7 @@ impl ProactivePane {
         let current = self
             .data
             .as_ref()
-            .map_or(0, |data| data.settings.scheduler_interval_minutes);
+            .map_or(30, |data| data.settings.scheduler_interval_minutes);
         let (state, _) = self.interval.get_or_insert_with(|| {
             let state = cx.new(|cx| SelectState::new(Choice::list(&INTERVALS), None, window, cx));
             let subscription = cx.subscribe(
@@ -175,17 +173,14 @@ impl ProactivePane {
         [start, end]
     }
 
-    pub(super) fn background(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
+    pub(super) fn background(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> Div {
         let windows = cfg!(windows);
         let tray = crate::lifecycle::tray_available(cx);
         let tray_name = tray_name(windows);
-        let interval = self.interval_select(window, cx);
-        let palette = *theme::palette(cx);
         let busy = self.busy;
-        let (Some(data), Some(lifecycle)) = (&self.data, &self.lifecycle) else {
+        let Some(lifecycle) = &self.lifecycle else {
             return div();
         };
-        let settings = &data.settings;
         let stored = &lifecycle.stored;
         let autostart = lifecycle.autostart;
         let mut close = Row::new("창을 닫아도 계속 실행").hint(Hint::new(
@@ -238,71 +233,54 @@ impl ProactivePane {
                         })),
                 ),
             );
-        let scheduler_enabled = settings.scheduler_enabled;
-        let mut sync_group = Group::new("proactive-sync").row(
-            Row::new("새 공지 자동 확인").control(
-                Switch::new("scheduler-enabled")
-                    .checked(scheduler_enabled)
-                    .disabled(busy)
-                    .accessibility_label("새 공지 자동 확인")
-                    .on_click(cx.listener(|this, checked: &bool, _, cx| {
-                        let enabled = *checked;
-                        this.save(
-                            move |settings| {
-                                settings.scheduler_enabled = enabled;
-                                settings.scheduler_paused = false;
-                            },
-                            cx,
-                        )
-                    })),
-            ),
-        );
-        if !self.compact {
-            sync_group = sync_group.row(
-                Row::new("일시 중지").control(
-                    Switch::new("scheduler-paused")
-                        .checked(settings.scheduler_paused)
-                        .disabled(busy || !scheduler_enabled)
-                        .accessibility_label("일시 중지 (새 공지 자동 확인)")
-                        .on_click(cx.listener(|this, checked: &bool, _, cx| {
-                            let paused = *checked;
-                            this.save(move |settings| settings.scheduler_paused = paused, cx)
-                        })),
-                ),
-            );
-        }
-        sync_group = sync_group.row(Row::new("확인 간격").control(trailing_select(
-            &interval,
-            INTERVAL_WIDTH,
-            "확인 간격",
-            busy || !scheduler_enabled,
-        )));
-        if !self.compact {
-            let mut status = Row::new("상태").detail(scheduler_line_in(
-                &data.scheduler,
-                self.clock,
-                &TimeZone::system(),
-            ));
-            if let Some(error) = scheduler_error(&data.scheduler) {
-                status = status.error_detail(error);
-            }
-            sync_group = sync_group.row(status.control(refresh_button(
-                "scheduler-refresh",
-                "백그라운드 상태 다시 확인",
-                busy,
-                palette.secondary,
-                cx,
-            )));
-        }
         div()
             .v_flex()
             .section("lifecycle-title", group_title("시작과 종료", None))
             .section("lifecycle-controls", lifecycle_group)
-            .section(
-                "scheduler-title",
-                group_title("자동 동기화", Some(Hint::new("자동 동기화", SYNC_HINT))),
+    }
+
+    /// 자동 확인: the Cybercampus automatic check switch and interval (#742
+    /// C5), shown only inside the Cybercampus pane while both extensions are
+    /// on.
+    pub(super) fn sync(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        let interval = self.interval_select(window, cx);
+        let busy = self.busy;
+        let Some(data) = &self.data else {
+            return div();
+        };
+        let scheduler_enabled = data.settings.scheduler_enabled;
+        let group = Group::new("proactive-sync")
+            .row(
+                Row::new("자동으로 확인").control(
+                    Switch::new("scheduler-enabled")
+                        .checked(scheduler_enabled)
+                        .disabled(busy)
+                        .accessibility_label("자동으로 확인")
+                        .on_click(cx.listener(|this, checked: &bool, _, cx| {
+                            let enabled = *checked;
+                            this.save(
+                                move |settings| {
+                                    settings.scheduler_enabled = enabled;
+                                    settings.scheduler_paused = false;
+                                },
+                                cx,
+                            )
+                        })),
+                ),
             )
-            .section("scheduler-controls", sync_group)
+            .row(Row::new("확인 간격").control(trailing_select(
+                &interval,
+                INTERVAL_WIDTH,
+                "확인 간격",
+                busy || !scheduler_enabled,
+            )));
+        div()
+            .v_flex()
+            .section(
+                "sync-title",
+                group_title("자동 확인", Some(Hint::new("자동 확인", SYNC_HINT))),
+            )
+            .section("sync-controls", group)
     }
 
     pub(super) fn notifications(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
@@ -335,6 +313,14 @@ impl ProactivePane {
         if let Some(detail) = availability_detail(self.delivers, Sender::CURRENT) {
             notifications = notifications.detail(detail);
         }
+        let quiet_switch = Switch::new("quiet-hours")
+            .checked(quiet.enabled)
+            .disabled(busy)
+            .accessibility_label("방해 금지 시간")
+            .on_click(cx.listener(|this, checked: &bool, _, cx| {
+                let enabled = *checked;
+                this.save(move |settings| settings.quiet_hours.enabled = enabled, cx)
+            }));
         let mut permission = Row::new("운영체제 알림 권한").detail(status_label(status, windows));
         if let Some(detail) = status_detail(status, windows) {
             permission = permission.detail(detail);
@@ -411,14 +397,16 @@ impl ProactivePane {
                 "알림 민감도",
                 busy || !settings.notifications_enabled,
             )))
-            .row(
-                Row::new("방해 금지 시간")
+            .row({
+                let mut row = Row::new("방해 금지 시간")
                     .hint(Hint::new(
                         "방해 금지 시간",
                         "이 시간의 알림은 끝난 뒤에 보냅니다. 자정을 넘겨도 됩니다.",
                     ))
-                    .control(
-                        // `.time-range`
+                    .title_control(quiet_switch);
+                if quiet.enabled {
+                    // `.time-range`: only while quiet hours are on.
+                    row = row.control(
                         div()
                             .h_flex()
                             .flex_wrap()
@@ -428,24 +416,13 @@ impl ProactivePane {
                             .child(start)
                             .child(div().child("–"))
                             .child(end),
-                    )
-                    .control(
-                        Switch::new("quiet-hours")
-                            .checked(quiet.enabled)
-                            .disabled(busy)
-                            .accessibility_label("방해 금지 시간")
-                            .on_click(cx.listener(|this, checked: &bool, _, cx| {
-                                let enabled = *checked;
-                                this.save(
-                                    move |settings| settings.quiet_hours.enabled = enabled,
-                                    cx,
-                                )
-                            })),
-                    ),
-            );
+                    );
+                }
+                row
+            });
         div()
             .v_flex()
-            .mt(px(14.))
+            .section("notification-title", group_title("알림", None))
             .section("notification-controls", group)
             .when(!self.compact, |part| {
                 part.section("notification-history", self.history(window, cx))
@@ -606,6 +583,7 @@ impl Render for ProactivePane {
             match self.part {
                 Part::Background => self.background(window, cx).into_any_element(),
                 Part::Notifications => self.notifications(window, cx).into_any_element(),
+                Part::Sync => self.sync(window, cx).into_any_element(),
             }
         } else {
             div()

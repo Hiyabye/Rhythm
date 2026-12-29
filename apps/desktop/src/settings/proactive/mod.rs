@@ -1,8 +1,9 @@
 //! 알림·백그라운드 (#351) has two parts. Each [`ProactivePane`] loads on its
-//! own. The background part holds 시작과 종료 (the lifecycle
-//! switches) and 자동 동기화; the notifications part the 알림 switch, the OS
-//! authorization, sensitivity, quiet hours and 알림 기록. `compact` (the
-//! setup flow's) leaves out 일시 중지, 상태 and 알림 기록.
+//! own. The background part holds 시작과 종료 (the lifecycle switches); the
+//! notifications part the 알림 switch, the OS authorization, sensitivity,
+//! quiet hours and 알림 기록. The 사이버캠퍼스 pane reuses a third part,
+//! [`Part::Sync`], for its automatic check switch and interval (#742 C5).
+//! `compact` (the setup flow's) leaves out 알림 기록.
 //!
 //! A snapshot can hand over a notification click that core kept for a UI
 //! that had not subscribed yet; the pane passes it to the window
@@ -33,6 +34,8 @@ mod view;
 pub(crate) enum Part {
     Background,
     Notifications,
+    /// The Cybercampus pane's 자동 확인 section.
+    Sync,
 }
 
 pub(crate) enum PaneEvent {

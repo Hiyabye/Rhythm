@@ -318,7 +318,8 @@ fn migration_five_is_additive_and_keeps_version_four_data() {
     assert!(!defaults.start_hidden);
     assert!(!defaults.scheduler_enabled);
     assert!(!defaults.scheduler_paused);
-    assert_eq!(defaults.scheduler_interval_minutes, 0);
+    // The profile's Eco power mode maps to its 60-minute cadence (#742 C5).
+    assert_eq!(defaults.scheduler_interval_minutes, 60);
     assert_eq!(defaults.scheduler_retry_minutes, 15);
     assert!(!defaults.notifications_enabled);
     assert_eq!(
@@ -404,12 +405,77 @@ fn failed_migration_five_rolls_back_completely() {
     );
 }
 
+/// #742 C5: the power mode became an explicit interval and the pause control
+/// is gone. A profile from schema 50 keeps its cadence and resumes.
+#[test]
+fn schema_50_upgrade_maps_the_power_mode_to_interval_and_resumes_the_scheduler() {
+    for (profile, expected) in [("eco", 60), ("balanced", 30), ("performance", 15)] {
+        let (directory, store) = store();
+        store
+            .connection
+            .execute(
+                "UPDATE settings SET energy_profile=?1 WHERE id=1",
+                [profile],
+            )
+            .unwrap();
+        store
+            .connection
+            .execute(
+                "UPDATE proactive_settings SET scheduler_interval_minutes=0,scheduler_paused=1 WHERE id=1",
+                [],
+            )
+            .unwrap();
+        store
+            .connection
+            .execute_batch("PRAGMA user_version=50;")
+            .unwrap();
+        drop(store);
+        let upgraded = Store::open(&directory.path().join("rhythm.db")).unwrap();
+        let settings = upgraded.proactive_settings().unwrap();
+        assert_eq!(
+            settings.scheduler_interval_minutes, expected,
+            "profile {profile}"
+        );
+        assert!(!settings.scheduler_paused, "profile {profile}");
+        assert_eq!(upgraded.info().unwrap().schema_version, SCHEMA_VERSION);
+    }
+    // An explicit interval was already the stored choice and stays.
+    let (directory, store) = store();
+    store
+        .connection
+        .execute(
+            "UPDATE settings SET energy_profile='performance' WHERE id=1",
+            [],
+        )
+        .unwrap();
+    store
+        .connection
+        .execute(
+            "UPDATE proactive_settings SET scheduler_interval_minutes=240 WHERE id=1",
+            [],
+        )
+        .unwrap();
+    store
+        .connection
+        .execute_batch("PRAGMA user_version=50;")
+        .unwrap();
+    drop(store);
+    let upgraded = Store::open(&directory.path().join("rhythm.db")).unwrap();
+    assert_eq!(
+        upgraded
+            .proactive_settings()
+            .unwrap()
+            .scheduler_interval_minutes,
+        240
+    );
+}
+
 #[test]
 fn default_settings_are_opt_in_and_validation_never_mutates() {
     let (_directory, store) = store();
     let defaults: ProactiveSettings = store.proactive_settings().unwrap();
     assert!(!defaults.updated_at.is_empty());
-    assert_eq!(defaults.scheduler_interval_minutes, 0);
+    assert_eq!(defaults.scheduler_interval_minutes, 30);
     assert!(!defaults.close_to_background);
     assert!(!defaults.scheduler_enabled);
     assert!(!defaults.notifications_enabled);
@@ -460,6 +526,9 @@ fn default_settings_are_opt_in_and_validation_never_mutates() {
 
     let mut invalid = saved.clone();
     invalid.scheduler_interval_minutes = 5;
+    assert!(store.proactive_save_settings(&invalid).is_err());
+    invalid = saved.clone();
+    invalid.scheduler_interval_minutes = 0;
     assert!(store.proactive_save_settings(&invalid).is_err());
     invalid = saved.clone();
     invalid.scheduler_retry_minutes = 240;

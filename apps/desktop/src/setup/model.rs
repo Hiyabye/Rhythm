@@ -341,10 +341,14 @@ pub(super) fn summary_rows(
         let value = |pick: fn(&ProactiveSettings) -> bool| {
             proactive.map_or("—", |settings| on_off(pick(settings)))
         };
-        rows.push(SummaryRow::value(
-            "자동 동기화",
-            value(|settings| settings.scheduler_enabled),
-        ));
+        // The automatic check belongs to the Cybercampus pane (#742 C5), so
+        // it is listed only while both extensions are on.
+        if on(extensions::CYBERCAMPUS) {
+            rows.push(SummaryRow::value(
+                "자동으로 확인",
+                value(|settings| settings.scheduler_enabled),
+            ));
+        }
         rows.push(SummaryRow::value(
             "알림",
             value(|settings| settings.notifications_enabled),

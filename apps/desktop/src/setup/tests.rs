@@ -418,7 +418,6 @@ fn the_summary_rows_follow_the_extensions() {
             chosen("학교 공지, AI 분류, 알림·백그라운드"),
             row("구독한 게시판", "2개"),
             row("공지 분류", "내려받는 중"),
-            row("자동 동기화", "켜짐"),
             row("알림", "꺼짐"),
         ]
     );
@@ -430,8 +429,22 @@ fn the_summary_rows_follow_the_extensions() {
             chosen("학교 공지, AI 분류, 알림·백그라운드"),
             row("구독한 게시판", "—"),
             row("공지 분류", "나중에 설정"),
-            row("자동 동기화", "—"),
             row("알림", "—"),
+        ]
+    );
+    // #742 C5: the automatic check is listed only with both Cybercampus and
+    // 알림·백그라운드 on, under its new name.
+    let both = [
+        extension("cybercampus", "사이버캠퍼스", true),
+        extension("proactive", "알림·백그라운드", true),
+    ];
+    assert_eq!(
+        summary_rows(&both, Some(&sources), None, Some(&settings)),
+        [
+            chosen("사이버캠퍼스, 알림·백그라운드"),
+            row("구독한 게시판", "2개"),
+            row("자동으로 확인", "켜짐"),
+            row("알림", "꺼짐"),
         ]
     );
     // Cybercampus alone still counts the subscribed boards.

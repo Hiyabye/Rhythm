@@ -19,7 +19,7 @@ use crate::{
             ProactiveOutcome, ProactiveSettings, ProactiveTask, ProactiveTaskInput,
             SchedulerOutcome,
         },
-        with_store, Settings,
+        with_store,
     },
 };
 use std::{
@@ -427,32 +427,13 @@ enum Click<'a> {
     Mail(&'a str),
 }
 
-pub(super) fn profile_interval(profile: &str) -> u32 {
-    match profile {
-        "eco" => 60,
-        "performance" => 15,
-        _ => 30,
-    }
-}
-
-pub(super) fn resolved_interval(requested: u32, profile: &str) -> u32 {
-    if requested == 0 {
-        profile_interval(profile)
-    } else {
-        requested
-    }
-}
-
-fn settings(store: &sync::SharedStore) -> Result<(ProactiveSettings, Settings), String> {
-    with_store(store, |store| {
-        Ok((store.proactive_effective_settings()?, store.settings()?))
-    })
+fn settings(store: &sync::SharedStore) -> Result<ProactiveSettings, String> {
+    with_store(store, |store| store.proactive_effective_settings())
 }
 
 pub(super) fn reconcile_tasks(
     store: &sync::SharedStore,
     prefs: &ProactiveSettings,
-    energy: &Settings,
 ) -> Result<(), String> {
     let (sources, extension_enabled) = with_store(store, |store| {
         let sources = store.sources()?;
@@ -464,7 +445,7 @@ pub(super) fn reconcile_tasks(
         }
         Ok((sources, enabled))
     })?;
-    let interval = resolved_interval(prefs.scheduler_interval_minutes, &energy.energy_profile);
+    let interval = prefs.scheduler_interval_minutes;
     let active = sources
         .iter()
         .filter(|source| source.definition.supported && source.subscribed)
@@ -643,11 +624,11 @@ async fn cycle(
     notifications: &mut NotificationState,
     stop: &mut watch::Receiver<bool>,
 ) -> Result<(), String> {
-    let (prefs, energy) = settings(store)?;
+    let prefs = settings(store)?;
     with_store(store, |store| {
         store.proactive_finalize_expired_claims().map(|_| ())
     })?;
-    reconcile_tasks(store, &prefs, &energy)?;
+    reconcile_tasks(store, &prefs)?;
     // A notice that cannot be sent is reported at the end of the pass: it
     // must not hold a todo reminder past its moment.
     let mut notification_error = None;
@@ -722,7 +703,7 @@ async fn cycle(
         }
     }
     if !stop_requested(stop) {
-        let (current, _) = settings(store)?;
+        let current = settings(store)?;
         if should_discover_notifications(&current) {
             if let Err(error) =
                 discover_and_deliver(store, &current, shell, notifications, stop).await
@@ -762,7 +743,7 @@ where
             }
             _ = notification_tick.tick() => {
                 match settings(store) {
-                    Ok((prefs, _)) if should_discover_notifications(&prefs) => {
+                    Ok(prefs) if should_discover_notifications(&prefs) => {
                         if let Err(error) =
                             discover_and_deliver(store, &prefs, shell, notifications, stop).await
                         {

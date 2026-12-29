@@ -421,15 +421,12 @@ pub(super) async fn notifications(
     harness
         .until(cx, |window, _| {
             window
-                .try_find(SYNC)
+                .try_find("quiet-hours")
                 .is_some_and(|switch| switch.disabled() != Some(true))
         })
         .await;
     harness
 }
-
-/// 새 공지 자동 확인's switch, found by its ID.
-const SYNC: &str = "scheduler-enabled";
 
 #[cfg(target_os = "macos")]
 const REQUEST: &str = "운영체제 알림 권한 요청";
@@ -816,17 +813,17 @@ fn proactive_error(window: &mut Window) -> Option<(Option<Role>, String)> {
 async fn a_failed_proactive_save_keeps_the_stored_value_and_shows_why(cx: &mut TestAppContext) {
     let harness = notifications(cx, Authorization::Unavailable, &[], None).await;
     let refused = "백그라운드 설정을 저장하지 못했습니다.";
-    let before = harness.read(cx, |window, _| window.find(SYNC).checked());
+    let before = harness.read(cx, |window, _| window.find("quiet-hours").checked());
     harness
         .app
         .fail_for_test(TestCall::ProactiveSave, Some(refused));
     harness.read(cx, |window, cx| {
-        let target = window.find(SYNC);
+        let target = window.find("quiet-hours");
         click_on(window, &target, cx);
     });
     harness
         .until(cx, |window, _| {
-            proactive_error(window).is_some() && window.find(SYNC).disabled() != Some(true)
+            proactive_error(window).is_some() && window.find("quiet-hours").disabled() != Some(true)
         })
         .await;
     harness.read(cx, |window, _| {
@@ -834,7 +831,7 @@ async fn a_failed_proactive_save_keeps_the_stored_value_and_shows_why(cx: &mut T
             proactive_error(window),
             Some((Some(Role::Alert), refused.to_owned()))
         );
-        assert_eq!(window.find(SYNC).checked(), before);
+        assert_eq!(window.find("quiet-hours").checked(), before);
     });
     assert_eq!(harness.app.calls_for_test(TestCall::ProactiveSave), 1);
     harness.finish(cx).await;

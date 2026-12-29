@@ -162,7 +162,7 @@ impl Default for ProactiveSettings {
             start_hidden: false,
             scheduler_enabled: false,
             scheduler_paused: false,
-            scheduler_interval_minutes: 0,
+            scheduler_interval_minutes: 30,
             scheduler_retry_minutes: 15,
             notifications_enabled: false,
             notification_sensitivity: NotificationSensitivity::Important,

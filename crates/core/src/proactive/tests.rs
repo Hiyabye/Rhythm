@@ -83,18 +83,9 @@ fn generic_settings_save_preserves_persisted_lifecycle_values() {
 }
 
 #[test]
-fn energy_profiles_set_the_declared_scheduler_defaults_and_keep_rate_limits_bounded() {
-    assert_eq!(scheduler::profile_interval("eco"), 60);
-    assert_eq!(scheduler::profile_interval("balanced"), 30);
-    assert_eq!(scheduler::profile_interval("performance"), 15);
-    assert_eq!(scheduler::profile_interval("unknown"), 30);
-    assert_eq!(scheduler::resolved_interval(0, "eco"), 60);
-    assert_eq!(scheduler::resolved_interval(0, "balanced"), 30);
-    assert_eq!(scheduler::resolved_interval(0, "performance"), 15);
-    for profile in ["eco", "balanced", "performance"] {
-        assert_eq!(scheduler::resolved_interval(60, profile), 60);
-    }
-    assert_eq!(scheduler::resolved_interval(45, "eco"), 45);
+fn the_scheduler_interval_is_explicit_and_rate_limits_stay_bounded() {
+    // #742 C5: the power mode is gone; a new profile starts at 30 minutes.
+    assert_eq!(ProactiveSettings::default().scheduler_interval_minutes, 30);
     assert_eq!(notification::available_notification_slots(0), 3);
     assert_eq!(notification::available_notification_slots(2), 1);
     assert_eq!(notification::available_notification_slots(3), 0);
@@ -946,16 +937,17 @@ fn only_cybercampus_gets_a_scheduled_task() {
     store.subscribe("cybercampus", true).unwrap();
     let mut settings = store.proactive_settings().unwrap();
     settings.scheduler_enabled = true;
+    settings.scheduler_interval_minutes = 240;
     store.proactive_save_settings(&settings).unwrap();
     let prefs = store.proactive_effective_settings().unwrap();
-    let energy = store.settings().unwrap();
     let store = Arc::new(Mutex::new(store));
-    scheduler::reconcile_tasks(&store, &prefs, &energy).unwrap();
+    scheduler::reconcile_tasks(&store, &prefs).unwrap();
     let tasks = store.lock().unwrap().proactive_tasks().unwrap();
     // A subscribed public board comes from the feed and gets no task.
     assert_eq!(tasks.len(), 1);
     assert_eq!(tasks[0].task_id, "source:cybercampus");
     assert!(tasks[0].enabled);
+    assert_eq!(tasks[0].interval_minutes, 240);
 }
 
 #[test]

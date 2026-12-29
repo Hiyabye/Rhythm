@@ -197,7 +197,7 @@ impl MainWindow {
     fn setup_body(&self, step: StepId, cx: &mut Context<Self>) -> AnyElement {
         let setup = self.setup.as_ref();
         match step {
-            // 일반's three choices, plus the automatic update preference in keyed builds.
+            // 일반's theme and clock choices, plus the automatic update preference in keyed builds.
             StepId::Start => self
                 .general(
                     false,
@@ -207,10 +207,23 @@ impl MainWindow {
                 )
                 .into_any_element(),
             StepId::Extensions => self.extensions(true, cx).into_any_element(),
-            StepId::Boards | StepId::Cybercampus => div()
+            StepId::Boards => div()
                 .children(
                     setup
                         .and_then(|setup| setup.sources.as_ref())
+                        .map(|(pane, _)| pane.clone()),
+                )
+                .into_any_element(),
+            StepId::Cybercampus => div()
+                .v_flex()
+                .children(
+                    setup
+                        .and_then(|setup| setup.sources.as_ref())
+                        .map(|(pane, _)| pane.clone()),
+                )
+                .children(
+                    setup
+                        .and_then(|setup| setup.proactive.as_ref())
                         .map(|(pane, _)| pane.clone()),
                 )
                 .into_any_element(),

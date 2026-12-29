@@ -90,27 +90,7 @@ const CLOCK_FORMATS: [Segment<&str>; 2] = [
     },
 ];
 
-const ENERGY_PROFILES: [Segment<&str>; 3] = [
-    Segment {
-        value: "eco",
-        label: "절전",
-        icon: None,
-    },
-    Segment {
-        value: "balanced",
-        label: "균형",
-        icon: None,
-    },
-    Segment {
-        value: "performance",
-        label: "성능",
-        icon: None,
-    },
-];
-
 const SETUP_HINT: &str = "처음 실행할 때의 설정 단계를 다시 엽니다. 지금 설정은 그대로 남습니다.";
-
-const ENERGY_HINT: &str = "사이버캠퍼스를 확인하는 간격입니다. 절전은 60분, 균형은 30분, 성능은 15분마다 확인합니다. 학교 공지는 항상 30분마다 받습니다.";
 
 /// The 시간 표시 row's sample of the current format.
 fn clock_sample(format: ClockFormat) -> &'static str {
@@ -350,6 +330,10 @@ impl MainWindow {
                 .v_flex()
                 .children(self.board_panes().and_then(|panes| panes.feed.clone()))
                 .children(self.board_panes().map(|panes| panes.sources.clone()))
+                .children(
+                    self.board_panes()
+                        .and_then(|panes| panes.sync.as_ref().map(|(sync, _)| sync.clone())),
+                )
                 .into_any_element(),
         };
         let loading = self.snapshot.is_none() && self.error.is_none();
@@ -535,8 +519,8 @@ impl MainWindow {
             )
     }
 
-    /// 일반: theme, clock format, power mode and, with `rerun` (not in the
-    /// setup flow's first step), 초기 설정.
+    /// 일반: theme and clock format, and with `rerun` (not in the setup
+    /// flow's first step), 초기 설정.
     pub(crate) fn general(
         &self,
         rerun: bool,
@@ -587,22 +571,6 @@ impl MainWindow {
                         cx,
                     )),
             )
-            .row(
-                Row::new("전원 모드")
-                    .hint(Hint::new("전원 모드", ENERGY_HINT))
-                    .control(segmented(
-                        "energy-profile",
-                        "전원 모드",
-                        &ENERGY_PROFILES,
-                        current(settings.map(|s| &s.energy_profile), &ENERGY_PROFILES),
-                        disabled,
-                        cx.listener(|this, profile: &&str, _, cx| {
-                            let profile = (*profile).to_owned();
-                            this.save(|settings| settings.energy_profile = profile, cx);
-                        }),
-                        cx,
-                    )),
-            )
             .rows(update_preference);
         // 초기 설정 is a group of its own.
         div()
@@ -647,8 +615,7 @@ mod tests {
     use super::{
         clears_login_item, clock_sample, extension_group, extension_groups, extension_hint,
         extension_pane, extension_row, pane_icon, pane_label, ClockFormat, ExtensionInfo,
-        ExtensionRow, Name, Pane, Segment, CLOCK_FORMATS, ENERGY_PROFILES, MEALS_NEED_NOTICES,
-        NEEDS_SOURCE, THEMES,
+        ExtensionRow, Name, Pane, Segment, CLOCK_FORMATS, MEALS_NEED_NOTICES, NEEDS_SOURCE, THEMES,
     };
     use rhythm_core::extensions::{self, BUILT_IN};
 
@@ -824,14 +791,6 @@ mod tests {
         assert_eq!(
             values(&CLOCK_FORMATS),
             [("12h", "12시간"), ("24h", "24시간")]
-        );
-        assert_eq!(
-            values(&ENERGY_PROFILES),
-            [
-                ("eco", "절전"),
-                ("balanced", "균형"),
-                ("performance", "성능")
-            ]
         );
     }
 
