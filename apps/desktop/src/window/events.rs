@@ -1,9 +1,7 @@
 //! Core events and notification clicks reaching the main window: a click
 //! routes to its page once the window can show it (`nav::arrival`).
 
-use super::{
-    open::MainWindowRef, set_update_announcement, updater_configured, MainWindow, PageFocus,
-};
+use super::{open::MainWindowRef, set_update_announcement, updater_configured, MainWindow};
 use crate::{
     a11y,
     backend::Backend,
@@ -135,7 +133,11 @@ impl MainWindow {
         }
         if let Some(page) = route.arrive(&self.enabled(), self.trashed()) {
             self.set_notice(None);
-            if let Route::Day(day) = &route {
+            if matches!(&route, Route::Digest) {
+                // A fresh 받은 소식 with only 읽지 않은 공지만 on; `make_list`
+                // reads this route to start the list that way.
+                self.navigate(Page::Inbox, String::new(), String::new(), cx);
+            } else if let Route::Day(day) = &route {
                 self.navigate(page, String::new(), String::new(), cx);
                 self.calendar
                     .update(cx, |calendar, cx| calendar.show_day(day, cx));
@@ -157,23 +159,6 @@ impl MainWindow {
                     self.navigate(page, String::new(), String::new(), cx);
                 }
                 self.scroll.set_offset(Point::default());
-            } else {
-                if matches!(route, Route::History) {
-                    // Read the panes again, with the digest's notices in
-                    // the history, and bring 알림 기록 into view (which
-                    // then takes focus).
-                    self.proactive = None;
-                    self.reveal_history = true;
-                }
-                if self.page != page || self.reader.is_some() {
-                    self.focus_to = Some(PageFocus::Main);
-                }
-                self.page = page;
-                self.reader_generation += 1;
-                self.reader_sequence = None;
-                self.reader = None;
-                self.reader_return = None;
-                self.calendar_origin = None;
             }
             self.route = Some(route);
             cx.notify();

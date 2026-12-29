@@ -277,8 +277,7 @@ impl MainWindow {
                     Part::Notifications
                 };
                 if setup.proactive.is_none() {
-                    let scroll = setup.scroll.clone();
-                    let pane = cx.new(|cx| ProactivePane::new(part, true, clock, scroll, cx));
+                    let pane = cx.new(|cx| ProactivePane::new(part, true, clock, cx));
                     let subscription =
                         cx.subscribe(&pane, |this, _, event, cx| this.proactive_event(event, cx));
                     setup.proactive = Some((pane, subscription));

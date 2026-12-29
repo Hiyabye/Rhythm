@@ -733,4 +733,5 @@ mod shortcuts;
 mod sidebar;
 mod studium;
 mod trash;
+mod tray;
 mod updates;

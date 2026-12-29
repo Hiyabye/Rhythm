@@ -94,26 +94,21 @@ pub(crate) struct ProactivePane {
     interval: Option<(ChoiceSelect<u32>, Subscription)>,
     sensitivity: Option<(ChoiceSelect<NotificationSensitivity>, Subscription)>,
     quiet: Option<[(Entity<TimeField>, Subscription); 2]>,
-    /// 알림 기록's heading, which a digest click brings into view and
-    /// focuses.
+    /// 알림 기록's heading.
     history_focus: FocusHandle,
     /// Each history row's 열기, which shows a hover preview of its notice.
     open_focus: a11y::Handles<i64>,
-    reveal: bool,
     /// The focus when 알림 기록 비우기 was pressed, once the history is
     /// cleared: the button goes with the rows, so focus moves to the
     /// heading unless the user has moved it.
     cleared_from: Option<a11y::Opener>,
-    scroll: ScrollHandle,
 }
 
 impl ProactivePane {
-    /// `scroll` is the page's, which [`Self::reveal_history`] moves.
     pub(crate) fn new(
         part: Part,
         compact: bool,
         clock: ClockFormat,
-        scroll: ScrollHandle,
         cx: &mut Context<Self>,
     ) -> Self {
         let mut this = Self {
@@ -137,9 +132,7 @@ impl ProactivePane {
             quiet: None,
             history_focus: cx.focus_handle(),
             open_focus: a11y::Handles::default(),
-            reveal: false,
             cleared_from: None,
-            scroll,
         };
         this.load(cx);
         this
@@ -150,23 +143,6 @@ impl ProactivePane {
             self.clock = clock;
             cx.notify();
         }
-    }
-
-    /// Whether no read is running, for a reveal to wait on.
-    pub(crate) fn settled(&self) -> bool {
-        !self.loading
-    }
-
-    /// Whether the part shows its settings (a read has succeeded).
-    pub(crate) fn ready(&self) -> bool {
-        self.data.is_some() && self.lifecycle.is_some()
-    }
-
-    /// Scrolls 알림 기록 to the top of the page and focuses its heading on
-    /// the next frame, once it is laid out.
-    pub(crate) fn reveal_history(&mut self, cx: &mut Context<Self>) {
-        self.reveal = true;
-        cx.notify();
     }
 
     fn load(&mut self, cx: &mut Context<Self>) {

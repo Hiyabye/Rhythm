@@ -77,7 +77,7 @@ pub(crate) use {
     events::{apply_event, refresh_studium, studium_updates_closed},
     open::{activate, activate_with, close, reveal_main, show_main, show_main_activated},
     panes::{BoardPanes, ProactivePanes},
-    shortcuts::{go, Go},
+    shortcuts::{go, go_with_token, Go},
 };
 
 enum Undo {
@@ -165,9 +165,6 @@ pub(crate) struct MainWindow {
     /// 알림·백그라운드's two parts while the pane is open; each opening
     /// reads them again.
     proactive: Option<ProactivePanes>,
-    /// A digest click opened the pane: 알림 기록 comes into view once both
-    /// parts have loaded.
-    reveal_history: bool,
     /// 개인화 while its pane is open, read again at each opening.
     personalization: Option<(Entity<PersonalizationPane>, Subscription)>,
     /// AI while its pane is open; dropping it ends its snapshot poll.
@@ -410,7 +407,6 @@ impl MainWindow {
             notice_key: 0,
             calendar_origin: None,
             proactive: None,
-            reveal_history: false,
             personalization: None,
             ai: None,
             mail_pane: None,

@@ -172,6 +172,22 @@ pub(crate) struct ListMemory {
     sort: Sort,
 }
 
+impl ListMemory {
+    /// A fresh 받은 소식 with only 읽지 않음 on (a notification digest):
+    /// no search, scope or other filter, newest first.
+    pub(crate) fn unread_only() -> Self {
+        Self {
+            query: String::new(),
+            source: String::new(),
+            category: String::new(),
+            ai_category: String::new(),
+            unread: true,
+            include_closed: false,
+            sort: Sort::Newest,
+        }
+    }
+}
+
 pub(crate) struct ArchiveList {
     page: Page,
     enabled: Vec<&'static str>,

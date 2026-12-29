@@ -41,32 +41,18 @@ impl MainWindow {
             && self.snapshot.is_some();
         if !open {
             self.proactive = None;
-            if self.page != Page::Settings(Pane::Notifications) {
-                self.reveal_history = false;
-            }
             return;
         }
         let clock = self.clock();
-        let scroll = self.scroll.clone();
         let panes = self.proactive.get_or_insert_with(|| {
-            let [background, notifications] = [Part::Background, Part::Notifications].map(|part| {
-                cx.new(|cx| ProactivePane::new(part, false, clock, scroll.clone(), cx))
-            });
+            let [background, notifications] = [Part::Background, Part::Notifications]
+                .map(|part| cx.new(|cx| ProactivePane::new(part, false, clock, cx)));
             let subscriptions = [&background, &notifications]
                 .into_iter()
-                .flat_map(|pane| {
-                    [
-                        cx.subscribe(pane, |this, _, event: &PaneEvent, cx| {
-                            this.proactive_event(event, cx)
-                        }),
-                        // A part's own redraw skips the window's, which
-                        // waits for both to load before revealing 알림 기록.
-                        cx.observe(pane, |this, _, cx| {
-                            if this.reveal_history {
-                                cx.notify();
-                            }
-                        }),
-                    ]
+                .map(|pane| {
+                    cx.subscribe(pane, |this, _, event: &PaneEvent, cx| {
+                        this.proactive_event(event, cx)
+                    })
                 })
                 .collect();
             ProactivePanes {
@@ -78,15 +64,6 @@ impl MainWindow {
         let (background, notifications) = (panes.background.clone(), panes.notifications.clone());
         for pane in [&background, &notifications] {
             pane.update(cx, |pane, cx| pane.set_clock(clock, cx));
-        }
-        if self.reveal_history && background.read(cx).settled() && notifications.read(cx).settled()
-        {
-            // Once, after both reads: a failed one drops the reveal rather
-            // than leaving it for a later 다시 시도.
-            self.reveal_history = false;
-            if notifications.read(cx).ready() {
-                notifications.update(cx, |pane, cx| pane.reveal_history(cx));
-            }
         }
     }
 

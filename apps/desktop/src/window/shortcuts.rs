@@ -7,7 +7,7 @@
 use super::{
     activate,
     banners::updater_configured,
-    open::{closed_page, show_main_on, MainWindowRef},
+    open::{closed_page, hold_activation, show_main_on, MainWindowRef},
     MainWindow, PageFocus,
 };
 use crate::{
@@ -21,6 +21,8 @@ use gpui_kit::{component::WindowExt as _, *};
 pub(crate) enum Go {
     /// The `n`th page the sidebar shows, counted from 0.
     Page(usize),
+    /// A page named by the tray, which only lists the pages it shows.
+    Open(Page),
     Settings,
     Search,
     /// Out of the open notice or message, back to its list.
@@ -61,6 +63,12 @@ pub(super) fn settings_entry(enabled: &[&str], cx: &App) -> Page {
 /// closed to the tray, a move to a page opens it there and then makes the
 /// move, focus included.
 pub(crate) fn go(target: Go, cx: &mut App) {
+    go_with_token(target, None, cx);
+}
+
+/// [`go`] with the activation token of the tray click that asked for it
+/// (Linux Wayland, where a click outside Rhythm needs it to come forward).
+pub(crate) fn go_with_token(target: Go, token: Option<String>, cx: &mut App) {
     if target == Go::CheckForUpdates && !updater_configured(cx) {
         return;
     }
@@ -72,6 +80,9 @@ pub(crate) fn go(target: Go, cx: &mut App) {
             // The window opens on the page, and makes the move itself once
             // its settings have loaded: the focus it moves and the update
             // check need the page's controls.
+            if let Some(token) = token {
+                hold_activation(token, cx);
+            }
             cx.set_global(PendingGo(target));
             show_main_on(page, cx);
         }
@@ -88,7 +99,10 @@ pub(crate) fn go(target: Go, cx: &mut App) {
             // From the menu while another window (the mini window) is in
             // front.
             if moved && !window.is_window_active() {
-                activate(window, cx);
+                match token {
+                    Some(token) => crate::window::activate_with(window, Some(token)),
+                    None => activate(window, cx),
+                }
                 cx.activate(true);
             }
         });
@@ -112,6 +126,7 @@ pub(super) fn take_pending(cx: &mut App) -> Option<Go> {
 fn closed_target(target: Go, cx: &App) -> Option<Page> {
     match target {
         Go::Page(index) => menu::page_at(index, cx),
+        Go::Open(page) => Some(page),
         // Before the settings load, only the core panes are known; the
         // window makes the move again once they have loaded.
         Go::Settings => Some(settings_entry(&[], cx)),
@@ -141,6 +156,12 @@ impl MainWindow {
                 else {
                     return false;
                 };
+                self.navigate(page, String::new(), String::new(), cx);
+            }
+            Go::Open(page) => {
+                if !self.reachable(page) {
+                    return false;
+                }
                 self.navigate(page, String::new(), String::new(), cx);
             }
             Go::Settings => {
