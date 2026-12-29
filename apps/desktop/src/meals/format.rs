@@ -2,10 +2,19 @@
 //! Days are Korean dates as plain `YYYY-MM-DD`.
 
 use crate::clock::{wall_time, ClockFormat};
-use jiff::{civil::Date, ToSpan as _};
+use jiff::{
+    civil::{Date, Time},
+    ToSpan as _,
+};
 use rhythm_core::storage::meals::{Meal, MealCell, MealDay, MealWeek, Meals};
 
 pub(super) const WEEKDAYS: [&str; 7] = ["월", "화", "수", "목", "금", "토", "일"];
+
+/// The cafeteria every menu week belongs to.
+pub(super) const CAFETERIA: &str = "벨라르미노 학사";
+
+/// What a closed day reads in place of its daily rows.
+pub(super) const CLOSED_DAY: &str = "이 날은 식당을 운영하지 않습니다.";
 
 pub(super) fn shift(day: Date, days: i64) -> Date {
     day + days.days()
@@ -32,8 +41,14 @@ pub(super) fn short(day: &str) -> String {
     }
 }
 
-/// The toolbar heading: the week from `start` to its Sunday.
-pub(super) fn range(start: Date) -> String {
+/// The toolbar heading: the cafeteria and the week from `start` to its
+/// Sunday.
+pub(super) fn heading(start: Date) -> String {
+    format!("{CAFETERIA} · {}", range(start))
+}
+
+/// The week from `start` to its Sunday.
+fn range(start: Date) -> String {
     format!(
         "{} – {}",
         short(&start.to_string()),
@@ -85,38 +100,186 @@ pub(super) fn tab_label(index: usize, day: &str, today: bool) -> String {
     )
 }
 
-/// One row of the day panel: the meal's name, `매일` for a row printed once
-/// for the whole week, and the cell.
+/// The second line of a day tab: `오늘` on today, else `M/D`. The date stays
+/// in today's accessible name.
+pub(super) fn tab_date(day: &str, today: bool) -> String {
+    if today {
+        "오늘".into()
+    } else {
+        short(day)
+    }
+}
+
+/// The meal a row belongs to; only the first three get the `다음` marker.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum MealKind {
+    Breakfast,
+    CupRice,
+    Dinner,
+    Drinks,
+}
+
+/// One row of the day panel. The breakfast options share one `조식` group
+/// label; every other meal is its own row.
 pub(super) struct Row<'a> {
+    pub(super) kind: MealKind,
+    /// The group shown once in front of its options, `조식`.
+    pub(super) group: Option<&'static str>,
+    /// The option inside a group (`한식`, `간편식`, `공통`) or the meal's own
+    /// label (`컵밥`, `석식`, `음료`).
     pub(super) label: &'static str,
+    /// `매일` for a row printed once for the whole week.
     pub(super) detail: Option<&'static str>,
     pub(super) meal: &'a Meal,
 }
 
-pub(super) fn rows<'a>(day: &'a MealDay, week: &'a MealWeek) -> Vec<Row<'a>> {
-    let row = |label, meal| Row {
-        label,
-        detail: None,
-        meal,
-    };
-    let daily = |label, meal| Row {
-        label,
+impl Row<'_> {
+    /// The full name: `조식 · 한식`, or the meal's own label.
+    pub(super) fn name(&self) -> String {
+        match self.group {
+            Some(group) => format!("{group} · {}", self.label),
+            None => self.label.to_owned(),
+        }
+    }
+}
+
+/// The day panel's content: whether every daily meal is closed, and the
+/// rows it shows.
+pub(super) struct Menu<'a> {
+    pub(super) closed: bool,
+    pub(super) rows: Vec<Row<'a>>,
+}
+
+/// Whether the cafeteria serves nothing at all that day (a weekend or
+/// holiday): every daily meal is `Closed`.
+pub(super) fn closed_day(day: &MealDay) -> bool {
+    [
+        &day.breakfast_korean,
+        &day.breakfast_simple,
+        &day.cup_rice,
+        &day.dinner,
+    ]
+    .into_iter()
+    .all(|meal| meal.status == MealCell::Closed)
+}
+
+/// The day's rows: one `조식` group with its options (한식, 간편식 and the
+/// weekly 공통), then 컵밥, 석식 and the weekly 음료. A closed day becomes
+/// one line and keeps only the weekly rows that have items.
+pub(super) fn menu<'a>(day: &'a MealDay, week: &'a MealWeek) -> Menu<'a> {
+    let breakfast_common = week.breakfast_common.as_ref().map(|meal| Row {
+        kind: MealKind::Breakfast,
+        group: Some("조식"),
+        label: "공통",
         detail: Some("매일"),
         meal,
-    };
+    });
+    let drinks = week.drinks.as_ref().map(|meal| Row {
+        kind: MealKind::Drinks,
+        group: None,
+        label: "음료",
+        detail: Some("매일"),
+        meal,
+    });
+    if closed_day(day) {
+        let mut rows = Vec::new();
+        if let Some(row) = breakfast_common.filter(|row| !row.meal.items.is_empty()) {
+            rows.push(row);
+        }
+        if let Some(row) = drinks.filter(|row| !row.meal.items.is_empty()) {
+            rows.push(row);
+        }
+        return Menu { closed: true, rows };
+    }
     let mut rows = vec![
-        row("조식 · 한식", &day.breakfast_korean),
-        row("조식 · 간편식", &day.breakfast_simple),
+        Row {
+            kind: MealKind::Breakfast,
+            group: Some("조식"),
+            label: "한식",
+            detail: None,
+            meal: &day.breakfast_korean,
+        },
+        Row {
+            kind: MealKind::Breakfast,
+            group: Some("조식"),
+            label: "간편식",
+            detail: None,
+            meal: &day.breakfast_simple,
+        },
     ];
-    rows.extend(
-        week.breakfast_common
-            .as_ref()
-            .map(|meal| daily("조식 · 공통", meal)),
-    );
-    rows.push(row("컵밥", &day.cup_rice));
-    rows.push(row("석식", &day.dinner));
-    rows.extend(week.drinks.as_ref().map(|meal| daily("음료", meal)));
-    rows
+    rows.extend(breakfast_common);
+    rows.push(Row {
+        kind: MealKind::CupRice,
+        group: None,
+        label: "컵밥",
+        detail: None,
+        meal: &day.cup_rice,
+    });
+    rows.push(Row {
+        kind: MealKind::Dinner,
+        group: None,
+        label: "석식",
+        detail: None,
+        meal: &day.dinner,
+    });
+    rows.extend(drinks);
+    Menu {
+        closed: false,
+        rows,
+    }
+}
+
+/// A meal cell that offers something to eat; a closed or blank cell is not
+/// marked `다음`.
+fn served(meal: &Meal) -> bool {
+    meal.status == MealCell::Available && !meal.items.is_empty()
+}
+
+/// `HH:MM` as minutes after midnight, or `None` when the menu prints none or
+/// an unreadable one.
+fn clock_minutes(value: &str) -> Option<i32> {
+    if value.get(2..3) != Some(":") {
+        return None;
+    }
+    let hours: i32 = value.get(..2)?.parse().ok()?;
+    let minutes: i32 = value.get(3..5)?.parse().ok()?;
+    ((0..24).contains(&hours) && (0..60).contains(&minutes)).then_some(hours * 60 + minutes)
+}
+
+/// The fixed hours that pick the upcoming meal when the menu prints no
+/// serving time: breakfast lasts until 10:00, 컵밥 until 14:00.
+const BREAKFAST_UNTIL: i32 = 10 * 60;
+const CUP_RICE_UNTIL: i32 = 14 * 60;
+
+/// The meal today's tab marks `다음`: the next one still ahead at `now`
+/// (KST) that is actually served. The menu prints a serving time only for
+/// 컵밥; when it does, that time replaces the 14:00 boundary. No time is
+/// ever shown.
+pub(super) fn next_meal(day: &MealDay, week: &MealWeek, now: Time) -> Option<MealKind> {
+    if closed_day(day) {
+        return None;
+    }
+    let minutes = i32::from(now.hour()) * 60 + i32::from(now.minute());
+    let cup_rice_until = day
+        .cup_rice
+        .time
+        .as_deref()
+        .and_then(clock_minutes)
+        .unwrap_or(CUP_RICE_UNTIL);
+    let breakfast = served(&day.breakfast_korean)
+        || served(&day.breakfast_simple)
+        || week.breakfast_common.as_ref().is_some_and(served);
+    [
+        (MealKind::Breakfast, minutes < BREAKFAST_UNTIL, breakfast),
+        (
+            MealKind::CupRice,
+            minutes < cup_rice_until,
+            served(&day.cup_rice),
+        ),
+        (MealKind::Dinner, true, served(&day.dinner)),
+    ]
+    .into_iter()
+    .find_map(|(kind, ahead, available)| (ahead && available).then_some(kind))
 }
 
 /// What a cell shows in place of items: `None` while it has a menu.
@@ -128,16 +291,20 @@ pub(super) fn status(meal: &Meal) -> Option<&'static str> {
     }
 }
 
-/// A row's accessible name: `석식: 제육볶음, 김치, 18:00`.
-pub(super) fn row_label(row: &Row, clock: ClockFormat) -> String {
+/// A row's accessible name: `석식: 제육볶음, 김치, 18:00`; the row marked
+/// `다음` ends with `, 다음`.
+pub(super) fn row_label(row: &Row, clock: ClockFormat, next: bool) -> String {
     let mut parts = match status(row.meal) {
         Some(status) => vec![status.to_owned()],
         None => row.meal.items.clone(),
     };
     parts.extend(row.meal.time.as_deref().map(|time| wall_time(time, clock)));
+    if next {
+        parts.push("다음".to_owned());
+    }
     let name = match row.detail {
-        Some(detail) => format!("{} ({detail})", row.label),
-        None => row.label.to_owned(),
+        Some(detail) => format!("{} ({detail})", row.name()),
+        None => row.name(),
     };
     format!("{name}: {}", parts.join(", "))
 }
@@ -201,6 +368,17 @@ mod tests {
         }
     }
 
+    fn closed(day: &mut MealDay) {
+        for cell in [
+            &mut day.breakfast_korean,
+            &mut day.breakfast_simple,
+            &mut day.cup_rice,
+            &mut day.dinner,
+        ] {
+            *cell = meal(MealCell::Closed, &[], None);
+        }
+    }
+
     #[test]
     fn monday_weekday_shift_and_short_labels() {
         assert_eq!(monday(date("2026-11-25")), date("2026-11-23"));
@@ -221,6 +399,11 @@ mod tests {
         assert_eq!(range(date("2026-11-23")), "11/23 – 11/29");
         assert_eq!(range(date("2026-11-30")), "11/30 – 12/6");
         assert_eq!(range(date("2026-12-28")), "12/28 – 1/3");
+        assert_eq!(
+            heading(date("2026-11-23")),
+            "벨라르미노 학사 · 11/23 – 11/29"
+        );
+        assert_eq!(heading(date("2026-12-28")), "벨라르미노 학사 · 12/28 – 1/3");
     }
 
     #[test]
@@ -291,14 +474,21 @@ mod tests {
         assert_eq!(tab_label(0, "2026-11-23", false), "월 11/23");
         assert_eq!(tab_label(2, "2026-11-25", true), "수 11/25 (오늘)");
         assert_eq!(tab_label(6, "2026-12-06", false), "일 12/6");
+        // Today shows `오늘` where other days show their date; the name keeps
+        // the date.
+        assert_eq!(tab_date("2026-11-25", true), "오늘");
+        assert_eq!(tab_date("2026-11-24", false), "11/24");
     }
 
     #[test]
-    fn rows_name_each_meal_and_keep_the_daily_rows_only_when_printed() {
+    fn rows_group_breakfast_options_and_keep_the_daily_rows_only_when_printed() {
         let full = week("2026-11-23", true);
-        let labels: Vec<_> = rows(&full.days[1], &full)
+        let shown = menu(&full.days[1], &full);
+        assert!(!shown.closed);
+        let labels: Vec<_> = shown
+            .rows
             .iter()
-            .map(|row| row_label(row, Twelve))
+            .map(|row| row_label(row, Twelve, false))
             .collect();
         assert_eq!(
             labels,
@@ -311,16 +501,131 @@ mod tests {
                 "음료 (매일): 우유",
             ]
         );
+        assert!(shown.rows[..3]
+            .iter()
+            .all(|row| row.kind == MealKind::Breakfast && row.group == Some("조식")));
+        assert_eq!(shown.rows[3].name(), "컵밥");
+        assert_eq!(shown.rows[4].name(), "석식");
+        assert_eq!(shown.rows[5].name(), "음료");
+        assert_eq!(shown.rows[5].detail, Some("매일"));
+        assert_eq!(
+            row_label(&shown.rows[0], Twelve, true),
+            "조식 · 한식: 된장국, 다음"
+        );
+
         let bare = week("2026-11-23", false);
-        let rows = rows(&bare.days[1], &bare);
-        assert!(rows.iter().map(|row| row.label).eq([
-            "조식 · 한식",
-            "조식 · 간편식",
-            "컵밥",
-            "석식"
-        ]));
-        assert!(rows.iter().all(|row| row.detail.is_none()));
-        assert_eq!(row_label(&rows[2], TwentyFour), "컵밥: 돈까스덮밥, 11:40");
+        let shown = menu(&bare.days[1], &bare);
+        assert_eq!(
+            shown
+                .rows
+                .iter()
+                .map(|row| (row.group, row.label))
+                .collect::<Vec<_>>(),
+            [
+                (Some("조식"), "한식"),
+                (Some("조식"), "간편식"),
+                (None, "컵밥"),
+                (None, "석식"),
+            ]
+        );
+        assert!(shown.rows.iter().all(|row| row.detail.is_none()));
+        assert_eq!(
+            row_label(&shown.rows[2], TwentyFour, false),
+            "컵밥: 돈까스덮밥, 11:40"
+        );
+    }
+
+    #[test]
+    fn a_closed_day_is_one_line_and_keeps_only_weekly_rows_with_items() {
+        let full = week("2026-11-23", true);
+        let mut day = full.days[1].clone();
+        closed(&mut day);
+        assert!(closed_day(&day));
+        let shown = menu(&day, &full);
+        assert!(shown.closed);
+        let labels: Vec<_> = shown
+            .rows
+            .iter()
+            .map(|row| row_label(row, Twelve, false))
+            .collect();
+        assert_eq!(labels, ["조식 · 공통 (매일): 시리얼", "음료 (매일): 우유"]);
+
+        // A weekly row with no items (closed or blank) is left out.
+        let mut bare = full.clone();
+        bare.breakfast_common = Some(meal(MealCell::Closed, &[], None));
+        bare.drinks = Some(meal(MealCell::Unknown, &[], None));
+        let shown = menu(&day, &bare);
+        assert!(shown.closed);
+        assert!(shown.rows.is_empty());
+
+        // One blank daily cell is not a closed day.
+        let mut partly = day.clone();
+        partly.breakfast_simple = meal(MealCell::Unknown, &[], None);
+        assert!(!closed_day(&partly));
+        assert!(!menu(&partly, &full).closed);
+        assert_eq!(menu(&partly, &full).rows.len(), 6);
+    }
+
+    #[test]
+    fn the_next_marker_follows_the_clock_printed_cup_rice_time_and_service() {
+        let full = week("2026-11-23", true);
+        let mut day = full.days[1].clone();
+        day.dinner = meal(MealCell::Available, &["불고기"], None);
+        let at = |value: &str| value.parse::<Time>().unwrap();
+
+        // The printed 컵밥 time 11:40 replaces the 14:00 boundary.
+        assert_eq!(
+            next_meal(&day, &full, at("09:59")),
+            Some(MealKind::Breakfast)
+        );
+        assert_eq!(next_meal(&day, &full, at("10:00")), Some(MealKind::CupRice));
+        assert_eq!(next_meal(&day, &full, at("11:39")), Some(MealKind::CupRice));
+        assert_eq!(next_meal(&day, &full, at("11:40")), Some(MealKind::Dinner));
+        assert_eq!(next_meal(&day, &full, at("23:59")), Some(MealKind::Dinner));
+
+        // Without a printed time: before 10:00 조식, before 14:00 컵밥, else
+        // 석식. An unreadable printed time falls back to 14:00.
+        for unreadable in [None, Some("99:99"), Some("11"), Some("11.40")] {
+            day.cup_rice.time = unreadable.map(str::to_owned);
+            assert_eq!(
+                next_meal(&day, &full, at("09:59")),
+                Some(MealKind::Breakfast)
+            );
+            assert_eq!(next_meal(&day, &full, at("13:59")), Some(MealKind::CupRice));
+            assert_eq!(next_meal(&day, &full, at("14:00")), Some(MealKind::Dinner));
+        }
+
+        // A closed or blank meal is never marked; the next served one is.
+        let mut bare = week("2026-11-23", false);
+        let mut day = bare.days[1].clone();
+        day.breakfast_korean = meal(MealCell::Closed, &[], None);
+        day.breakfast_simple = meal(MealCell::Unknown, &[], None);
+        day.cup_rice = meal(MealCell::Closed, &[], None);
+        day.dinner = meal(MealCell::Available, &["불고기"], None);
+        bare.days[1] = day.clone();
+        assert_eq!(next_meal(&day, &bare, at("09:00")), Some(MealKind::Dinner));
+        day.cup_rice = meal(MealCell::Available, &["참치덮밥"], Some("11:40"));
+        assert_eq!(next_meal(&day, &bare, at("09:00")), Some(MealKind::CupRice));
+        day.cup_rice = meal(MealCell::Closed, &[], None);
+        day.dinner = meal(MealCell::Closed, &[], None);
+        assert_eq!(next_meal(&day, &bare, at("09:00")), None);
+
+        // The weekly 공통 row serves breakfast too.
+        let mut common_only = week("2026-11-23", true);
+        common_only.days[1].breakfast_korean = meal(MealCell::Closed, &[], None);
+        common_only.days[1].breakfast_simple = meal(MealCell::Unknown, &[], None);
+        common_only.days[1].cup_rice = meal(MealCell::Closed, &[], None);
+        let day = common_only.days[1].clone();
+        assert!(!closed_day(&day));
+        assert_eq!(
+            next_meal(&day, &common_only, at("09:00")),
+            Some(MealKind::Breakfast)
+        );
+
+        // A fully closed day has no marker even with weekly rows printed.
+        let mut closed_day_menu = full.days[1].clone();
+        closed(&mut closed_day_menu);
+        assert_eq!(next_meal(&closed_day_menu, &full, at("09:00")), None);
     }
 
     #[test]

@@ -36,9 +36,7 @@ pub(super) fn seed_week(store: &Store, _: &str) -> Result<(), String> {
 }
 
 #[gpui_kit::test]
-async fn meals_is_opt_in_and_explains_the_missing_menu_when_notices_are_off(
-    cx: &mut TestAppContext,
-) {
+async fn meals_without_notices_offer_to_turn_them_on(cx: &mut TestAppContext) {
     let harness = Harness::open(cx, Start::default()).await;
     harness.read(cx, |window, cx| {
         assert!(window.within("sidebar").try_find_by_label("식단").is_none());
@@ -59,17 +57,65 @@ async fn meals_is_opt_in_and_explains_the_missing_menu_when_notices_are_off(
             window.try_find("meals-empty-title").is_some()
         })
         .await;
+    harness.settle_motion(cx);
+    harness.read(cx, |window, cx| {
+        let empty = window.find("meals-empty-title");
+        assert_eq!(empty.role(), Some(Role::Heading));
+        assert_eq!(
+            empty.label(),
+            Some("서강대학교 공지를 켜야 식단을 받을 수 있습니다")
+        );
+        assert!(window.try_find("meals-empty-text").is_none());
+        // The empty state carries the way to turn notices on; the note
+        // would repeat it.
+        assert!(window.try_find("meals-note").is_none());
+        let action = window.find("meals-enable-notices");
+        assert_eq!(action.role(), Some(Role::Button));
+        assert_eq!(action.label(), Some("확장 기능 설정 열기"));
+        assert_eq!(window.find_by_label("식단 설명").role(), Some(Role::Button));
+        assert!(window.try_find("meal-days").is_none());
+        click(window, "확장 기능 설정 열기", cx);
+    });
+    harness
+        .until(cx, |window, _| {
+            window.try_find("settings-pane-title").is_some()
+        })
+        .await;
+    harness.read(cx, |window, _| {
+        let title = window.find("settings-pane-title");
+        assert!(focused(title.clone()));
+        assert_eq!(title.label(), Some("확장 기능"));
+    });
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
+async fn meals_with_notices_and_no_week_explain_the_menus(cx: &mut TestAppContext) {
+    let harness = Harness::open(
+        cx,
+        Start {
+            page: Page::Meals,
+            extensions: &[extensions::NOTICES, extensions::MEALS],
+            ..Start::default()
+        },
+    )
+    .await;
+    harness
+        .until(cx, |window, _| {
+            window.try_find("meals-empty-title").is_some()
+        })
+        .await;
+    harness.settle_motion(cx);
     harness.read(cx, |window, _| {
         let empty = window.find("meals-empty-title");
         assert_eq!(empty.role(), Some(Role::Heading));
         assert_eq!(empty.label(), Some("이번 주 식단이 아직 없습니다"));
-        let note = window.find("meals-note");
-        assert_eq!(note.role(), Some(Role::Note));
         assert_eq!(
-            note.label(),
-            Some("서강대학교 공지가 꺼져 있어 새 메뉴표를 받지 않습니다.")
+            window.find("meals-empty-text").value(),
+            Some("학사 식당 메뉴표가 올라오면 자동으로 받아 옵니다.")
         );
-        assert_eq!(window.find_by_label("식단 설명").role(), Some(Role::Button));
+        assert!(window.try_find("meals-note").is_none());
+        assert!(window.try_find("meals-enable-notices").is_none());
         assert!(window.try_find("meal-days").is_none());
     });
     harness.finish(cx).await;
@@ -135,6 +181,201 @@ async fn only_the_selected_meal_day_is_a_tab_stop(cx: &mut TestAppContext) {
         assert!(focused(window.find(("meal-tab", 2_usize))))
     });
     harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
+async fn the_meals_toolbar_names_the_cafeteria_and_the_off_notices_note_links_to_settings(
+    cx: &mut TestAppContext,
+) {
+    let harness = meals(cx).await;
+    let today = harness.core(async |app| app.meals().weeks().await).today;
+    let today = today.parse::<Date>().unwrap();
+    let monday = today - i64::from(today.weekday().to_monday_zero_offset()).days();
+    let sunday = monday + 6.days();
+    let expected = format!(
+        "벨라르미노 학사 · {}/{} – {}/{}",
+        monday.month(),
+        monday.day(),
+        sunday.month(),
+        sunday.day()
+    );
+    harness.read(cx, |window, _| {
+        let heading = window.find("meals-week");
+        assert_eq!(heading.role(), Some(Role::Heading));
+        assert_eq!(heading.label(), Some(expected.as_str()));
+        let note = window.find("meals-note");
+        assert_eq!(note.role(), Some(Role::Note));
+        assert_eq!(
+            note.label(),
+            Some("서강대학교 공지가 꺼져 있어 새 메뉴표를 받지 않습니다.")
+        );
+        assert_eq!(window.find("meals-settings").role(), Some(Role::Button));
+    });
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
+async fn a_closed_meal_day_shows_one_line_and_keeps_only_weekly_rows(cx: &mut TestAppContext) {
+    let harness = Harness::open(
+        cx,
+        Start {
+            page: Page::Meals,
+            extensions: &[extensions::NOTICES, extensions::MEALS],
+            seed: Some(&seed_closed_day),
+            ..Start::default()
+        },
+    )
+    .await;
+    harness
+        .until(cx, |window, _| window.try_find("meal-panel").is_some())
+        .await;
+    harness.read(cx, |window, cx| window.click(("meal-tab", 0_usize), cx));
+    harness.read(cx, |window, _| {
+        let closed = window.find("meal-closed");
+        assert_eq!(closed.role(), Some(Role::Label));
+        assert_eq!(closed.value(), Some("이 날은 식당을 운영하지 않습니다."));
+        let rows = window.within("meal-rows").find_all_by_role(Role::ListItem);
+        let labels: Vec<_> = rows
+            .iter()
+            .filter_map(|row| row.label())
+            .map(str::to_owned)
+            .collect();
+        assert_eq!(labels, ["조식 · 공통 (매일): 시리얼", "음료 (매일): 우유"]);
+        assert!(window.try_find("meal-closed").is_some());
+    });
+    harness.finish(cx).await;
+}
+
+/// Moves the window's clock to a KST wall time today; core's today stays
+/// the real KST date, which the shifted time is chosen to match.
+struct TestClock;
+
+impl TestClock {
+    fn at(hour: i8, minute: i8) -> Self {
+        let now = Timestamp::now();
+        let today = crate::clock::KST.to_datetime(now).date();
+        let target = today
+            .at(hour, minute, 0, 0)
+            .to_zoned_datetime(jiff::tz::TimeZone::fixed(crate::clock::KST))
+            .unwrap();
+        crate::clock::TEST_SHIFT.set(target.timestamp() - now);
+        Self
+    }
+}
+
+impl Drop for TestClock {
+    fn drop(&mut self) {
+        crate::clock::TEST_SHIFT.set(jiff::SignedDuration::ZERO);
+    }
+}
+
+async fn assert_next_marker(
+    cx: &mut TestAppContext,
+    hour: i8,
+    minute: i8,
+    expected: impl Fn(usize) -> String,
+) {
+    let _clock = TestClock::at(hour, minute);
+    let harness = meals(cx).await;
+    let today = harness.core(async |app| app.meals().weeks().await).today;
+    let index = today
+        .parse::<Date>()
+        .unwrap()
+        .weekday()
+        .to_monday_zero_offset() as usize;
+    let marked = |window: &mut Window| -> Vec<String> {
+        window
+            .within("meal-rows")
+            .find_all_by_role(Role::ListItem)
+            .into_iter()
+            .filter_map(|row| row.label().map(str::to_owned))
+            .filter(|label| label.ends_with(", 다음"))
+            .collect()
+    };
+    harness.read(cx, |window, _| {
+        assert_eq!(marked(window), [expected(index)]);
+    });
+    // Only today's tab marks the next meal.
+    let other = (index + 1) % 7;
+    harness.read(cx, |window, cx| window.click(("meal-tab", other), cx));
+    harness.read(cx, |window, _| {
+        let marked = marked(window);
+        assert!(marked.is_empty(), "another day carried 다음: {marked:?}");
+    });
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
+async fn the_next_meal_marker_marks_breakfast_before_ten(cx: &mut TestAppContext) {
+    assert_next_marker(cx, 9, 0, |day| {
+        format!("조식 · 한식: 김치찌개 {}, 다음", day + 1)
+    })
+    .await;
+}
+
+#[gpui_kit::test]
+async fn the_next_meal_marker_marks_cup_rice_before_two(cx: &mut TestAppContext) {
+    assert_next_marker(cx, 12, 0, |_| "컵밥: 참치덮밥, 다음".into()).await;
+}
+
+#[gpui_kit::test]
+async fn the_next_meal_marker_marks_dinner_after_two(cx: &mut TestAppContext) {
+    assert_next_marker(cx, 15, 0, |_| "석식: 불고기, 다음".into()).await;
+}
+
+/// The current week with Monday closed and the weekly rows printed.
+fn seed_closed_day(store: &Store, _: &str) -> Result<(), String> {
+    let today = crate::clock::KST.to_datetime(Timestamp::now()).date();
+    let monday = today - i64::from(today.weekday().to_monday_zero_offset()).days();
+    let meal = |name: &str| Meal {
+        status: MealCell::Available,
+        items: vec![name.into()],
+        time: None,
+    };
+    let closed = || Meal {
+        status: MealCell::Closed,
+        items: Vec::new(),
+        time: None,
+    };
+    let days = (0..7)
+        .map(|offset| {
+            let closed_day = offset == 0;
+            MealDay {
+                day: (monday + offset.days()).to_string(),
+                breakfast_korean: if closed_day {
+                    closed()
+                } else {
+                    meal(&format!("김치찌개 {}", offset + 1))
+                },
+                breakfast_simple: if closed_day {
+                    closed()
+                } else {
+                    meal("샌드위치")
+                },
+                cup_rice: if closed_day {
+                    closed()
+                } else {
+                    meal("참치덮밥")
+                },
+                dinner: if closed_day {
+                    closed()
+                } else {
+                    meal("불고기")
+                },
+            }
+        })
+        .collect();
+    store.meal_week_for_test(MealWeek {
+        week: monday.to_string(),
+        source_id: "dorm-menu".into(),
+        external_id: "ui-test-closed-menu".into(),
+        image_url: "https://www.sogang.ac.kr/menu.jpg".into(),
+        status: MealStatus::Ok,
+        low_resolution: false,
+        days,
+        breakfast_common: Some(meal("시리얼")),
+        drinks: Some(meal("우유")),
+    })
 }
 
 async fn meals(cx: &mut TestAppContext) -> Harness {

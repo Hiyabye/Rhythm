@@ -22,8 +22,8 @@ use crate::{
     theme::{self, radius, Palette},
 };
 use format::{
-    footnote, key_target, monday, range, row_label, rows, shift, short, status, switched_day,
-    tab_label, unreadable, weekday, weeks, Row, WEEKDAYS,
+    footnote, heading, key_target, menu, monday, next_meal, row_label, shift, status, switched_day,
+    tab_date, tab_label, unreadable, weekday, weeks, MealKind, Row, CLOSED_DAY, WEEKDAYS,
 };
 use gpui_kit::{
     component::{
@@ -43,6 +43,10 @@ const DAY_GLIDE: &str = "meal-day-glide";
 pub(crate) const HINT: &str = "식단은 서강대학교 공지와 함께 받아 옵니다.";
 /// What 서강대학교 공지 being off means for this page, shown only then.
 const NOTE: &str = "서강대학교 공지가 꺼져 있어 새 메뉴표를 받지 않습니다.";
+const EMPTY_TITLE: &str = "이번 주 식단이 아직 없습니다";
+const EMPTY_LINE: &str = "학사 식당 메뉴표가 올라오면 자동으로 받아 옵니다.";
+const NEED_NOTICES_TITLE: &str = "서강대학교 공지를 켜야 식단을 받을 수 있습니다";
+const OPEN_SETTINGS: &str = "확장 기능 설정 열기";
 const WEEK_SWITCH: [Segment<bool>; 2] = [
     Segment {
         value: false,
@@ -196,7 +200,7 @@ impl MealsPage {
                     .ghost()
                     .text_size(px(13.))
                     .text_color(palette.accent)
-                    .label("확장 기능 설정 열기")
+                    .label(OPEN_SETTINGS)
                     .on_click(
                         cx.listener(|_, _: &ClickEvent, _, cx| cx.emit(MealsEvent::Settings)),
                     ),
@@ -227,7 +231,7 @@ impl MealsPage {
         } else {
             this_monday
         };
-        let heading = range(start);
+        let title = heading(start);
         let toolbar = div()
             .h_flex()
             .items_center()
@@ -236,14 +240,15 @@ impl MealsPage {
             .child(
                 div()
                     .id("meals-week")
+                    .test_support()
                     .role(Role::Heading)
                     .aria_level(2)
-                    .aria_label(heading.clone())
+                    .aria_label(title.clone())
                     .ml(px(4.))
                     .text_size(px(13.))
                     .font_weight(fonts::weight(650))
                     .tabular()
-                    .child(heading),
+                    .child(title),
             )
             .when(next.is_some(), |toolbar| {
                 toolbar.child(segmented(
@@ -259,10 +264,21 @@ impl MealsPage {
         let mut parts = vec![a11y::reveal("meals-toolbar", toolbar)];
         let week = if self.show_next { next } else { current };
         match week {
+            None if self.notices => parts.push(a11y::reveal(
+                "meals-empty",
+                empty_state("meals-empty", Name::Meals, EMPTY_TITLE).line(EMPTY_LINE),
+            )),
             None => parts.push(a11y::reveal(
                 "meals-empty",
-                empty_state("meals-empty", Name::Meals, "이번 주 식단이 아직 없습니다")
-                    .line("기숙사 게시판에 이번 주 메뉴표가 올라오면 다음 동기화 때 받아 옵니다."),
+                empty_state("meals-empty", Name::Meals, NEED_NOTICES_TITLE).action(
+                    Button::new("meals-enable-notices")
+                        .primary()
+                        .label(OPEN_SETTINGS)
+                        .child(icon(Name::Arrow).size(px(16.)))
+                        .on_click(
+                            cx.listener(|_, _: &ClickEvent, _, cx| cx.emit(MealsEvent::Settings)),
+                        ),
+                ),
             )),
             Some(week) if week.status == MealStatus::Unreadable => parts.push(a11y::reveal(
                 "meals-unreadable",
@@ -282,6 +298,14 @@ impl MealsPage {
                 if let Some(day) = week.days.get(self.selected) {
                     let narrow = window.viewport_size().width < px(560.);
                     let name = tab_label(self.selected, &day.day, self.is_today(&day.day, loaded));
+                    let day_menu = menu(day, week);
+                    let now = crate::clock::KST
+                        .to_datetime(crate::clock::utc_now())
+                        .time();
+                    let next = self
+                        .is_today(&day.day, loaded)
+                        .then(|| next_meal(day, week, now))
+                        .flatten();
                     parts.push(a11y::reveal(
                         "meals-panel",
                         div()
@@ -291,18 +315,41 @@ impl MealsPage {
                             .aria_label(name)
                             .child(
                                 div()
-                                    .id("meal-rows")
-                                    .role(Role::List)
-                                    .aria_label("식단")
                                     .v_flex()
-                                    .children(
-                                        rows(day, week).iter().enumerate().map(|(index, row)| {
-                                            self.row(index, row, narrow, palette)
-                                        }),
-                                    )
+                                    .gap(px(10.))
+                                    .when(day_menu.closed, |content| {
+                                        content.child(
+                                            a11y::label("meal-closed", CLOSED_DAY)
+                                                .px(px(4.))
+                                                .py(px(12.))
+                                                .text_size(px(13.))
+                                                .line_height(relative(1.7))
+                                                .text_color(palette.secondary),
+                                        )
+                                    })
+                                    .when(!day_menu.rows.is_empty(), |content| {
+                                        content.child(
+                                            div()
+                                                .id("meal-rows")
+                                                .role(Role::List)
+                                                .aria_label("식단")
+                                                .v_flex()
+                                                .children(day_menu.rows.iter().enumerate().map(
+                                                    |(index, _)| {
+                                                        self.row(
+                                                            &day_menu.rows,
+                                                            index,
+                                                            next,
+                                                            narrow,
+                                                            palette,
+                                                        )
+                                                    },
+                                                )),
+                                        )
+                                    })
                                     .enter(
                                         SharedString::from(format!(
-                                            "meal-rows-{}-{}",
+                                            "meal-day-{}-{}",
                                             self.show_next, self.selected
                                         )),
                                         entrance,
@@ -418,29 +465,120 @@ impl MealsPage {
                             })
                             .child(WEEKDAYS[index]),
                     )
-                    .child(div().tabular().child(short(&entry.day)))
+                    .child(
+                        div()
+                            .tabular()
+                            .when(today, |date| date.font_weight(fonts::weight(600)))
+                            .when(today && !selected, |date| date.text_color(palette.text))
+                            .child(tab_date(&entry.day, today)),
+                    )
                     .glide_target(DAY_GLIDE, index, selected)
             }))
     }
 
-    fn row(&self, index: usize, row: &Row, narrow: bool, palette: &Palette) -> impl IntoElement {
-        let meal = row.meal;
-        let name = div()
+    fn next_tag(palette: &Palette) -> impl IntoElement {
+        div()
             .flex_shrink_0()
-            .when(!narrow, |name| name.w(px(120.)))
-            .v_flex()
-            .text_size(px(13.))
-            .font_weight(fonts::weight(600))
-            .child(row.label)
-            .when_some(row.detail, |name, detail| {
-                name.child(
-                    div()
-                        .text_size(px(11.))
-                        .font_weight(fonts::weight(400))
-                        .text_color(palette.secondary)
-                        .child(detail),
-                )
-            });
+            .text_size(px(11.))
+            .font_weight(fonts::weight(650))
+            .text_color(palette.accent)
+            .child("다음")
+    }
+
+    fn row(
+        &self,
+        rows: &[Row],
+        index: usize,
+        next: Option<MealKind>,
+        narrow: bool,
+        palette: &Palette,
+    ) -> impl IntoElement {
+        let row = &rows[index];
+        let meal = row.meal;
+        let starts_group =
+            row.group.is_some() && (index == 0 || rows[index - 1].group != row.group);
+        let is_next = next == Some(row.kind);
+        // The tag sits beside the group label once, not on every breakfast
+        // option.
+        let marked = is_next && (row.group.is_none() || starts_group);
+        let name = match row.group {
+            None => {
+                let label = div()
+                    .h_flex()
+                    .items_center()
+                    .gap(px(4.))
+                    .text_size(px(13.))
+                    .font_weight(fonts::weight(if is_next { 700 } else { 600 }))
+                    .when(is_next, |label| label.text_color(palette.text))
+                    .child(row.label)
+                    .when(marked, |label| label.child(Self::next_tag(palette)));
+                div()
+                    .flex_shrink_0()
+                    .when(!narrow, |name| name.w(px(120.)))
+                    .v_flex()
+                    .gap(px(2.))
+                    .child(label)
+                    .when_some(row.detail, |name, detail| {
+                        name.child(
+                            div()
+                                .text_size(px(11.))
+                                .font_weight(fonts::weight(400))
+                                .text_color(palette.secondary)
+                                .child(detail),
+                        )
+                    })
+            }
+            Some(group) => {
+                let group_label = div()
+                    .w(px(56.))
+                    .flex_shrink_0()
+                    .h_flex()
+                    .items_center()
+                    .gap(px(4.))
+                    .text_size(px(13.))
+                    .font_weight(fonts::weight(if is_next { 700 } else { 600 }))
+                    .when(starts_group, |cell| {
+                        let cell = cell.child(group);
+                        if marked {
+                            cell.child(Self::next_tag(palette))
+                        } else {
+                            cell
+                        }
+                    });
+                let option = div()
+                    .flex_1()
+                    .min_w_0()
+                    .v_flex()
+                    .gap(px(2.))
+                    .child(
+                        div()
+                            .text_size(px(12.))
+                            .font_weight(fonts::weight(if is_next { 600 } else { 500 }))
+                            .text_color(if is_next {
+                                palette.text
+                            } else {
+                                palette.secondary
+                            })
+                            .child(row.label),
+                    )
+                    .when_some(row.detail, |option, detail| {
+                        option.child(
+                            div()
+                                .text_size(px(11.))
+                                .font_weight(fonts::weight(400))
+                                .text_color(palette.secondary)
+                                .child(detail),
+                        )
+                    });
+                div()
+                    .flex_shrink_0()
+                    .when(!narrow, |name| name.w(px(120.)))
+                    .h_flex()
+                    .items_start()
+                    .child(group_label)
+                    .child(option)
+            }
+        };
         let items: Vec<AnyElement> = match status(meal) {
             Some(status) => vec![div()
                 .text_color(palette.muted)
@@ -456,7 +594,7 @@ impl MealsPage {
             .id(("meal-row", index))
             .test_support()
             .role(Role::ListItem)
-            .aria_label(row_label(row, self.clock))
+            .aria_label(row_label(row, self.clock, marked))
             .map(|line| {
                 if narrow {
                     line.v_flex().gap(px(4.))
@@ -508,11 +646,21 @@ impl Render for MealsPage {
             Some(Err(error)) => Some(error.clone()),
             _ => self.open_error.clone(),
         };
+        // The missing-week empty state carries its own way to turn notices
+        // on; the notices-off note would only repeat it there.
+        let no_week_shown = match &self.result {
+            Some(Ok(loaded)) => {
+                let (current, next) = weeks(&loaded.meals, loaded.today);
+                (if self.show_next { next } else { current }).is_none()
+            }
+            _ => false,
+        };
+        let show_note = !self.notices && !no_week_shown;
         // Every part is scrolled into view as keyboard focus reaches it.
         let mut page = div()
             .v_flex()
             .gap(px(14.))
-            .when(!self.notices, |page| {
+            .when(show_note, |page| {
                 page.section("meals-notice-note", self.note(palette, cx))
             })
             .when_some(error, |page, error| {
