@@ -997,6 +997,33 @@ async fn folders_list_their_messages_and_the_reader_shows_one(cx: &mut TestAppCo
 }
 
 #[gpui_kit::test]
+async fn the_reader_opens_the_services_webmail_in_the_browser(cx: &mut TestAppContext) {
+    let (harness, _) = open(cx, naver(Login::Accept)).await;
+    seed(&harness, true);
+    go(&harness, cx, Page::Mail);
+    harness
+        .until(cx, |window, _| subjects(window).len() == 4)
+        .await;
+    harness.read(cx, |window, cx| {
+        let report = row(window, REPORT);
+        click_on(window, &report, cx);
+    });
+    harness
+        .until(cx, |window, _| {
+            window.try_find("mail-attachments").is_some()
+        })
+        .await;
+    assert!(cx.opened_url().is_none());
+    harness.read(cx, |window, cx| {
+        let button = window.find_by_label("네이버 메일에서 열기");
+        assert_eq!(button.role(), Some(Role::Button));
+        click_on(window, &button, cx);
+    });
+    assert_eq!(cx.opened_url().as_deref(), Some("https://mail.naver.com/"));
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
 async fn opening_a_message_marks_it_read_here_only_and_keeps_the_server_count(
     cx: &mut TestAppContext,
 ) {
