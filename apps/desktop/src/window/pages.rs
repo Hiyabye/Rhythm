@@ -596,6 +596,10 @@ impl MainWindow {
                     this.open_calendar_from_tasks(prefill, key, cx)
                 }
                 TasksEvent::Link(link) => this.open_link(link, cx),
+                TasksEvent::Synced => {
+                    this.refresh_context(cx);
+                    this.refresh_after_sync(cx);
+                }
             });
             (page, subscription)
         });

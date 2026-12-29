@@ -1,4 +1,5 @@
 use super::*;
+use rhythm_core::{app::TestCall, archive::model::SourceStatus};
 
 const UPCOMING: &str = "남은 과제";
 const HISTORY: &str = "지난 과제";
@@ -427,5 +428,104 @@ async fn a_failed_task_read_is_not_an_empty_list(cx: &mut TestAppContext) {
         assert!(window.try_find("tasks-empty-title").is_none());
     });
     drop(maintenance);
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
+async fn a_fetched_empty_tasks_page_names_its_last_check_and_drops_the_connect_action(
+    cx: &mut TestAppContext,
+) {
+    let seed = |store: &Store, _: &str| {
+        seed_tasks(store, &[])?;
+        store.source_progress(
+            rhythm_core::archive::catalog::CYBERCAMPUS_SOURCE_ID,
+            SourceStatus::Completed,
+            1,
+            true,
+            0,
+            0,
+            0,
+            None,
+            true,
+        )
+    };
+    let harness = Harness::open(
+        cx,
+        Start {
+            page: Page::Tasks,
+            extensions: &[extensions::CYBERCAMPUS],
+            seed: Some(&seed),
+            ..Start::default()
+        },
+    )
+    .await;
+    harness
+        .until(cx, |window, _| {
+            window.try_find("tasks-empty-title").is_some()
+                && window
+                    .try_find("tasks-fetched")
+                    .and_then(|node| node.value().map(str::to_owned))
+                    .is_some_and(|line| line.starts_with("마지막 확인 "))
+        })
+        .await;
+    harness.settle_motion(cx);
+    harness.read(cx, |window, _| {
+        assert_eq!(
+            window.find("tasks-empty-title").label(),
+            Some("이번 학기 과제가 없습니다")
+        );
+        assert!(window.try_find("tasks-settings").is_none());
+        assert_eq!(window.find("tasks-refresh").label(), Some("지금 받기"));
+    });
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
+async fn tasks_refresh_starts_the_cybercampus_job_and_shows_its_refusal_without_a_login(
+    cx: &mut TestAppContext,
+) {
+    let harness = Harness::open(
+        cx,
+        Start {
+            page: Page::Tasks,
+            extensions: &[extensions::CYBERCAMPUS],
+            seed: Some(&|store, _| store.subscribe("cybercampus", true)),
+            ..Start::default()
+        },
+    )
+    .await;
+    harness
+        .until(cx, |window, _| {
+            window.try_find("tasks-empty-title").is_some()
+        })
+        .await;
+    harness.read(cx, |window, _| {
+        assert_eq!(
+            window.find("tasks-empty-title").label(),
+            Some("사이버캠퍼스에 연결하세요")
+        );
+        assert_eq!(window.find("tasks-fetched").value(), Some("아직 받지 않음"));
+        // Only the click may start a job.
+        assert_eq!(harness.app.calls_for_test(TestCall::ArchiveStart), 0);
+    });
+    harness.read(cx, |window, cx| click_in(window, "page", "지금 받기", cx));
+    // No login is saved, so the job fails before any network request.
+    harness
+        .until(cx, |window, _| {
+            window.try_find("tasks-sync-error").is_some()
+        })
+        .await;
+    harness.read(cx, |window, _| {
+        assert_eq!(harness.app.calls_for_test(TestCall::ArchiveStart), 1);
+        let alert = window.find("tasks-sync-error");
+        assert_eq!(alert.role(), Some(Role::Alert));
+        assert_eq!(
+            alert.label(),
+            Some("설정 → 사이버캠퍼스에서 로그인 정보를 먼저 저장해 주세요.")
+        );
+        let button = window.find("tasks-refresh");
+        assert_eq!(button.label(), Some("지금 받기"));
+        assert_ne!(button.disabled(), Some(true));
+    });
     harness.finish(cx).await;
 }
