@@ -997,6 +997,127 @@ async fn folders_list_their_messages_and_the_reader_shows_one(cx: &mut TestAppCo
 }
 
 #[gpui_kit::test]
+async fn opening_a_message_marks_it_read_here_only_and_keeps_the_server_count(
+    cx: &mut TestAppContext,
+) {
+    let (harness, _) = open(cx, naver(Login::Accept)).await;
+    seed(&harness, true);
+    go(&harness, cx, Page::Mail);
+    harness
+        .until(cx, |window, _| subjects(window).len() == 4)
+        .await;
+    // Two adjacent unread rows, so 다음 메일 opens the second from the first.
+    let pair = harness
+        .read(cx, |window, _| {
+            let order = subjects(window);
+            (0..order.len().saturating_sub(1))
+                .find(|i| {
+                    row(window, &order[*i])
+                        .label()
+                        .is_some_and(|label| label.ends_with(" 읽지 않음"))
+                        && row(window, &order[i + 1])
+                            .label()
+                            .is_some_and(|label| label.ends_with(" 읽지 않음"))
+                })
+                .map(|i| (order[i].clone(), order[i + 1].clone()))
+        })
+        .expect("two adjacent unread rows");
+    let (first, second) = pair;
+    harness.read(cx, |window, cx| {
+        let target = row(window, &first);
+        click_on(window, &target, cx);
+    });
+    harness
+        .until(cx, |window, _| {
+            window
+                .try_find("mail-next")
+                .is_some_and(|button| button.disabled() != Some(true))
+        })
+        .await;
+    harness.read(cx, |window, cx| window.click("mail-next", cx));
+    harness
+        .until(cx, |window, _| {
+            label_of(window, "mail-subject").as_deref() == Some(second.as_str())
+        })
+        .await;
+    harness.press(cx, "escape");
+    harness
+        .until(cx, |window, _| {
+            window.try_find("mail-subject").is_none() && focused(row(window, &second))
+        })
+        .await;
+    harness.read(cx, |window, _| {
+        for subject in [&first, &second] {
+            let target = row(window, subject);
+            let label = target.label().unwrap();
+            assert!(label.ends_with(" 읽음"), "{label}");
+        }
+        // The folder keeps the server's unread number.
+        assert_eq!(
+            window
+                .within("mail-folders")
+                .find_by_label("받은편지함")
+                .description(),
+            Some("현재 페이지, 읽지 않은 메일 3통")
+        );
+    });
+    // The server still reports both unread: only Rhythm's local state changed.
+    let listed = || -> Vec<(String, bool, bool)> {
+        harness.core(async |app| {
+            let accounts = app.mail().accounts().await?;
+            let inbox = accounts[0]
+                .folders
+                .iter()
+                .find(|folder| folder.role == Some(rhythm_core::mail::session::Role::Inbox))
+                .expect("the inbox")
+                .id;
+            let items = app.mail().messages(inbox, None, 50).await?;
+            Ok(items
+                .into_iter()
+                .filter(|item| item.subject == first || item.subject == second)
+                .map(|item| (item.subject, item.seen, item.opened))
+                .collect())
+        })
+    };
+    let rows = listed();
+    assert_eq!(rows.len(), 2);
+    assert!(rows.iter().all(|(_, seen, _)| !seen), "{rows:?}");
+    assert!(rows.iter().all(|(_, _, opened)| *opened), "{rows:?}");
+    // Another sync keeps the local read state and the server's count.
+    harness.core(async |app| app.mail().sync(None).await);
+    let rows = listed();
+    assert!(
+        rows.iter().all(|(_, seen, opened)| !seen && *opened),
+        "{rows:?}"
+    );
+    go(&harness, cx, Page::Today);
+    harness
+        .until(cx, |window, _| title(window).as_deref() == Some("오늘"))
+        .await;
+    go(&harness, cx, Page::Mail);
+    harness
+        .until(cx, |window, _| {
+            subjects(window).len() == 4
+                && [&first, &second].iter().all(|subject| {
+                    row(window, subject)
+                        .label()
+                        .is_some_and(|label| label.ends_with(" 읽음"))
+                })
+        })
+        .await;
+    harness.read(cx, |window, _| {
+        assert_eq!(
+            window
+                .within("mail-folders")
+                .find_by_label("받은편지함")
+                .description(),
+            Some("현재 페이지, 읽지 않은 메일 3통")
+        );
+    });
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
 async fn refresh_syncs_and_says_when_a_sync_already_runs(cx: &mut TestAppContext) {
     // Clones share the folders, so the test changes them between syncs.
     let script = naver(Login::Accept);

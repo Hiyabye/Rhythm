@@ -209,12 +209,23 @@ impl Mail<'_> {
     }
 
     /// One stored message in full; reading it changes nothing, here or on
-    /// the server.
+    /// the server. The reader records a local open separately
+    /// ([`Self::mark_opened`]).
     pub async fn message(&self, id: i64) -> Result<MailMessage, String> {
         self.0
             .with_extension(EMAIL, |s| s.mail_message(id))
             .await?
             .ok_or_else(|| MESSAGE_MISSING.into())
+    }
+
+    /// Records that the person opened this message in Rhythm: a local read
+    /// state only, never sent to the server. Syncs keep it, the folder's
+    /// unread count stays the server's number, and listing rows and new-mail
+    /// notifications treat an opened message as read.
+    pub async fn mark_opened(&self, id: i64) -> Result<(), String> {
+        self.0
+            .with_extension(EMAIL, |s| s.mail_mark_opened(id))
+            .await
     }
 
     /// Stored messages whose subject, sender or text holds every term of
