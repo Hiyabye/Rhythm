@@ -23,6 +23,10 @@ const NOTICES: [&str; 3] = [
 
 /// Opens the row titled `title` with a click and waits for the reader.
 async fn open_row(harness: &Harness, cx: &mut TestAppContext, title: &str) {
+    // On a slow runner the list may not have drawn its rows yet.
+    harness
+        .until(cx, |window, _| try_row(window, title).is_some())
+        .await;
     harness.read(cx, |window, cx| {
         let target = row(window, title);
         click_on(window, &target, cx);
