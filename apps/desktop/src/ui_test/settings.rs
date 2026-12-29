@@ -69,6 +69,7 @@ async fn data_settings_rows_fit_at_narrow_widths(cx: &mut TestAppContext) {
                 "오래된 공지 정리",
                 &["오래된 공지 정리 설명", "오래된 공지 정리"],
             ),
+            ("저장 공간", &["저장 공간 설명", "폴더 보기"]),
             ("백업 만들기", &["백업 파일 저장"]),
             ("백업에서 복원", &["백업 파일 선택"]),
         ],
@@ -551,10 +552,38 @@ async fn the_board_filter_narrows_chips_by_name(cx: &mut TestAppContext) {
     harness.finish(cx).await;
 }
 
-/// AI 에이전트 연결 (#585): the PATH command's state, then the full command,
-/// which the copy button puts on the clipboard. The launcher goes to the
-/// tests' own folder (`cli::path_command`), never `~/.local/bin`, and the
-/// skill rows read the tests' own home (`cli::skill`), never `~/.claude`.
+/// 데이터 및 정보 (#742 B20): one 보관 group holds 오래된 공지 정리 and
+/// 저장 공간, whose folder opens in the file manager, and the 정보 group's
+/// repository URL is a link.
+#[gpui_kit::test]
+async fn data_settings_groups_storage_and_links_the_repository(cx: &mut TestAppContext) {
+    let harness = settings(cx, Pane::Data, &[]).await;
+    harness.read(cx, |window, _| {
+        let storage = window.find_by_label("보관");
+        assert_eq!(storage.role(), Some(Role::Heading));
+        assert!(window
+            .find_all_by_role(Role::Label)
+            .iter()
+            .any(|label| label.value() == Some("저장 공간")));
+        assert!(shown(window, "저장 공간 설명"));
+        assert_eq!(window.find_by_label("폴더 보기").role(), Some(Role::Link));
+        assert_eq!(
+            window.find_by_label("github.com/Hiyabye/Rhythm").role(),
+            Some(Role::Link)
+        );
+        let backup = window.find_by_label("백업 및 복원").bounds().top();
+        let about = window.find_by_label("정보").bounds().top();
+        assert!(storage.bounds().top() < backup && backup < about);
+    });
+    harness.finish(cx).await;
+}
+
+/// AI 에이전트 연결 (#585, #742 B20): the PATH command's state, then the
+/// full command in the mono face, which the copy button puts on the
+/// clipboard. Paths sit in each row's ⓘ, and one ⓘ on the 명령 group tells
+/// what the agent can do. The launcher goes to the tests' own folder
+/// (`cli::path_command`), never `~/.local/bin`, and the skill rows read the
+/// tests' own home (`cli::skill`), never `~/.claude`.
 #[gpui_kit::test]
 async fn the_agent_pane_shows_and_copies_the_full_command(cx: &mut TestAppContext) {
     let harness = settings(cx, Pane::Agent, &[extensions::CLI]).await;
@@ -562,6 +591,8 @@ async fn the_agent_pane_shows_and_copies_the_full_command(cx: &mut TestAppContex
     harness.until(cx, |window, _| enabled(window, copy)).await;
     harness.read(cx, |window, cx| {
         assert_eq!(window.find_by_label(copy).role(), Some(Role::Button));
+        assert_eq!(window.find_by_label("명령 설명").role(), Some(Role::Button));
+        assert!(shown(window, "rhythm-validation 명령 설명"));
         let mut group = window.within("group-agent-command");
         let labels: Vec<_> = [0_usize, 1]
             .map(|index| {
@@ -580,7 +611,26 @@ async fn the_agent_pane_shows_and_copies_the_full_command(cx: &mut TestAppContex
                 Some("전체 명령".to_string())
             ]
         );
-        // The tests' home has no agent folder, so each agent's row says so.
+        let details: Vec<_> = [0_usize, 1]
+            .map(|index| {
+                group
+                    .within(("row", index))
+                    .find(("row-detail", 0_usize))
+                    .value()
+                    .map(str::to_owned)
+            })
+            .into_iter()
+            .collect();
+        assert_eq!(details[0].as_deref(), Some("설치됨"));
+        assert!(
+            details[1]
+                .as_deref()
+                .is_some_and(|line| line.ends_with(" cli") && line.contains("rhythm")),
+            "{:?}",
+            details[1]
+        );
+        // The tests' home has no agent folder, so each agent's row says so;
+        // where it would go sits in the row's ⓘ.
         let mut skills = window.within("group-agent-skill");
         let rows: Vec<_> = [0_usize, 1]
             .map(|index| {
@@ -598,14 +648,13 @@ async fn the_agent_pane_shows_and_copies_the_full_command(cx: &mut TestAppContex
             [
                 [
                     Some("Claude Code".to_string()),
-                    Some("Claude Code를 찾지 못해 두지 않았습니다.".to_string())
+                    Some("설치되지 않음".to_string())
                 ],
-                [
-                    Some("Codex".to_string()),
-                    Some("Codex를 찾지 못해 두지 않았습니다.".to_string())
-                ]
+                [Some("Codex".to_string()), Some("설치되지 않음".to_string())]
             ]
         );
+        assert!(shown(window, "Claude Code 설명"));
+        assert!(shown(window, "Codex 설명"));
         click_in(window, "page", copy, cx);
     });
     harness

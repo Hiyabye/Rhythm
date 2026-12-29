@@ -181,7 +181,10 @@ impl PersonalizationPane {
                         .text_size(px(13.))
                         .font_weight(fonts::weight(650))
                         .text_color(palette.text),
-                    format!("학습된 관심사 · 근거 {}개", interest.evidence_count),
+                    format!(
+                        "학습된 관심사 · 저장·관심 표시 {}개에서 배움",
+                        interest.evidence_count
+                    ),
                 ))
                 .when_some(interest.evidence_summary.clone(), |body, summary| {
                     body.child(a11y::text_node(div(), summary))

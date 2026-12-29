@@ -208,7 +208,10 @@ async fn open_learned(harness: &Harness, cx: &mut TestAppContext) {
     harness.read(cx, |window, cx| click_in(window, "page", LEARNED_CHIP, cx));
     harness.until(cx, |window, _| shown(window, "이름")).await;
     harness.read(cx, |window, _| {
-        assert!(has_label_text(window, "학습된 관심사 · 근거 2개"));
+        assert!(has_label_text(
+            window,
+            "학습된 관심사 · 저장·관심 표시 2개에서 배움"
+        ));
     });
 }
 
@@ -1044,6 +1047,14 @@ async fn a_failed_restore_releases_the_operation(cx: &mut TestAppContext) {
     harness
         .until(cx, |window, _| enabled(window, restore))
         .await;
+    // The preview row keeps only the contents and date; the dialog carries
+    // the restore caveat (#742 B20).
+    harness.read(cx, |window, _| {
+        assert!(!shown(
+            window,
+            "모델 파일은 포함되지 않습니다. 복원하면 Rhythm이 종료되며, 직접 다시 열어야 복원이 끝납니다."
+        ));
+    });
     harness.app.fail_for_test(
         TestCall::BackupRestore,
         Some("백업 데이터를 복원하지 못했습니다."),

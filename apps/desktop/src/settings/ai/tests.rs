@@ -326,14 +326,31 @@ fn each_state_shows_its_own_controls() {
         Variant::Downloading
     );
     assert_eq!(variant(Some(&with("verifying")), entry), Variant::Verifying);
-    for status in ["failed", "cancelled", "missing"] {
+    for status in ["failed", "missing"] {
         assert_eq!(
             variant(Some(&with(status)), entry),
-            Variant::Offer { reinstall: true }
+            Variant::Offer {
+                reinstall: true,
+                resume: false
+            }
         );
         assert_eq!(variant(Some(&with(status)), None), Variant::Nothing);
     }
-    assert_eq!(variant(None, entry), Variant::Offer { reinstall: false });
+    assert_eq!(
+        variant(Some(&with("cancelled")), entry),
+        Variant::Offer {
+            reinstall: true,
+            resume: true
+        }
+    );
+    assert_eq!(variant(Some(&with("cancelled")), None), Variant::Nothing);
+    assert_eq!(
+        variant(None, entry),
+        Variant::Offer {
+            reinstall: false,
+            resume: false
+        }
+    );
     assert_eq!(variant(None, None), Variant::Nothing);
 }
 
@@ -423,10 +440,7 @@ fn model_lines_carry_sizes_and_origin() {
     let mut unknown = downloading.clone();
     unknown.expected_bytes = None;
     assert_eq!(download_line(&unknown), "150.0 MB / 0 B");
-    assert_eq!(
-        offer_line(&entry),
-        "내려받기 609.5 MB · 메모리 약 2048.0 MB"
-    );
+    assert_eq!(offer_line(&entry), "내려받기 609.5 MB · 메모리 약 2.0 GB");
 }
 
 #[test]
@@ -468,7 +482,7 @@ fn the_device_line_says_when_a_size_is_unknown() {
     };
     assert_eq!(
         device_line(&hardware),
-        "macos · aarch64 · 물리 메모리 16384.0 MB · 현재 남은 저장 공간 512.0 MB"
+        "macos · aarch64 · 물리 메모리 16.0 GB · 현재 남은 저장 공간 512.0 MB"
     );
     hardware.ram_bytes = 0;
     hardware.disk_available_bytes = 0;

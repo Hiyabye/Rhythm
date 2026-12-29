@@ -147,14 +147,16 @@ impl AiPane {
                         .text_color(palette.secondary),
                 );
             }
-            (Variant::Offer { reinstall }, _) => {
+            (Variant::Offer { reinstall, resume }, _) => {
                 if let Some(entry) = entry {
                     let catalog_id = entry.id.clone();
                     row = row.detail(offer_line(entry)).control(leading(
                         Button::new("ai-install")
                             .primary()
                             .small()
-                            .label(if reinstall {
+                            .label(if resume {
+                                "이어서 설치"
+                            } else if reinstall {
                                 "다시 설치"
                             } else {
                                 "분류 모델 설치"

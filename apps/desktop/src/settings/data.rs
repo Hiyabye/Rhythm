@@ -1,21 +1,31 @@
 //! 데이터 및 정보 includes
-//! 오래된 공지 정리, 로컬 데이터, the backup pane (`backup.rs`) and 정보 with
+//! 보관 (오래된 공지 정리, 저장 공간), the backup pane (`backup.rs`) and 정보 with
 //! the app version, updater controls or manual steps for a keyless build.
 
 use super::widgets::{
-    disclosure, group_heading, sync_select, trailing_select, Choice, Group, Hint, Row,
+    disclosure, group_heading, group_title, sync_select, trailing_select, Choice, Group, Hint, Row,
 };
 use crate::a11y::RevealExt as _;
+use crate::dialog;
 use crate::states::footnote;
 use crate::theme::text::Tabular as _;
-use crate::{a11y, icon::beat, reader::tenths, theme, window::MainWindow};
+use crate::{
+    a11y,
+    icon::{beat, icon, Name},
+    reader::tenths,
+    theme,
+    window::MainWindow,
+};
 use gpui_kit::{
+    base::Disableable as _,
     component::{
+        button::{Button, ButtonVariants as _},
         select::{SelectEvent, SelectState},
-        StyledExt as _,
+        Sizable as _, StyledExt as _,
     },
     *,
 };
+use std::path::PathBuf;
 
 /// Core accepts only these months.
 const AUTO_TRASH_CHOICES: [(u32, &str); 6] = [
@@ -32,6 +42,8 @@ const LOCAL_DATA_HINT: &str = "프로필, 관심사, 공지는 모두 이 기기
 const TRASH_SELECT_WIDTH: Pixels = px(120.);
 const UPDATE_DETAIL: &str =
     "이 빌드는 앱 안에서 업데이트할 수 없습니다. 새 버전은 직접 설치하세요.";
+const REPOSITORY: &str = "github.com/Hiyabye/Rhythm";
+const REPOSITORY_URL: &str = "https://github.com/Hiyabye/Rhythm";
 
 /// A manual update step, with the command it names shown as code.
 type Step = (&'static str, Option<&'static str>);
@@ -100,21 +112,21 @@ const LINUX_FOOTNOTE: &str = "AppImage를 실행하려면 FUSE가 필요합니�
 
 const MACOS_FOOTNOTE: &str = "Apple 공증을 받지 않아 새 버전을 처음 열 때 macOS 보안 경고가 나올 수 있습니다. 여는 방법은 저장소 README에 있습니다.";
 
-/// Storage size uses KB below 1 MiB and MB otherwise, with one decimal.
+/// Storage size uses KB below 1 MiB, MB below 1 GiB and GB otherwise, with
+/// one decimal.
 fn storage_size(bytes: u64) -> String {
     if bytes < 1024 * 1024 {
         format!("{} KB", tenths(bytes, 1024))
-    } else {
+    } else if bytes < 1024 * 1024 * 1024 {
         format!("{} MB", tenths(bytes, 1024 * 1024))
+    } else {
+        format!("{} GB", tenths(bytes, 1024 * 1024 * 1024))
     }
 }
 
 /// The 정보 row's detail line.
 fn about_detail() -> String {
-    format!(
-        "버전 {} · GPL-3.0-or-later · github.com/Hiyabye/Rhythm",
-        env!("CARGO_PKG_VERSION")
-    )
+    format!("버전 {} · GPL-3.0-or-later", env!("CARGO_PKG_VERSION"))
 }
 
 /// The steps and footnote for this platform.
@@ -183,11 +195,23 @@ impl MainWindow {
         let palette = theme::palette(cx);
         let storage = self.snapshot.as_ref().map(|snapshot| &snapshot.storage);
         let local_hint = match storage {
-            Some(storage) => Hint::new("이 기기의 데이터", LOCAL_DATA_HINT)
+            Some(storage) => Hint::new("저장 공간", LOCAL_DATA_HINT)
                 .key("로컬 데이터")
                 .code(storage.path.clone()),
-            None => Hint::new("이 기기의 데이터", LOCAL_DATA_HINT).key("로컬 데이터"),
+            None => Hint::new("저장 공간", LOCAL_DATA_HINT).key("로컬 데이터"),
         };
+        let reveal = storage.map(|storage| PathBuf::from(&storage.path));
+        let folder = Button::new("data-reveal-folder")
+            .link()
+            .small()
+            .label("폴더 보기")
+            .child(icon(Name::External).size(px(14.)))
+            .disabled(reveal.is_none())
+            .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
+                if let Some(path) = &reveal {
+                    cx.reveal_path(path);
+                }
+            }));
         let open = self.update_steps_open;
         // Built only while open or folding away.
         let steps_shown = crate::motion::presence(
@@ -201,24 +225,22 @@ impl MainWindow {
         // Every part is scrolled into view as keyboard focus reaches it.
         div()
             .v_flex()
+            .section("data-storage-title", group_title("보관", None))
             .section(
-                "data-trash",
-                Group::new("data-trash").row(
-                    Row::new("오래된 공지 정리")
-                        .hint(Hint::new("오래된 공지 정리", AUTO_TRASH_HINT))
-                        .control(trailing_select(
-                            &trash,
-                            TRASH_SELECT_WIDTH,
-                            "오래된 공지 정리",
-                            self.snapshot.is_none() || self.settings_locked(),
-                        )),
-                ),
-            )
-            .section(
-                "data-local",
-                div().mt(px(14.)).child(
-                    Group::new("data-local").row(
-                        Row::new("이 기기의 데이터")
+                "data-storage",
+                Group::new("data-storage")
+                    .row(
+                        Row::new("오래된 공지 정리")
+                            .hint(Hint::new("오래된 공지 정리", AUTO_TRASH_HINT))
+                            .control(trailing_select(
+                                &trash,
+                                TRASH_SELECT_WIDTH,
+                                "오래된 공지 정리",
+                                self.snapshot.is_none() || self.settings_locked(),
+                            )),
+                    )
+                    .row(
+                        Row::new("저장 공간")
                             .key("로컬 데이터")
                             .hint(local_hint)
                             .control(
@@ -234,9 +256,9 @@ impl MainWindow {
                                 .text_size(px(12.))
                                 .text_color(palette.secondary)
                                 .tabular(),
-                            ),
+                            )
+                            .control(folder),
                     ),
-                ),
             )
             .section("data-backup", self.backup.clone())
             .section(
@@ -308,6 +330,16 @@ pub(super) fn about_row(cx: &App) -> Row {
     Row::new("Rhythm")
         .lead(beat(theme::palette(cx).accent))
         .detail(about_detail())
+        .control(
+            Button::new("about-repository")
+                .link()
+                .small()
+                .label(REPOSITORY)
+                .child(icon(Name::External).size(px(14.)))
+                .on_click(|_, _, cx| {
+                    let _ = dialog::open_original(REPOSITORY_URL, cx);
+                }),
+        )
 }
 
 /// One numbered step (`.manual-update`), its command in the code style.
@@ -357,12 +389,13 @@ fn step_line(index: usize, (text, code): Step, cx: &App) -> impl IntoElement {
 mod tests {
     use super::{
         about_detail, storage_size, update_steps, AUTO_TRASH_CHOICES, LINUX_STEPS, MACOS_STEPS,
-        WINDOWS_STEPS,
+        REPOSITORY, WINDOWS_STEPS,
     };
 
     #[test]
-    fn storage_size_reads_in_kb_then_mb() {
-        // Kilobytes to one decimal, and the MB form at 1 MiB and up.
+    fn storage_size_reads_in_kb_then_mb_then_gb() {
+        // Kilobytes to one decimal, the MB form at 1 MiB and up, and GB at
+        // 1 GiB and up.
         assert_eq!(storage_size(0), "0.0 KB");
         assert_eq!(storage_size(512), "0.5 KB");
         assert_eq!(storage_size(1536), "1.5 KB");
@@ -373,6 +406,9 @@ mod tests {
         assert_eq!(storage_size(1024 * 1024 - 1), "1024.0 KB");
         assert_eq!(storage_size(1024 * 1024), "1.0 MB");
         assert_eq!(storage_size(5 * 1024 * 1024 + 300_000), "5.3 MB");
+        assert_eq!(storage_size(1024 * 1024 * 1024 - 1), "1024.0 MB");
+        assert_eq!(storage_size(1024 * 1024 * 1024), "1.0 GB");
+        assert_eq!(storage_size(3 * 1024 * 1024 * 1024 / 2), "1.5 GB");
     }
 
     #[test]
@@ -395,7 +431,8 @@ mod tests {
         let detail = about_detail();
         assert!(detail.starts_with("버전 "));
         assert!(detail.contains(env!("CARGO_PKG_VERSION")));
-        assert!(detail.ends_with(" · GPL-3.0-or-later · github.com/Hiyabye/Rhythm"));
+        assert!(detail.ends_with(" · GPL-3.0-or-later"));
+        assert!(!detail.contains(REPOSITORY), "{detail}");
     }
 
     #[test]

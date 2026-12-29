@@ -145,11 +145,11 @@ async fn cancelling_update_confirmation_preserves_the_staged_install_action(
     harness.read(cx, |window, cx| {
         assert_eq!(window.find_by_label(install).role(), Some(Role::Button));
         assert!(window.try_find("update-error").is_none());
-        assert_eq!(
+        assert!(
             window
-                .find_by_label("업데이트를 설치할 준비가 됐습니다.")
-                .role(),
-            Some(Role::Status)
+                .try_find("업데이트를 설치할 준비가 됐습니다.")
+                .is_none(),
+            "the install button already says what happens next"
         );
         click_in(window, "page", install, cx);
     });
