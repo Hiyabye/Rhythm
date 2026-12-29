@@ -1357,7 +1357,8 @@ async fn reader_returns_focus_after_crossing_a_page(cx: &mut TestAppContext) {
     harness.press(cx, "escape");
     harness
         .until(cx, |window, _| {
-            range(window).as_deref() == Some("31–35 / 35") && focused(row(window, &titles[30]))
+            range(window).as_deref() == Some("31–35 / 35")
+                && try_row(window, &titles[30]).is_some_and(focused)
         })
         .await;
     harness.finish(cx).await;

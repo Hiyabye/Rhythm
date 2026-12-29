@@ -611,18 +611,20 @@ fn row_titles(window: &mut Window) -> Vec<String> {
         .collect()
 }
 
+/// The row of the notice titled `title`, when the list has drawn it.
+fn try_row(window: &mut Window, title: &str) -> Option<ElementSnapshot> {
+    rows(window).into_iter().find(|row| {
+        row.label().is_some_and(|label| {
+            label
+                .strip_prefix(title)
+                .is_some_and(|rest| rest.starts_with(' '))
+        })
+    })
+}
+
 /// The row of the notice titled `title`.
 fn row(window: &mut Window, title: &str) -> ElementSnapshot {
-    rows(window)
-        .into_iter()
-        .find(|row| {
-            row.label().is_some_and(|label| {
-                label
-                    .strip_prefix(title)
-                    .is_some_and(|rest| rest.starts_with(' '))
-            })
-        })
-        .unwrap_or_else(|| panic!("no row titled {title}"))
+    try_row(window, title).unwrap_or_else(|| panic!("no row titled {title}"))
 }
 
 /// Clicks the element named `label` at its centre, with real hit testing.
