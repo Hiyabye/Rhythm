@@ -212,7 +212,8 @@ impl Store {
             .connection
             .prepare(
                 "SELECT k.external_id,k.url,k.reason,k.skipped_at,EXISTS(
-                    SELECT 1 FROM documents d WHERE d.source_id=k.source_id AND d.external_id=k.external_id)
+                    SELECT 1 FROM documents d WHERE d.source_id=k.source_id AND d.external_id=k.external_id),
+                   k.title
                  FROM skipped_articles k WHERE k.source_id=?1
                  ORDER BY k.skipped_at DESC,k.external_id LIMIT ?2",
             )
@@ -225,6 +226,7 @@ impl Store {
                     reason: row.get(2)?,
                     skipped_at: row.get(3)?,
                     archived: row.get(4)?,
+                    title: row.get(5)?,
                 })
             })
             .map_err(|e| e.to_string())?
@@ -251,13 +253,26 @@ impl Store {
         {
             return Err("가져오지 못한 공지 정보를 확인해 주세요.".into());
         }
+        let title = entry.title.as_deref().unwrap_or_default().trim();
+        if title.chars().count() > 512 {
+            return Err("가져오지 못한 공지 정보를 확인해 주세요.".into());
+        }
         self.connection
             .execute(
-                "INSERT INTO skipped_articles(source_id,external_id,url,historical,reason,response_sha256)
-                 VALUES(?1,?2,?3,?4,?5,?6)
+                "INSERT INTO skipped_articles(source_id,external_id,url,historical,reason,response_sha256,title)
+                 VALUES(?1,?2,?3,?4,?5,?6,?7)
                  ON CONFLICT(source_id,external_id) DO UPDATE SET
-                   url=excluded.url,reason=excluded.reason,response_sha256=excluded.response_sha256",
-                params![source, entry.external_id, entry.url, historical, reason, response_sha256],
+                   url=excluded.url,reason=excluded.reason,response_sha256=excluded.response_sha256,
+                   title=excluded.title",
+                params![
+                    source,
+                    entry.external_id,
+                    entry.url,
+                    historical,
+                    reason,
+                    response_sha256,
+                    title
+                ],
             )
             .map_err(|e| e.to_string())?;
         Ok(())

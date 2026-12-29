@@ -124,14 +124,6 @@ pub(super) fn source_status(status: SourceStatus) -> &'static str {
     }
 }
 
-/// Whether the popover shows the 최근 시도 counts.
-pub(super) fn recent_attempt(source: &SourceInfo) -> bool {
-    source.discovered > 0
-        || source.archived > 0
-        || source.failed > 0
-        || source.status == SourceStatus::Running
-}
-
 /// The warning a board carries: a collected board's last error, or the
 /// feed server failing on a public one.
 pub(super) fn alert(source: &SourceInfo) -> Option<&'static str> {

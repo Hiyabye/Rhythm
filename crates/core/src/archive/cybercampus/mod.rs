@@ -464,15 +464,14 @@ async fn notices<H: Http>(
                     url: canonical_url(),
                     pinned: false,
                     modified_at: None,
-                    title: None,
+                    title: Some(row.title.chars().take(80).collect()),
                 };
-                let title = row.title.chars().take(80).collect::<String>();
                 with_store(store, |s| {
                     s.record_skipped(
                         SOURCE_ID,
                         &entry,
                         historical,
-                        &format!("{title}: {reason}"),
+                        &reason,
                         &skipped_marker(&marker),
                     )
                 })?;

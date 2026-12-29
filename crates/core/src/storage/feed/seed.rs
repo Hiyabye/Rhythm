@@ -179,6 +179,19 @@ impl Store {
         generated_at: &str,
         result: FeedResult,
     ) -> Result<(), String> {
+        self.feed_status_with_boards_for_test(generated_at, result, &[])
+    }
+
+    /// The same with board health in the accepted manifest, for the failing
+    /// board list and the warning marks of a view test: each board is its
+    /// source id, last success time, consecutive failures and whether its
+    /// history is complete.
+    pub fn feed_status_with_boards_for_test(
+        &self,
+        generated_at: &str,
+        result: FeedResult,
+        boards: &[(&str, Option<&str>, u32, bool)],
+    ) -> Result<(), String> {
         let manifest = Manifest {
             format: FORMAT.into(),
             generated_at: generated_at.into(),
@@ -189,7 +202,19 @@ impl Store {
                 dimensions: 1024,
                 canary: None,
             },
-            boards: Vec::new(),
+            boards: boards
+                .iter()
+                .map(
+                    |(source_id, last_success_at, consecutive_failures, history_complete)| {
+                        rhythm_feed::manifest::BoardHealth {
+                            source_id: (*source_id).into(),
+                            last_success_at: last_success_at.map(Into::into),
+                            consecutive_failures: *consecutive_failures,
+                            history_complete: *history_complete,
+                        }
+                    },
+                )
+                .collect(),
             calendars: Vec::new(),
             meals: Vec::new(),
             snapshot: Snapshot {

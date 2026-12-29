@@ -115,6 +115,9 @@ pub struct FeedBoardHealth {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct SkippedArticle {
     pub external_id: String,
+    /// The listing's title; empty for rows recorded before schema 50.
+    #[serde(default)]
+    pub title: String,
     pub url: String,
     pub reason: String,
     pub skipped_at: String,
