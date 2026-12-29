@@ -300,7 +300,7 @@ impl MainWindow {
         }
     }
 
-    fn refresh_after_sync(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn refresh_after_sync(&mut self, cx: &mut Context<Self>) {
         // A context refresh may have started Today's reads before the sync
         // committed. Start them again now that the accepted status is idle.
         self.refresh_today(cx);

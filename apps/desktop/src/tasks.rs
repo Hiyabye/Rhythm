@@ -9,18 +9,20 @@ use crate::{
     clock::{self, wall_time, ClockFormat, KST},
     fonts,
     icon::{icon, Name},
-    motion::{self, Enter, EnterExt as _},
+    motion::{self, Enter, EnterExt as _, HoverOpacityExt as _},
     nav::Link,
     preview::{Preview, Subject},
     reader::archive_error,
     settings::widgets::disclosure,
-    sidebar::link_target,
-    states::{empty_state, error_line, footnote, loading_status, section_heading},
+    sidebar::{self, link_target},
+    states::{empty_state, error_line, loading_status, section_heading},
     theme::{self, radius, Palette},
 };
 use gpui_kit::{
+    base::Disableable as _,
     component::{
         button::{Button, ButtonVariants as _},
+        spinner::Spinner,
         Sizable as _, StyledExt as _,
     },
     prelude::FluentBuilder as _,
@@ -28,24 +30,31 @@ use gpui_kit::{
 };
 use jiff::{SignedDuration, Timestamp};
 use rhythm_core::{
-    archive::model::SourceInfo,
+    archive::{
+        catalog::CYBERCAMPUS_SOURCE_ID,
+        model::{SourceInfo, SyncMode},
+    },
     storage::cybercampus::{kst_instant, CybercampusTask},
 };
 use std::{sync::Arc, time::Duration};
 
 /// The explanation behind the page title's ⓘ (DESIGN.md's Title-Only Rule).
-pub(crate) const HINT: &str =
-    "제출은 사이버캠퍼스에서 해 주세요. 지금 받기를 누르면 최신 상태로 바뀝니다.";
-/// The page's one visible line: what it lists can be out of date.
-const STALE: &str = "사이버캠퍼스에서 마지막으로 받은 과제입니다.";
+pub(crate) const HINT: &str = "제출은 사이버캠퍼스에서 해 주세요.";
 const OPEN: &str = "남은 과제";
 const HISTORY: &str = "지난 과제";
 const DAY: SignedDuration = SignedDuration::from_hours(24);
+/// How often the page reads the job it started.
+const POLL: Duration = Duration::from_secs(1);
+/// How long a finished 지금 받기's success stays under the toolbar.
+const NOTICE_FOR: Duration = Duration::from_secs(5);
+const DONE: &str = "과제와 마감을 최신 상태로 바꿨습니다.";
 
 pub(crate) enum TasksEvent {
     Settings,
     Calendar(TodoPrefill, TaskKey),
     Link(Link),
+    /// A 지금 받기 started here ended: the window rereads its context.
+    Synced,
 }
 
 impl EventEmitter<TasksEvent> for TasksPage {}
@@ -68,6 +77,11 @@ impl From<&CybercampusTask> for TaskKey {
 }
 
 impl TaskKey {
+    /// The row's stable ID, the same as the row element's.
+    fn id(&self) -> String {
+        format!("{}-{}-{}", self.course, self.category, self.item)
+    }
+
     fn matches(&self, task: &CybercampusTask) -> bool {
         self.course == task.course_key
             && self.category == task.category
@@ -83,10 +97,18 @@ pub(crate) struct TasksPage {
     sources: Arc<[SourceInfo]>,
     target: Option<TaskKey>,
     focus_from: Option<FocusHandle>,
-    row_focus: FocusHandle,
     /// The rows' course links (by row ID), which show a hover preview.
     course_focus: a11y::Handles<SharedString>,
     highlight: Option<Task<()>>,
+    /// 지금 받기 is starting or running.
+    syncing: bool,
+    /// The running job's progress message.
+    progress: Option<SharedString>,
+    /// The last 지금 받기's success, shown for a moment.
+    notice: Option<SharedString>,
+    notice_timer: Option<Task<()>>,
+    /// The last 지금 받기's refusal or failure, kept until the next one starts.
+    sync_error: Option<SharedString>,
     clock: ClockFormat,
     now: Timestamp,
     _load: Task<()>,
@@ -112,9 +134,13 @@ impl TasksPage {
             sources: Arc::default(),
             target: None,
             focus_from: None,
-            row_focus: cx.focus_handle(),
             course_focus: a11y::Handles::default(),
             highlight: None,
+            syncing: false,
+            progress: None,
+            notice: None,
+            notice_timer: None,
+            sync_error: None,
             clock,
             now: crate::clock::utc_now(),
             _load: load,
@@ -145,6 +171,118 @@ impl TasksPage {
     pub(crate) fn tick(&mut self, cx: &mut Context<Self>) {
         self.now = crate::clock::utc_now();
         cx.notify();
+    }
+
+    /// 지금 받기: starts the existing Cybercampus job and follows it.
+    fn refresh(&mut self, cx: &mut Context<Self>) {
+        if self.syncing {
+            return;
+        }
+        self.syncing = true;
+        self.progress = None;
+        self.notice = None;
+        self.notice_timer = None;
+        self.sync_error = None;
+        cx.notify();
+        let start = cx.global::<Backend>().run(|app| async move {
+            app.archive()
+                .start(
+                    Some(vec![CYBERCAMPUS_SOURCE_ID.to_owned()]),
+                    SyncMode::Refresh,
+                )
+                .await
+        });
+        cx.spawn(async move |this, cx| {
+            let mut status = match start.await {
+                Ok(status) => status,
+                Err(error) => {
+                    let _ = this.update(cx, |this, cx| {
+                        this.syncing = false;
+                        this.sync_error = Some(archive_error(&error).into());
+                        cx.notify();
+                    });
+                    return;
+                }
+            };
+            loop {
+                let running = status.running;
+                let message: SharedString = status.message.clone().into();
+                if this
+                    .update(cx, |this, cx| {
+                        this.progress = running.then_some(message.clone());
+                        cx.notify();
+                    })
+                    .is_err()
+                {
+                    return;
+                }
+                if !running {
+                    break;
+                }
+                cx.background_executor().timer(POLL).await;
+                let Ok(read) = this.update(cx, |_, cx| {
+                    cx.global::<Backend>()
+                        .run(|app| async move { app.archive().status().await })
+                }) else {
+                    return;
+                };
+                match read.await {
+                    Ok(next) => status = next,
+                    Err(error) => {
+                        let _ = this.update(cx, |this, cx| {
+                            this.syncing = false;
+                            this.progress = None;
+                            this.sync_error = Some(archive_error(&error).into());
+                            cx.notify();
+                        });
+                        return;
+                    }
+                }
+            }
+            let read_sources = this.update(cx, |_, cx| {
+                cx.global::<Backend>()
+                    .run(|app| async move { app.archive().sources().await })
+            });
+            let Ok(read_sources) = read_sources else {
+                return;
+            };
+            let error = read_sources
+                .await
+                .ok()
+                .and_then(|sources| sources.into_iter().find(sidebar::is_cybercampus))
+                .and_then(|source| source.last_error)
+                .filter(|error| !error.is_empty());
+            let _ = this.update(cx, |this, cx| {
+                this.syncing = false;
+                this.progress = None;
+                match error {
+                    Some(error) => this.sync_error = Some(archive_error(&error).into()),
+                    None => this.show_notice(cx),
+                }
+                this.reload(cx);
+                cx.emit(TasksEvent::Synced);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn show_notice(&mut self, cx: &mut Context<Self>) {
+        self.notice = Some(DONE.into());
+        self.notice_timer = Some(cx.spawn(async |this, cx| {
+            cx.background_executor().timer(NOTICE_FOR).await;
+            let _ = this.update(cx, |this, cx| {
+                this.notice = None;
+                cx.notify();
+            });
+        }));
+    }
+
+    /// The Cybercampus source whose check the toolbar reports.
+    fn cybercampus(&self) -> Option<&SourceInfo> {
+        self.sources
+            .iter()
+            .find(|source| sidebar::is_cybercampus(source))
     }
 
     pub(crate) fn set_context(
@@ -224,6 +362,23 @@ impl TasksPage {
             "{}-{}-{}",
             task.course_key, task.category, task.item_id
         ));
+        let group: SharedString = format!("task-row-{id}").into();
+        // Not a tab stop: it only tells whether keyboard focus is in the row,
+        // which shows the todo action.
+        let focus = window
+            .use_keyed_state(
+                (ElementId::from(id.clone()), "task-row-focus"),
+                cx,
+                |_, cx| cx.focus_handle(),
+            )
+            .read(cx)
+            .clone();
+        let focused = a11y::keyboard_focus_within(
+            (ElementId::from(id.clone()), "task-row-reveal"),
+            &focus,
+            window,
+            cx,
+        );
         let course = Link::Course(meta.course.clone());
         let target = self.target.as_ref().is_some_and(|key| key.matches(task));
         let highlight = if target {
@@ -236,16 +391,44 @@ impl TasksPage {
         } else {
             None
         };
+        let action = (open && self.calendar)
+            .then(|| task_todo(task))
+            .flatten()
+            .map(|prefill| {
+                let key = TaskKey::from(task);
+                div()
+                    .flex_shrink_0()
+                    .child(
+                        Button::new(ElementId::from((
+                            ElementId::from(id.clone()),
+                            "task-calendar",
+                        )))
+                        .small()
+                        .compact()
+                        .ghost()
+                        .text_size(px(13.))
+                        .text_color(palette.accent)
+                        .label("할 일로 추가")
+                        .accessibility_label(format!("{} 할 일로 추가", task.title))
+                        .on_click(cx.listener(
+                            move |_, _: &ClickEvent, _, cx| {
+                                cx.emit(TasksEvent::Calendar(prefill.clone(), key.clone()));
+                            },
+                        )),
+                    )
+                    .hover_opacity(group.clone(), if focused { 1. } else { 0. }, 1.)
+            });
         let row = div()
             .id(id.clone())
             .test_support()
             .role(Role::ListItem)
             .aria_label(meta.name(task))
             .aria_description(meta.description())
+            .track_focus(&focus)
             .when(target, |row| {
-                row.track_focus(&self.row_focus)
-                    .focus_visible(|style| a11y::focus_ring(style, palette.accent))
+                row.focus_visible(|style| a11y::focus_ring(style, palette.accent))
             })
+            .group(group.clone())
             .v_flex()
             .items_start()
             .gap_1()
@@ -255,7 +438,14 @@ impl TasksPage {
             .border_color(palette.line)
             .rounded(radius::PANEL)
             .relative()
-            .child(motion::hover_layer("hover", palette.hover, radius::PANEL))
+            .child(
+                motion::hover_layer(
+                    ElementId::from((ElementId::from(id.clone()), "hover")),
+                    palette.hover,
+                    radius::PANEL,
+                )
+                .group(group.clone()),
+            )
             .children(highlight.map(|shown| {
                 shown
                     .fade_out(
@@ -288,93 +478,89 @@ impl TasksPage {
                                 .child(task.label.clone()),
                         )
                     })
-                    .child(div().min_w_0().child(task.title.clone())),
+                    .child(div().flex_1().min_w_0().child(task.title.clone()))
+                    // The time left sits at the title's baseline, at the
+                    // row's trailing edge.
+                    .when_some(meta.left.clone(), |title, left| {
+                        title.child(
+                            div()
+                                .flex_shrink_0()
+                                .text_size(px(12.))
+                                .text_color(remaining_color)
+                                .font_weight(fonts::weight(650))
+                                .child(left),
+                        )
+                    }),
             )
             .child(
                 div()
                     .h_flex()
                     .w_full()
-                    .flex_wrap()
                     .items_center()
-                    .min_w_0()
-                    .gap_x(px(10.))
-                    .gap_y(px(2.))
-                    .text_size(px(12.))
-                    .line_height(relative(1.5))
-                    .text_color(palette.secondary)
-                    .when_else(
-                        link_target(&course, &self.enabled, &self.sources).is_some(),
-                        |line| {
-                            let focus = self.course_focus.get(id.clone(), cx);
-                            let subject = Subject::Course {
-                                key: task.course_key.clone(),
-                                name: meta.course.clone(),
-                            };
-                            line.child(
-                                Preview::new(
-                                    "task-course-preview",
-                                    subject,
-                                    self.clock,
-                                    &focus,
-                                    Button::new("task-course")
-                                        .track_focus(&focus)
-                                        .link()
-                                        .max_w_full()
-                                        .accessibility_label(meta.course.clone())
-                                        .child(
-                                            div()
-                                                .min_w_0()
-                                                .whitespace_normal()
-                                                .text_size(px(12.))
-                                                .line_height(relative(1.5))
-                                                .child(meta.course.clone()),
+                    .gap(px(12.))
+                    .child(
+                        div()
+                            .h_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .flex_wrap()
+                            .items_center()
+                            .gap_x(px(10.))
+                            .gap_y(px(2.))
+                            .text_size(px(12.))
+                            .line_height(relative(1.5))
+                            .text_color(palette.secondary)
+                            .when_else(
+                                link_target(&course, &self.enabled, &self.sources).is_some(),
+                                |line| {
+                                    let focus = self.course_focus.get(id.clone(), cx);
+                                    let subject = Subject::Course {
+                                        key: task.course_key.clone(),
+                                        name: meta.course.clone(),
+                                    };
+                                    line.child(
+                                        Preview::new(
+                                            "task-course-preview",
+                                            subject,
+                                            self.clock,
+                                            &focus,
+                                            Button::new("task-course")
+                                                .track_focus(&focus)
+                                                .link()
+                                                .max_w_full()
+                                                .accessibility_label(meta.course.clone())
+                                                .child(
+                                                    div()
+                                                        .min_w_0()
+                                                        .whitespace_normal()
+                                                        .text_size(px(12.))
+                                                        .line_height(relative(1.5))
+                                                        .child(meta.course.clone()),
+                                                )
+                                                .on_click(cx.listener(
+                                                    move |_, _: &ClickEvent, _, cx| {
+                                                        cx.emit(TasksEvent::Link(course.clone()));
+                                                    },
+                                                )),
                                         )
-                                        .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
-                                            cx.emit(TasksEvent::Link(course.clone()));
-                                        })),
-                                )
-                                .min_w_0()
-                                .max_w_full(),
+                                        .min_w_0()
+                                        .max_w_full(),
+                                    )
+                                },
+                                |line| line.child(div().child(meta.course.clone())),
                             )
-                        },
-                        |line| line.child(div().child(meta.course.clone())),
+                            .when_some(meta.week.clone(), |line, week| {
+                                line.child(div().tabular().child(week))
+                            })
+                            .child(div().tabular().child(meta.due.clone()))
+                            .when_some(meta.late.clone(), |line, late| {
+                                line.child(div().tabular().child(late))
+                            })
+                            .when_some(meta.progress.clone(), |line, progress| {
+                                line.child(div().tabular().child(progress))
+                            }),
                     )
-                    .when_some(meta.week.clone(), |line, week| {
-                        line.child(div().tabular().child(week))
-                    })
-                    .child(div().tabular().child(meta.due.clone()))
-                    // Not tabular: Interlude's `tnum` widens the hyphen of `D-1` (#642).
-                    .when_some(meta.left.clone(), |line, left| {
-                        line.child(
-                            div()
-                                .text_color(remaining_color)
-                                .font_weight(fonts::weight(650))
-                                .child(left),
-                        )
-                    })
-                    .when_some(meta.late.clone(), |line, late| {
-                        line.child(div().tabular().child(late))
-                    })
-                    .child(div().tabular().child(meta.progress.clone())),
-            )
-            .when_some(
-                (open && self.calendar).then(|| task_todo(task)).flatten(),
-                |row, prefill| {
-                    let key = TaskKey::from(task);
-                    row.child(
-                        Button::new("task-calendar")
-                            .small()
-                            .compact()
-                            .ghost()
-                            .text_size(px(13.))
-                            .text_color(palette.accent)
-                            .label("할 일로 추가")
-                            .accessibility_label(format!("{} 할 일로 추가", task.title))
-                            .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
-                                cx.emit(TasksEvent::Calendar(prefill.clone(), key.clone()));
-                            })),
-                    )
-                },
+                    .when_some(action, |line, action| line.child(action)),
             );
         a11y::reveal(id, row)
     }
@@ -384,11 +570,83 @@ impl Render for TasksPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = theme::palette(cx);
         self.course_focus.prune(window);
-        // Every part is scrolled into view as keyboard focus reaches it.
-        let page = div()
-            .v_flex()
+        let now = self.now.to_zoned_datetime(jiff::tz::TimeZone::system());
+        let source = self.cybercampus();
+        let fetched = fetched_line(
+            source.and_then(|source| source.last_success.as_deref()),
+            &now,
+            self.clock,
+        );
+        let fetched_once = source
+            .and_then(|source| source.last_success.as_ref())
+            .is_some();
+        let toolbar = div()
+            .h_flex()
+            .w_full()
+            .items_center()
             .gap(px(12.))
-            .section("tasks-note", footnote(STALE, palette));
+            .child(
+                div().flex_1().min_w_0().child(
+                    a11y::label("tasks-fetched", fetched)
+                        .text_size(px(12.))
+                        .text_color(palette.secondary)
+                        .tabular(),
+                ),
+            )
+            .child(
+                Button::new("tasks-refresh")
+                    .outline()
+                    .small()
+                    .icon(icon(Name::Refresh).size(px(15.)))
+                    .label(if self.syncing {
+                        "받는 중…"
+                    } else {
+                        "지금 받기"
+                    })
+                    .accessibility_label("지금 받기")
+                    .loading(self.syncing)
+                    .disabled(self.syncing)
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.refresh(cx))),
+            );
+        let sync_line = if self.syncing {
+            Some(SyncLine::Progress(
+                self.progress
+                    .clone()
+                    .unwrap_or_else(|| "가져오는 중…".into()),
+            ))
+        } else if let Some(error) = self.sync_error.clone() {
+            Some(SyncLine::Error(error))
+        } else {
+            self.notice.clone().map(SyncLine::Notice)
+        };
+        let sync = motion::presence("tasks-sync-presence", sync_line, window, cx).map(|shown| {
+            let content: AnyElement = match shown.value.clone() {
+                SyncLine::Progress(message) => div()
+                    .h_flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .child(Spinner::new().xsmall())
+                    .child(
+                        a11y::status("tasks-sync-progress", message)
+                            .text_size(px(12.))
+                            .text_color(palette.secondary),
+                    )
+                    .into_any_element(),
+                SyncLine::Notice(notice) => a11y::live_status("tasks-sync-result", notice)
+                    .text_size(px(12.))
+                    .text_color(palette.secondary)
+                    .into_any_element(),
+                SyncLine::Error(error) => error_line("tasks-sync-error", error, None, palette)
+                    .py_0()
+                    .into_any_element(),
+            };
+            shown.reveal(div().v_flex().pb(px(2.)).child(content), px(0.))
+        });
+        // Every part is scrolled into view as keyboard focus reaches it.
+        let page = div().v_flex().gap(px(12.)).section(
+            "tasks-toolbar",
+            div().v_flex().gap(px(8.)).child(toolbar).children(sync),
+        );
         let tasks = match &self.result {
             None => {
                 return page.section(
@@ -404,7 +662,9 @@ impl Render for TasksPage {
                     error_line("tasks-error", error.clone(), None, palette),
                 )
             }
-            Some(Ok(tasks)) if tasks.is_empty() => return page.section("tasks-empty", empty(cx)),
+            Some(Ok(tasks)) if tasks.is_empty() => {
+                return page.section("tasks-empty", empty(fetched_once, cx))
+            }
             Some(Ok(tasks)) => tasks,
         };
         let (upcoming, rest) = split(tasks, self.now);
@@ -435,7 +695,15 @@ impl Render for TasksPage {
         };
         if let Some(from) = ready.then(|| self.focus_from.take()).flatten() {
             // The next frame can reveal the row against the full scroll range.
-            let row = self.row_focus.clone();
+            let row = self.target.as_ref().map(|key| {
+                let id = SharedString::from(key.id());
+                window
+                    .use_keyed_state((ElementId::from(id), "task-row-focus"), cx, |_, cx| {
+                        cx.focus_handle()
+                    })
+                    .read(cx)
+                    .clone()
+            });
             window.on_next_frame(move |window, cx| {
                 // A form opened from this row returns here while the
                 // calendar's own focused button is gone; focus on an element
@@ -444,8 +712,10 @@ impl Render for TasksPage {
                     || window
                         .focused(cx)
                         .is_none_or(|focused| !focused.is_rendered(window));
-                if unmoved && row.is_rendered(window) {
-                    a11y::focus(&row, window, cx);
+                if let Some(row) = row.filter(|row| row.is_rendered(window)) {
+                    if unmoved {
+                        a11y::focus(&row, window, cx);
+                    }
                 }
             });
             self.highlight = Some(cx.spawn(async |this, cx| {
@@ -460,7 +730,7 @@ impl Render for TasksPage {
         } else if !target_in_history {
             self.focus_from = None;
         }
-        let upcoming_heading = div().mt(px(14.)).child(
+        let upcoming_heading = div().mt(px(14.)).px(px(22.)).child(
             section_heading("tasks-upcoming-heading", OPEN).count(upcoming.len().to_string()),
         );
         let upcoming = if upcoming.is_empty() {
@@ -490,6 +760,7 @@ impl Render for TasksPage {
                     }),
                     cx,
                 )
+                .px(px(22.))
                 .py_2()
                 .text_size(px(13.));
                 #[cfg(test)]
@@ -510,16 +781,49 @@ impl Render for TasksPage {
     }
 }
 
-fn empty(cx: &Context<TasksPage>) -> impl IntoElement {
-    empty_state("tasks-empty", Name::Check, "아직 받은 과제가 없습니다")
-        .line("사이버캠퍼스에 로그인하고 지금 받기를 누르면 이번 학기 과제와 마감을 받습니다.")
-        .action(
+/// What grows under the toolbar for 지금 받기: progress while it runs, then
+/// its result.
+#[derive(Clone)]
+enum SyncLine {
+    Progress(SharedString),
+    Notice(SharedString),
+    Error(SharedString),
+}
+
+/// The toolbar's freshness line: the last successful fetch, in the sidebar's
+/// wording, or that none came yet.
+fn fetched_line(
+    last_success: Option<&str>,
+    now: &jiff::ZonedDateTime,
+    clock: ClockFormat,
+) -> String {
+    match last_success {
+        Some(value) => format!("마지막 확인 {}", sidebar::checked_label(value, now, clock)),
+        None => "아직 받지 않음".into(),
+    }
+}
+
+fn empty(fetched: bool, cx: &Context<TasksPage>) -> impl IntoElement {
+    let state = empty_state(
+        "tasks-empty",
+        Name::Check,
+        if fetched {
+            "이번 학기 과제가 없습니다"
+        } else {
+            "사이버캠퍼스에 연결하세요"
+        },
+    );
+    if fetched {
+        state
+    } else {
+        state.action(
             Button::new("tasks-settings")
                 .outline()
                 .label("사이버캠퍼스 설정 열기")
                 .child(icon(Name::Arrow).size(px(16.)))
                 .on_click(cx.listener(|_, _: &ClickEvent, _, cx| cx.emit(TasksEvent::Settings))),
         )
+    }
 }
 
 pub(crate) fn split(
@@ -548,7 +852,8 @@ struct Meta {
     /// Only on open rows.
     left: Option<String>,
     late: Option<String>,
-    progress: String,
+    /// Only when it says more than "not submitted" on an open row.
+    progress: Option<String>,
 }
 
 impl Meta {
@@ -572,7 +877,8 @@ impl Meta {
                 .late_due_at
                 .as_deref()
                 .map(|late| format!("지각 제출 {}까지", when(late, clock))),
-            progress: progress(task, clock),
+            progress: Some(progress(task, clock))
+                .filter(|progress| !open || !just_unsubmitted(progress)),
         }
     }
 
@@ -595,7 +901,7 @@ impl Meta {
             Some(&self.course),
             self.week.as_ref(),
             self.late.as_ref(),
-            Some(&self.progress),
+            self.progress.as_ref(),
         ]
         .into_iter()
         .flatten()
@@ -603,6 +909,12 @@ impl Meta {
         .collect::<Vec<_>>()
         .join(" · ")
     }
+}
+
+/// eClass's "not submitted" state and our fallbacks for an open row say
+/// nothing a list of open tasks does not already say.
+fn just_unsubmitted(progress: &str) -> bool {
+    matches!(progress, "미제출" | "미완료" | "제출 전")
 }
 
 fn heading(label: &str, count: usize) -> String {
@@ -660,10 +972,14 @@ pub(crate) fn progress(task: &CybercampusTask, clock: ClockFormat) -> String {
 #[cfg(test)]
 mod tests {
     use super::{
-        heading, progress, remaining, split, time_left, urgent, when, Meta, HISTORY, OPEN,
+        fetched_line, heading, just_unsubmitted, progress, remaining, split, time_left, urgent,
+        when, Meta, HISTORY, OPEN,
     };
     use crate::clock::ClockFormat::{Twelve, TwentyFour};
-    use jiff::Timestamp;
+    use jiff::{
+        tz::{Offset, TimeZone},
+        Timestamp,
+    };
     use rhythm_core::storage::cybercampus::CybercampusTask;
 
     fn utc(value: &str) -> Timestamp {
@@ -700,7 +1016,8 @@ mod tests {
             meta.name(&open),
             "과제 보고서 제출, 마감 11월 29일 (일) 오후 8:00, 8시간 남음"
         );
-        assert_eq!(meta.description(), "자료구조 · 13주차 · 제출 전");
+        // An open task's "not submitted" repeats what the list already says.
+        assert_eq!(meta.description(), "자료구조 · 13주차");
         let mut done = task("done", None);
         done.label = String::new();
         done.late_due_at = Some("2026-12-01T18:00".into());
@@ -710,6 +1027,51 @@ mod tests {
             meta.description(),
             "자료구조 · 지각 제출 12월 1일 (화) 18:00까지 · 제출 기록 없음"
         );
+    }
+
+    #[test]
+    fn open_rows_keep_only_progress_that_says_something() {
+        let now = utc("2026-11-29T03:00:00Z");
+        for hidden in ["미제출", "미완료", "제출 전"] {
+            assert!(just_unsubmitted(hidden), "{hidden}");
+            let mut partial = task("partial", Some("2026-11-29T20:00"));
+            partial.status = Some(hidden.into());
+            let meta = Meta::of(&partial, true, now, Twelve);
+            assert_eq!(meta.progress, None, "{hidden}");
+            assert!(!meta.description().contains(hidden));
+            // The same status stays in 지난 과제, where it is the outcome.
+            let meta = Meta::of(&partial, false, now, Twelve);
+            assert_eq!(meta.progress.as_deref(), Some(hidden));
+            assert!(meta.description().ends_with(hidden));
+        }
+        let mut marked = task("marked", Some("2026-11-29T20:00"));
+        marked.status = Some("채점 완료".into());
+        let meta = Meta::of(&marked, true, now, Twelve);
+        assert!(meta.description().contains("채점 완료"));
+        let mut submitted = task("submitted", Some("2026-11-29T20:00"));
+        submitted.status = Some("미제출".into());
+        submitted.submitted_at = Some("2026-11-29T01:00".into());
+        let meta = Meta::of(&submitted, true, now, Twelve);
+        assert!(meta
+            .description()
+            .contains("미제출 · 11월 29일 (일) 오전 1:00"));
+    }
+
+    #[test]
+    fn the_toolbar_names_the_last_fetch_in_the_sidebar_wording() {
+        let now = jiff::civil::date(2026, 11, 29)
+            .at(15, 0, 0, 0)
+            .to_zoned_datetime(TimeZone::fixed(Offset::constant(9)))
+            .unwrap();
+        assert_eq!(
+            fetched_line(Some("2026-11-29 03:05:00"), &now, Twelve),
+            "마지막 확인 오늘 오후 12:05"
+        );
+        assert_eq!(
+            fetched_line(Some("2026-11-28T23:30:00+09:00"), &now, TwentyFour),
+            "마지막 확인 11월 28일"
+        );
+        assert_eq!(fetched_line(None, &now, Twelve), "아직 받지 않음");
     }
 
     #[test]

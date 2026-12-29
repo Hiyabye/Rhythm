@@ -302,17 +302,20 @@ async fn the_empty_tasks_page_opens_the_cybercampus_pane(cx: &mut TestAppContext
         .await;
     harness.settle_motion(cx);
     harness.read(cx, |window, cx| {
-        // The page's explanation is the title's ⓘ; only that the list is
-        // the last one fetched stays in view.
+        // Never fetched: the page asks to connect, its toolbar names the
+        // empty freshness, and the explanation is the title's ⓘ.
+        assert_eq!(
+            window.find("tasks-empty-title").label(),
+            Some("사이버캠퍼스에 연결하세요")
+        );
+        assert_eq!(window.find("tasks-fetched").value(), Some("아직 받지 않음"));
+        let refresh = window.find("tasks-refresh");
+        assert_eq!(refresh.role(), Some(Role::Button));
+        assert_eq!(refresh.label(), Some("지금 받기"));
+        assert_ne!(refresh.disabled(), Some(true));
         assert_eq!(
             window.find_by_label("과제·마감 설명").role(),
             Some(Role::Button)
-        );
-        assert_eq!(
-            window
-                .find("사이버캠퍼스에서 마지막으로 받은 과제입니다.")
-                .role(),
-            Some(Role::Label)
         );
         assert!(window
             .try_find("제출은 사이버캠퍼스에서 해 주세요.")
