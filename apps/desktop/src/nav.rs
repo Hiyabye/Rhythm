@@ -28,6 +28,7 @@ pub(crate) enum Pane {
     Boards,
     Cybercampus,
     Mail,
+    Studium,
     Personalization,
     Ai,
     Notifications,
@@ -97,12 +98,13 @@ pub(crate) fn place(page: Page) -> Place {
     }
 }
 
-pub(crate) const SETTINGS_PANES: [Item<Pane>; 10] = [
+pub(crate) const SETTINGS_PANES: [Item<Pane>; 11] = [
     item(Pane::Extensions, "확장 기능", None),
     item(Pane::General, "일반", None),
     item(Pane::Boards, "게시판", Some("sogang_notices")),
     item(Pane::Cybercampus, "사이버캠퍼스", Some("cybercampus")),
     item(Pane::Mail, "메일", Some("email")),
+    item(Pane::Studium, "열람실", Some("studium")),
     item(Pane::Personalization, "관심사", Some("recommendations")),
     item(Pane::Ai, "AI 분류", Some("ai")),
     item(Pane::Notifications, "알림·백그라운드", Some("proactive")),
@@ -389,7 +391,7 @@ mod tests {
             ("calendar", &[Page::Calendar], &[]),
             ("ai", &[Page::Opportunities], &[Pane::Ai]),
             ("proactive", &[], &[Pane::Notifications]),
-            ("studium", &[Page::Studium], &[]),
+            ("studium", &[Page::Studium], &[Pane::Studium]),
             ("meals", &[Page::Meals], &[]),
             // Answers `rhythm cli`; its pane shows the command.
             ("cli", &[], &[Pane::Agent]),

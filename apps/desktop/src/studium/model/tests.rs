@@ -84,42 +84,10 @@ fn favorites_allow_commas_and_whitespace_and_sort_seat_numbers() {
             Err("1부터 30 사이의 좌석 번호를 쉼표나 공백으로 구분해 입력해 주세요.".into())
         );
     }
-    assert!(!favorites_dirty(&parse_favorites("30, 1", 30), &[1, 30]));
-    assert!(favorites_dirty(&parse_favorites("", 30), &[1, 30]));
-    assert!(favorites_dirty(&parse_favorites("31", 30), &[1, 30]));
-}
-
-#[test]
-fn target_and_interval_drafts_validate_against_the_saved_snapshot() {
-    let value = snapshot();
-    let mut drafts = Drafts::default();
-    drafts.apply(
-        None,
-        &value,
-        Reset {
-            targets: true,
-            ..Reset::default()
-        },
-    );
-    assert!(!drafts.targets_dirty(&value));
-    drafts.targets.reverse();
-    assert!(!drafts.targets_dirty(&value));
-    drafts.targets[0] = "1".into();
-    assert!(drafts.targets_dirty(&value));
-    drafts.targets.clear();
-    assert!(drafts.targets_dirty(&value));
-    assert!(drafts.targets.is_empty());
-    assert!(!drafts.interval_dirty(&value));
-    for invalid in ["", "1", "61", "2.5", "Infinity"] {
-        drafts.interval = invalid.into();
-        assert!(drafts.interval_dirty(&value));
-        assert_eq!(drafts.interval_value(), None);
-    }
-    for (valid, minutes) in [("2", 2), ("60", 60), ("5.0", 5), ("1e1", 10)] {
-        drafts.interval = valid.into();
-        assert_eq!(drafts.interval_value(), Some(minutes));
-        assert_eq!(drafts.interval_dirty(&value), minutes != 5);
-    }
+    assert_eq!(toggled_seat(&[1, 30], 1), (vec![30], false));
+    assert_eq!(toggled_seat(&[2, 30], 7), (vec![2, 7, 30], true));
+    assert_eq!(toggled_seat(&[], 7), (vec![7], true));
+    assert_eq!(toggled_seat(&[7], 7), (vec![], false));
 }
 
 #[test]
@@ -155,82 +123,6 @@ fn search_and_alert_rules_require_valid_seat_numbers_or_thresholds() {
 }
 
 #[test]
-fn drafts_only_reset_for_the_matching_save_room_change_or_reload() {
-    let mut value = snapshot();
-    let first = Reset {
-        targets: true,
-        interval: true,
-        ..Reset::default()
-    };
-    let mut drafts = Drafts::default();
-    drafts.apply(None, &value, first);
-    assert_eq!(drafts.favorites, "2");
-    drafts.targets.pop();
-    drafts.interval = "20".into();
-    drafts.interval_editing = true;
-    drafts.favorites = "3".into();
-    drafts.favorites_editing = true;
-    drafts.search = "7".into();
-    drafts.alert.enabled = true;
-    drafts.alert.editing = true;
-
-    value.automatic.interval_minutes = 6;
-    value.favorites.insert("5".into(), vec![8]);
-    drafts.apply(Some("5"), &value, Reset::default());
-    assert_eq!(drafts.targets, ["5"]);
-    assert_eq!(drafts.interval, "20");
-    assert_eq!(drafts.favorites, "3");
-    assert_eq!(drafts.search, "7");
-    assert!(drafts.alert.enabled);
-
-    drafts.apply(
-        Some("5"),
-        &value,
-        Reset {
-            favorites: true,
-            ..Reset::default()
-        },
-    );
-    assert_eq!(drafts.favorites, "8");
-    assert!(!drafts.favorites_editing);
-    assert_eq!(drafts.search, "7");
-    assert!(drafts.alert.editing);
-    assert_eq!(drafts.interval, "20");
-
-    value.preferences.view_room = "19".into();
-    drafts.apply(Some("5"), &value, Reset::default());
-    assert_eq!(drafts.targets, ["5"]);
-    assert_eq!(drafts.interval, "20");
-    assert_eq!(drafts.favorites, "19");
-    assert_eq!(drafts.search, "");
-    assert!(!drafts.alert.editing);
-    assert!(drafts.alert.enabled);
-    assert_eq!(drafts.alert.minimum, "4");
-
-    drafts.favorites = "21".into();
-    drafts.favorites_editing = true;
-    drafts.search = "21".into();
-    drafts.alert.enabled = false;
-    drafts.alert.editing = true;
-    drafts.apply(
-        Some("19"),
-        &value,
-        Reset {
-            favorites: true,
-            alert: true,
-            search: true,
-            ..first
-        },
-    );
-    assert_eq!(drafts.targets, ["5", "19"]);
-    assert_eq!(drafts.interval, "6");
-    assert!(!drafts.interval_editing);
-    assert_eq!(drafts.favorites, "19");
-    assert_eq!(drafts.search, "");
-    assert!(drafts.alert.enabled);
-}
-
-#[test]
 fn automatic_and_cycle_status_follow_separate_session_and_job_states() {
     let mut value = snapshot();
     let format = ClockFormat::TwentyFour;
@@ -255,17 +147,14 @@ fn automatic_and_cycle_status_follow_separate_session_and_job_states() {
     value.automatic.next_check_at = Some(SOURCE.into());
     assert_eq!(
         automatic_status(&value, format),
-        "다음 자동 확인: 2026/1/2 21:05:03"
+        "5분마다 · 다음 확인 21:05"
     );
     assert_eq!(
         automatic_status(&value, ClockFormat::Twelve),
-        "다음 자동 확인: 2026/1/2 오후 9:05:03"
+        "5분마다 · 다음 확인 오후 9:05"
     );
     value.running = true;
-    assert_eq!(
-        automatic_status(&value, format),
-        "자동 확인이 켜져 있습니다. 진행 중인 확인이 끝나면 5분 뒤에 다음 확인을 시작합니다."
-    );
+    assert_eq!(automatic_status(&value, format), "자동 확인 중");
     assert_eq!(cycle_status(&value), "선택한 열람실을 확인하고 있습니다.");
     value.running = false;
     value.results.extend(
@@ -312,68 +201,95 @@ fn room_state_labels_keep_zero_unknown_and_failure_distinct() {
 }
 
 #[test]
-fn notification_policy_checks_extension_settings_and_then_os_permission() {
+fn notification_block_shows_only_what_blocks_delivery_and_where_to_fix_it() {
     use Authorization::*;
     assert_eq!(
-        notification_policy_status(false, Some(true), Authorized),
-        "알림·백그라운드 확장 기능이 꺼져 있어 좌석 알림을 보내지 않습니다."
+        notification_block(false, Some(true), Authorized),
+        Some((
+            "알림·백그라운드가 꺼져 있어 좌석 알림을 보내지 않습니다.",
+            Some(NotificationFix::Extensions)
+        ))
     );
-    assert_eq!(
-        notification_policy_status(true, None, Authorized),
-        "전체 알림 설정을 확인하지 못했습니다."
-    );
-    assert_eq!(
-        notification_policy_status(true, Some(false), Authorized),
-        "전체 운영체제 알림이 꺼져 있어 좌석 알림을 보내지 않습니다."
-    );
+    for enabled in [None, Some(false)] {
+        assert_eq!(
+            notification_block(true, enabled, Authorized),
+            enabled.map(|enabled| if enabled {
+                unreachable!()
+            } else {
+                (
+                    "전체 운영체제 알림이 꺼져 있어 좌석 알림을 보내지 않습니다.",
+                    Some(NotificationFix::Notifications),
+                )
+            })
+        );
+    }
+    for authorization in [Authorized, Provisional, Ephemeral] {
+        assert_eq!(notification_block(true, Some(true), authorization), None);
+    }
     for (authorization, expected) in [
-        (Authorized, "운영체제 알림 권한이 허용되어 있습니다."),
-        (Provisional, "운영체제 알림 권한이 허용되어 있습니다."),
-        (Ephemeral, "운영체제 알림 권한이 허용되어 있습니다."),
-        (Denied, "운영체제 알림 권한이 거부되어 있습니다. 알림 설정에서 허용해 주세요."),
-        (NotDetermined, "운영체제 알림 권한을 아직 허용하지 않았습니다. 알림 설정에서 직접 권한을 확인해 주세요."),
-        (Unavailable, "이 환경에서는 운영체제 알림을 사용할 수 없습니다."),
-        (Unknown, "운영체제 알림 권한을 확인할 수 없습니다."),
+        (
+            Denied,
+            Some((
+                "운영체제 알림 권한이 거부되어 있습니다.",
+                Some(NotificationFix::Notifications),
+            )),
+        ),
+        (
+            NotDetermined,
+            Some((
+                "운영체제 알림 권한을 아직 허용하지 않았습니다.",
+                Some(NotificationFix::Notifications),
+            )),
+        ),
+        (
+            Unavailable,
+            Some(("이 환경에서는 운영체제 알림을 사용할 수 없습니다.", None)),
+        ),
+        (
+            Unknown,
+            Some(("운영체제 알림 권한을 확인할 수 없습니다.", None)),
+        ),
     ] {
-        assert_eq!(notification_policy_status(true, Some(true), authorization), expected);
+        assert_eq!(
+            notification_block(true, Some(true), authorization),
+            expected,
+            "{authorization:?}"
+        );
     }
 }
 
 #[test]
-fn favorite_availability_requires_a_verified_number_list_and_labels_old_results() {
+fn favorite_availability_is_shown_only_with_favorites_and_labels_old_results() {
     let numbers = data(Some(vec![1, 2, 30]), 3);
     let count_only = data(None, 3);
-    assert_eq!(
-        favorite_availability(&[], None, now()),
-        "선호 좌석을 저장하면 확인된 빈 번호를 ★로 강조합니다."
-    );
+    assert_eq!(favorite_availability(&[], None, now()), None);
     for status in [RoomStatus::Failed, RoomStatus::NotChecked] {
         let state = room(status, None);
         assert_eq!(
-            favorite_availability(&[2], state.result.as_ref(), now()),
-            "이번 확인에서 선호 좌석의 빈자리 여부를 알지 못했습니다."
+            favorite_availability(&[2], state.result.as_ref(), now()).as_deref(),
+            Some("선호 좌석의 빈자리를 아직 확인하지 않았습니다.")
         );
     }
     assert_eq!(
-        favorite_availability(&[2], Some(&count_only), now()),
-        "번호를 확인하지 못해 선호 좌석의 빈자리 여부를 알 수 없습니다."
+        favorite_availability(&[2], Some(&count_only), now()).as_deref(),
+        Some("번호를 확인하지 못해 선호 좌석의 빈자리를 알 수 없습니다.")
     );
     assert_eq!(
-        favorite_availability(&[2, 3, 30], Some(&numbers), now()),
-        "이번 확인에서 빈 선호 좌석: 2, 30번"
+        favorite_availability(&[2, 3, 30], Some(&numbers), now()).as_deref(),
+        Some("빈 선호 좌석: 2, 30번")
     );
     assert_eq!(
-        favorite_availability(&[3], Some(&numbers), now()),
-        "이번 확인에서 빈 선호 좌석이 없습니다."
+        favorite_availability(&[3], Some(&numbers), now()).as_deref(),
+        Some("빈 선호 좌석 없음")
     );
     let later = now() + jiff::SignedDuration::from_secs(301);
     assert_eq!(
-        favorite_availability(&[2], Some(&numbers), later),
-        "이전 확인 기준 빈 선호 좌석: 2번. 현재 빈자리 여부는 확인되지 않았습니다."
+        favorite_availability(&[2], Some(&numbers), later).as_deref(),
+        Some("이전 확인 기준 빈 선호 좌석: 2번")
     );
     assert_eq!(
-        favorite_availability(&[3], Some(&numbers), later),
-        "이전 확인 기준 빈 선호 좌석: 없음. 현재 빈자리 여부는 확인되지 않았습니다."
+        favorite_availability(&[3], Some(&numbers), later).as_deref(),
+        Some("이전 확인 기준 빈 선호 좌석: 없음")
     );
 }
 
@@ -414,17 +330,6 @@ fn source_age_bounds_are_inclusive_and_use_milliseconds() {
     assert!(stale(SOURCE, now() - SignedDuration::from_millis(60_001)));
     assert!(stale("잘못된 시각", now()));
     assert_eq!(seoul_time(None, ClockFormat::Twelve), "확인할 수 없음");
-}
-
-#[test]
-fn a_map_click_adds_or_removes_a_seat_in_the_favorite_draft() {
-    assert_eq!(toggle_favorite("", 7, 30).as_deref(), Some("7"));
-    assert_eq!(toggle_favorite("30 2", 7, 30).as_deref(), Some("2, 7, 30"));
-    assert_eq!(toggle_favorite("2, 7, 30", 7, 30).as_deref(), Some("2, 30"));
-    assert_eq!(toggle_favorite("7", 7, 30).as_deref(), Some(""));
-    // A draft that does not parse is left for its own error message.
-    assert_eq!(toggle_favorite("2, 2", 7, 30), None);
-    assert_eq!(toggle_favorite("abc", 7, 30), None);
 }
 
 #[test]

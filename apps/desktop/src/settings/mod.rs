@@ -246,6 +246,7 @@ pub(crate) fn pane_icon(pane: Pane) -> Name {
         Pane::Boards => Name::Boards,
         Pane::Cybercampus => Name::Campus,
         Pane::Mail => Name::Mail,
+        Pane::Studium => Name::Seat,
         Pane::Personalization => Name::Person,
         Pane::Ai => Name::Cpu,
         Pane::Notifications => Name::Bell,
@@ -341,6 +342,9 @@ impl MainWindow {
                 .into_any_element(),
             Pane::Ai => div().children(self.ai_pane().cloned()).into_any_element(),
             Pane::Mail => div().children(self.mail_pane().cloned()).into_any_element(),
+            Pane::Studium => div()
+                .children(self.studium_settings_pane().cloned())
+                .into_any_element(),
             Pane::Data => self.data(window, cx).into_any_element(),
             Pane::Boards | Pane::Cybercampus => div()
                 .v_flex()
@@ -779,6 +783,7 @@ mod tests {
         assert_eq!(pane(extensions::NOTICES), Some(Pane::Boards));
         assert_eq!(pane(extensions::CYBERCAMPUS), Some(Pane::Cybercampus));
         assert_eq!(pane(extensions::EMAIL), Some(Pane::Mail));
+        assert_eq!(pane(extensions::STUDIUM), Some(Pane::Studium));
         assert_eq!(
             pane(extensions::RECOMMENDATIONS),
             Some(Pane::Personalization)
@@ -834,6 +839,7 @@ mod tests {
     fn panes_carry_their_icons() {
         assert_eq!(pane_icon(Pane::General), Name::Sliders);
         assert_eq!(pane_icon(Pane::Cybercampus), Name::Campus);
+        assert_eq!(pane_icon(Pane::Studium), Name::Seat);
         assert_eq!(pane_icon(Pane::Personalization), Name::Person);
         assert_eq!(pane_icon(Pane::Ai), Name::Cpu);
         assert_eq!(pane_icon(Pane::Data), Name::Database);

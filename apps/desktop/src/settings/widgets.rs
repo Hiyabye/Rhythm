@@ -564,6 +564,14 @@ impl<T: Copy> Choice<T> {
             })
             .collect()
     }
+
+    /// One choice with a title built at runtime (an older saved value).
+    pub(crate) fn owned(value: T, title: impl Into<SharedString>) -> Self {
+        Self {
+            value,
+            title: title.into(),
+        }
+    }
 }
 
 impl<T: Clone + PartialEq> SearchableListItem for Choice<T> {

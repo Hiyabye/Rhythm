@@ -61,6 +61,8 @@ const ORDER: &[&str] = &[
     "settings-cybercampus-tall",
     "settings-mail",
     "settings-mail-tall",
+    "settings-studium",
+    "settings-studium-tall",
     "settings-personalization",
     "settings-personalization-tall",
     "settings-ai",
@@ -135,12 +137,13 @@ const ACADEMIC_BOARD: &str = "sogang-academic";
 const DEADLINE_DAY: jiff::civil::Date = jiff::civil::date(2026, 10, 6);
 const TODO: &str = "졸업프로젝트 팀 회의";
 
-const PANES: [(Pane, &str); 10] = [
+const PANES: [(Pane, &str); 11] = [
     (Pane::Extensions, "extensions"),
     (Pane::General, "general"),
     (Pane::Boards, "boards"),
     (Pane::Cybercampus, "cybercampus"),
     (Pane::Mail, "mail"),
+    (Pane::Studium, "studium"),
     (Pane::Personalization, "personalization"),
     (Pane::Ai, "ai"),
     (Pane::Notifications, "notifications"),

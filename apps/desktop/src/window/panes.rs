@@ -2,6 +2,7 @@
 //! save notices.
 
 use super::MainWindow;
+use crate::studium::settings::{PaneEvent as StudiumSettingsEvent, StudiumSettingsPane};
 use crate::{
     nav::{Page, Pane, Route},
     settings::{
@@ -161,6 +162,47 @@ impl MainWindow {
 
     pub(crate) fn mail_pane(&self) -> Option<&Entity<MailPane>> {
         self.mail_pane.as_ref().map(|(pane, _)| pane)
+    }
+
+    /// Makes 설정 › 열람실 when its pane opens, drops it when it closes, and
+    /// hands it the clock and the 알림·백그라운드 switch.
+    pub(super) fn sync_studium_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let open = self.page == Page::Settings(Pane::Studium)
+            && self.reader.is_none()
+            && self.snapshot.is_some();
+        if !open {
+            self.studium_settings = None;
+            return;
+        }
+        let clock = self.clock();
+        let proactive = self.enabled().contains(&extensions::PROACTIVE);
+        if self.studium_settings.is_none() {
+            let pane = cx.new(|cx| StudiumSettingsPane::new(clock, proactive, window, cx));
+            let subscription = cx.subscribe(&pane, |this, _, event, cx| {
+                this.studium_settings_event(event, cx)
+            });
+            self.studium_settings = Some((pane, subscription));
+        }
+        if let Some((pane, _)) = &self.studium_settings {
+            pane.update(cx, |pane, cx| pane.set_context(clock, proactive, cx));
+        }
+    }
+
+    pub(crate) fn studium_settings_pane(&self) -> Option<&Entity<StudiumSettingsPane>> {
+        self.studium_settings.as_ref().map(|(pane, _)| pane)
+    }
+
+    fn studium_settings_event(&mut self, event: &StudiumSettingsEvent, cx: &mut Context<Self>) {
+        match event {
+            StudiumSettingsEvent::Notice(notice) => {
+                if self.shows_notice_of(Page::Settings(Pane::Studium)) {
+                    self.set_notice(Some(SharedString::from(*notice)));
+                }
+            }
+            StudiumSettingsEvent::Open(pane) => self.open_settings(*pane, cx),
+            StudiumSettingsEvent::Activation(activation) => self.follow_activation(activation, cx),
+        }
+        cx.notify();
     }
 
     /// Builds the 게시판 or 사이버캠퍼스 pane and reads its boards on open,

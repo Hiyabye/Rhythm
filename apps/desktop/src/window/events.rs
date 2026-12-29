@@ -5,6 +5,7 @@ use super::{open::MainWindowRef, set_update_announcement, updater_configured, Ma
 use crate::{
     a11y,
     backend::Backend,
+    nav::Pane,
     nav::{self, Arrival, Page, Replay, Route, RoutedClicks},
     studium::StudiumPage,
     theme,
@@ -89,6 +90,26 @@ pub(crate) fn refresh_studium(cx: &mut App) {
     if let Some(page) = visible_studium(cx) {
         page.update(cx, |page, cx| page.request_changed_state(cx));
     }
+    let Some(main) = cx
+        .try_global::<MainWindowRef>()
+        .and_then(|main| main.view.upgrade())
+    else {
+        return;
+    };
+    let target = {
+        let pane = main.read(cx);
+        if pane.page == Page::Settings(Pane::Studium)
+            && pane.setup.is_none()
+            && pane.reader.is_none()
+        {
+            pane.studium_settings.as_ref().map(|(pane, _)| pane.clone())
+        } else {
+            None
+        }
+    };
+    if let Some(pane) = target {
+        pane.update(cx, |pane, cx| pane.request_changed_state(cx));
+    }
 }
 
 pub(crate) fn studium_updates_closed(cx: &mut App) {
@@ -103,7 +124,7 @@ fn visible_studium(cx: &App) -> Option<Entity<StudiumPage>> {
     if main.page != Page::Studium || main.setup.is_some() || main.reader.is_some() {
         return None;
     }
-    main.studium.as_ref().map(|(page, _)| page.clone())
+    main.studium.clone()
 }
 
 impl MainWindow {
@@ -151,7 +172,7 @@ impl MainWindow {
                 }
             } else if matches!(&route, Route::Room(_)) {
                 if self.page == Page::Studium && self.reader.is_none() {
-                    if let Some((studium, _)) = &self.studium {
+                    if let Some(studium) = &self.studium {
                         // The click already persisted the room, even for a repeated click.
                         studium.update(cx, |studium, cx| studium.reload_for_alert(cx));
                     }

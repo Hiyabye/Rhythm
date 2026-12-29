@@ -2,7 +2,7 @@
 
 use super::{
     model::stale,
-    view::{actions, button, heading, help, status, validation, warning},
+    view::{actions, button, heading, help, validation},
 };
 use crate::a11y::{Press as _, RevealExt as _};
 use crate::theme::text::Tabular as _;
@@ -10,7 +10,7 @@ use crate::{
     a11y, fonts,
     theme::{self, radius},
 };
-use gpui_kit::{base::Disableable as _, component::StyledExt as _, prelude::FluentBuilder as _, *};
+use gpui_kit::{base::Disableable as _, component::StyledExt as _, *};
 use jiff::Timestamp;
 use rhythm_core::studium::model::{RoomState, SeatData, SeatLayout, SeatPoint};
 use std::{cell::Cell, collections::HashSet, rc::Rc};
@@ -22,10 +22,12 @@ const MIN_ZOOM: u16 = 50;
 const MAX_ZOOM: u16 = 200;
 const ZOOM_STEP: u16 = 25;
 const DEFAULT_ZOOM: u16 = 100;
+/// The map viewport's height (`max_h(px(420.))`).
+const MAP_HEIGHT: f32 = 420.;
+/// The room card's horizontal padding (16 px each side) and border.
+const CARD_INSET: f32 = 34.;
 
-const MAP_HELP: &str = "번호의 상대 위치만 보여 줍니다. 실제 좌석 크기나 모양, 벽, 문은 나타내지 않습니다. 번호 목록도 함께 볼 수 있습니다.";
-const SCROLL_HELP: &str =
-    "배치도를 선택하고 방향키나 스크롤로 이동합니다. 좌석을 누르면 선호 좌석 번호에 넣거나 뺍니다. 확대, 이동, 검색은 새로 확인하지 않습니다.";
+const MAP_HELP: &str = "번호의 상대 위치만 보여 줍니다. 좌석을 누르면 선호 좌석에 넣거나 뺍니다.";
 /// How far from a seat's marker-and-number centre a click still picks it,
 /// in source pixels.
 const HIT_RADIUS: f32 = 16.;
@@ -113,6 +115,63 @@ fn seat_at(layout: &SeatLayout, zoom: Zoom, local: Point<Pixels>) -> Option<u32>
 
 fn source_px(value: u32) -> f32 {
     value as f32 / 1000.
+}
+
+/// The default zoom that fits the whole room in the viewport, clamped to
+/// 50–100% so tiny rooms never grow past their source size.
+fn fit_zoom(layout: &SeatLayout, available_width: f32, available_height: f32) -> Zoom {
+    let width = source_px(layout.width) + 2. * PADDING;
+    let height = source_px(layout.height) + 2. * PADDING;
+    let fit = (available_width / width)
+        .min(available_height / height)
+        .min(1.);
+    Zoom(((fit * 100.).floor() as u16).clamp(MIN_ZOOM, DEFAULT_ZOOM))
+}
+
+/// The map viewport's width on the 열람실 page for the window's viewport
+/// width: the single page column (at most `CONTENT_MAX`), minus the room
+/// card's padding and hairline border.
+fn map_width(viewport: Pixels) -> f32 {
+    use crate::theme::spacing;
+    let (sidebar, content_x) = if viewport <= spacing::NARROW_WIDTH {
+        (spacing::SIDEBAR_ICON, spacing::CONTENT_X_NARROW)
+    } else if viewport <= spacing::COMPACT_WIDTH {
+        (spacing::SIDEBAR_COMPACT, spacing::CONTENT_X_COMPACT)
+    } else {
+        (spacing::SIDEBAR, spacing::CONTENT_X)
+    };
+    let content = (viewport - sidebar - content_x * 2.).min(spacing::CONTENT_MAX);
+    f32::from((content - px(CARD_INSET)).max(px(120.)))
+}
+
+/// The scroll that brings the first free seat (the lowest numbered one)
+/// into the middle of the viewport, clamped to the canvas.
+fn first_free_scroll(
+    layout: &SeatLayout,
+    available: &HashSet<u32>,
+    zoom: Zoom,
+    viewport_width: f32,
+    viewport_height: f32,
+) -> Point<Pixels> {
+    let Some(seat) = layout
+        .points
+        .iter()
+        .filter(|seat| available.contains(&seat.number))
+        .min_by_key(|seat| seat.number)
+    else {
+        return point(px(0.), px(0.));
+    };
+    let positions = zoom.positions(seat);
+    let center = point(
+        (positions.marker.x + positions.number.x) / 2.,
+        (positions.marker.y + positions.number.y) / 2.,
+    );
+    let canvas = zoom.size(layout);
+    let max_x = (canvas.width - px(viewport_width)).max(px(0.));
+    let max_y = (canvas.height - px(viewport_height)).max(px(0.));
+    let x = (center.x - px(viewport_width) / 2.).clamp(px(0.), max_x);
+    let y = (center.y - px(viewport_height) / 2.).clamp(px(0.), max_y);
+    point(-x, -y)
 }
 
 #[derive(Debug, PartialEq)]
@@ -250,6 +309,8 @@ pub(super) struct SeatMap {
     search: Option<u32>,
     stale: bool,
     drawing: Option<Rc<Drawing>>,
+    /// The next open or reset picks the fit zoom and the first free seat.
+    needs_fit: bool,
     scroll: ScrollHandle,
     pub(super) room_heading: FocusHandle,
     toggle_focus: FocusHandle,
@@ -282,6 +343,7 @@ impl SeatMap {
             search: None,
             stale: false,
             drawing: None,
+            needs_fit: false,
             scroll: ScrollHandle::new(),
             room_heading: cx.focus_handle(),
             toggle_focus: cx.focus_handle(),
@@ -433,7 +495,9 @@ impl Render for SeatMap {
                         .disabled(issue.is_some())
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.view.open = !this.view.open;
-                            if !this.view.open {
+                            if this.view.open {
+                                this.needs_fit = true;
+                            } else {
                                 this.scroll = ScrollHandle::new();
                             }
                             cx.notify();
@@ -454,8 +518,22 @@ impl Render for SeatMap {
             .layout
             .as_ref()
             .expect("open maps have a validated layout");
+        if self.needs_fit {
+            let width = map_width(window.viewport_size().width);
+            let zoom = fit_zoom(layout, width, MAP_HEIGHT);
+            self.view.zoom = zoom;
+            self.scroll = ScrollHandle::new();
+            let offset = first_free_scroll(layout, &observation.available, zoom, width, MAP_HEIGHT);
+            self.scroll.set_offset(offset);
+            self.needs_fit = false;
+        }
         let zoom = self.view.zoom;
-        let colors = [palette.accent, palette.secondary, palette.text];
+        let colors = [
+            palette.accent,
+            palette.secondary,
+            palette.text,
+            palette.muted,
+        ];
         if self
             .drawing
             .as_ref()
@@ -489,18 +567,6 @@ impl Render for SeatMap {
                 .track_focus(&self.content_focus)
                 .v_flex()
                 .gap(px(10.))
-                .child(
-                    status("studium-map-summary", summary.clone(), &palette)
-                        .text_color(palette.text),
-                )
-                .when(self.stale, |content| {
-                    content.child(warning(
-                        "studium-map-stale",
-                        "이전 확인의 위치와 상태입니다. 현재 빈자리 여부는 확인되지 않았습니다.",
-                        &palette,
-                    ))
-                })
-                .child(help(MAP_HELP, &palette))
                 .child(
                     actions()
                         .id("studium-map-legend")
@@ -573,7 +639,7 @@ impl Render for SeatMap {
                                 .track_focus(&self.reset_focus)
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.view.zoom = Zoom::default();
-                                    this.scroll = ScrollHandle::new();
+                                    this.needs_fit = true;
                                     cx.notify();
                                 })),
                         ),
@@ -621,7 +687,7 @@ impl Render for SeatMap {
                             .h(size.height),
                         ),
                 )
-                .child(help(SCROLL_HELP, &palette)),
+                .child(help(MAP_HELP, &palette)),
         );
         map
     }
@@ -631,7 +697,7 @@ impl Render for SeatMap {
 /// positions are shared across wheel frames and only visible seats are painted.
 struct Drawing {
     zoom: Zoom,
-    colors: [Rgba; 3],
+    colors: [Rgba; 4],
     empty: ShapedLine,
     occupied: ShapedLine,
     favorite: ShapedLine,
@@ -652,10 +718,10 @@ impl Drawing {
         preferred: &HashSet<u32>,
         search: Option<u32>,
         zoom: Zoom,
-        colors: [Rgba; 3],
+        colors: [Rgba; 4],
         window: &Window,
     ) -> Self {
-        let [accent, secondary, text] = colors;
+        let [accent, secondary, text, muted] = colors;
         let shape =
             |value: SharedString, font_size, weight, color: Rgba, number, underline: bool| {
                 let mut font = font(fonts::FAMILY);
@@ -703,7 +769,9 @@ impl Drawing {
             colors,
             seats,
             empty: shape("○".into(), 16., 650, accent, false, false),
-            occupied: shape("×".into(), 16., 650, secondary, false, false),
+            // Smaller and lighter than the free-seat ring so an occupied
+            // seat's number stays legible under it.
+            occupied: shape("×".into(), 11., 500, muted, false, false),
             favorite: shape("★".into(), 9., 400, text, false, false),
         }
     }
