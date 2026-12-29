@@ -51,6 +51,98 @@ pub(crate) fn listed(account: &MailAccount) -> Vec<&MailFolder> {
     folders
 }
 
+/// The unread count the folder's row shows: the server's number, except
+/// for 보낸편지함, where a message the person sent being unread means
+/// nothing to them.
+pub(crate) fn shown_unread(folder: &MailFolder) -> u32 {
+    if folder.role == Some(Role::Sent) {
+        0
+    } else {
+        folder.unread
+    }
+}
+
+/// Where a search result lives, for the row's meta line: its folder and,
+/// with two or more accounts, the account's service before it
+/// (`Gmail · 보낸편지함`). `None` when the folder is no longer listed.
+pub(crate) fn search_meta(accounts: &[MailAccount], item: &MailMessageItem) -> Option<String> {
+    let account = accounts
+        .iter()
+        .find(|account| account.id == item.account_id)?;
+    let folder = account
+        .folders
+        .iter()
+        .find(|folder| folder.id == item.folder_id)?;
+    let name = folder_name(folder);
+    Some(if accounts.len() > 1 {
+        format!("{} · {name}", service(&account.preset))
+    } else {
+        name
+    })
+}
+
+/// How many recipients a collapsed 받는 사람 line shows.
+pub(crate) const RECIPIENTS_SHOWN: usize = 3;
+
+/// The recipients of a stored `to` list (`Name <address>` joined by ", ").
+/// A comma inside a quoted name or angle brackets does not separate two,
+/// and neither does one before the current entry has any address: an
+/// unquoted `Doe, John <j@x>` is one recipient, as is a quoted name alone
+/// (`"Doe, John", jane@x` is two).
+pub(crate) fn recipients(to: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    let mut start = 0;
+    let mut quoted = false;
+    let mut angle = false;
+    let mut escaped = false;
+    for (index, ch) in to.char_indices() {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        match ch {
+            '\\' if quoted => escaped = true,
+            '"' => quoted = !quoted,
+            '<' if !quoted => angle = true,
+            '>' if !quoted => angle = false,
+            ',' if !quoted && !angle => {
+                let current = to[start..index].trim();
+                let closed_quote =
+                    current.len() >= 2 && current.starts_with('"') && current.ends_with('"');
+                if current.is_empty()
+                    || current.contains('<')
+                    || current.contains('@')
+                    || closed_quote
+                {
+                    if !current.is_empty() {
+                        out.push(current);
+                    }
+                    start = index + 1;
+                }
+            }
+            _ => {}
+        }
+    }
+    let last = to[start..].trim();
+    if !last.is_empty() {
+        out.push(last);
+    }
+    out
+}
+
+/// The 받는 사람 value when `expanded` is false: the first
+/// [`RECIPIENTS_SHOWN`] recipients and how many were left out.
+pub(crate) fn recipient_preview(to: &str, expanded: bool) -> (String, usize) {
+    let all = recipients(to);
+    if expanded || all.len() <= RECIPIENTS_SHOWN {
+        return (all.join(", "), 0);
+    }
+    (
+        all[..RECIPIENTS_SHOWN].join(", "),
+        all.len() - RECIPIENTS_SHOWN,
+    )
+}
+
 /// The folder a page opens on: the first account's inbox, else its first
 /// listed folder.
 pub(crate) fn first_folder(accounts: &[MailAccount]) -> Option<i64> {
@@ -171,12 +263,18 @@ pub(crate) fn row_label(item: &MailMessageItem) -> String {
     format!("{} {state}", subject(item))
 }
 
-/// A row's description: sender, date and the marks the row shows.
-pub(crate) fn row_description(item: &MailMessageItem, clock: ClockFormat) -> String {
-    let mut parts = vec![
-        sender(&item.from).to_owned(),
-        list_date(&item.received_at, clock),
-    ];
+/// A row's description: sender, the search result's folder when there is
+/// one, date and the marks the row shows.
+pub(crate) fn row_description(
+    item: &MailMessageItem,
+    clock: ClockFormat,
+    search_meta: Option<&str>,
+) -> String {
+    let mut parts = vec![sender(&item.from).to_owned()];
+    if let Some(meta) = search_meta {
+        parts.push(meta.to_owned());
+    }
+    parts.push(list_date(&item.received_at, clock));
     if item.has_attachments {
         parts.push("첨부 파일 있음".into());
     }
@@ -393,6 +491,121 @@ mod tests {
         assert_eq!(sender("<a@b.kr>"), "a@b.kr");
         assert_eq!(sender("a@b.kr"), "a@b.kr");
         assert_eq!(sender(" "), NO_SENDER);
+    }
+
+    fn account(id: i64, preset: &str, folders: Vec<MailFolder>) -> MailAccount {
+        MailAccount {
+            id,
+            preset: preset.into(),
+            address: format!("{id}@example.com"),
+            created_at: String::new(),
+            checked_at: None,
+            synced_at: None,
+            last_error: None,
+            folders,
+        }
+    }
+
+    fn item(account_id: i64, folder_id: i64) -> MailMessageItem {
+        MailMessageItem {
+            id: 1,
+            account_id,
+            folder_id,
+            subject: "제목".into(),
+            from: "보낸 사람 <a@b.kr>".into(),
+            sent_at: None,
+            received_at: "2026-12-14T00:30:00Z".into(),
+            seen: false,
+            flagged: false,
+            too_large: false,
+            has_attachments: false,
+            snippet: String::new(),
+        }
+    }
+
+    #[test]
+    fn the_sent_folder_hides_its_unread_count() {
+        let mut sent = folder(Some(Role::Sent), "Sent", true);
+        sent.unread = 2;
+        assert_eq!(shown_unread(&sent), 0);
+        let mut inbox = folder(Some(Role::Inbox), "INBOX", true);
+        inbox.unread = 3;
+        assert_eq!(shown_unread(&inbox), 3);
+        let mut other = folder(None, "수업", true);
+        other.unread = 1;
+        assert_eq!(shown_unread(&other), 1);
+    }
+
+    #[test]
+    fn a_search_result_shows_its_folder_and_service_only_with_several_accounts() {
+        let mut naver_inbox = folder(Some(Role::Inbox), "INBOX", true);
+        naver_inbox.id = 10;
+        let mut naver_sent = folder(Some(Role::Sent), "Sent", true);
+        naver_sent.id = 11;
+        let mut gmail_inbox = folder(Some(Role::Inbox), "INBOX", true);
+        gmail_inbox.id = 20;
+        let naver = account(1, "naver", vec![naver_inbox.clone(), naver_sent]);
+        let gmail = account(2, "gmail", vec![gmail_inbox]);
+        // One account: the folder alone.
+        assert_eq!(
+            search_meta(std::slice::from_ref(&naver), &item(1, 10)).as_deref(),
+            Some("받은편지함")
+        );
+        // Several: the service before the folder, so two INBOX rows differ.
+        let both = [naver, gmail];
+        assert_eq!(
+            search_meta(&both, &item(1, 10)).as_deref(),
+            Some("네이버 메일 · 받은편지함")
+        );
+        assert_eq!(
+            search_meta(&both, &item(2, 20)).as_deref(),
+            Some("Gmail · 받은편지함")
+        );
+        // A message whose folder is gone has no meta to show.
+        assert_eq!(search_meta(&both, &item(1, 99)), None);
+    }
+
+    #[test]
+    fn recipients_split_on_commas_outside_names_and_addresses() {
+        assert_eq!(
+            recipients("me@sogang.ac.kr, Lee <lee@sogang.ac.kr>"),
+            ["me@sogang.ac.kr", "Lee <lee@sogang.ac.kr>"]
+        );
+        assert_eq!(
+            recipients("\"Doe, John\" <john@example.com>, Jane <jane@example.com>"),
+            [
+                "\"Doe, John\" <john@example.com>",
+                "Jane <jane@example.com>"
+            ]
+        );
+        // Mail stored before names with commas were quoted.
+        assert_eq!(
+            recipients("Doe, John <john@example.com>, Jane <jane@example.com>"),
+            ["Doe, John <john@example.com>", "Jane <jane@example.com>"]
+        );
+        // A quoted name alone is a whole entry.
+        assert_eq!(
+            recipients("\"Doe, John\", jane@example.com"),
+            ["\"Doe, John\"", "jane@example.com"]
+        );
+        assert_eq!(recipients(" a@b.kr ,  c@d.kr ,"), ["a@b.kr", "c@d.kr"]);
+        assert_eq!(
+            recipients(" \"A \\\"B\\\", C\" <c@x.kr>, d@x.kr"),
+            vec!["\"A \\\"B\\\", C\" <c@x.kr>", "d@x.kr"]
+        );
+        assert!(recipients("  ").is_empty());
+    }
+
+    #[test]
+    fn a_long_recipient_list_shows_three_and_counts_the_rest() {
+        let to = "A <a@x.kr>, B <b@x.kr>, C <c@x.kr>, D <d@x.kr>, E <e@x.kr>";
+        assert_eq!(
+            recipient_preview(to, false),
+            ("A <a@x.kr>, B <b@x.kr>, C <c@x.kr>".into(), 2)
+        );
+        assert_eq!(recipient_preview(to, true), (to.into(), 0));
+        let short = "A <a@x.kr>, B <b@x.kr>";
+        assert_eq!(recipient_preview(short, false), (short.into(), 0));
     }
 
     #[test]
