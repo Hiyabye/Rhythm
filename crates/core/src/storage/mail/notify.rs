@@ -87,12 +87,14 @@ impl Store {
             .map_err(|e| e.to_string())
     }
 
-    /// How many queued messages are still stored and unread.
+    /// How many queued messages are still stored and unread: not seen on the
+    /// server and not opened in Rhythm.
     pub(crate) fn mail_notification_unread(&self) -> Result<u32, String> {
         self.connection
             .query_row(
                 "SELECT COUNT(*) FROM mail_notification_queue q
-                 JOIN mail_messages m ON m.id=q.message_id WHERE m.seen=0",
+                 JOIN mail_messages m ON m.id=q.message_id
+                 WHERE m.seen=0 AND m.opened=0",
                 [],
                 |row| row.get(0),
             )
@@ -105,8 +107,8 @@ impl Store {
     /// the queued mail that is still stored and unread: with none the queue
     /// is dropped (`None`); with some it records the attempt and the click
     /// token and empties the queue, all in one transaction, and returns the
-    /// count. Queued mail that is no longer unread goes with it: read once,
-    /// it is not new mail any more.
+    /// count. Queued mail that is no longer unread goes with it: read on the
+    /// server or opened in Rhythm, it is not new mail any more.
     pub fn mail_notification_reserve(&self, token: &str) -> Result<Option<u32>, String> {
         if !is_sha256_hex(token) {
             return Err("알림 활성화 정보가 올바르지 않습니다.".into());

@@ -1,5 +1,5 @@
 //! Migration 047 and the mail account tables.
-use super::{temp_store, Store, SCHEMA_VERSION, UNDO_MAIL, UNDO_MAIL_NOTIFY};
+use super::{temp_store, Store, SCHEMA_VERSION, UNDO_MAIL, UNDO_MAIL_NOTIFY, UNDO_MAIL_OPENED};
 use crate::mail::session::{Folder, Role};
 use rusqlite::Connection;
 
@@ -250,7 +250,7 @@ fn at_schema_46(path: &std::path::Path, extra: &str) {
     store
         .connection
         .execute_batch(&format!(
-            "{UNDO_MAIL_NOTIFY}{UNDO_MAIL}{extra}PRAGMA user_version=46;"
+            "{UNDO_MAIL_OPENED}{UNDO_MAIL_NOTIFY}{UNDO_MAIL}{extra}PRAGMA user_version=46;"
         ))
         .unwrap();
 }
@@ -430,6 +430,64 @@ fn a_snippet_skips_long_leading_web_addresses() {
     assert_eq!(item.snippet.chars().count(), 160);
 }
 
+#[test]
+fn an_opened_message_is_local_read_state_that_sync_keeps_and_reopen_remembers() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("rhythm.sqlite3");
+    let store = Store::open(&path).unwrap();
+    let account = store
+        .mail_add_account(
+            "naver",
+            "me@naver.com",
+            &[folder("INBOX", Some(Role::Inbox))],
+        )
+        .unwrap();
+    let inbox = account.folders[0].id;
+    store
+        .mail_insert_messages(inbox, &[new_message(1, false)])
+        .unwrap();
+    let id = message_id(&store, inbox, 1);
+    let shown = |store: &Store| store.mail_messages(inbox, None, 10).unwrap().remove(0);
+    assert!(!shown(&store).seen && !shown(&store).opened);
+    store.mail_mark_opened(id).unwrap();
+    let item = shown(&store);
+    assert!(item.opened && !item.seen);
+    assert!(store.mail_message(id).unwrap().unwrap().item.opened);
+    // The folder row keeps the server's unread number.
+    assert_eq!(store.mail_folders(account.id).unwrap()[0].unread, 1);
+    // A later sync window updates the server's flags and leaves opened alone.
+    let meta = crate::mail::session::Meta {
+        uid: 1,
+        flags: Vec::new(),
+        internal_date: Some(1_765_670_401),
+        size: 100,
+    };
+    store
+        .mail_apply_window(inbox, std::slice::from_ref(&meta))
+        .unwrap();
+    assert!(shown(&store).opened && !shown(&store).seen);
+    // Reinserting the same UID changes nothing either.
+    store
+        .mail_insert_messages(inbox, &[new_message(1, false)])
+        .unwrap();
+    assert!(shown(&store).opened);
+    // Search and the CLI's recent list carry the same local state.
+    assert!(store.mail_search("메일", 10).unwrap()[0].opened);
+    assert!(store.mail_recent(10).unwrap()[0].item.opened);
+    assert_eq!(
+        store.mail_mark_opened(9_999),
+        Err("메일을 찾을 수 없습니다.".into())
+    );
+    assert!(store
+        .connection
+        .execute("UPDATE mail_messages SET opened=2", [])
+        .is_err());
+    drop(store);
+    let store = Store::open(&path).unwrap();
+    assert!(shown(&store).opened);
+    assert_eq!(store.mail_folders(account.id).unwrap()[0].unread, 1);
+}
+
 // New-mail notifications (#723): migration 048, the switch, the queue, the
 // reservation and the click tokens.
 
@@ -518,7 +576,9 @@ fn at_schema_47(path: &std::path::Path, extra: &str) {
         .unwrap();
     store
         .connection
-        .execute_batch(&format!("{UNDO_MAIL_NOTIFY}{extra}PRAGMA user_version=47;"))
+        .execute_batch(&format!(
+            "{UNDO_MAIL_OPENED}{UNDO_MAIL_NOTIFY}{extra}PRAGMA user_version=47;"
+        ))
         .unwrap();
 }
 
@@ -588,6 +648,88 @@ fn a_failed_048_leaves_the_schema_47_profile_unchanged() {
             .unwrap();
         assert!(!exists, "{table} survived the rollback");
     }
+}
+
+/// A schema-48 profile with settings, an account and two messages (one seen,
+/// one unread), with `opened` dropped again so 049 must add it.
+fn at_schema_48(path: &std::path::Path, extra: &str) {
+    let store = Store::open(path).unwrap();
+    store.mail_set_auto_sync(true).unwrap();
+    let account = store
+        .mail_add_account(
+            "naver",
+            "me@naver.com",
+            &[folder("INBOX", Some(Role::Inbox))],
+        )
+        .unwrap();
+    let inbox = account.folders[0].id;
+    add_message(&store, inbox, 1, "읽은 메일");
+    add_message(&store, inbox, 2, "읽지 않은 메일");
+    store
+        .connection
+        .execute("UPDATE mail_messages SET seen=1,opened=1 WHERE uid=1", [])
+        .unwrap();
+    store
+        .connection
+        .execute_batch(&format!("{UNDO_MAIL_OPENED}{extra}PRAGMA user_version=48;"))
+        .unwrap();
+}
+
+#[test]
+fn a_schema_48_profile_keeps_its_mail_and_gains_opened_off() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("rhythm.sqlite3");
+    at_schema_48(&path, "");
+    let store = Store::open(&path).unwrap();
+    assert_eq!(store.info().unwrap().schema_version, SCHEMA_VERSION);
+    assert!(store.mail_auto_sync().unwrap());
+    let account = store.mail_accounts().unwrap().remove(0);
+    let inbox = account.folders[0].id;
+    let items = store.mail_messages(inbox, None, 10).unwrap();
+    assert_eq!(items.len(), 2);
+    assert!(items.iter().all(|item| !item.opened));
+    let seen = |subject: &str| {
+        items
+            .iter()
+            .find(|item| item.subject == subject)
+            .unwrap()
+            .seen
+    };
+    assert!(seen("읽은 메일"));
+    assert!(!seen("읽지 않은 메일"));
+}
+
+#[test]
+fn a_failed_049_leaves_the_schema_48_profile_unchanged() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("rhythm.sqlite3");
+    // A column of the same name makes 049's ALTER fail.
+    at_schema_48(
+        &path,
+        "ALTER TABLE mail_messages ADD COLUMN opened INTEGER NOT NULL DEFAULT 0; \
+         UPDATE mail_messages SET opened=1 WHERE uid=1; \
+         CREATE TABLE mail_keep(value TEXT); INSERT INTO mail_keep VALUES('keep'); ",
+    );
+    assert!(Store::open(&path).is_err());
+    let connection = Connection::open(&path).unwrap();
+    let version: i64 = connection
+        .query_row("PRAGMA user_version", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(version, 48);
+    let sentinel: String = connection
+        .query_row("SELECT value FROM mail_keep", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(sentinel, "keep");
+    let opened: i64 = connection
+        .query_row("SELECT opened FROM mail_messages WHERE uid=1", [], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    assert_eq!(opened, 1, "the existing column kept its value");
+    let messages: i64 = connection
+        .query_row("SELECT COUNT(*) FROM mail_messages", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(messages, 2);
 }
 
 #[test]
@@ -965,6 +1107,34 @@ fn a_floor_of_zero_queues_every_new_unread_message() {
     assert_eq!(
         store.mail_notification_queue().unwrap(),
         [message_id(&store, inbox, 1), message_id(&store, inbox, 2)]
+    );
+}
+
+#[test]
+fn opening_queued_mail_in_rhythm_keeps_it_out_of_new_mail_notifications() {
+    let (_directory, store, inbox, _) = notifying();
+    arrive(&store, inbox, 1, &[2, 3]);
+    store
+        .mail_mark_opened(message_id(&store, inbox, 2))
+        .unwrap();
+    assert_eq!(
+        store.mail_notification_reserve(&mail_token(1)).unwrap(),
+        Some(1)
+    );
+    // Mail opened before the next delivery is no longer new: reserving drops
+    // it without a second attempt.
+    arrive(&store, inbox, 3, &[4]);
+    store
+        .mail_mark_opened(message_id(&store, inbox, 4))
+        .unwrap();
+    assert_eq!(
+        store.mail_notification_reserve(&mail_token(2)).unwrap(),
+        None
+    );
+    assert!(store.mail_notification_queue().unwrap().is_empty());
+    assert_eq!(
+        count(&store, "SELECT COUNT(*) FROM mail_notification_attempts"),
+        1
     );
 }
 

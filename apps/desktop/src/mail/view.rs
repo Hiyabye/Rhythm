@@ -420,7 +420,7 @@ impl MailPage {
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let id = item.id;
-        let unread = !item.seen;
+        let unread = !format::read(item);
         let order = order.to_vec();
         let group = SharedString::from(format!("mail-row-{id}"));
         // Only a search spreads rows over several folders and accounts.

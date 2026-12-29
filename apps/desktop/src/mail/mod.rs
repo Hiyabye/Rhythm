@@ -1,8 +1,9 @@
 //! The 메일 page (#586): the user's accounts with their synced folders, a
 //! folder's messages or a search over all mail, and the reader, all read
 //! from the local store (`App::mail()`). Only 새로고침 reaches the mail
-//! servers, through core's read-only sync. Reading a message changes
-//! nothing, here or on the server: its read state is the server's.
+//! servers, through core's read-only sync. Opening a message marks it read
+//! on this device only, never on the server; the folder's unread count
+//! stays the server's number.
 //!
 //! The window keeps the page while `email` is on, so it keeps its folder,
 //! search and open message across pages, and ticks it while it shows: each
@@ -29,7 +30,12 @@ use rhythm_core::{
     archive::reader::Document,
     storage::mail::{MailAccount, MailMessage, MailMessageItem},
 };
-use std::{cell::RefCell, collections::HashMap, time::Duration};
+use std::{
+    cell::RefCell,
+    collections::{HashMap, HashSet},
+    sync::Arc,
+    time::Duration,
+};
 
 /// Messages read at a time, a folder's page or a search.
 const PAGE: u32 = 50;
@@ -411,6 +417,20 @@ impl MailPage {
                             items.truncate(page as usize);
                         }
                         this.list.capped = search && items.len() == search_limit as usize;
+                        // A list read that began before a message was opened
+                        // must not bring its old dot back.
+                        let opened: HashSet<i64> = this
+                            .list
+                            .items
+                            .iter()
+                            .filter(|item| item.opened)
+                            .map(|item| item.id)
+                            .collect();
+                        for item in &mut items {
+                            if opened.contains(&item.id) {
+                                item.opened = true;
+                            }
+                        }
                         if read == Read::Again {
                             this.list.items.clear();
                         }
@@ -469,7 +489,7 @@ impl MailPage {
         self.focus_to = Some(Focus::Reader);
         let task = cx
             .global::<Backend>()
-            .run(move |app| async move { app.mail().message(id).await });
+            .run(move |app| read_and_mark(app, id));
         cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |this, cx| {
@@ -477,12 +497,18 @@ impl MailPage {
                     return;
                 }
                 match result {
-                    Ok(message) => {
+                    Ok((message, mark_error)) => {
                         let document = message
                             .body_html
                             .as_deref()
                             .map(Document::parse)
                             .unwrap_or_default();
+                        if message.item.opened {
+                            mark_item_opened(&mut this.list.items, id);
+                        }
+                        if let Some(error) = mark_error {
+                            this.error = Some(archive_error(&error));
+                        }
                         if let Some(open) = &mut this.open {
                             open.message = Some((Box::new(message), document));
                         }
@@ -528,7 +554,7 @@ impl MailPage {
             self.reader_navigation_busy = true;
             let task = cx
                 .global::<Backend>()
-                .run(move |app| async move { app.mail().message(id).await });
+                .run(move |app| read_and_mark(app, id));
             cx.spawn(async move |this, cx| {
                 let result = task.await;
                 let _ = this.update(cx, |this, cx| {
@@ -541,21 +567,25 @@ impl MailPage {
                         return;
                     }
                     match result {
-                        Ok(message) => {
+                        Ok((message, mark_error)) => {
                             let document = message
                                 .body_html
                                 .as_deref()
                                 .map(Document::parse)
                                 .unwrap_or_default();
+                            let opened = message.item.opened;
                             this.open_generation += 1;
                             this.recipients_expanded = false;
                             this.open = Some(Open {
                                 id,
                                 message: Some((Box::new(message), document)),
                             });
+                            if opened {
+                                mark_item_opened(&mut this.list.items, id);
+                            }
                             this.tables.borrow_mut().clear();
                             this.focus_to = Some(Focus::Reader);
-                            this.error = None;
+                            this.error = mark_error.map(|error| archive_error(&error));
                         }
                         Err(error) => this.error = Some(archive_error(&error)),
                     }
@@ -746,6 +776,35 @@ impl MailPage {
                 .collect(),
             _ => Vec::new(),
         }
+    }
+}
+
+/// Reads one message and records that it was opened in Rhythm. The server's
+/// read state stays as it is; a failed mark comes back with the message so
+/// the reader still opens and the page can show the error.
+async fn read_and_mark(
+    app: Arc<rhythm_core::app::App>,
+    id: i64,
+) -> Result<(MailMessage, Option<String>), String> {
+    let mut message = app.mail().message(id).await?;
+    let mark_error = if message.item.opened {
+        None
+    } else {
+        match app.mail().mark_opened(id).await {
+            Ok(()) => {
+                message.item.opened = true;
+                None
+            }
+            Err(error) => Some(error),
+        }
+    };
+    Ok((message, mark_error))
+}
+
+/// Marks the listed row of an opened message as read without rereading it.
+fn mark_item_opened(items: &mut [MailMessageItem], id: i64) {
+    if let Some(item) = items.iter_mut().find(|item| item.id == id) {
+        item.opened = true;
     }
 }
 

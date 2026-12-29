@@ -256,10 +256,19 @@ pub(crate) fn sender(from: &str) -> &str {
     }
 }
 
-/// A row's accessible name: the subject and the server's read state, as
-/// an archive row says its own.
+/// Whether a row shows as read: the server's `\Seen` or opened in Rhythm.
+pub(crate) fn read(item: &MailMessageItem) -> bool {
+    item.seen || item.opened
+}
+
+/// A row's accessible name: the subject and the shown read state, as an
+/// archive row says its own.
 pub(crate) fn row_label(item: &MailMessageItem) -> String {
-    let state = if item.seen { "읽음" } else { "읽지 않음" };
+    let state = if read(item) {
+        "읽음"
+    } else {
+        "읽지 않음"
+    };
     format!("{} {state}", subject(item))
 }
 
@@ -516,6 +525,7 @@ mod tests {
             sent_at: None,
             received_at: "2026-12-14T00:30:00Z".into(),
             seen: false,
+            opened: false,
             flagged: false,
             too_large: false,
             has_attachments: false,
@@ -534,6 +544,18 @@ mod tests {
         let mut other = folder(None, "수업", true);
         other.unread = 1;
         assert_eq!(shown_unread(&other), 1);
+    }
+
+    #[test]
+    fn a_message_opened_in_rhythm_reads_as_read_before_the_server_agrees() {
+        let mut message = item(1, 10);
+        assert_eq!(row_label(&message), "제목 읽지 않음");
+        message.opened = true;
+        assert_eq!(row_label(&message), "제목 읽음");
+        assert!(!message.seen, "the server's flag stays as it was");
+        let mut seen = item(1, 10);
+        seen.seen = true;
+        assert_eq!(row_label(&seen), "제목 읽음");
     }
 
     #[test]

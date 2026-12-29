@@ -67,6 +67,9 @@ pub struct MailMessageItem {
     pub sent_at: Option<String>,
     pub received_at: String,
     pub seen: bool,
+    /// Opened in Rhythm on this device (#742): local only, never sent to
+    /// the server, and sync updates leave it as it is.
+    pub opened: bool,
     pub flagged: bool,
     pub too_large: bool,
     pub has_attachments: bool,
@@ -563,6 +566,20 @@ impl Store {
             .map_err(|e| e.to_string())
     }
 
+    /// Records that the person opened this message in Rhythm: a local read
+    /// state only, never sent to the server. The server's flags and `seen`
+    /// stay as they are, and list rows treat it as read.
+    pub fn mail_mark_opened(&self, id: i64) -> Result<(), String> {
+        let updated = self
+            .connection
+            .execute("UPDATE mail_messages SET opened=1 WHERE id=?1", [id])
+            .map_err(|e| e.to_string())?;
+        if updated == 0 {
+            return Err(MESSAGE_GONE.into());
+        }
+        Ok(())
+    }
+
     /// Messages whose subject, sender or text contains every term, newest
     /// first: terms of three or more characters through the trigram index,
     /// and every term as a literal substring (so one- and two-character
@@ -802,6 +819,7 @@ impl Store {
 }
 
 pub(crate) const GONE: &str = "메일 계정을 찾을 수 없습니다.";
+const MESSAGE_GONE: &str = "메일을 찾을 수 없습니다.";
 const FOLDER_GONE: &str = "메일함을 찾을 수 없습니다.";
 
 /// The columns `item` reads, with `m` the message and `f` its folder. The
@@ -809,8 +827,9 @@ const FOLDER_GONE: &str = "메일함을 찾을 수 없습니다.";
 /// links hundreds of characters long, which `snippet` drops, and the words
 /// after them must still fill the preview.
 const ITEM_COLUMNS: &str = "m.id,f.account_id,m.folder_id,m.subject,m.from_address,m.sent_at,
-   m.received_at,m.seen,m.flags,m.too_large,m.attachments<>'[]',substr(m.body_text,1,2000)";
-const ITEM_COUNT: usize = 12;
+   m.received_at,m.seen,m.flags,m.too_large,m.attachments<>'[]',substr(m.body_text,1,2000),
+   m.opened";
+const ITEM_COUNT: usize = 13;
 const ITEM_FROM: &str = "FROM mail_messages m JOIN mail_folders f ON f.id=m.folder_id";
 
 fn item(row: &rusqlite::Row<'_>) -> rusqlite::Result<MailMessageItem> {
@@ -825,6 +844,7 @@ fn item(row: &rusqlite::Row<'_>) -> rusqlite::Result<MailMessageItem> {
         sent_at: row.get(5)?,
         received_at: row.get(6)?,
         seen: row.get(7)?,
+        opened: row.get(12)?,
         flagged: serde_json::from_str::<Vec<String>>(&flags)
             .unwrap_or_default()
             .iter()
