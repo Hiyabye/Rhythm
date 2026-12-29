@@ -303,6 +303,10 @@ async fn a_second_sync_waits_for_nothing_and_a_disable_stops_the_first() {
         app.mail().check_account(1).await.err().as_deref(),
         Some("메일을 받는 중입니다. 끝난 뒤 다시 확인해 주세요.")
     );
+    assert_eq!(
+        app.mail().set_password(1, "new-pw").await.err().as_deref(),
+        Some("메일을 받는 중입니다. 끝난 뒤 다시 확인해 주세요.")
+    );
     // The disable cancels the sync and returns only after it ended.
     app.settings().set_extension(EMAIL, false).await.unwrap();
     assert!(!app.mail.sync.running());
@@ -310,6 +314,54 @@ async fn a_second_sync_waits_for_nothing_and_a_disable_stops_the_first() {
         first.await.unwrap().err().as_deref(),
         Some("메일 동기화를 멈췄습니다.")
     );
+    app.shutdown().await;
+}
+
+#[tokio::test]
+async fn the_first_sync_of_a_new_account_waits_for_a_running_sync() {
+    let directory = tempfile::tempdir().unwrap();
+    let hang = Arc::new(AtomicBool::new(false));
+    let gate = Arc::new(tokio::sync::Semaphore::new(0));
+    let script = naver(korean_inbox());
+    let connector = {
+        let (hang, gate, script) = (hang.clone(), gate.clone(), script.clone());
+        Connector::scripted(move |_| {
+            let slow = hang.load(Ordering::SeqCst);
+            let (gate, script) = (gate.clone(), script.clone());
+            Box::pin(async move {
+                if slow {
+                    let _permit = gate.acquire().await.ok();
+                }
+                Ok(script.spawn(Commands::default()))
+            })
+        })
+    };
+    let (app, account) = with_account(directory.path(), connector).await;
+    let app = Arc::new(app);
+    hang.store(true, Ordering::SeqCst);
+    let running = tokio::spawn({
+        let app = app.clone();
+        async move { app.mail().sync(None).await }
+    });
+    while !app.mail.sync.running() {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    let first = tokio::spawn({
+        let app = app.clone();
+        async move { app.mail().sync_new_account(account).await }
+    });
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    hang.store(false, Ordering::SeqCst);
+    gate.add_permits(1);
+    assert!(matches!(
+        running.await.unwrap(),
+        Ok(SyncOutcome::Done { .. })
+    ));
+    let outcome = first.await.unwrap().unwrap();
+    let synced = accounts(outcome);
+    assert_eq!(synced.len(), 1);
+    assert_eq!(synced[0].account_id, account);
+    assert!(synced[0].error.is_none());
     app.shutdown().await;
 }
 

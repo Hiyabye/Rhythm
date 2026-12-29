@@ -1,6 +1,7 @@
 //! `App::mail()` with the in-memory vault and scripted IMAP servers; no test
 //! here reaches a real mail server or keychain.
 use super::super::{tests::config, App, TestNetwork};
+use super::SyncOutcome;
 use crate::{
     extensions::EMAIL,
     mail::{
@@ -55,6 +56,10 @@ async fn every_call_but_removal_is_refused_while_email_is_off() {
         Some("메일 계정을 찾을 수 없습니다.")
     );
     assert_eq!(mail.check_account(1).await.err().as_deref(), Some(OFF));
+    assert_eq!(
+        mail.set_password(1, "app-pw").await.err().as_deref(),
+        Some(OFF)
+    );
     assert!(commands.all().is_empty(), "no connection while off");
     assert!(password(&app, "me@gmail.com").is_none());
 }
@@ -146,6 +151,84 @@ async fn a_failed_login_saves_nothing() {
     assert!(!error.contains("wrong-pw"));
     assert!(app.mail().accounts().await.unwrap().is_empty());
     assert!(password(&app, "me@naver.com").is_none());
+    app.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_reentered_password_is_logged_in_before_it_replaces_the_stored_one() {
+    use std::sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    };
+    let directory = tempfile::tempdir().unwrap();
+    let refuse = Arc::new(AtomicBool::new(false));
+    let script = Script::naver_english();
+    let connector = {
+        let refuse = refuse.clone();
+        let script = script.clone();
+        Connector::scripted(move |_| {
+            let mut script = script.clone();
+            if refuse.load(Ordering::SeqCst) {
+                script.login = Login::No("[AUTHENTICATIONFAILED] Invalid credentials".into());
+            }
+            let stream = script.spawn(Commands::default());
+            Box::pin(async move { Ok(stream) })
+        })
+    };
+    let app = opened(directory.path(), connector).await;
+    let mail = app.mail();
+    let account = mail
+        .add_account("naver", "me@naver.com", "old-pw")
+        .await
+        .unwrap();
+    assert_eq!(
+        mail.set_password(9_999, "new-pw").await.unwrap_err(),
+        "메일 계정을 찾을 수 없습니다."
+    );
+    assert_eq!(
+        mail.set_password(account.id, "bad\npw").await.unwrap_err(),
+        "비밀번호에는 영문, 숫자, 기호와 공백만 쓸 수 있습니다."
+    );
+    assert_eq!(password(&app, "me@naver.com").as_deref(), Some("old-pw"));
+    // A refused login saves nothing and is recorded on the account.
+    refuse.store(true, Ordering::SeqCst);
+    let refused = mail.set_password(account.id, "wrong-pw").await.unwrap_err();
+    assert!(refused.starts_with("네이버 메일 주소나 앱 비밀번호가 맞지 않습니다."));
+    assert_eq!(password(&app, "me@naver.com").as_deref(), Some("old-pw"));
+    let listed = mail.accounts().await.unwrap();
+    assert_eq!(listed[0].last_error.as_deref(), Some(refused.as_str()));
+    // A login that works replaces the stored password and clears the error.
+    refuse.store(false, Ordering::SeqCst);
+    let updated = mail.set_password(account.id, "new-pw").await.unwrap();
+    assert!(updated.last_error.is_none());
+    assert_eq!(updated.folders, account.folders);
+    assert_eq!(password(&app, "me@naver.com").as_deref(), Some("new-pw"));
+    assert!(mail.accounts().await.unwrap()[0].last_error.is_none());
+    app.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_missing_stored_password_is_guided_back_through_reentry() {
+    let directory = tempfile::tempdir().unwrap();
+    let (connector, _) = Script::naver_english().connector();
+    let app = opened(directory.path(), connector).await;
+    let mail = app.mail();
+    let account = mail
+        .add_account("naver", "me@naver.com", "old-pw")
+        .await
+        .unwrap();
+    app.mail.vault.clear("me@naver.com").unwrap();
+    let SyncOutcome::Done { accounts } = mail.sync(Some(account.id)).await.unwrap() else {
+        panic!("no other sync runs");
+    };
+    assert_eq!(
+        accounts[0].error.as_deref(),
+        Some("저장된 비밀번호가 없습니다. 비밀번호를 다시 입력해 주세요.")
+    );
+    assert!(password(&app, "me@naver.com").is_none());
+    let recovered = mail.set_password(account.id, "new-pw").await.unwrap();
+    assert!(recovered.last_error.is_none());
+    assert_eq!(password(&app, "me@naver.com").as_deref(), Some("new-pw"));
     app.shutdown().await;
 }
 

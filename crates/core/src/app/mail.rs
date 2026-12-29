@@ -53,7 +53,7 @@ pub struct AccountSync {
 }
 
 const SYNCING: &str = "메일을 받는 중입니다. 끝난 뒤 다시 확인해 주세요.";
-const NO_PASSWORD: &str = "저장된 비밀번호가 없습니다. 계정을 지우고 다시 추가해 주세요.";
+const NO_PASSWORD: &str = "저장된 비밀번호가 없습니다. 비밀번호를 다시 입력해 주세요.";
 const STOPPED: &str = "메일 동기화를 멈췄습니다.";
 const NOT_SAVED: &str = "받은 메일을 저장하지 못했습니다.";
 pub(super) const MESSAGE_MISSING: &str = "메일을 찾을 수 없습니다.";
@@ -155,6 +155,52 @@ impl Mail<'_> {
         self.account(id)
     }
 
+    /// Logs in and lists the folders with a new password before replacing
+    /// the stored one (비밀번호 다시 입력). A refused login keeps the old
+    /// password and is recorded as the account's `last_error`; a success
+    /// stores the new password and clears the error. Refused while a sync
+    /// runs, like [`Self::check_account`].
+    pub async fn set_password(&self, id: i64, password: &str) -> Result<MailAccount, String> {
+        let app = self.0;
+        let _lease = app.operation_gate.shared().await?;
+        self.on()?;
+        // The same slot as a check: no second session and no password
+        // change under a sync that is already logging in with the old one.
+        let _running = match app.mail.sync.begin() {
+            Ok(running) => running,
+            Err(_) => return Err(SYNCING.into()),
+        };
+        let _changes = app.mail.changes.lock().await;
+        let account = self.account(id)?;
+        let preset = presets::require(&account.preset)?;
+        let credentials = Credentials::new(preset, &account.address, password)?;
+        let checked = self
+            .list_folders(preset, &credentials.address, &credentials.password)
+            .await;
+        match &checked {
+            Ok(folders) => {
+                // The extension may have turned off while the server answered.
+                with_store(&app.store, |s| {
+                    require(s, EMAIL)?;
+                    Ok(())
+                })?;
+                app.mail.vault.save(&credentials)?;
+                with_store(&app.store, |s| {
+                    require(s, EMAIL)?;
+                    s.mail_record_check(id, folders)
+                })?;
+                self.account(id)
+            }
+            Err(error) => {
+                with_store(&app.store, |s| {
+                    require(s, EMAIL)?;
+                    s.mail_record_error(id, &error.message(preset))
+                })?;
+                Err(error.message(preset))
+            }
+        }
+    }
+
     /// Syncs one account, or every account with `None`: the last 90 days of
     /// each synced folder. One sync runs at a time; a request while another
     /// (explicit or automatic) runs returns [`SyncOutcome::AlreadyRunning`]
@@ -178,6 +224,22 @@ impl Mail<'_> {
             false,
         )
         .await
+    }
+
+    /// The first sync of an account that was just added: waits for a sync
+    /// already running (explicit or automatic) to end instead of returning
+    /// [`SyncOutcome::AlreadyRunning`], then syncs that account alone.
+    pub async fn sync_new_account(&self, id: i64) -> Result<SyncOutcome, String> {
+        let app = self.0;
+        self.on()?;
+        self.account(id)?;
+        loop {
+            app.mail.sync.wait().await;
+            match self.sync(Some(id)).await? {
+                SyncOutcome::AlreadyRunning => continue,
+                outcome => return Ok(outcome),
+            }
+        }
     }
 
     /// An account's folders with their counts.

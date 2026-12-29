@@ -2194,3 +2194,230 @@ async fn reader_follows_the_mail_list_and_returns_to_the_last_row(cx: &mut TestA
         .await;
     harness.finish(cx).await;
 }
+
+#[gpui_kit::test]
+async fn adding_an_account_fetches_its_mail_right_away(cx: &mut TestAppContext) {
+    let calls = Arc::new(AtomicUsize::new(0));
+    let block = Arc::new(tokio::sync::Semaphore::new(0));
+    let commands = Commands::default();
+    let connector = {
+        let (calls, block, commands) = (calls.clone(), block.clone(), commands.clone());
+        Connector::scripted(move |_| {
+            // The first connection is the add's login and LIST; the next is
+            // its first sync, which the test holds until it has seen the row.
+            let sync = calls.fetch_add(1, Ordering::SeqCst) > 0;
+            let script = naver(Login::Accept);
+            let (block, commands) = (block.clone(), commands.clone());
+            Box::pin(async move {
+                if sync {
+                    let _permit = block.acquire().await.ok();
+                }
+                Ok(script.spawn(commands))
+            })
+        })
+    };
+    let harness = Harness::open(
+        cx,
+        Start {
+            page: Page::Settings(Pane::Mail),
+            extensions: &[extensions::EMAIL],
+            network: Some(network(connector)),
+            ..Start::default()
+        },
+    )
+    .await;
+    harness
+        .until(cx, |window, _| shown(window, "메일 계정 추가"))
+        .await;
+    harness.read(cx, |window, cx| {
+        click_in(window, "page", "메일 주소", cx);
+        window.input(ADDRESS, cx);
+        click_in(window, "page", "앱 비밀번호", cx);
+        window.input("app-pw", cx);
+    });
+    harness
+        .until(cx, |window, _| enabled(window, "메일 계정 추가"))
+        .await;
+    harness.read(cx, |window, cx| {
+        click_in(window, "page", "메일 계정 추가", cx)
+    });
+    // The account is saved and announced before its first sync finishes.
+    harness
+        .until(cx, |window, _| {
+            shown(window, ADDED) && detail_shown(window, "메일 받는 중…")
+        })
+        .await;
+    let remove = format!("{ADDRESS} 계정 삭제");
+    harness.read(cx, |window, _| {
+        assert!(shown(window, &format!("{ADDRESS} 계정 삭제")));
+        assert!(!shown(window, &format!("{ADDRESS} 연결 확인")));
+        assert!(!enabled(window, &remove), "busy while the first sync runs");
+    });
+    // Nothing has arrived until the sync's connection answers.
+    let before = harness.core(async |app| {
+        let accounts = app.mail().accounts().await?;
+        let inbox = accounts[0]
+            .folders
+            .iter()
+            .find(|folder| folder.name == "INBOX")
+            .unwrap();
+        let messages = app.mail().messages(inbox.id, None, 10).await?;
+        Ok::<_, String>(messages.len())
+    });
+    assert_eq!(before, 0);
+    block.add_permits(1);
+    harness
+        .until(cx, |window, _| {
+            detail_shown(window, "마지막 확인") && !detail_shown(window, "메일 받는 중…")
+        })
+        .await;
+    let stored = harness.core(async |app| {
+        let accounts = app.mail().accounts().await?;
+        assert!(accounts[0].synced_at.is_some());
+        let inbox = accounts[0]
+            .folders
+            .iter()
+            .find(|folder| folder.name == "INBOX")
+            .unwrap();
+        app.mail().messages(inbox.id, None, 10).await
+    });
+    assert_eq!(stored.len(), 4);
+    harness.read(cx, |window, _| {
+        assert!(enabled(window, &remove), "the account is usable again");
+    });
+    assert!(
+        commands
+            .verbs()
+            .iter()
+            .filter(|verb| *verb == "LOGIN")
+            .count()
+            >= 2,
+        "the add logs in and the first sync opens its own session"
+    );
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
+async fn a_failed_account_reenters_its_password_before_it_is_replaced(cx: &mut TestAppContext) {
+    use std::sync::atomic::AtomicBool;
+    let refuse = Arc::new(AtomicBool::new(false));
+    let commands = Commands::default();
+    let connector = {
+        let (refuse, commands) = (refuse.clone(), commands.clone());
+        Connector::scripted(move |_| {
+            let script = naver(if refuse.load(Ordering::SeqCst) {
+                Login::No("[AUTHENTICATIONFAILED] Invalid credentials".into())
+            } else {
+                Login::Accept
+            });
+            let commands = commands.clone();
+            Box::pin(async move { Ok(script.spawn(commands)) })
+        })
+    };
+    let harness = Harness::open(
+        cx,
+        Start {
+            extensions: &[extensions::EMAIL],
+            network: Some(network(connector)),
+            ..Start::default()
+        },
+    )
+    .await;
+    // Add the account and fail its check so the pane offers the fix.
+    harness.core(async |app| {
+        let account = app.mail().add_account("naver", ADDRESS, "old-pw").await?;
+        refuse.store(true, Ordering::SeqCst);
+        let _ = app.mail().check_account(account.id).await;
+        Ok::<(), String>(())
+    });
+    refuse.store(false, Ordering::SeqCst);
+    go(&harness, cx, Page::Settings(Pane::Mail));
+    let reenter = format!("{ADDRESS} 비밀번호 다시 입력");
+    let check = format!("{ADDRESS} 연결 확인");
+    let field = format!("{ADDRESS} 앱 비밀번호");
+    let save = format!("{ADDRESS} 비밀번호 저장");
+    let cancel = format!("{ADDRESS} 비밀번호 다시 입력 취소");
+    harness
+        .until(cx, |window, _| {
+            shown(window, &reenter) && shown(window, &check)
+        })
+        .await;
+    // 취소 closes the form and returns focus to the button that opened it.
+    harness.read(cx, |window, cx| click_in(window, "page", &reenter, cx));
+    harness
+        .until(cx, |window, _| {
+            shown(window, &field) && focused(window.find_by_label(&field))
+        })
+        .await;
+    harness.read(cx, |window, cx| click_in(window, "page", &cancel, cx));
+    harness
+        .until(cx, |window, _| {
+            !shown(window, &field) && focused(window.find_by_label(&reenter))
+        })
+        .await;
+    // A refused new password keeps the form open for another try.
+    harness.read(cx, |window, cx| click_in(window, "page", &reenter, cx));
+    harness
+        .until(cx, |window, _| {
+            shown(window, &field) && focused(window.find_by_label(&field))
+        })
+        .await;
+    refuse.store(true, Ordering::SeqCst);
+    harness.read(cx, |window, cx| {
+        click_in(window, "page", &field, cx);
+        window.input("wrong-pw", cx);
+    });
+    harness.until(cx, |window, _| enabled(window, &save)).await;
+    harness.read(cx, |window, cx| click_in(window, "page", &save, cx));
+    harness
+        .until(cx, |window, _| window.try_find("mail-pane-error").is_some())
+        .await;
+    harness.read(cx, |window, _| {
+        let error = label_of(window, "mail-pane-error").unwrap();
+        assert!(
+            error.starts_with("네이버 메일 주소나 앱 비밀번호가 맞지 않습니다."),
+            "{error}"
+        );
+        assert!(!error.contains("wrong-pw"));
+        assert!(shown(window, &field), "the form stays open");
+    });
+    let view = harness.view.clone();
+    let empty = move |cx: &App| {
+        let view = view.upgrade().expect("the main window is open");
+        let pane = view.read(cx).mail_pane().expect("the pane is open").clone();
+        pane.read(cx).reset_password_for_test(cx).is_empty()
+    };
+    assert!(harness.read(cx, |_, cx| empty(cx)));
+    harness
+        .until(cx, |window, _| focused(window.find_by_label(&field)))
+        .await;
+    // Enter saves a password the server accepts, and the account recovers.
+    refuse.store(false, Ordering::SeqCst);
+    harness.read(cx, |window, cx| window.input("new-pw", cx));
+    harness.read(cx, |window, cx| window.simulate_next_frame(cx));
+    cx.run_until_parked();
+    harness.press(cx, "enter");
+    harness
+        .until(cx, |window, _| {
+            shown(window, "메일 서버에 연결했습니다.") && !shown(window, &field)
+        })
+        .await;
+    harness.read(cx, |window, _| {
+        assert!(!shown(window, &reenter));
+        assert!(!shown(window, &check));
+        assert!(shown(window, &format!("{ADDRESS} 계정 삭제")));
+        assert!(window.try_find("mail-pane-error").is_none());
+    });
+    harness
+        .until(cx, |window, _| focused(window.find_by_label("계정")))
+        .await;
+    let listed = harness.core(async |app| app.mail().accounts().await);
+    assert!(listed[0].last_error.is_none());
+    // A check reads the password the re-entry stored.
+    harness.core(async |app| app.mail().check_account(listed[0].id).await);
+    assert!(!commands
+        .all()
+        .iter()
+        .any(|command| command.contains("wrong-pw") || command.contains("new-pw")));
+    harness.finish(cx).await;
+}
