@@ -92,6 +92,8 @@ enum Undo {
 pub(crate) enum NoticeAction {
     /// Opens the calendar on the saved todo's day.
     Calendar(String),
+    /// Opens the 메일 page after an account was added.
+    Mail,
 }
 
 /// Where a todo form opened from outside the calendar came from, so that

@@ -1,13 +1,16 @@
 //! 설정 › 메일 (#586), shown while the `email` extension is on: the added
-//! accounts with 연결 확인 and 삭제, the form that adds one (a preset, the
-//! address and its app password, checked by logging in first), the
-//! automatic sync switch and what happens to mail on this device.
+//! accounts first, with 삭제 and 연결 확인 only on one that failed last time;
+//! the form that adds one (its service comes from the address domain, and
+//! the address and app password are checked by logging in first); the
+//! automatic sync switch with 새 메일 알림 nested under it; and what happens
+//! to mail on this device.
 //!
 //! The password lives in the field only until 추가 hands it to core, which
 //! keeps it in the OS credential store; the field is cleared after every
 //! attempt and the pane keeps no copy.
 //!
-//! Focus: after 추가 it goes to the address field (success, ready for
+//! Focus: `+ 계정 추가` goes to the address field and 취소 back to that
+//! button; after 추가 it goes to the address field (success, ready for
 //! another account) or the password field (refused, to type it again);
 //! after a removal to the next account's 삭제, else the previous one's,
 //! else the 계정 heading; each only while the user has not moved it.
@@ -15,9 +18,7 @@
 use super::{
     enter_guard::{EnterGuard, Step},
     password_paste,
-    widgets::{
-        group_heading, group_heading_keyed, group_title, segmented, Group, Hint, Row, Segment,
-    },
+    widgets::{group_heading, group_heading_keyed, group_title, Group, Hint, Row},
 };
 use crate::states::{error_line, footnote};
 use crate::{
@@ -25,7 +26,9 @@ use crate::{
     backend::Backend,
     clock::ClockFormat,
     dialog,
-    mail::{service, synced_line},
+    mail::synced_line,
+    motion,
+    nav::Pane,
     reader::archive_error,
     theme,
 };
@@ -41,11 +44,13 @@ use gpui_kit::{
     *,
 };
 use rhythm_core::{
+    extensions,
     mail::presets::{Preset, PRESETS},
     storage::mail::MailAccount,
 };
+use std::collections::BTreeMap;
 
-const ADDED: &str = "메일 계정을 추가했습니다. 메일 페이지에서 지금 받기를 누르면 메일을 받습니다.";
+pub(crate) const ADDED: &str = "메일 계정을 추가했습니다.";
 const REMOVED: &str = "메일 계정을 삭제했습니다.";
 const CHECKED: &str = "메일 서버에 연결했습니다.";
 const AUTO_SYNC_ON: &str = "자동으로 메일을 받습니다.";
@@ -54,7 +59,7 @@ const AUTO_SYNC_OFF: &str = "자동으로 메일을 받지 않습니다.";
 /// decision, #586).
 const AUTO_SYNC: &str = "15분마다 메일 받기";
 const AUTO_SYNC_DETAIL: &str =
-    "Rhythm이 켜져 있는 동안 15분마다 모든 계정의 새 메일을 확인합니다. 끄면 메일 페이지의 지금 받기를 누를 때만 받습니다.";
+    "Rhythm이 켜져 있는 동안만 받습니다. 끄면 지금 받기를 누를 때만 받습니다.";
 const NOTIFY_ON: &str = "새 메일 알림을 켰습니다.";
 const NOTIFY_OFF: &str = "새 메일 알림을 껐습니다.";
 /// Count-only new-mail notifications (#723, user decision).
@@ -62,11 +67,46 @@ const NOTIFY: &str = "새 메일 알림";
 const NOTIFY_DETAIL: &str =
     "15분마다 받은 메일 중 읽지 않은 새 메일 개수만 알려 줍니다. 보낸 사람과 제목은 보여 주지 않습니다.";
 const NOTIFY_NEEDS: &str = "알림·백그라운드에서 알림 활성화도 켜야 합니다.";
-const PRIVACY: &str = "메일은 이 기기에만 저장되고 Rhythm의 추천이나 AI 분류에 쓰이지 않으며 백업에 들어가지 않습니다. AI 에이전트 연결을 켜면 이 기기의 AI 에이전트도 메일을 읽을 수 있습니다. 메일함은 읽기만 하고 읽음 표시나 삭제 같은 변경은 하지 않습니다. 비밀번호는 운영체제 보안 저장소에만 저장합니다.";
+const PRIVACY: &str = "메일은 이 기기에만 저장되고 Rhythm의 추천이나 AI 분류에 쓰이지 않으며 백업에 들어가지 않습니다. 비밀번호는 운영체제 보안 저장소에만 저장합니다.";
+const READ_ONLY: &str = "메일함은 읽기만 하고 읽음 표시나 삭제 같은 변경은 하지 않습니다. AI 에이전트 연결을 켜면 이 기기의 AI 에이전트도 메일을 읽을 수 있습니다.";
+const PLACEHOLDER: &str = "아이디@naver.com";
+const UNSUPPORTED: &str =
+    "지원하지 않는 메일 서비스입니다. 네이버, 다음, Gmail, 서강대학교 메일만 추가할 수 있습니다.";
+
+/// Whether a new-mail notification can actually be delivered right now:
+/// 알림·백그라운드 must be on and its global 알림 활성화 switch too.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct NotifyDelivery {
+    proactive: bool,
+    enabled: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum NotificationFix {
+    Extensions,
+    Notifications,
+}
+
+impl NotifyDelivery {
+    /// Where to turn on what blocks delivery, if anything.
+    fn fix(self) -> Option<NotificationFix> {
+        if !self.proactive {
+            Some(NotificationFix::Extensions)
+        } else if !self.enabled {
+            Some(NotificationFix::Notifications)
+        } else {
+            None
+        }
+    }
+}
 
 pub(crate) enum PaneEvent {
     /// The page's save notice.
     Notice(Option<SharedString>),
+    /// An account was added: the save notice offers 메일 보기.
+    Added,
+    /// Opens another settings pane (알림 설정 열기 and 확장 기능 설정 열기).
+    Open(Pane),
 }
 
 impl EventEmitter<PaneEvent> for MailPane {}
@@ -77,13 +117,17 @@ pub(crate) struct MailPane {
     accounts: Option<Vec<MailAccount>>,
     auto_sync: Option<bool>,
     notify: Option<bool>,
-    /// The preset the form adds an account for.
-    preset: &'static str,
+    /// What carries new-mail notifications now; `None` while they load.
+    notifications: Option<NotifyDelivery>,
     address: Entity<InputState>,
     password: Entity<InputState>,
+    /// The add form is open; it always shows while there are no accounts.
+    form_open: bool,
     adding: bool,
-    /// The account a 연결 확인 or 삭제 runs for, or a switch save.
-    busy: Option<Busy>,
+    /// Each account with a check or removal in flight.
+    account_busy: BTreeMap<i64, AccountBusy>,
+    saving_auto_sync: bool,
+    saving_notify: bool,
     error: Option<SharedString>,
     read_error: Option<SharedString>,
     /// Counts account reads, so a removal knows which read shows it.
@@ -91,7 +135,9 @@ pub(crate) struct MailPane {
     remove_focus: a11y::Handles<i64>,
     /// The 계정 heading, where focus goes after the last account leaves.
     title_focus: FocusHandle,
-    removal: Option<a11y::Removal<i64>>,
+    /// `+ 계정 추가`, where focus returns when the form closes.
+    add_open_focus: FocusHandle,
+    removals: Vec<a11y::Removal<i64>>,
     /// Where focus goes on the next frame, if it is still where it was.
     focus_to: Option<(a11y::Opener, PaneFocus)>,
     enter: [EnterGuard; 2],
@@ -104,40 +150,23 @@ enum PaneFocus {
     Password,
     Remove(i64),
     Title,
+    AddOpen,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Busy {
-    Check(i64),
-    Remove(i64),
-    AutoSync,
-    Notify,
+enum AccountBusy {
+    Checking,
+    Removing,
 }
 
-fn preset(id: &str) -> &'static Preset {
+/// The service the address's domain names; mirrors core's address validation
+/// (trimmed, lower-case, one `@`).
+fn preset_for_address(address: &str) -> Option<&'static Preset> {
+    let address = address.trim().to_ascii_lowercase();
+    let (_, domain) = address.split_once('@')?;
     PRESETS
         .iter()
-        .find(|preset| preset.id == id)
-        .unwrap_or(&PRESETS[0])
-}
-
-fn preset_segments() -> Vec<Segment<&'static str>> {
-    PRESETS
-        .iter()
-        .map(|preset| Segment {
-            value: preset.id,
-            label: preset.name,
-            icon: None,
-        })
-        .collect()
-}
-
-/// The address field's placeholder: an example address of the preset.
-fn example_address(preset: &Preset) -> String {
-    format!(
-        "아이디@{}",
-        preset.domains.first().copied().unwrap_or("example.com")
-    )
+        .find(|preset| preset.domains.contains(&domain))
 }
 
 /// The account row's accessible delete label.
@@ -151,8 +180,7 @@ fn check_label(address: &str) -> String {
 
 impl MailPane {
     pub(crate) fn new(clock: ClockFormat, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let address =
-            cx.new(|cx| InputState::new(window, cx).placeholder(example_address(&PRESETS[0])));
+        let address = cx.new(|cx| InputState::new(window, cx).placeholder(PLACEHOLDER));
         let password = cx.new(|cx| InputState::new(window, cx).masked(true));
         // Enter in either field adds, unless it commits an IME syllable.
         let inputs = [&address, &password];
@@ -182,17 +210,21 @@ impl MailPane {
             accounts: None,
             auto_sync: None,
             notify: None,
-            preset: PRESETS[0].id,
+            notifications: None,
             address,
             password,
+            form_open: false,
             adding: false,
-            busy: None,
+            account_busy: BTreeMap::new(),
+            saving_auto_sync: false,
+            saving_notify: false,
             error: None,
             read_error: None,
             generation: 0,
             remove_focus: a11y::Handles::default(),
             title_focus: cx.focus_handle(),
-            removal: None,
+            add_open_focus: cx.focus_handle().tab_stop(true),
+            removals: Vec::new(),
             focus_to: None,
             enter: Default::default(),
             _subscriptions: [address_events, password_events, password_changed],
@@ -221,31 +253,54 @@ impl MailPane {
         let generation = self.generation;
         let task = cx.global::<Backend>().run(|app| async move {
             let mail = app.mail();
+            let accounts = mail.accounts().await?;
+            let auto_sync = mail.auto_sync().await?;
+            let notify = mail.notify().await?;
+            let snapshot = app.settings().snapshot().await?;
+            let proactive = snapshot
+                .extensions
+                .iter()
+                .any(|extension| extension.id == extensions::PROACTIVE && extension.enabled);
             Ok((
-                mail.accounts().await?,
-                mail.auto_sync().await?,
-                mail.notify().await?,
+                accounts,
+                auto_sync,
+                notify,
+                NotifyDelivery {
+                    proactive,
+                    enabled: snapshot.proactive.notifications_enabled,
+                },
             ))
         });
         cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |this, cx| {
                 match result {
-                    Ok((accounts, auto_sync, notify)) => {
+                    Ok((accounts, auto_sync, notify, notifications)) => {
                         let ids: Vec<i64> = accounts.iter().map(|account| account.id).collect();
-                        if let Some((from, after)) =
-                            a11y::Removal::settle(&mut this.removal, generation, &ids)
-                        {
-                            let target = match after {
-                                a11y::AfterRemoval::Stay => None,
-                                a11y::AfterRemoval::Row(id) => Some(PaneFocus::Remove(id)),
-                                a11y::AfterRemoval::Heading => Some(PaneFocus::Title),
-                            };
+                        let mut settled = Vec::new();
+                        let pending = std::mem::take(&mut this.removals);
+                        for removal in pending {
+                            let mut slot = Some(removal);
+                            if let Some((from, after)) =
+                                a11y::Removal::settle(&mut slot, generation, &ids)
+                            {
+                                let target = match after {
+                                    a11y::AfterRemoval::Stay => None,
+                                    a11y::AfterRemoval::Row(id) => Some(PaneFocus::Remove(id)),
+                                    a11y::AfterRemoval::Heading => Some(PaneFocus::Title),
+                                };
+                                settled.push((from, target));
+                            } else if let Some(removal) = slot {
+                                this.removals.push(removal);
+                            }
+                        }
+                        if let Some((from, target)) = settled.pop() {
                             this.focus_to = target.map(|target| (from, target));
                         }
                         this.accounts = Some(accounts);
                         this.auto_sync = Some(auto_sync);
                         this.notify = Some(notify);
+                        this.notifications = Some(notifications);
                         this.read_error = None;
                     }
                     Err(error) => this.read_error = Some(archive_error(&error).into()),
@@ -272,12 +327,18 @@ impl MailPane {
         let from = a11y::Opener::record(window, cx);
         self.password
             .update(cx, |field, cx| field.set_value("", window, cx));
+        let Some(preset) = preset_for_address(&address) else {
+            self.error = Some(UNSUPPORTED.into());
+            self.notice(None, cx);
+            self.focus_to = Some((from, PaneFocus::Password));
+            cx.notify();
+            return;
+        };
         self.adding = true;
         self.error = None;
         self.notice(None, cx);
-        let preset = self.preset;
         let task = cx.global::<Backend>().run(move |app| async move {
-            app.mail().add_account(preset, &address, &password).await
+            app.mail().add_account(preset.id, &address, &password).await
         });
         let window = window.window_handle();
         cx.spawn(async move |this, cx| {
@@ -289,7 +350,8 @@ impl MailPane {
                         Ok(_) => {
                             this.address
                                 .update(cx, |field, cx| field.set_value("", window, cx));
-                            this.notice(Some(ADDED), cx);
+                            this.form_open = true;
+                            cx.emit(PaneEvent::Added);
                             this.load(cx);
                             PaneFocus::Address
                         }
@@ -308,10 +370,15 @@ impl MailPane {
     }
 
     fn check(&mut self, id: i64, cx: &mut Context<Self>) {
-        if self.busy.is_some() {
+        if self.account_busy.contains_key(&id)
+            || self
+                .account_busy
+                .values()
+                .any(|busy| *busy == AccountBusy::Checking)
+        {
             return;
         }
-        self.busy = Some(Busy::Check(id));
+        self.account_busy.insert(id, AccountBusy::Checking);
         self.error = None;
         self.notice(None, cx);
         let task = cx
@@ -320,7 +387,7 @@ impl MailPane {
         cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |this, cx| {
-                this.busy = None;
+                this.account_busy.remove(&id);
                 match result {
                     Ok(_) => this.notice(Some(CHECKED), cx),
                     Err(error) => this.error = Some(archive_error(&error).into()),
@@ -335,7 +402,7 @@ impl MailPane {
     }
 
     fn remove(&mut self, id: i64, address: String, window: &mut Window, cx: &mut Context<Self>) {
-        if self.busy.is_some() {
+        if self.account_busy.contains_key(&id) {
             return;
         }
         // Recorded at the press: the dialog hands focus back to this button.
@@ -359,7 +426,7 @@ impl MailPane {
                 return;
             }
             let Ok(task) = this.update(cx, |this, cx| {
-                this.busy = Some(Busy::Remove(id));
+                this.account_busy.insert(id, AccountBusy::Removing);
                 this.error = None;
                 this.notice(None, cx);
                 cx.notify();
@@ -370,7 +437,7 @@ impl MailPane {
             };
             let result = task.await;
             let _ = this.update(cx, |this, cx| {
-                this.busy = None;
+                this.account_busy.remove(&id);
                 let ok = result.is_ok();
                 match result {
                     Ok(()) => this.notice(Some(REMOVED), cx),
@@ -380,7 +447,7 @@ impl MailPane {
                 if ok {
                     let mut removal = removal;
                     removal.read_by(generation);
-                    this.removal = Some(removal);
+                    this.removals.push(removal);
                 }
                 cx.notify();
             });
@@ -389,10 +456,10 @@ impl MailPane {
     }
 
     fn set_auto_sync(&mut self, enabled: bool, cx: &mut Context<Self>) {
-        if self.busy.is_some() {
+        if self.saving_auto_sync {
             return;
         }
-        self.busy = Some(Busy::AutoSync);
+        self.saving_auto_sync = true;
         self.error = None;
         self.notice(None, cx);
         let task = cx
@@ -401,7 +468,7 @@ impl MailPane {
         cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |this, cx| {
-                this.busy = None;
+                this.saving_auto_sync = false;
                 match result {
                     Ok(()) => {
                         this.auto_sync = Some(enabled);
@@ -417,10 +484,10 @@ impl MailPane {
     }
 
     fn set_notify(&mut self, enabled: bool, cx: &mut Context<Self>) {
-        if self.busy.is_some() {
+        if self.saving_notify || !self.auto_sync.unwrap_or(false) {
             return;
         }
-        self.busy = Some(Busy::Notify);
+        self.saving_notify = true;
         self.error = None;
         self.notice(None, cx);
         let task = cx
@@ -429,7 +496,7 @@ impl MailPane {
         cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |this, cx| {
-                this.busy = None;
+                this.saving_notify = false;
                 match result {
                     Ok(()) => {
                         this.notify = Some(enabled);
@@ -446,47 +513,121 @@ impl MailPane {
 
     fn account_row(&self, account: &MailAccount, cx: &mut Context<Self>) -> Row {
         let id = account.id;
-        let busy = self.busy.is_some();
-        let checking = self.busy == Some(Busy::Check(id));
+        let busy = self.account_busy.get(&id).copied();
+        let checking = busy == Some(AccountBusy::Checking);
+        let another_checking = self
+            .account_busy
+            .values()
+            .any(|busy| *busy == AccountBusy::Checking)
+            && !checking;
         let address = account.address.clone();
-        let row = Row::new(account.address.clone()).detail(synced_line(account, self.clock));
-        let row = match &account.last_error {
-            Some(error) => row.error_detail(error.clone()),
-            None => row,
-        };
+        let mut row = Row::new(account.address.clone()).detail(synced_line(account, self.clock));
+        if let Some(error) = &account.last_error {
+            row = row.error_detail(error.clone());
+            row = row.control(
+                Button::new(("mail-check", id as u64))
+                    .small()
+                    .label(if checking {
+                        "확인하는 중…"
+                    } else {
+                        "연결 확인"
+                    })
+                    .accessibility_label(check_label(&account.address))
+                    .loading(checking)
+                    .disabled(busy.is_some() || another_checking)
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.check(id, cx))),
+            );
+        }
         row.control(
-            Button::new(("mail-check", id as u64))
-                .small()
-                .label(if checking {
-                    "확인하는 중…"
-                } else {
-                    "연결 확인"
-                })
-                .accessibility_label(check_label(&account.address))
-                .loading(checking)
-                .disabled(busy)
-                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.check(id, cx))),
-        )
-        .control(
             Button::new(("mail-remove", id as u64))
                 .track_focus(&self.remove_focus.get(id, cx))
                 .small()
                 .danger()
                 .label("삭제")
                 .accessibility_label(remove_label(&account.address))
-                .disabled(busy)
+                .disabled(busy.is_some())
                 .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                     this.remove(id, address.clone(), window, cx)
                 })),
         )
     }
 
-    fn add_form(&self, cx: &mut Context<Self>) -> Row {
+    fn open_add_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.form_open {
+            return;
+        }
+        let from = a11y::Opener::record(window, cx);
+        self.form_open = true;
+        self.error = None;
+        self.focus_to = Some((from, PaneFocus::Address));
+        cx.notify();
+    }
+
+    fn close_add_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.adding {
+            return;
+        }
+        let from = a11y::Opener::record(window, cx);
+        self.form_open = false;
+        self.error = None;
+        self.password
+            .update(cx, |field, cx| field.set_value("", window, cx));
+        self.focus_to = Some((from, PaneFocus::AddOpen));
+        cx.notify();
+    }
+
+    fn notify_row(
+        &self,
+        auto_sync: bool,
+        notify: bool,
+        delivery: Option<NotifyDelivery>,
+        cx: &mut Context<Self>,
+    ) -> Row {
+        let fix = delivery.and_then(NotifyDelivery::fix);
+        let mut row = Row::new(NOTIFY)
+            .hint(Hint::new(NOTIFY, NOTIFY_DETAIL))
+            // Nested under 15분마다 메일 받기.
+            .lead(div().w(px(10.)));
+        if fix.is_some() {
+            row = row.detail(NOTIFY_NEEDS);
+        }
+        if !auto_sync {
+            row = row.dimmed();
+        }
+        if let Some(fix) = fix {
+            let (label, pane) = match fix {
+                NotificationFix::Extensions => ("확장 기능 설정 열기", Pane::Extensions),
+                NotificationFix::Notifications => ("알림 설정 열기", Pane::Notifications),
+            };
+            row = row.control(
+                Button::new("mail-notify-settings")
+                    .link()
+                    .small()
+                    .label(label)
+                    .on_click(
+                        cx.listener(move |_, _: &ClickEvent, _, cx| cx.emit(PaneEvent::Open(pane))),
+                    ),
+            );
+        }
+        row.control(
+            Switch::new("mail-notify")
+                .checked(notify)
+                .disabled(self.saving_notify || self.notify.is_none() || !auto_sync)
+                .accessibility_label(NOTIFY)
+                .on_click(cx.listener(|this, checked: &bool, _, cx| this.set_notify(*checked, cx))),
+        )
+    }
+
+    fn add_form(&self, cx: &mut Context<Self>) -> Div {
         let palette = *theme::palette(cx);
-        let preset = preset(self.preset);
-        let ready = !self.adding
-            && !self.address.read(cx).value().trim().is_empty()
-            && self.password.read(cx).text().len() > 0;
+        let address = self.address.read(cx).value().trim().to_owned();
+        let preset = preset_for_address(&address);
+        let password_label = preset.map_or("비밀번호", |preset| preset.password_label);
+        let ready = !self.adding && !address.is_empty() && self.password.read(cx).text().len() > 0;
+        let can_close = self
+            .accounts
+            .as_ref()
+            .is_some_and(|accounts| !accounts.is_empty());
         let field = |label: &'static str, input: AnyElement| {
             div()
                 .v_flex()
@@ -498,7 +639,7 @@ impl MailPane {
                 .child(label)
                 .child(input)
         };
-        let fields = div()
+        let mut fields = div()
             .h_flex()
             .flex_wrap()
             .items_end()
@@ -514,12 +655,12 @@ impl MailPane {
                     .into_any_element(),
             ))
             .child(field(
-                preset.password_label,
+                password_label,
                 Input::new(&self.password)
                     .small()
                     .w_full()
                     .content_type(InputContentType::Password)
-                    .aria_label(preset.password_label)
+                    .aria_label(password_label)
                     .disabled(self.adding)
                     .on_paste(password_paste::without_line_breaks(&self.password))
                     .into_any_element(),
@@ -538,40 +679,56 @@ impl MailPane {
                     .disabled(!ready)
                     .on_click(cx.listener(|this, _: &ClickEvent, window, cx| this.add(window, cx))),
             );
-        let title = format!("{} 계정 추가", preset.name);
-        Row::new(title.clone())
-            .hint(Hint::new(title, preset.guide))
-            .stacked()
-            .control(div().h_flex().child(segmented(
-                "mail-preset",
-                "메일 서비스",
-                &preset_segments(),
-                Some(self.preset),
-                self.adding,
-                cx.listener(|this, id: &&'static str, window, cx| {
-                    this.preset = id;
-                    this.error = None;
-                    let example = example_address(self::preset(id));
-                    this.address
-                        .update(cx, |field, cx| field.set_placeholder(example, window, cx));
-                    cx.notify();
-                }),
-                cx,
-            )))
-            .control(fields)
-            .when(self.adding, |row| {
-                row.control(
+        if can_close {
+            fields = fields.child(
+                Button::new("mail-add-cancel")
+                    .ghost()
+                    .small()
+                    .label("취소")
+                    .disabled(self.adding)
+                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                        this.close_add_form(window, cx)
+                    })),
+            );
+        }
+        div()
+            .v_flex()
+            .gap(px(8.))
+            .px(px(14.))
+            .py(px(12.))
+            .child(fields)
+            .when_some(preset, |form, preset| {
+                form.child(
+                    div()
+                        .id("mail-preset-guide")
+                        .test_support()
+                        .role(Role::Note)
+                        .aria_label(preset.guide)
+                        .text_size(px(12.))
+                        .line_height(relative(1.5))
+                        .text_color(palette.secondary)
+                        .child(preset.guide),
+                )
+            })
+            .when(self.adding, |form| {
+                let name = preset.map_or("메일", |preset| preset.name);
+                form.child(
                     a11y::live_status(
                         "mail-adding",
-                        format!(
-                            "{} 서버에 로그인해 확인하는 중입니다…",
-                            service(self.preset)
-                        ),
+                        format!("{name} 서버에 로그인해 확인하는 중입니다…"),
                     )
                     .text_size(px(12.))
                     .text_color(palette.secondary),
                 )
             })
+    }
+}
+
+impl MailPane {
+    fn add_section(&self, cx: &mut Context<Self>) -> Div {
+        div()
+            .child(group_title("계정 추가", None))
+            .section("mail-add", Group::new("mail-add").row(self.add_form(cx)))
     }
 }
 
@@ -603,14 +760,37 @@ impl Render for MailPane {
         };
         let auto_sync = self.auto_sync.unwrap_or(false);
         let notify = self.notify.unwrap_or(false);
-        div()
+        let empty = accounts.is_empty();
+        let form_shown = self.form_open || empty;
+        let form = motion::presence(
+            "mail-add-form-presence",
+            form_shown.then_some(()),
+            window,
+            cx,
+        );
+        let mut pane = div()
             .v_flex()
             .child(group_heading("계정", None, Some(&self.title_focus)).mt(px(0.)))
             .section("mail-accounts", list)
-            .children(error)
-            .child(group_title("계정 추가", None))
-            .section("mail-add", Group::new("mail-add").row(self.add_form(cx)))
-            .child(group_heading_keyed("동기화", "메일 받기", None, None))
+            .children(error);
+        if let Some(shown) = form {
+            pane = pane.child(shown.reveal(self.add_section(cx), px(0.)));
+        }
+        if !empty && !self.form_open {
+            pane = pane.child(
+                div().mt(px(8.)).ml(px(4.)).child(
+                    Button::new("mail-add-open")
+                        .track_focus(&self.add_open_focus)
+                        .link()
+                        .small()
+                        .label("+ 계정 추가")
+                        .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                            this.open_add_form(window, cx)
+                        })),
+                ),
+            );
+        }
+        pane.child(group_heading_keyed("동기화", "메일 받기", None, None))
             .section(
                 "mail-sync",
                 Group::new("mail-sync")
@@ -620,31 +800,17 @@ impl Render for MailPane {
                             .control(
                                 Switch::new("mail-auto-sync")
                                     .checked(auto_sync)
-                                    .disabled(self.busy.is_some() || self.auto_sync.is_none())
+                                    .disabled(self.saving_auto_sync || self.auto_sync.is_none())
                                     .accessibility_label(AUTO_SYNC)
                                     .on_click(cx.listener(|this, checked: &bool, _, cx| {
                                         this.set_auto_sync(*checked, cx)
                                     })),
                             ),
                     )
-                    .row(
-                        // Not tied to the automatic sync: only its mail is
-                        // announced, so with that off nothing comes.
-                        Row::new(NOTIFY)
-                            .detail(NOTIFY_NEEDS)
-                            .hint(Hint::new(NOTIFY, NOTIFY_DETAIL))
-                            .control(
-                                Switch::new("mail-notify")
-                                    .checked(notify)
-                                    .disabled(self.busy.is_some() || self.notify.is_none())
-                                    .accessibility_label(NOTIFY)
-                                    .on_click(cx.listener(|this, checked: &bool, _, cx| {
-                                        this.set_notify(*checked, cx)
-                                    })),
-                            ),
-                    ),
+                    .row(self.notify_row(auto_sync, notify, self.notifications, cx)),
             )
-            .child(footnote(PRIVACY, crate::theme::palette(cx)))
+            .child(footnote(PRIVACY, &palette))
+            .child(footnote(READ_ONLY, &palette))
     }
 }
 
@@ -661,6 +827,7 @@ impl MailPane {
             PaneFocus::Password => Some(self.password.read(cx).focus_handle(cx)),
             PaneFocus::Remove(id) => self.remove_focus.find(&id),
             PaneFocus::Title => Some(self.title_focus.clone()),
+            PaneFocus::AddOpen => Some(self.add_open_focus.clone()),
         };
         if let Some(handle) = handle {
             a11y::focus(&handle, window, cx);
@@ -690,18 +857,47 @@ fn motion_error(
 
 #[cfg(test)]
 mod tests {
-    use super::{preset, preset_segments, remove_label};
+    use super::{preset_for_address, remove_label, NotificationFix, NotifyDelivery};
 
     #[test]
-    fn the_form_offers_the_four_presets_and_their_password_labels() {
-        let labels: Vec<_> = preset_segments().iter().map(|s| s.label).collect();
+    fn the_service_comes_from_the_address_domain() {
+        let service = |address: &str| preset_for_address(address).map(|preset| preset.id);
+        assert_eq!(service("me@naver.com"), Some("naver"));
+        assert_eq!(service("  Me@NAVER.com  "), Some("naver"));
+        assert_eq!(service("me@hanmail.net"), Some("daum"));
+        assert_eq!(service("me@daum.net"), Some("daum"));
+        assert_eq!(service("me@googlemail.com"), Some("gmail"));
+        assert_eq!(service("me@sogang.ac.kr"), Some("sogang"));
+        assert_eq!(service("me@example.com"), None);
+        assert_eq!(service("me@naver.com@evil.test"), None);
+        assert_eq!(service("naver.com"), None);
+        assert_eq!(service(""), None);
         assert_eq!(
-            labels,
-            ["네이버 메일", "다음 메일", "Gmail", "서강대학교 메일"]
+            preset_for_address("me@sogang.ac.kr").map(|preset| preset.password_label),
+            Some("비밀번호")
         );
-        assert_eq!(preset("gmail").password_label, "앱 비밀번호");
-        assert_eq!(preset("sogang").password_label, "비밀번호");
-        assert_eq!(preset("unknown").id, "naver");
+        assert_eq!(
+            preset_for_address("me@gmail.com").map(|preset| preset.password_label),
+            Some("앱 비밀번호")
+        );
         assert_eq!(remove_label("me@naver.com"), "me@naver.com 계정 삭제");
+    }
+
+    #[test]
+    fn the_notification_fix_names_the_first_missing_switch() {
+        let delivery = |proactive, enabled| NotifyDelivery { proactive, enabled };
+        assert_eq!(
+            delivery(false, false).fix(),
+            Some(NotificationFix::Extensions)
+        );
+        assert_eq!(
+            delivery(false, true).fix(),
+            Some(NotificationFix::Extensions)
+        );
+        assert_eq!(
+            delivery(true, false).fix(),
+            Some(NotificationFix::Notifications)
+        );
+        assert_eq!(delivery(true, true).fix(), None);
     }
 }

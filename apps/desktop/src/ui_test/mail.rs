@@ -8,6 +8,7 @@ use rhythm_core::{
     app::TestNetwork,
     mail::{
         fake::{entry, Commands, Login, Mailbox, Message, Script},
+        presets::PRESETS,
         Connector,
     },
 };
@@ -19,7 +20,7 @@ const MEETING: &str = "학생회 회의록";
 pub(super) const REPORT: &str = "과제 보고서 제출";
 const LARGE: &str = "대용량 자료 공유";
 const SENT: &str = "교수님께 드리는 질문";
-const ADDED: &str = "메일 계정을 추가했습니다. 메일 페이지에서 지금 받기를 누르면 메일을 받습니다.";
+const ADDED: &str = "메일 계정을 추가했습니다.";
 
 fn today() -> jiff::civil::Date {
     jiff::ZonedDateTime::now().date()
@@ -171,6 +172,21 @@ fn label_of(window: &mut Window, id: &'static str) -> Option<String> {
         .and_then(|node| node.label().or(node.value()).map(str::to_owned))
 }
 
+fn guide(preset: &str) -> &'static str {
+    PRESETS
+        .iter()
+        .find(|item| item.id == preset)
+        .expect("a known preset")
+        .guide
+}
+
+fn detail_shown(window: &Window, text: &str) -> bool {
+    window
+        .find_all_by_role(Role::Label)
+        .iter()
+        .any(|node| node.value().is_some_and(|value| value.contains(text)))
+}
+
 #[gpui_kit::test]
 async fn the_page_and_pane_appear_only_while_email_is_on(cx: &mut TestAppContext) {
     let (harness, _) = open(cx, naver(Login::Accept)).await;
@@ -236,6 +252,15 @@ async fn mail_form(cx: &mut TestAppContext) -> Harness {
 #[gpui_kit::test]
 async fn a_pasted_app_password_loses_its_line_breaks_and_keeps_its_spaces(cx: &mut TestAppContext) {
     let harness = mail_form(cx).await;
+    harness.read(cx, |window, cx| {
+        click_in(window, "page", "메일 주소", cx);
+        window.input(ADDRESS, cx);
+    });
+    harness
+        .until(cx, |window, _| {
+            window.try_find_by_label("앱 비밀번호").is_some()
+        })
+        .await;
     harness.read(cx, |window, cx| {
         click_in(window, "page", "앱 비밀번호", cx);
         paste(window, "pa ss\r\n", cx);
@@ -352,6 +377,7 @@ async fn an_account_is_added_after_a_refused_password_and_the_field_is_cleared(
     harness.read(cx, |window, cx| {
         assert!(empty(cx));
         assert!(shown(window, ADDED));
+        assert!(shown(window, "메일 보기"));
         assert!(window
             .find_by_label("메일 주소")
             .value()
@@ -367,6 +393,14 @@ async fn an_account_is_added_after_a_refused_password_and_the_field_is_cleared(
         .all()
         .iter()
         .any(|command| command.contains("right-pw")));
+    // The save notice leads to the page the new account is for.
+    harness.read(cx, |window, cx| click(window, "메일 보기", cx));
+    harness
+        .until(cx, |window, _| {
+            title(window).as_deref() == Some("메일")
+                && window.try_find("settings-pane-title").is_none()
+        })
+        .await;
     harness.finish(cx).await;
 }
 
@@ -452,21 +486,48 @@ async fn the_auto_sync_switch_persists(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-async fn the_new_mail_switch_persists(cx: &mut TestAppContext) {
+async fn the_new_mail_switch_nests_under_auto_sync_and_persists(cx: &mut TestAppContext) {
     let (harness, _) = open(cx, naver(Login::Accept)).await;
     go(&harness, cx, Page::Settings(Pane::Mail));
+    let auto = "15분마다 메일 받기";
     let switch = "새 메일 알림";
-    harness.until(cx, |window, _| enabled(window, switch)).await;
+    harness.until(cx, |window, _| enabled(window, auto)).await;
     harness.read(cx, |window, _| {
         let node = window.find_by_label(switch);
         assert_eq!(node.role(), Some(Role::Switch));
         assert_eq!(node.checked(), Some(false), "off by default");
-        // Not tied to the automatic sync, which is off here.
-        assert_eq!(
-            window.find_by_label("15분마다 메일 받기").checked(),
-            Some(false)
-        );
+        // It only announces mail from the automatic sync, which is off.
+        assert_eq!(window.find_by_label(auto).checked(), Some(false));
+        assert_eq!(node.disabled(), Some(true));
     });
+    // With 알림·백그라운드 off, the dependency line says where to turn it on.
+    harness
+        .until(cx, |window, _| shown(window, "확장 기능 설정 열기"))
+        .await;
+    harness.read(cx, |window, cx| {
+        click_in(window, "page", "확장 기능 설정 열기", cx)
+    });
+    harness
+        .until(cx, |window, _| {
+            label_of(window, "settings-pane-title").as_deref() == Some("확장 기능")
+        })
+        .await;
+    go(&harness, cx, Page::Settings(Pane::Mail));
+    harness
+        .until(cx, |window, _| {
+            window.try_find_by_label(auto).and_then(|s| s.checked()) == Some(false)
+                && window.try_find_by_label(switch).and_then(|s| s.disabled()) == Some(true)
+        })
+        .await;
+    // Turning automatic sync on makes the nested switch usable.
+    harness.read(cx, |window, cx| click_in(window, "page", auto, cx));
+    harness
+        .until(cx, |window, _| {
+            window.find_by_label(auto).checked() == Some(true)
+                && window.find_by_label(switch).disabled() != Some(true)
+        })
+        .await;
+    assert!(harness.core(async |app| app.mail().auto_sync().await));
     for on in [true, false] {
         harness.read(cx, |window, cx| click_in(window, "page", switch, cx));
         harness
@@ -482,10 +543,335 @@ async fn the_new_mail_switch_persists(cx: &mut TestAppContext) {
             harness
                 .until(cx, |window, _| {
                     window.try_find_by_label(switch).and_then(|s| s.checked()) == Some(true)
+                        && window
+                            .try_find_by_label(switch)
+                            .is_some_and(|node| node.disabled() != Some(true))
                 })
                 .await;
         }
     }
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
+async fn the_add_form_derives_the_service_from_the_address(cx: &mut TestAppContext) {
+    let harness = mail_form(cx).await;
+    let view = harness.view.clone();
+    let password_of = move |cx: &App| {
+        let view = view.upgrade().expect("the main window is open");
+        let pane = view.read(cx).mail_pane().expect("the pane is open").clone();
+        pane.read(cx).password_for_test(cx)
+    };
+    harness.read(cx, |window, _| {
+        assert!(
+            window.try_find("mail-preset").is_none(),
+            "no service choice"
+        );
+        assert!(window.try_find_by_label("비밀번호").is_some());
+        assert!(window.try_find_by_label("앱 비밀번호").is_none());
+        assert!(window.try_find("mail-preset-guide").is_none());
+    });
+    let select_all = harness.read(cx, |_, cx| {
+        if cx.platform_info().is_mac() {
+            "cmd-a"
+        } else {
+            "ctrl-a"
+        }
+    });
+    harness.read(cx, |window, cx| {
+        click_in(window, "page", "메일 주소", cx);
+        window.input(ADDRESS, cx);
+    });
+    harness
+        .until(cx, |window, _| {
+            shown(window, guide("naver")) && window.try_find_by_label("앱 비밀번호").is_some()
+        })
+        .await;
+    // An unknown domain shows no guide and asks for a plain password.
+    harness.read(cx, |window, cx| {
+        window.press(select_all, cx);
+        window.input("someone@example.com", cx);
+    });
+    harness
+        .until(cx, |window, _| {
+            window.try_find("mail-preset-guide").is_none()
+                && window.try_find_by_label("비밀번호").is_some()
+                && window.try_find_by_label("앱 비밀번호").is_none()
+        })
+        .await;
+    // Adding an unsupported service says so without a network attempt, and
+    // the typed password is cleared like any other attempt.
+    harness.read(cx, |window, cx| {
+        click_in(window, "page", "비밀번호", cx);
+        window.input("typed-pw", cx);
+    });
+    harness
+        .until(cx, |window, _| enabled(window, "메일 계정 추가"))
+        .await;
+    harness.read(cx, |window, cx| {
+        click_in(window, "page", "메일 계정 추가", cx);
+    });
+    harness
+        .until(cx, |window, _| window.try_find("mail-pane-error").is_some())
+        .await;
+    harness.read(cx, |window, cx| {
+        let error = label_of(window, "mail-pane-error").unwrap();
+        assert!(
+            error.starts_with("지원하지 않는 메일 서비스입니다."),
+            "{error}"
+        );
+        assert_eq!(
+            window.find_by_label("메일 주소").value(),
+            Some("someone@example.com")
+        );
+        assert!(password_of(cx).is_empty());
+    });
+    harness
+        .until(cx, |window, _| focused(window.find_by_label("비밀번호")))
+        .await;
+    // A supported domain brings its guide and password label back.
+    harness.read(cx, |window, cx| {
+        click_in(window, "page", "메일 주소", cx);
+        window.press(select_all, cx);
+        window.input("someone@sogang.ac.kr", cx);
+    });
+    harness
+        .until(cx, |window, _| shown(window, guide("sogang")))
+        .await;
+    harness.read(cx, |window, _| {
+        assert!(window.try_find_by_label("비밀번호").is_some());
+        assert!(window.try_find_by_label("앱 비밀번호").is_none());
+    });
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
+async fn accounts_come_first_and_the_add_form_opens_behind_its_button(cx: &mut TestAppContext) {
+    let (harness, _) = open(cx, naver(Login::Accept)).await;
+    seed(&harness, false);
+    go(&harness, cx, Page::Settings(Pane::Mail));
+    let remove = format!("{ADDRESS} 계정 삭제");
+    harness.until(cx, |window, _| shown(window, &remove)).await;
+    harness.read(cx, |window, _| {
+        assert!(
+            window.try_find_by_label("메일 주소").is_none(),
+            "the add form starts closed"
+        );
+        assert!(shown(window, "+ 계정 추가"));
+        assert!(!shown(window, "메일 계정 추가"));
+        assert!(
+            !shown(window, &format!("{ADDRESS} 연결 확인")),
+            "a healthy account has no check button"
+        );
+    });
+    harness.read(cx, |window, cx| click_in(window, "page", "+ 계정 추가", cx));
+    harness
+        .until(cx, |window, _| {
+            window.try_find_by_label("메일 주소").is_some()
+                && focused(window.find_by_label("메일 주소"))
+        })
+        .await;
+    harness.settle_motion(cx);
+    harness.read(cx, |window, _| {
+        assert!(!shown(window, "+ 계정 추가"));
+    });
+    harness.read(cx, |window, cx| {
+        window.input(ADDRESS, cx);
+    });
+    harness
+        .until(cx, |window, _| shown(window, guide("naver")))
+        .await;
+    harness.read(cx, |window, cx| {
+        click_in(window, "page", "앱 비밀번호", cx);
+        window.input("typed-pw", cx);
+    });
+    harness.read(cx, |window, cx| click_in(window, "page", "취소", cx));
+    harness
+        .until(cx, |window, _| {
+            window.try_find_by_label("메일 주소").is_none()
+                && shown(window, "+ 계정 추가")
+                && focused(window.find_by_label("+ 계정 추가"))
+        })
+        .await;
+    let view = harness.view.clone();
+    harness.read(cx, |_, cx| {
+        let view = view.upgrade().expect("the main window is open");
+        let pane = view.read(cx).mail_pane().expect("the pane is open").clone();
+        assert!(pane.read(cx).password_for_test(cx).is_empty());
+    });
+    assert_eq!(
+        harness.core(async |app| app.mail().accounts().await).len(),
+        1
+    );
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
+async fn only_a_failed_account_offers_a_check_and_the_rest_stays_usable_while_it_waits(
+    cx: &mut TestAppContext,
+) {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    let refuse = Arc::new(AtomicBool::new(false));
+    let block = Arc::new(tokio::sync::Semaphore::new(0));
+    let blocking = Arc::new(AtomicBool::new(false));
+    let connector = {
+        let refuse = refuse.clone();
+        let block = block.clone();
+        let blocking = blocking.clone();
+        Connector::scripted(move |_| {
+            let script = naver(if refuse.load(Ordering::SeqCst) {
+                Login::No("[AUTHENTICATIONFAILED] Invalid credentials".into())
+            } else {
+                Login::Accept
+            });
+            let block = block.clone();
+            let blocking = blocking.load(Ordering::SeqCst);
+            Box::pin(async move {
+                let _permit = if blocking {
+                    block.acquire().await.ok()
+                } else {
+                    None
+                };
+                Ok(script.spawn(Commands::default()))
+            })
+        })
+    };
+    let harness = Harness::open(
+        cx,
+        Start {
+            extensions: &[extensions::EMAIL],
+            network: Some(network(connector)),
+            ..Start::default()
+        },
+    )
+    .await;
+    harness.core(async |app| {
+        app.mail()
+            .add_account("naver", ADDRESS, "app-pw")
+            .await
+            .unwrap();
+        app.mail()
+            .add_account("daum", "ok@daum.net", "app-pw")
+            .await
+    });
+    refuse.store(true, Ordering::SeqCst);
+    harness.core(async |app| {
+        let accounts = app.mail().accounts().await?;
+        let id = accounts
+            .iter()
+            .find(|account| account.address == ADDRESS)
+            .unwrap()
+            .id;
+        let _ = app.mail().check_account(id).await;
+        Ok::<(), String>(())
+    });
+    refuse.store(false, Ordering::SeqCst);
+    blocking.store(true, Ordering::SeqCst);
+    go(&harness, cx, Page::Settings(Pane::Mail));
+    let check = format!("{ADDRESS} 연결 확인");
+    let other_remove = "ok@daum.net 계정 삭제";
+    harness
+        .until(cx, |window, _| {
+            shown(window, &check) && shown(window, other_remove)
+        })
+        .await;
+    harness.read(cx, |window, _| {
+        assert!(
+            !shown(window, "ok@daum.net 연결 확인"),
+            "the healthy account offers no check"
+        );
+    });
+    harness.read(cx, |window, cx| click_in(window, "page", &check, cx));
+    harness
+        .until(cx, |window, _| {
+            window
+                .try_find_by_label(&check)
+                .is_some_and(|node| node.disabled() == Some(true))
+        })
+        .await;
+    // While the check waits on the server, the switches and the other
+    // account stay usable.
+    harness.read(cx, |window, _| {
+        assert!(enabled(window, other_remove));
+        assert!(enabled(window, "15분마다 메일 받기"));
+    });
+    harness.read(cx, |window, cx| {
+        click_in(window, "page", "15분마다 메일 받기", cx)
+    });
+    harness
+        .until(cx, |window, _| {
+            window.find_by_label("15분마다 메일 받기").checked() == Some(true)
+        })
+        .await;
+    assert!(harness.core(async |app| app.mail().auto_sync().await));
+    block.add_permits(1);
+    blocking.store(false, Ordering::SeqCst);
+    harness
+        .until(cx, |window, _| {
+            shown(window, "메일 서버에 연결했습니다.") && !shown(window, &check)
+        })
+        .await;
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
+async fn the_notify_dependency_points_to_notifications_only_while_they_are_off(
+    cx: &mut TestAppContext,
+) {
+    let (connector, _) = naver(Login::Accept).connector();
+    let harness = Harness::open(
+        cx,
+        Start {
+            page: Page::Settings(Pane::Mail),
+            extensions: &[extensions::EMAIL, extensions::PROACTIVE],
+            network: Some(network(connector)),
+            ..Start::default()
+        },
+    )
+    .await;
+    let auto = "15분마다 메일 받기";
+    let switch = "새 메일 알림";
+    harness.until(cx, |window, _| enabled(window, auto)).await;
+    harness.read(cx, |window, cx| click_in(window, "page", auto, cx));
+    harness
+        .until(cx, |window, _| {
+            window.find_by_label(auto).checked() == Some(true) && enabled(window, switch)
+        })
+        .await;
+    harness.read(cx, |window, _| {
+        assert!(shown(window, "알림 설정 열기"));
+        assert!(detail_shown(
+            window,
+            "알림·백그라운드에서 알림 활성화도 켜야 합니다."
+        ));
+    });
+    harness.read(cx, |window, cx| {
+        click_in(window, "page", "알림 설정 열기", cx)
+    });
+    harness
+        .until(cx, |window, _| {
+            label_of(window, "settings-pane-title").as_deref() == Some("알림·백그라운드")
+        })
+        .await;
+    harness.read(cx, |window, _| {
+        assert!(focused(window.find("settings-pane-title")));
+    });
+    // Turn global notifications on, as the 알림·백그라운드 pane would.
+    harness.core(async |app| {
+        let mut settings = app.settings().proactive().await?;
+        settings.notifications_enabled = true;
+        app.proactive().save(settings).await.map(|_| ())
+    });
+    go(&harness, cx, Page::Settings(Pane::Mail));
+    harness.until(cx, |window, _| enabled(window, switch)).await;
+    harness.read(cx, |window, _| {
+        assert!(!shown(window, "알림 설정 열기"));
+        assert!(!detail_shown(
+            window,
+            "알림·백그라운드에서 알림 활성화도 켜야 합니다."
+        ));
+    });
     harness.finish(cx).await;
 }
 
@@ -1422,7 +1808,9 @@ async fn an_account_that_syncs_again_loses_its_error(cx: &mut TestAppContext) {
     harness.settle_motion(cx);
     harness.read(cx, |window, cx| click(window, "메일 설정 열기", cx));
     harness
-        .until(cx, |window, _| shown(window, "메일 계정 추가"))
+        .until(cx, |window, _| {
+            shown(window, &format!("{ADDRESS} 연결 확인"))
+        })
         .await;
     harness.read(cx, |window, _| {
         assert_eq!(

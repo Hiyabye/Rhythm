@@ -85,6 +85,18 @@ fn toast(
                         }
                     })),
             ),
+            NoticeAction::Mail => toast.child(
+                Button::new("notice-mail")
+                    .small()
+                    .link()
+                    .role(Role::Button)
+                    .label("메일 보기")
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        if this.notice_key == key {
+                            this.navigate(Page::Mail, String::new(), String::new(), cx);
+                        }
+                    })),
+            ),
         })
         .map(|notice| shown.fade_out(notice))
         .enter(("save-notice", key), Enter::fade(motion::FLY).from(0., 8.))
