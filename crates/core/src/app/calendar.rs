@@ -14,6 +14,9 @@ use crate::{
 };
 use std::path::Path;
 
+/// How many overdue todos 오늘 carries in; the calendar still lists them all.
+const OVERDUE_TODOS: usize = 50;
+
 pub struct Calendar<'a>(pub(super) &'a App);
 
 /// Mirrors synthetic school events through the same snapshot path used by sync.
@@ -60,6 +63,19 @@ impl Calendar<'_> {
         with_store(&self.0.store, |s| {
             s.calendar_on()?;
             s.calendar_todos(from, to)
+        })
+    }
+
+    /// Undone todos dated before `today`, at most
+    /// [`OVERDUE_TODOS`](self::OVERDUE_TODOS), nearest first in date order,
+    /// for 오늘's carried-over work.
+    pub async fn overdue_todos(&self, today: &str) -> Result<Vec<CalendarTodo>, String> {
+        #[cfg(any(test, feature = "test-support"))]
+        self.0.test_call(super::TestCall::CalendarOverdueTodos)?;
+        let _lease = self.0.operation_gate.shared().await?;
+        with_store(&self.0.store, |s| {
+            s.calendar_on()?;
+            s.calendar_overdue_todos(today, OVERDUE_TODOS)
         })
     }
 

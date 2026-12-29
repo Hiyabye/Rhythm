@@ -273,6 +273,13 @@ impl NoticeReader {
         this
     }
 
+    /// Takes focus again when the reader returns after a detour (a calendar
+    /// todo form opened from it); the loaded version and scroll stay.
+    pub(crate) fn resume(&mut self, cx: &mut Context<Self>) {
+        self.focused = false;
+        cx.notify();
+    }
+
     pub(crate) fn set_sources(&mut self, sources: Arc<[SourceInfo]>, cx: &mut Context<Self>) {
         self.sources = sources;
         cx.notify();

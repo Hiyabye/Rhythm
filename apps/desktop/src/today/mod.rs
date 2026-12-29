@@ -14,12 +14,18 @@ use crate::{
     tasks::TaskKey,
 };
 use format::{WeekData, WeekLoad};
-use gpui_kit::*;
+use gpui_kit::{
+    component::input::{InputEvent, InputState},
+    *,
+};
 use jiff::{civil::Date, ToSpan as _};
 use rhythm_core::{
     archive::model::{ArchiveQuery, SourceInfo},
     extensions,
-    storage::{cybercampus::CybercampusTask, personalization::PersonalizationRecommendations},
+    storage::{
+        calendar::TodoInput, cybercampus::CybercampusTask,
+        personalization::PersonalizationRecommendations,
+    },
 };
 use std::{collections::HashSet, sync::Arc};
 
@@ -66,6 +72,14 @@ pub(crate) struct Today {
     error: Option<String>,
     generation: u64,
     pending: HashSet<i64>,
+    /// The one-line 할 일 추가 field under today's agenda, made on first use.
+    quick_add: Option<Entity<InputState>>,
+    _quick_add_subscription: Option<Subscription>,
+    quick_add_pending: bool,
+    /// Todos whose 완료 표시 write is in flight.
+    todo_pending: HashSet<i64>,
+    /// The last todo write's error, shown in the agenda until the next write.
+    agenda_error: Option<String>,
     announcement: Option<&'static str>,
     /// 나를 위한 소식 (or the blank page's heading), where focus falls back
     /// to on this page.
@@ -113,6 +127,11 @@ impl Today {
             error: None,
             generation: 0,
             pending: HashSet::new(),
+            quick_add: None,
+            _quick_add_subscription: None,
+            quick_add_pending: false,
+            todo_pending: HashSet::new(),
+            agenda_error: None,
             announcement: None,
             heading_focus: cx.focus_handle(),
             pick_focus: a11y::Handles::default(),
@@ -374,10 +393,17 @@ impl Today {
             let last = (today + 7.days()).to_string();
             let later = (today + 62.days()).to_string();
             let calendar = app.calendar();
-            let (todos, dates) = tokio::join!(
+            let (todos, overdue, dates) = tokio::join!(
                 async {
                     if calendar_on {
                         calendar.todos(&from, &last).await
+                    } else {
+                        Ok(Vec::new())
+                    }
+                },
+                async {
+                    if calendar_on {
+                        calendar.overdue_todos(&from).await
                     } else {
                         Ok(Vec::new())
                     }
@@ -386,13 +412,18 @@ impl Today {
             );
             // Each layer can fail on its own; keep the others visible, but
             // never let a failed one pass for a free day.
-            let failed = todos.is_err() || dates.is_err();
-            let maintenance = [todos.as_ref().err(), dates.as_ref().err()]
-                .into_iter()
-                .flatten()
-                .any(|error| is_maintenance(error));
+            let failed = todos.is_err() || overdue.is_err() || dates.is_err();
+            let maintenance = [
+                todos.as_ref().err(),
+                overdue.as_ref().err(),
+                dates.as_ref().err(),
+            ]
+            .into_iter()
+            .flatten()
+            .any(|error| is_maintenance(error));
             Ok(WeekData {
                 todos: todos.unwrap_or_default(),
+                overdue: overdue.unwrap_or_default(),
                 dates: dates.ok(),
                 failed,
                 maintenance,
@@ -432,6 +463,135 @@ impl Today {
         } else {
             self.load_week(cx);
         }
+    }
+
+    /// Makes the one-line 할 일 추가 field the first time 오늘 draws its
+    /// agenda. Enter adds an untimed todo for today; the field stays put and
+    /// keeps focus, so several can be added in a row.
+    pub(super) fn ensure_quick_add(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.quick_add.is_some() {
+            return;
+        }
+        let input = cx.new(|cx| InputState::new(window, cx).placeholder("할 일 추가"));
+        let subscription = cx.subscribe_in(
+            &input,
+            window,
+            |this, _, event: &InputEvent, window, cx| match event {
+                InputEvent::Change => cx.notify(),
+                InputEvent::PressEnter { .. } => this.submit_quick_add(window, cx),
+                _ => {}
+            },
+        );
+        self.quick_add = Some(input);
+        self._quick_add_subscription = Some(subscription);
+    }
+
+    pub(super) fn quick_add(&self) -> Option<&Entity<InputState>> {
+        self.quick_add.as_ref()
+    }
+
+    pub(super) fn quick_add_pending(&self) -> bool {
+        self.quick_add_pending
+    }
+
+    fn submit_quick_add(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.quick_add_pending {
+            return;
+        }
+        let Some(input) = self.quick_add.clone() else {
+            return;
+        };
+        let title = input.read(cx).value().trim().to_owned();
+        if title.is_empty() {
+            return;
+        }
+        if title.chars().count() > 200 {
+            self.agenda_error = Some("할 일 제목은 1자에서 200자 사이로 입력해 주세요.".into());
+            cx.notify();
+            return;
+        }
+        let todo = TodoInput {
+            title,
+            day: crate::clock::local_now().date().to_string(),
+            ..TodoInput::default()
+        };
+        self.quick_add_pending = true;
+        self.agenda_error = None;
+        let task = cx
+            .global::<Backend>()
+            .run(move |app| async move { app.calendar().create_todo(&todo).await });
+        let window_handle = window.window_handle();
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            let _ = window_handle.update(cx, |_, window, cx| {
+                let _ = this.update(cx, |this, cx| {
+                    this.quick_add_pending = false;
+                    match result {
+                        Ok(_) => {
+                            if let Some(input) = &this.quick_add {
+                                input.update(cx, |input, cx| {
+                                    input.set_value("", window, cx);
+                                });
+                            }
+                            this.announcement = Some("할 일을 추가했습니다.");
+                            this.agenda_error = None;
+                            // The saved day is today; reload the week so the
+                            // new row appears in its time order.
+                            this.load_week(cx);
+                        }
+                        Err(error) => {
+                            this.agenda_error = Some(archive_error(&error));
+                        }
+                    }
+                    cx.notify();
+                });
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// 완료 표시 on a todo in 오늘's agenda or week pane. The row leaves the
+    /// open list once the write lands; a failed write keeps it and says why.
+    pub(super) fn set_todo_done(&mut self, id: i64, done: bool, cx: &mut Context<Self>) {
+        if !self.todo_pending.insert(id) {
+            return;
+        }
+        self.agenda_error = None;
+        let task = cx
+            .global::<Backend>()
+            .run(move |app| async move { app.calendar().set_todo_done(id, done).await });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            let _ = this.update(cx, |this, cx| {
+                this.todo_pending.remove(&id);
+                match result {
+                    Ok(_) => {
+                        this.announcement = Some(if done {
+                            "할 일을 완료했습니다."
+                        } else {
+                            "할 일을 완료하지 않음으로 표시했습니다."
+                        });
+                        this.agenda_error = None;
+                        this.load_week(cx);
+                    }
+                    Err(error) => {
+                        this.agenda_error = Some(archive_error(&error));
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    pub(super) fn todo_pending(&self, id: i64) -> bool {
+        self.todo_pending.contains(&id)
+    }
+
+    pub(super) fn agenda_error(&self) -> Option<&str> {
+        self.agenda_error.as_deref()
     }
 
     fn load(&mut self, cx: &mut Context<Self>) {

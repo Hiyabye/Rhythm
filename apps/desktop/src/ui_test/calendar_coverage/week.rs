@@ -80,6 +80,214 @@ async fn today_agenda_precedes_the_week_and_shows_only_open_work(cx: &mut TestAp
 }
 
 #[gpui_kit::test]
+async fn overdue_todos_carry_into_today_and_complete_in_place(cx: &mut TestAppContext) {
+    let held = hold_today();
+    let day = held.date;
+    let older = day - 2.days();
+    let yesterday = day - 1.days();
+    let tomorrow = day + 1.days();
+    let older_mark = if older.year() == day.year() {
+        format!("{}월 {}일", older.month(), older.day())
+    } else {
+        format!("{}년 {}월 {}일", older.year(), older.month(), older.day())
+    };
+    let older_label = format!("{older_mark} 이틀 전 일");
+    let seed = |store: &Store, _: &str| {
+        seed_todo(store, "어제 남은 일", yesterday, false)?;
+        seed_todo(store, "이틀 전 일", older, false)?;
+        seed_todo(store, "끝낸 지난 일", day - 3.days(), true)?;
+        seed_todo(store, "오늘 일", day, false)?;
+        seed_todo(store, "내일 일", tomorrow, false)
+    };
+    let harness = Harness::open(
+        cx,
+        Start {
+            extensions: &[extensions::WEEK, extensions::CALENDAR, extensions::NOTICES],
+            seed: Some(&seed),
+            ..Start::default()
+        },
+    )
+    .await;
+    ready(&harness, cx).await;
+    harness.read(cx, |window, cx| {
+        let agenda = window.within("today-agenda");
+        let older_row = agenda.find_by_label(&older_label);
+        let yesterday_row = agenda.find_by_label("어제 어제 남은 일");
+        let today_row = agenda.find_by_label("할 일 오늘 일");
+        // Overdue todos come before today's work, oldest first.
+        assert!(older_row.bounds().top() < yesterday_row.bounds().top());
+        assert!(yesterday_row.bounds().top() < today_row.bounds().top());
+        // Finished todos are not carried in; the finished-at label is absent.
+        assert!(agenda.try_find_by_label("끝낸 지난 일 완료 표시").is_none());
+        assert!(agenda.try_find_by_label("끝낸 지난 일").is_none());
+        let checkbox = agenda.find_by_label("어제 남은 일 완료 표시");
+        assert_eq!(checkbox.role(), Some(Role::CheckBox));
+        assert_eq!(checkbox.checked(), Some(false));
+        click_on(window, &checkbox, cx);
+    });
+    harness
+        .until(cx, |window, _| {
+            let agenda = window.within("today-agenda");
+            agenda.try_find_by_label("어제 어제 남은 일").is_none()
+                && agenda.try_find_by_label("어제 남은 일 완료 표시").is_none()
+                && agenda.try_find_by_label(&older_label).is_some()
+                && agenda.try_find_by_label("할 일 오늘 일").is_some()
+        })
+        .await;
+    let stored = harness.core(async |app| {
+        app.calendar()
+            .todos(&older.to_string(), &day.to_string())
+            .await
+    });
+    let yesterday_todo = stored
+        .iter()
+        .find(|todo| todo.title == "어제 남은 일")
+        .unwrap();
+    assert!(yesterday_todo.done, "완료 표시 persists in the store");
+    assert!(
+        !stored
+            .iter()
+            .find(|todo| todo.title == "오늘 일")
+            .unwrap()
+            .done
+    );
+
+    // The week pane's checkbox completes a future todo as well.
+    harness.read(cx, |window, cx| {
+        let checkbox = window
+            .within(format!("week-day-{tomorrow}"))
+            .find_by_label("내일 일 완료 표시");
+        assert_eq!(checkbox.role(), Some(Role::CheckBox));
+        click_on(window, &checkbox, cx);
+    });
+    harness
+        .until(cx, |window, _| {
+            let day = window.within(format!("week-day-{tomorrow}"));
+            day.try_find_by_label("내일 일 완료 표시").is_none()
+                && day.try_find_by_label("할 일 내일 일").is_none()
+        })
+        .await;
+    let stored = harness.core(async |app| {
+        app.calendar()
+            .todos(&tomorrow.to_string(), &tomorrow.to_string())
+            .await
+    });
+    assert!(stored[0].done);
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
+async fn today_quick_add_saves_untimed_todos_for_today(cx: &mut TestAppContext) {
+    let held = hold_today();
+    let day = held.date;
+    let harness = Harness::open(
+        cx,
+        Start {
+            extensions: &[extensions::WEEK, extensions::CALENDAR, extensions::NOTICES],
+            notices: &["오늘 공지"],
+            ..Start::default()
+        },
+    )
+    .await;
+    ready(&harness, cx).await;
+    harness
+        .until(cx, |window, _| {
+            window
+                .within("today-agenda")
+                .try_find_by_label("할 일 추가")
+                .is_some()
+        })
+        .await;
+    harness.settle_motion(cx);
+    harness.read(cx, |window, cx| {
+        click_in(window, "today-agenda", "할 일 추가", cx);
+        window.input("빨래", cx);
+    });
+    harness.press(cx, "enter");
+    harness
+        .until(cx, |window, _| {
+            window
+                .within("today-agenda")
+                .try_find_by_label("할 일 빨래")
+                .is_some()
+        })
+        .await;
+    harness.read(cx, |window, cx| {
+        let input = window.within("today-agenda").find_by_label("할 일 추가");
+        assert_eq!(input.value(), Some(""), "the field clears after adding");
+        assert!(focused(input), "the field keeps focus for the next todo");
+        window.input("설거지", cx);
+    });
+    harness.until(cx, |window, _| enabled(window, "추가")).await;
+    harness.read(cx, |window, cx| {
+        click_in(window, "today-agenda", "추가", cx);
+    });
+    harness
+        .until(cx, |window, _| {
+            window
+                .within("today-agenda")
+                .try_find_by_label("할 일 설거지")
+                .is_some()
+        })
+        .await;
+    let stored = harness.core(async |app| {
+        app.calendar()
+            .todos(&day.to_string(), &day.to_string())
+            .await
+    });
+    let titles: Vec<_> = stored.iter().map(|todo| todo.title.as_str()).collect();
+    assert_eq!(titles, ["빨래", "설거지"]);
+    assert!(stored.iter().all(|todo| todo.time.is_none() && !todo.done));
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
+async fn a_failed_overdue_read_never_reads_as_a_free_day_and_retries(cx: &mut TestAppContext) {
+    use rhythm_core::app::TestCall;
+
+    let held = hold_today();
+    let day = held.date;
+    let seed = |store: &Store, _: &str| seed_todo(store, "남은 일", day - 1.days(), false);
+    let start = Start {
+        extensions: &[extensions::WEEK, extensions::CALENDAR, extensions::NOTICES],
+        notices: &["오늘 공지"],
+        seed: Some(&seed),
+        ..Start::default()
+    };
+    let (profile, backend, commands) = test_profile(&start, true);
+    backend
+        .app
+        .fail_for_test(TestCall::CalendarOverdueTodos, Some("읽지 못했습니다."));
+    let harness = Harness::open_unloaded(cx, Page::Today, profile, backend, commands);
+    harness.wait_for_snapshot(cx).await;
+    harness.until(cx, |window, _| week_alert(window)).await;
+    harness.read(cx, |window, _| {
+        assert_eq!(free_days(window), 0, "no day claims to be free");
+        assert!(window
+            .within("today-agenda")
+            .try_find_by_label("어제 남은 일")
+            .is_none());
+        let retry = window.find_by_label(WEEK_RETRY);
+        assert_eq!(retry.role(), Some(Role::Button));
+    });
+    harness
+        .app
+        .fail_for_test(TestCall::CalendarOverdueTodos, None);
+    harness.settle_motion(cx);
+    harness.read(cx, |window, cx| click_in(window, "page", WEEK_RETRY, cx));
+    harness
+        .until(cx, |window, _| {
+            window.try_find("week-error").is_none()
+                && window
+                    .within("today-agenda")
+                    .try_find_by_label("어제 남은 일")
+                    .is_some()
+        })
+        .await;
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
 async fn the_week_keeps_an_ongoing_notice_span_and_links_back_to_its_reader(
     cx: &mut TestAppContext,
 ) {
@@ -242,7 +450,12 @@ async fn the_week_opens_todos_and_academic_events_on_the_clicked_day(cx: &mut Te
         let todos = buttons_on(window, todo_day);
         assert_eq!(todos.len(), 1);
         assert_eq!(todos[0].label(), Some(OPEN_TODO));
-        assert_eq!(todos[0].description(), Some("캘린더에서 보기"));
+        // No meta instruction: a todo without a reminder or memo has none.
+        assert_eq!(todos[0].description(), None);
+        assert!(window
+            .within(format!("week-day-{todo_day}"))
+            .try_find_by_label("장학금 서류 완료 표시")
+            .is_some_and(|node| node.role() == Some(Role::CheckBox)));
         for offset in 3..=5 {
             assert!(has_entry(window, day + offset.days(), "학사 중간시험"));
         }

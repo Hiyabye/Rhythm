@@ -29,7 +29,7 @@ use crate::{
     },
     setup::{self, Setup},
     studium::StudiumPage,
-    tasks::TasksPage,
+    tasks::{TaskKey, TasksPage},
     theme,
     today::Today,
 };
@@ -87,6 +87,36 @@ enum Undo {
     Interest(i64, Option<String>),
 }
 
+/// The one non-undo action a save notice can offer.
+#[derive(Clone)]
+pub(crate) enum NoticeAction {
+    /// Opens the calendar on the saved todo's day.
+    Calendar(String),
+}
+
+/// Where a todo form opened from outside the calendar came from, so that
+/// adding or cancelling it returns the person to where they started.
+enum CalendarOrigin {
+    /// 과제·마감, with the row that asked (focused again on return).
+    Tasks(TaskKey),
+    /// The notice reader over its page, kept exactly as it was.
+    Reader(Box<ParkedReader>),
+}
+
+/// The reader, its page and the state around it while 캘린더 shows a todo
+/// form opened from the reader. None of it loads again on return.
+struct ParkedReader {
+    page: Page,
+    scope: String,
+    scope_category: String,
+    reader: (Entity<NoticeReader>, Subscription),
+    reader_sequence: Option<crate::archive::ReaderSequence>,
+    reader_return: Option<(a11y::Opener, i64)>,
+    list: Option<(Entity<ArchiveList>, Subscription)>,
+    page_offset: Option<Point<Pixels>>,
+    scroll: Point<Pixels>,
+}
+
 pub(crate) struct MainWindow {
     pub(crate) page: Page,
     pub(crate) snapshot: Option<Snapshot>,
@@ -128,7 +158,10 @@ pub(crate) struct MainWindow {
     /// with each notice so it animates again.
     notice: Option<SharedString>,
     undo: Option<Undo>,
+    notice_action: Option<NoticeAction>,
     notice_key: u64,
+    /// Where a todo form opened from the reader or 과제·마감 returns.
+    calendar_origin: Option<CalendarOrigin>,
     /// 알림·백그라운드's two parts while the pane is open; each opening
     /// reads them again.
     proactive: Option<ProactivePanes>,
@@ -338,6 +371,10 @@ impl MainWindow {
                     };
                     this.open_settings(pane, cx);
                 }
+                CalendarEvent::ExternalTodoSaved(day) => this
+                    .return_from_calendar(Some(("할 일을 추가했습니다.", Some(day.clone()))), cx),
+                CalendarEvent::ExternalFormCancelled => this.return_from_calendar(None, cx),
+                CalendarEvent::ExternalFormAbandoned => this.calendar_origin = None,
             },
         );
         let backup = cx.new(BackupPane::new);
@@ -369,7 +406,9 @@ impl MainWindow {
             maintenance_end: None,
             notice: None,
             undo: None,
+            notice_action: None,
             notice_key: 0,
+            calendar_origin: None,
             proactive: None,
             reveal_history: false,
             personalization: None,
@@ -485,6 +524,7 @@ impl MainWindow {
         }
         self.notice = notice;
         self.undo = None;
+        self.notice_action = None;
     }
 
     fn confirm_action(
@@ -495,6 +535,7 @@ impl MainWindow {
     ) {
         self.set_notice(Some(message));
         self.undo = undo;
+        self.notice_action = None;
         cx.notify();
     }
 

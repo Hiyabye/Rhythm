@@ -1,12 +1,14 @@
+use std::collections::HashMap;
+
 use super::time_field::Choice;
 use super::{
     entry::{EntryKind, EntryRow},
     format::{
         calendar_event_key, calendar_event_meta, calendar_event_todo, day_label,
         keyed_notice_dates, month_weeks, notice_date_meta, reminder_label, reminder_options,
-        shift_month, task_meta, task_time, task_todo, timed_mark, WEEKDAYS,
+        shift_month, task_meta, task_time, task_todo, timed_mark, DayEntry, WEEKDAYS,
     },
-    notice_date_todo, Calendar, CalendarEvent, Form, Layer, TodoPrefill,
+    notice_date_todo, Calendar, CalendarEvent, Form, FormOwner, Layer, TodoPrefill,
 };
 use crate::a11y::RevealExt as _;
 use crate::theme::text::Tabular as _;
@@ -527,62 +529,59 @@ impl Calendar {
                 panel = panel.child(a11y::reveal("day-form-unit", shown.reveal(element, px(8.))));
             }
         }
-        let tasks = items
-            .tasks
-            .iter()
-            .map(|&(task, state)| {
-                let id = SharedString::from(format!(
-                    "task-{}-{}-{}",
-                    task.course_key, task.category, task.item_id
-                ));
-                source_row(
-                    self,
-                    id,
-                    SourceRow {
-                        entry: EntryRow {
-                            kind: EntryKind::Task,
-                            mark: Some(timed_mark("마감", task_time(task), self.clock)),
-                            title: &task.title,
-                            meta: task_meta(task, state),
-                            unread: false,
+        // The day panel lists every kind in one time order; the grid keeps
+        // its own kind order in each cell.
+        let notice_keys = keyed_notice_dates(items.dates.iter().copied())
+            .map(|(notice, key)| (notice as *const _, key))
+            .collect::<HashMap<_, _>>();
+        let rows = items
+            .entries()
+            .into_iter()
+            .map(|entry| match entry {
+                DayEntry::Task(task, state) => {
+                    let id = SharedString::from(format!(
+                        "task-{}-{}-{}",
+                        task.course_key, task.category, task.item_id
+                    ));
+                    source_row(
+                        self,
+                        id,
+                        SourceRow {
+                            entry: EntryRow {
+                                kind: EntryKind::Task,
+                                mark: Some(timed_mark("마감", task_time(task), self.clock)),
+                                title: &task.title,
+                                meta: task_meta(task, state),
+                                unread: false,
+                            },
+                            open: Some(CalendarEvent::Tasks(task.into())),
+                            preview: Some(Subject::task(task)),
+                            prefill: task_todo(task),
                         },
-                        open: Some(CalendarEvent::Tasks(task.into())),
-                        preview: Some(Subject::task(task)),
-                        prefill: task_todo(task),
-                    },
-                    disabled,
-                    palette,
-                    cx,
-                )
-            })
-            .collect::<Vec<_>>();
-        let todos = items
-            .todos
-            .iter()
-            .map(|todo| {
-                let id = todo.id as u64;
-                // The row opens into its form and closes back, the slot
-                // easing between their heights while the new one fades in.
-                let (key, row) = if editing == Some(todo.id) {
-                    ("form", div().children(form.take()))
-                } else {
-                    ("row", self.todo_row(todo, cx))
-                };
-                let row = row.enter(
-                    SharedString::from(format!("day-todo-fade-{id}-{key}")),
-                    Enter::fade(motion::ENTRY_FADE),
-                );
-                a11y::reveal(
-                    ("day-todo", id),
-                    motion::morph(("day-todo-slot", id), key, row),
-                )
-            })
-            .collect::<Vec<_>>();
-        let academic = items
-            .events
-            .iter()
-            .map(|event| {
-                source_row(
+                        disabled,
+                        palette,
+                        cx,
+                    )
+                }
+                DayEntry::Todo(todo) => {
+                    let id = todo.id as u64;
+                    // The row opens into its form and closes back, the slot
+                    // easing between their heights while the new one fades in.
+                    let (key, row) = if editing == Some(todo.id) {
+                        ("form", div().children(form.take()))
+                    } else {
+                        ("row", self.todo_row(todo, cx))
+                    };
+                    let row = row.enter(
+                        SharedString::from(format!("day-todo-fade-{id}-{key}")),
+                        Enter::fade(motion::ENTRY_FADE),
+                    );
+                    a11y::reveal(
+                        ("day-todo", id),
+                        motion::morph(("day-todo-slot", id), key, row),
+                    )
+                }
+                DayEntry::Academic(event) => source_row(
                     self,
                     calendar_event_key(event).into(),
                     SourceRow {
@@ -600,48 +599,46 @@ impl Calendar {
                     disabled,
                     palette,
                     cx,
-                )
-            })
-            .collect::<Vec<_>>();
-        let notices = keyed_notice_dates(items.dates.iter().copied())
-            .map(|(notice, id)| {
-                source_row(
-                    self,
-                    id.into(),
-                    SourceRow {
-                        entry: EntryRow {
-                            kind: EntryKind::Notice,
-                            mark: Some(notice_date_mark(notice, self.clock)),
-                            title: &notice.title,
-                            meta: notice_date_meta(notice, self.clock),
-                            unread: false,
+                ),
+                DayEntry::Date(notice) => {
+                    let id = notice_keys
+                        .get(&(notice as *const _))
+                        .cloned()
+                        .unwrap_or_default();
+                    source_row(
+                        self,
+                        id.into(),
+                        SourceRow {
+                            entry: EntryRow {
+                                kind: EntryKind::Notice,
+                                mark: Some(notice_date_mark(notice, self.clock)),
+                                title: &notice.title,
+                                meta: notice_date_meta(notice, self.clock),
+                                unread: false,
+                            },
+                            open: Some(CalendarEvent::Open(notice.document_id)),
+                            preview: Some(Subject::Notice(notice.document_id)),
+                            prefill: Some(notice_date_todo(notice)),
                         },
-                        open: Some(CalendarEvent::Open(notice.document_id)),
-                        preview: Some(Subject::Notice(notice.document_id)),
-                        prefill: Some(notice_date_todo(notice)),
-                    },
-                    disabled,
-                    palette,
-                    cx,
-                )
+                        disabled,
+                        palette,
+                        cx,
+                    )
+                }
             })
             .collect::<Vec<_>>();
         panel.section(
             "day-entries",
-            div()
-                .v_flex()
-                .gap(px(2.))
-                .children(tasks)
-                .children(todos)
-                .children(academic)
-                .children(notices)
-                .when(items.len() == 0 && !adding && !self.loading, |list| {
+            div().v_flex().gap(px(2.)).children(rows).when(
+                items.len() == 0 && !adding && !self.loading,
+                |list| {
                     list.child(
                         a11y::text_node(small_style(palette), "일정 없음")
                             .px(px(6.))
                             .py_2(),
                     )
-                }),
+                },
+            ),
         )
     }
 
@@ -789,12 +786,12 @@ impl Calendar {
 
 impl Render for Calendar {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if let Some((prefill, opener)) = self.pending.take() {
+        if let Some(pending) = self.pending.take() {
             self.open_form(
                 None,
-                prefill.todo,
-                Some(prefill.caution),
-                opener,
+                pending.prefill.todo,
+                Some(pending.prefill.caution),
+                pending.owner,
                 window,
                 cx,
             );
@@ -831,7 +828,7 @@ impl Render for Calendar {
                     if event.keystroke.key == "escape" {
                         cx.stop_propagation();
                         window.prevent_default();
-                        this.end_form(Opener::record(window, cx));
+                        this.end_form(Opener::record(window, cx), cx);
                         cx.notify();
                     }
                 }))
@@ -896,7 +893,11 @@ fn source_row(
                     .track_focus(&calendar.control(todo_key.clone(), cx))
                     .disabled(disabled)
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        this.prefill_from(prefill.clone(), Some(todo_key.clone()), cx)
+                        this.prefill_from(
+                            prefill.clone(),
+                            FormOwner::Internal(Some(todo_key.clone())),
+                            cx,
+                        )
                     })),
             )
         });
@@ -991,7 +992,7 @@ fn render_form(
             .child(div().h_flex().gap(px(6.))
                 .child(Button::new("calendar-cancel").small().outline().label("취소").disabled(busy)
                     .on_click(cx.listener(|this, _, window, cx| {
-                        this.end_form(Opener::record(window, cx));
+                        this.end_form(Opener::record(window, cx), cx);
                         cx.notify();
                     })))
                 .child(Button::new("calendar-save").small().primary()

@@ -173,6 +173,7 @@ impl MainWindow {
                 self.reader_sequence = None;
                 self.reader = None;
                 self.reader_return = None;
+                self.calendar_origin = None;
             }
             self.route = Some(route);
             cx.notify();
@@ -186,6 +187,9 @@ impl MainWindow {
         };
         // A page change clears the save notice.
         self.set_notice(None);
+        if page != Page::Calendar {
+            self.calendar_origin = None;
+        }
         self.page = page;
         // Nothing on the page opened it: focus returns to its row, if listed.
         self.open_reader(

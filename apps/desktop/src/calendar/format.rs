@@ -1,3 +1,4 @@
+use super::entry::{order_key, EntryKind};
 use crate::{
     clock::{self, ClockFormat},
     reader::{notice_date_kind, notice_date_span},
@@ -50,7 +51,42 @@ pub(super) struct DayItems<'a> {
     pub(super) dates: Vec<&'a NoticeDate>,
 }
 
+/// One row of a day panel, before its kind-specific rendering.
+pub(crate) enum DayEntry<'a> {
+    Task(&'a CybercampusTask, DeadlineState),
+    Todo(&'a CalendarTodo),
+    Academic(&'a CalendarEvent),
+    Date(&'a NoticeDate),
+}
+
 impl DayItems<'_> {
+    /// The day panel's rows in time order, independent of where they came
+    /// from; a finished todo sorts after everything still open.
+    pub(crate) fn entries(&self) -> Vec<DayEntry<'_>> {
+        let mut entries = Vec::with_capacity(self.len());
+        entries.extend(
+            self.tasks
+                .iter()
+                .map(|&(task, state)| DayEntry::Task(task, state)),
+        );
+        entries.extend(self.todos.iter().map(|todo| DayEntry::Todo(todo)));
+        entries.extend(self.events.iter().map(|event| DayEntry::Academic(event)));
+        entries.extend(self.dates.iter().map(|date| DayEntry::Date(date)));
+        entries.sort_by_key(|entry| match entry {
+            DayEntry::Task(task, _) => order_key(false, task_time(task), EntryKind::Task),
+            DayEntry::Todo(todo) => order_key(todo.done, todo.time.as_deref(), EntryKind::Todo),
+            DayEntry::Academic(_) => order_key(false, None, EntryKind::Academic),
+            DayEntry::Date(date) => order_key(
+                false,
+                (date.end_day.is_none())
+                    .then_some(date.time.as_deref())
+                    .flatten(),
+                EntryKind::Notice,
+            ),
+        });
+        entries
+    }
+
     pub(super) fn len(&self) -> usize {
         self.tasks.len() + self.todos.len() + self.events.len() + self.dates.len()
     }
@@ -164,7 +200,7 @@ pub(super) fn reminder_options(timed: bool) -> &'static [i64] {
     }
 }
 
-pub(super) fn reminder_label(minutes: i64, timed: bool, clock: ClockFormat) -> String {
+pub(crate) fn reminder_label(minutes: i64, timed: bool, clock: ClockFormat) -> String {
     if !timed {
         let day = if minutes == 0 { "당일" } else { "전날" };
         return format!("{day} {}", clock::wall_time("09:00", clock));
@@ -221,6 +257,23 @@ pub(super) fn calendar_event_todo(event: &CalendarEvent) -> TodoPrefill {
         },
         caution: "학사 일정이 바뀌어도 이 할 일은 바뀌지 않습니다.",
     }
+}
+
+/// A todo row's secondary line on 오늘: its reminder and the memo's first
+/// line, whichever exist.
+pub(crate) fn todo_about(todo: &CalendarTodo, clock: ClockFormat) -> String {
+    let reminder = todo.reminder_minutes.map(|minutes| {
+        format!(
+            "알림 {}",
+            reminder_label(minutes, todo.time.is_some(), clock)
+        )
+    });
+    let memo = todo.memo.lines().next().unwrap_or("").trim();
+    [reminder, (!memo.is_empty()).then(|| memo.to_owned())]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(" · ")
 }
 
 pub(crate) fn task_day(task: &CybercampusTask) -> Option<&str> {
@@ -638,6 +691,109 @@ mod tests {
             DayItems::default().cell_label(day, day.tomorrow().unwrap()),
             "11월 28일 토요일"
         );
+    }
+
+    #[test]
+    fn day_entries_mix_kinds_by_time_and_finish_done_todos_last() {
+        let key = "2026-11-28";
+        let mut task = task("2026-11-28T12:00");
+        task.title = "점심 과제".into();
+        let open_early = CalendarTodo {
+            id: 1,
+            title: "아침 할 일".into(),
+            day: key.into(),
+            time: Some("09:00".into()),
+            memo: String::new(),
+            done: false,
+            document_id: None,
+            reminder_minutes: None,
+        };
+        let open_late = CalendarTodo {
+            id: 2,
+            title: "저녁 할 일".into(),
+            time: Some("18:30".into()),
+            ..open_early.clone()
+        };
+        let untimed = CalendarTodo {
+            id: 3,
+            title: "시간 없는 일".into(),
+            time: None,
+            ..open_early.clone()
+        };
+        let done_todo = CalendarTodo {
+            id: 4,
+            title: "끝낸 일".into(),
+            time: Some("08:00".into()),
+            done: true,
+            ..open_early.clone()
+        };
+        let single = NoticeDate {
+            document_id: 9,
+            ordinal: 0,
+            title: "접수 시작".into(),
+            day: key.into(),
+            time: Some("10:30".into()),
+            end_day: None,
+            end_time: None,
+            label: "시작".into(),
+            kind: "start".into(),
+        };
+        let school = event(key);
+        let items = DayItems {
+            tasks: vec![(&task, DeadlineState::OnTime)],
+            todos: vec![&open_early, &open_late, &untimed, &done_todo],
+            events: vec![&school],
+            dates: vec![&single],
+        };
+        let order = items
+            .entries()
+            .into_iter()
+            .map(|entry| match entry {
+                DayEntry::Task(task, _) => format!("과제 {}", task.title),
+                DayEntry::Todo(todo) => format!("할 일 {}", todo.title),
+                DayEntry::Academic(event) => format!("학사 {}", event.title),
+                DayEntry::Date(date) => format!("공지 {}", date.title),
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            order,
+            [
+                "할 일 아침 할 일",
+                "공지 접수 시작",
+                "과제 점심 과제",
+                "할 일 저녁 할 일",
+                "할 일 시간 없는 일",
+                "학사 수강 신청",
+                "할 일 끝낸 일",
+            ]
+        );
+    }
+
+    #[test]
+    fn todo_about_joins_its_reminder_and_first_memo_line() {
+        let base = CalendarTodo {
+            id: 1,
+            title: "보고서".into(),
+            day: "2026-11-28".into(),
+            time: Some("09:00".into()),
+            memo: String::new(),
+            done: false,
+            document_id: None,
+            reminder_minutes: None,
+        };
+        assert_eq!(todo_about(&base, Twelve), "");
+        let with_memo = CalendarTodo {
+            memo: "  첫 줄 \n둘째 줄".into(),
+            reminder_minutes: Some(30),
+            ..base.clone()
+        };
+        assert_eq!(todo_about(&with_memo, Twelve), "알림 30분 전 · 첫 줄");
+        let untimed = CalendarTodo {
+            time: None,
+            reminder_minutes: Some(1440),
+            ..base
+        };
+        assert_eq!(todo_about(&untimed, TwentyFour), "알림 전날 09:00");
     }
 
     #[test]

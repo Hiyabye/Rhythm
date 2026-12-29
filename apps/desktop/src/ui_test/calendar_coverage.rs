@@ -680,6 +680,64 @@ async fn reminder_caveat_is_absent_when_notifications_can_be_delivered(cx: &mut 
 }
 
 #[gpui_kit::test]
+async fn the_day_panel_lists_entries_in_time_order_across_kinds(cx: &mut TestAppContext) {
+    let held = hold_today();
+    let day = held.date + 1.days();
+    let seed = |store: &Store, _: &str| {
+        for (title, time, done) in [
+            ("아침 할 일", "09:00", false),
+            ("저녁 할 일", "18:30", false),
+            ("끝낸 아침", "08:00", true),
+        ] {
+            let todo = store.calendar_create_todo(&TodoInput {
+                title: title.into(),
+                day: day.to_string(),
+                time: Some(time.into()),
+                ..TodoInput::default()
+            })?;
+            if done {
+                store.calendar_set_todo_done(todo.id, true)?;
+            }
+        }
+        seed_tasks(store, &[task("1", "점심 과제", format!("{day}T12:00"))])
+    };
+    let harness = calendar(
+        cx,
+        &[extensions::CALENDAR, extensions::CYBERCAMPUS],
+        Some(&seed),
+    )
+    .await;
+    if day.month() != held.date.month() {
+        press_button(&harness, cx, "다음 달").await;
+    }
+    set_cell(&harness, cx, day);
+    harness
+        .until(cx, |window, _| {
+            day_selected(window, day)
+                && window.try_find_by_label("오전 9:00 아침 할 일").is_some()
+                && window
+                    .try_find_by_label("마감 오후 12:00 점심 과제")
+                    .is_some()
+                && window.try_find_by_label("오후 6:30 저녁 할 일").is_some()
+                && window
+                    .try_find_by_label("오전 8:00 끝낸 아침, 완료함")
+                    .is_some()
+        })
+        .await;
+    harness.read(cx, |window, _| {
+        let top = |label: &str| window.find_by_label(label).bounds().top();
+        let morning = top("오전 9:00 아침 할 일");
+        let task = top("마감 오후 12:00 점심 과제");
+        let evening = top("오후 6:30 저녁 할 일");
+        let done = top("오전 8:00 끝낸 아침, 완료함");
+        assert!(morning < task, "09:00 todo before the 12:00 deadline");
+        assert!(task < evening, "12:00 deadline before the 18:30 todo");
+        assert!(evening < done, "a finished todo sorts after open work");
+    });
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
 async fn notice_prefills_from_calendar_and_reader_keep_the_link_after_editing(
     cx: &mut TestAppContext,
 ) {
@@ -761,11 +819,23 @@ async fn notice_prefills_from_calendar_and_reader_keep_the_link_after_editing(
         choose_todo_date(window, cx, day, moved);
     });
     press_button(&harness, cx, "추가").await;
+    // The form was opened from the reader: adding returns to it, with a
+    // confirmation and a way back to the saved todo's calendar day.
     harness
         .until(cx, |window, _| {
-            day_selected(window, moved) && shown(window, "장학금 신청 원문 보기")
+            window
+                .try_find("reader-title")
+                .is_some_and(|node| node.label() == Some(name))
+                && window.try_find("save-notice").is_some_and(|node| {
+                    node.role() == Some(Role::Status)
+                        && node.label() == Some("할 일을 추가했습니다.")
+                })
+                && shown(window, "캘린더에서 보기")
         })
         .await;
+    harness.read(cx, |window, _| {
+        assert!(window.try_find("reader-title").is_some());
+    });
     let (todos, dates) = harness.core(async |app| {
         let day = day.to_string();
         let moved = moved.to_string();
@@ -779,6 +849,116 @@ async fn notice_prefills_from_calendar_and_reader_keep_the_link_after_editing(
     assert_eq!(todos[0].day, moved.to_string());
     assert_eq!(todos[0].document_id, Some(dates[0].document_id));
     assert_eq!(todos[0].time.as_deref(), Some("18:00"));
+    press_button(&harness, cx, "캘린더에서 보기").await;
+    harness
+        .until(cx, |window, _| {
+            day_selected(window, moved) && shown(window, "장학금 신청 원문 보기")
+        })
+        .await;
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
+async fn cancelling_a_reader_prefill_returns_to_the_same_reader_scroll(cx: &mut TestAppContext) {
+    use gpui_kit::{point, px, ScrollDelta};
+
+    let held = hold_today();
+    let day = held.date + 3.days();
+    let name = "긴 공지";
+    let seed = |store: &Store, board: &str| {
+        let mut article = notice(1, name);
+        article.published_at = held.date.to_string();
+        let mut paragraphs = (0..80)
+            .map(|line| format!("본문 줄 {line}"))
+            .collect::<Vec<_>>();
+        paragraphs.push(format!("신청 마감: {} 18:00까지", written_day(day)));
+        article.body_text = paragraphs.join("\n\n");
+        article.body_html = paragraphs
+            .iter()
+            .map(|line| format!("<p>{line}</p>"))
+            .collect::<Vec<_>>()
+            .join("");
+        let (id, _) = store.upsert_article(board, &article, false)?;
+        store.set_document_state(id, None, Some(true))?;
+        Ok(())
+    };
+    let harness = Harness::open(
+        cx,
+        Start {
+            page: Page::Inbox,
+            extensions: &[extensions::CALENDAR, extensions::NOTICES],
+            seed: Some(&seed),
+            ..Start::default()
+        },
+    )
+    .await;
+    harness
+        .until(cx, |window, _| row_titles(window) == [name])
+        .await;
+    harness.read(cx, |window, cx| {
+        let notice = row(window, name);
+        click_on(window, &notice, cx);
+    });
+    harness
+        .until(cx, |window, _| {
+            window
+                .try_find("reader-title")
+                .is_some_and(|node| node.label() == Some(name))
+                && enabled(window, "신청 마감 할 일로 추가")
+        })
+        .await;
+    // Wait for the paragraphs to be laid out before scrolling: the date
+    // action can be there while the body is still loading.
+    harness
+        .until(cx, |window, _| {
+            window
+                .try_find("reader-body")
+                .is_some_and(|node| node.bounds().size.height > px(2000.))
+        })
+        .await;
+    let view = harness.view.upgrade().expect("the main window is open");
+    harness.read(cx, |window, cx| {
+        window.scroll("page", ScrollDelta::Pixels(point(px(0.), px(-5000.))), cx);
+        window.render_frame(cx);
+    });
+    harness.settle_motion(cx);
+    let mut before = point(px(0.), px(0.));
+    harness.read(cx, |window, cx| {
+        let button = window.find_by_label("신청 마감 할 일로 추가");
+        assert!(button.visible(), "the date action is in view at the bottom");
+        before = view.read(cx).page_scroll_offset();
+        assert!(before.y < px(0.), "the reader is scrolled down");
+        click_on(window, &button, cx);
+    });
+    finish_prefill(&harness, cx).await;
+    harness.read(cx, |window, _| {
+        assert_eq!(title(window).as_deref(), Some("캘린더"));
+        assert!(window.try_find("reader-title").is_none());
+    });
+    press_button(&harness, cx, "취소").await;
+    harness
+        .until(cx, |window, _| {
+            window
+                .try_find("reader-title")
+                .is_some_and(|node| node.label() == Some(name))
+                && window.try_find("제목").is_none()
+        })
+        .await;
+    harness.read(cx, |window, cx| {
+        assert!(window.try_find("reader-title").is_some());
+        assert_eq!(
+            view.read(cx).page_scroll_offset(),
+            before,
+            "the reader comes back at the same scroll position"
+        );
+    });
+    let todos = harness.core(async |app| {
+        app.calendar()
+            .todos(&day.to_string(), &day.to_string())
+            .await
+    });
+    assert!(todos.is_empty(), "cancelling creates no todo");
+    drop(view);
     harness.finish(cx).await;
 }
 

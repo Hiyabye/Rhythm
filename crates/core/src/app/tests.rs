@@ -433,6 +433,7 @@ async fn the_calendar_opens_only_while_its_extension_is_on() {
 
     // Everything off: the page's reads, switches, writes and export are closed.
     off(app.calendar().todos(from, to).await.unwrap_err());
+    off(app.calendar().overdue_todos(from).await.unwrap_err());
     off(app.calendar().notice_dates(from, to).await.unwrap_err());
     off(app.calendar().set_all_deadlines(true).await.unwrap_err());
     off(app.calendar().set_academic(false).await.unwrap_err());
@@ -447,6 +448,7 @@ async fn the_calendar_opens_only_while_its_extension_is_on() {
     let dates = app.calendar().notice_dates(from, to).await.unwrap();
     assert!(!dates.all_deadlines && dates.academic);
     off(app.calendar().todos(from, to).await.unwrap_err());
+    off(app.calendar().overdue_todos(from).await.unwrap_err());
     off(app.calendar().set_all_deadlines(true).await.unwrap_err());
 
     app.settings().set_extension(CALENDAR, true).await.unwrap();
@@ -461,6 +463,16 @@ async fn the_calendar_opens_only_while_its_extension_is_on() {
     assert!(std::fs::read_to_string(&file)
         .unwrap()
         .contains("SUMMARY:보고서 제출"));
+    let past = app
+        .calendar()
+        .create_todo(&TodoInput {
+            title: "지난 일".into(),
+            day: "2026-11-30".into(),
+            ..TodoInput::default()
+        })
+        .await
+        .unwrap();
+    assert_eq!(app.calendar().overdue_todos(from).await.unwrap(), [past]);
 
     // Off again: the todo and both switches are kept, and the week pane still
     // reads the dates.

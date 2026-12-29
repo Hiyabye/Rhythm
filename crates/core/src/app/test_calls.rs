@@ -25,6 +25,8 @@ pub enum TestCall {
     ArchiveLocalImage,
     /// `Calendar::todos`.
     CalendarTodos,
+    /// `Calendar::overdue_todos`.
+    CalendarOverdueTodos,
     /// `Calendar::notice_dates`.
     CalendarNoticeDates,
     /// `Personalization::recommendations`, 오늘's picks.

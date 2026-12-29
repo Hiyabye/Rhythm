@@ -12,10 +12,10 @@ use crate::{
         entry::{EntryKind, EntryRow},
         format::{
             calendar_event_key, calendar_event_meta, keyed_notice_dates, notice_date_meta,
-            task_meta, task_time, timed_mark,
+            task_meta, task_time, timed_mark, todo_about,
         },
     },
-    clock::ClockFormat,
+    clock::{self, ClockFormat},
     icon::{icon, Name},
     motion::{self, Enter, EnterExt as _, FlipExt as _, HoverOpacityExt as _},
     nav::{Link, Pane},
@@ -29,6 +29,8 @@ use gpui_kit::{
     base::Disableable as _,
     component::{
         button::{Button, ButtonVariants as _},
+        checkbox::Checkbox,
+        input::Input,
         tooltip::Tooltip,
         Selectable as _, Sizable as _, StyledExt as _,
     },
@@ -37,6 +39,7 @@ use gpui_kit::{
 };
 use jiff::{civil::Date, ToSpan as _, ZonedDateTime};
 use rhythm_core::storage::{
+    calendar::CalendarTodo,
     notice_dates::NoticeDate,
     personalization::{PersonalizationRecommendations, PersonalizedRecommendation},
 };
@@ -60,6 +63,10 @@ impl Render for Today {
         }
         let maintenance = self.maintenance();
         let first_run_only = self.first_run_only();
+        let show_agenda = self.week && !first_run_only;
+        if show_agenda && self.calendar {
+            self.ensure_quick_add(window, cx);
+        }
         // Every part is scrolled into view as keyboard focus reaches it.
         div()
             .v_flex()
@@ -121,7 +128,7 @@ impl Render for Today {
                     )
                 },
             )
-            .when(self.week && !first_run_only, |this| {
+            .when(show_agenda, |this| {
                 this.section("today-agenda", self.today_agenda(cx))
             })
             .when(
@@ -187,7 +194,7 @@ impl Render for Today {
                 )
             })
             .when(
-                self.week && !first_run_only && self.side_week_width(window).is_none(),
+                show_agenda && self.side_week_width(window).is_none(),
                 |page| page.section("today-week", self.week_pane(cx)),
             )
             .into_any_element()
@@ -651,6 +658,7 @@ impl Today {
         let day = now.date();
         let current = self.week_load.as_ref().and_then(|load| load.for_day(day));
         let clock = self.clock.unwrap_or(ClockFormat::Twelve);
+        let overdue: &[CalendarTodo] = current.map_or(&[], |data| data.overdue.as_slice());
         let items = current.map(|data| {
             data.items(
                 day,
@@ -666,30 +674,77 @@ impl Today {
             })
             .collect::<Vec<_>>()
         });
+        let loaded = current.is_some();
+        let failed = self.tasks_failed || current.is_some_and(|data| data.failed);
+        let empty = overdue.is_empty() && items.as_ref().is_none_or(|items| items.is_empty());
         div()
             .id("today-agenda")
             .test_support()
             .v_flex()
             .child(text::HEADLINE.apply(a11y::heading("today-agenda-heading", 2, "오늘 할 일")))
+            // Overdue undone todos carry into today, each with its original
+            // date, before today's own work.
+            .children(
+                overdue
+                    .iter()
+                    .map(|todo| self.overdue_entry(todo, day, clock, cx)),
+            )
             .when_some(items, |this, items| {
-                let empty = items.is_empty();
-                this.children(
-                    items
-                        .into_iter()
-                        .map(|entry| self.week_entry(entry, day, clock, cx)),
-                )
-                .when(
-                    empty && !self.tasks_failed && current.is_some_and(|data| !data.failed),
-                    |this| {
-                        this.child(
-                            text::META
-                                .apply(div())
-                                .text_color(palette.secondary)
-                                .child("오늘 할 일이 없습니다."),
-                        )
-                    },
+                this.children(items.into_iter().map(|entry| match entry {
+                    DayEntry::Todo(todo) => self.todo_entry(todo, clock, cx),
+                    entry => self.week_entry(entry, day, clock, cx),
+                }))
+            })
+            .when(empty && loaded && !failed, |this| {
+                this.child(
+                    text::META
+                        .apply(div())
+                        .text_color(palette.secondary)
+                        .child("오늘 할 일이 없습니다."),
                 )
             })
+            .when_some(self.agenda_error().map(str::to_owned), |this, error| {
+                this.section(
+                    "today-agenda-error-unit",
+                    error_line("today-agenda-error", error, None, palette).py_0(),
+                )
+            })
+            .when(self.calendar, |this| this.child(self.quick_add_row(cx)))
+    }
+
+    /// One-line quick add under today's agenda: Enter or 추가 saves an
+    /// untimed todo for today, with no detour to the calendar page.
+    fn quick_add_row(&self, cx: &mut Context<Self>) -> AnyElement {
+        let Some(input) = self.quick_add().cloned() else {
+            return div().into_any_element();
+        };
+        let blank = input.read(cx).value().trim().is_empty();
+        let pending = self.quick_add_pending();
+        div()
+            .id("today-quick-add")
+            .test_support()
+            .h_flex()
+            .items_center()
+            .gap_2()
+            .pt_1()
+            .child(
+                div().flex_1().min_w_0().child(
+                    Input::new(&input)
+                        .small()
+                        .w_full()
+                        .aria_label("할 일 추가")
+                        .disabled(pending),
+                ),
+            )
+            .child(
+                Button::new("today-quick-add-submit")
+                    .small()
+                    .outline()
+                    .label("추가")
+                    .disabled(pending || blank)
+                    .on_click(cx.listener(|this, _, window, cx| this.submit_quick_add(window, cx))),
+            )
+            .into_any_element()
     }
 
     fn week_pane(&self, cx: &mut Context<Self>) -> Div {
@@ -835,6 +890,93 @@ impl Today {
             )
     }
 
+    /// An undone todo on 오늘 or in the week pane: a completion checkbox and
+    /// the row that opens its calendar day. The meta line is the reminder or
+    /// memo, never an instruction.
+    fn todo_entry(
+        &self,
+        todo: &CalendarTodo,
+        clock: ClockFormat,
+        cx: &mut Context<Self>,
+    ) -> a11y::Reveal {
+        self.todo_entry_with_mark(
+            todo,
+            timed_mark("할 일", todo.time.as_deref(), clock),
+            todo_about(todo, clock),
+            false,
+            clock,
+            cx,
+        )
+    }
+
+    /// An overdue todo carried into today: its original date is the mark and
+    /// the time, reminder and memo follow in the meta line.
+    fn overdue_entry(
+        &self,
+        todo: &CalendarTodo,
+        today: Date,
+        clock: ClockFormat,
+        cx: &mut Context<Self>,
+    ) -> a11y::Reveal {
+        let mark = clock::day(&todo.day)
+            .map(|day| format::overdue_day_label(day, today))
+            .unwrap_or_else(|| todo.day.clone());
+        self.todo_entry_with_mark(
+            todo,
+            mark,
+            format::overdue_meta(todo, clock),
+            true,
+            clock,
+            cx,
+        )
+    }
+
+    fn todo_entry_with_mark(
+        &self,
+        todo: &CalendarTodo,
+        mark: String,
+        meta: String,
+        overdue: bool,
+        clock: ClockFormat,
+        cx: &mut Context<Self>,
+    ) -> a11y::Reveal {
+        let id = SharedString::from(if overdue {
+            format!("overdue-todo-{}", todo.id)
+        } else {
+            format!("week-todo-{}", todo.id)
+        });
+        let button = entry_button(
+            self,
+            id.to_string(),
+            EntryRow {
+                kind: EntryKind::Todo,
+                mark: Some(mark),
+                title: &todo.title,
+                meta,
+                unread: false,
+            },
+            TodayEvent::CalendarDay(todo.day.clone()),
+            None,
+            clock,
+            cx,
+        );
+        let todo_id = todo.id;
+        let pending = self.todo_pending(todo_id);
+        let checkbox = Checkbox::new(("today-todo-done", todo_id as u64))
+            .checked(todo.done)
+            .accessibility_label(format!("{} 완료 표시", todo.title))
+            .disabled(pending || todo.done)
+            .on_click(cx.listener(move |this, done, _, cx| this.set_todo_done(todo_id, *done, cx)));
+        let row = div()
+            .h_flex()
+            .items_start()
+            .gap(px(2.))
+            .w_full()
+            .child(div().pl(px(6.)).pt(px(6.)).child(checkbox))
+            .child(button);
+        a11y::reveal(id, row)
+    }
+
     fn week_entry(
         &self,
         entry: DayEntry<'_>,
@@ -843,6 +985,7 @@ impl Today {
         cx: &mut Context<Self>,
     ) -> a11y::Reveal {
         let (id, row, event, preview) = match entry {
+            DayEntry::Todo(todo) => return self.todo_entry(todo, clock, cx),
             DayEntry::Task(task, state) => (
                 format!(
                     "week-task-{}-{}-{}",
@@ -857,18 +1000,6 @@ impl Today {
                 },
                 TodayEvent::Tasks(task.into()),
                 Some(Subject::task(task)),
-            ),
-            DayEntry::Todo(todo) => (
-                format!("week-todo-{}", todo.id),
-                EntryRow {
-                    kind: EntryKind::Todo,
-                    mark: Some(timed_mark("할 일", todo.time.as_deref(), clock)),
-                    title: &todo.title,
-                    meta: "캘린더에서 보기".into(),
-                    unread: false,
-                },
-                TodayEvent::CalendarDay(day.to_string()),
-                None,
             ),
             DayEntry::Academic(event) => (
                 // An event spanning several days shows on each of them.

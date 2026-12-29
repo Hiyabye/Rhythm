@@ -408,6 +408,8 @@ impl MainWindow {
         self.reader_generation += 1;
         self.reader_sequence = None;
         self.reader = None;
+        self.calendar_origin = None;
+        self.notice_action = None;
         self.list = None;
         self.today = None;
         self.tasks_page = None;
