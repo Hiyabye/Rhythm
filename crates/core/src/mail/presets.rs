@@ -34,6 +34,10 @@ pub struct Preset {
     pub password_label: &'static str,
     /// Where to turn IMAP on and make the password, for the add form.
     pub guide: &'static str,
+    /// The service's webmail, which the app opens in the OS browser only
+    /// when the user asks for it. It is never contacted by the app itself.
+    #[serde(skip)]
+    pub webmail: &'static str,
     /// What to check after the server refused the login.
     #[serde(skip)]
     pub hint: &'static str,
@@ -55,6 +59,7 @@ pub const PRESETS: &[Preset] = &[
         domains: &["naver.com"],
         password_label: APP_PASSWORD,
         guide: "네이버 ID의 보안 설정에서 2단계 인증을 켜고 애플리케이션 비밀번호를 만든 뒤, 네이버 메일 환경설정의 POP3/IMAP 설정에서 IMAP/SMTP 사용을 켜 주세요. 비밀번호 칸에는 그 앱 비밀번호를 넣습니다.",
+        webmail: "https://mail.naver.com/",
         hint: "네이버에서 만든 앱 비밀번호인지, 메일 환경설정에서 IMAP 사용을 켰는지 확인해 주세요.",
         imap_hint: Some("네이버 메일 환경설정의 POP3/IMAP 설정에서 IMAP/SMTP 사용을 켜 주세요."),
     },
@@ -67,6 +72,7 @@ pub const PRESETS: &[Preset] = &[
         domains: &["daum.net", "hanmail.net"],
         password_label: APP_PASSWORD,
         guide: "카카오계정에서 2단계 인증을 켜고 앱 비밀번호를 만든 뒤, 다음 메일 환경설정의 IMAP/POP3 설정에서 IMAP 사용을 켜 주세요. 비밀번호 칸에는 그 앱 비밀번호를 넣습니다.",
+        webmail: "https://mail.daum.net/",
         hint: "카카오계정에서 만든 앱 비밀번호인지, 메일 환경설정에서 IMAP 사용을 켰는지 확인해 주세요.",
         imap_hint: Some("다음 메일 환경설정의 IMAP/POP3 설정에서 IMAP 사용을 켜 주세요."),
     },
@@ -79,6 +85,7 @@ pub const PRESETS: &[Preset] = &[
         domains: &["gmail.com", "googlemail.com"],
         password_label: APP_PASSWORD,
         guide: "Google 계정의 보안 설정에서 2단계 인증을 켜고 앱 비밀번호를 만들어 주세요. 비밀번호 칸에는 그 16자리 앱 비밀번호를 넣습니다.",
+        webmail: "https://mail.google.com/",
         hint: "Google 계정에서 만든 앱 비밀번호인지 확인해 주세요.",
         imap_hint: Some("Gmail 설정의 전달 및 POP/IMAP에서 IMAP 사용을 켜 주세요."),
     },
@@ -91,6 +98,7 @@ pub const PRESETS: &[Preset] = &[
         domains: &["sogang.ac.kr"],
         password_label: "비밀번호",
         guide: "서강대학교 메일 계정의 비밀번호를 그대로 넣어 주세요.",
+        webmail: "https://mail.sogang.ac.kr/",
         hint: "학교 메일 비밀번호를 확인해 주세요.",
         imap_hint: None,
     },
@@ -130,6 +138,30 @@ mod tests {
         assert_eq!(find("sogang").unwrap().name, "서강대학교 메일");
         assert!(find("outlook").is_none());
         assert!(require("custom").is_err());
+    }
+
+    #[test]
+    fn the_webmail_links_are_fixed_https_pages_of_each_service() {
+        let webmail: Vec<_> = PRESETS
+            .iter()
+            .map(|preset| (preset.id, preset.webmail))
+            .collect();
+        assert_eq!(
+            webmail,
+            [
+                ("naver", "https://mail.naver.com/"),
+                ("daum", "https://mail.daum.net/"),
+                ("gmail", "https://mail.google.com/"),
+                ("sogang", "https://mail.sogang.ac.kr/"),
+            ]
+        );
+        for preset in PRESETS {
+            let link = url::Url::parse(preset.webmail).unwrap();
+            assert_eq!(link.scheme(), "https", "{}", preset.id);
+            assert!(link.username().is_empty(), "{}", preset.id);
+            assert!(link.password().is_none(), "{}", preset.id);
+            assert_eq!(link.path(), "/", "{}", preset.id);
+        }
     }
 
     #[test]

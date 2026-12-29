@@ -21,7 +21,10 @@ use gpui_kit::{
     prelude::FluentBuilder as _,
     *,
 };
-use rhythm_core::storage::mail::{MailAccount, MailMessage, MailMessageItem};
+use rhythm_core::{
+    mail::presets,
+    storage::mail::{MailAccount, MailMessage, MailMessageItem},
+};
 use std::rc::Rc;
 
 /// The selection indicator gliding between the folders.
@@ -39,6 +42,22 @@ const HEADERS_ONLY_NOTE: &str =
 const BODY_LABEL: &str = "메일 본문";
 
 impl MailPage {
+    /// The service name and fixed webmail page of the account that owns
+    /// this message.
+    fn webmail(&self, account_id: i64) -> Option<(&'static str, &'static str)> {
+        let accounts = self.accounts.as_ref()?.as_ref().ok()?;
+        let account = accounts.iter().find(|account| account.id == account_id)?;
+        let preset = presets::find(&account.preset)?;
+        Some((preset.name, preset.webmail))
+    }
+
+    fn open_webmail(&mut self, url: &'static str, cx: &mut Context<Self>) {
+        if let Err(error) = dialog::open_original(url, cx) {
+            self.error = Some(archive_error(&error));
+            cx.notify();
+        }
+    }
+
     /// How the list or the reader with entrance `key` enters: a message
     /// drills in from the right, the list it covered comes back from the
     /// left, anything else fades in place.
@@ -600,6 +619,18 @@ impl MailPage {
                 .into_any_element();
         };
         let item = &message.item;
+        let webmail = self.webmail(item.account_id).map(|(service, url)| {
+            let label = format!("{service}에서 열기");
+            Button::new("mail-webmail")
+                .small()
+                .outline()
+                .label(label.clone())
+                .accessibility_label(label)
+                .child(icon(Name::External).size(px(14.)))
+                .on_click(
+                    cx.listener(move |this, _: &ClickEvent, _, cx| this.open_webmail(url, cx)),
+                )
+        });
         let line = |id: &'static str, label: &'static str, value: String| {
             let text = format!("{label} {value}");
             div()
@@ -659,37 +690,45 @@ impl MailPage {
                     .items_center()
                     .gap(px(10.))
                     .child(back)
-                    .when_some(
-                        self.reader_navigation(),
-                        |reader, (previous, next, busy)| {
+                    .when(
+                        self.reader_navigation().is_some() || webmail.is_some(),
+                        |reader| {
                             reader.child(
                                 div()
                                     .h_flex()
+                                    .flex_wrap()
+                                    .items_center()
                                     .gap(px(10.))
-                                    .child(
-                                        Button::new("mail-previous")
-                                            .small()
-                                            .outline()
-                                            .label("이전 메일")
-                                            .disabled(!previous || busy)
-                                            .on_click(cx.listener(
-                                                |this, _: &ClickEvent, _, cx| {
-                                                    this.navigate_message(-1, cx)
-                                                },
-                                            )),
+                                    .when_some(
+                                        self.reader_navigation(),
+                                        |row, (previous, next, busy)| {
+                                            row.child(
+                                                Button::new("mail-previous")
+                                                    .small()
+                                                    .outline()
+                                                    .label("이전 메일")
+                                                    .disabled(!previous || busy)
+                                                    .on_click(cx.listener(
+                                                        |this, _: &ClickEvent, _, cx| {
+                                                            this.navigate_message(-1, cx)
+                                                        },
+                                                    )),
+                                            )
+                                            .child(
+                                                Button::new("mail-next")
+                                                    .small()
+                                                    .outline()
+                                                    .label("다음 메일")
+                                                    .disabled(!next || busy)
+                                                    .on_click(cx.listener(
+                                                        |this, _: &ClickEvent, _, cx| {
+                                                            this.navigate_message(1, cx)
+                                                        },
+                                                    )),
+                                            )
+                                        },
                                     )
-                                    .child(
-                                        Button::new("mail-next")
-                                            .small()
-                                            .outline()
-                                            .label("다음 메일")
-                                            .disabled(!next || busy)
-                                            .on_click(cx.listener(
-                                                |this, _: &ClickEvent, _, cx| {
-                                                    this.navigate_message(1, cx)
-                                                },
-                                            )),
-                                    ),
+                                    .when_some(webmail, |row, button| row.child(button)),
                             )
                         },
                     ),
