@@ -356,7 +356,11 @@ async fn the_sync_line_appears_when_the_last_check_grows_old(cx: &mut TestAppCon
     let harness = Harness::open(
         cx,
         Start {
-            page: Page::Calendar,
+            // 오늘, not 캘린더: a poll that crosses midnight makes the
+            // calendar notify its own entity and redraw the window before
+            // the poll compares the line it last drew, so only this page
+            // (with no week pane to tick) proves the poll's own notify.
+            page: Page::Today,
             extensions: &[extensions::NOTICES, extensions::CALENDAR],
             notices: &NOTICES,
             seed: Some(&|store, _| {
