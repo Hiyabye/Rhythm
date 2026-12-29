@@ -159,8 +159,8 @@ pub(crate) struct Row {
     hint: Option<Hint>,
     /// Controls drawn on the title line, beside the label and its hint.
     title_controls: Vec<AnyElement>,
-    /// Each `.row-detail` line, and whether it is an `.error-text` one.
-    details: Vec<(SharedString, bool)>,
+    /// Each `.row-detail` line, and how it is drawn.
+    details: Vec<DetailLine>,
     controls: Vec<AnyElement>,
     stacked: bool,
     /// The label and lines drawn faded (`.dimmed`): the row works but has
@@ -203,13 +203,22 @@ impl Row {
 
     /// A `.row-detail` line under the label; rows may carry several.
     pub(crate) fn detail(mut self, detail: impl Into<SharedString>) -> Self {
-        self.details.push((detail.into(), false));
+        self.details
+            .push(DetailLine::new(detail.into(), DetailKind::Normal));
         self
     }
 
     /// A detail line in the danger color (`.row-detail.error-text`).
     pub(crate) fn error_detail(mut self, detail: impl Into<SharedString>) -> Self {
-        self.details.push((detail.into(), true));
+        self.details
+            .push(DetailLine::new(detail.into(), DetailKind::Error));
+        self
+    }
+
+    /// A detail line in the mono face, such as a full command.
+    pub(crate) fn mono_detail(mut self, detail: impl Into<SharedString>) -> Self {
+        self.details
+            .push(DetailLine::new(detail.into(), DetailKind::Mono));
         self
     }
 
@@ -264,18 +273,17 @@ impl RenderOnce for Row {
                     .children(self.hint)
                     .children(self.title_controls),
             )
-            .children(
-                self.details
-                    .into_iter()
-                    .enumerate()
-                    .map(|(index, (line, error))| {
-                        detail(line.clone(), error, palette)
-                            .id(("row-detail", index))
-                            .test_support()
-                            .role(Role::Label)
-                            .aria_value(line)
-                    }),
-            );
+            .children(self.details.into_iter().enumerate().map(|(index, line)| {
+                let rendered = match line.kind {
+                    DetailKind::Mono => mono_detail(line.text.clone(), palette),
+                    kind => detail(line.text.clone(), kind == DetailKind::Error, palette),
+                };
+                rendered
+                    .id(("row-detail", index))
+                    .test_support()
+                    .role(Role::Label)
+                    .aria_value(line.text)
+            }));
         let controls = self.controls;
         div().px(px(14.)).map(|row| {
             if self.stacked {
@@ -314,6 +322,25 @@ impl RenderOnce for Row {
 /// The opacity of a dimmed row's label and lines.
 const DIMMED: f32 = 0.5;
 
+/// One detail line's text and how it is drawn.
+struct DetailLine {
+    text: SharedString,
+    kind: DetailKind,
+}
+
+impl DetailLine {
+    fn new(text: SharedString, kind: DetailKind) -> Self {
+        Self { text, kind }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum DetailKind {
+    Normal,
+    Error,
+    Mono,
+}
+
 /// A `.row-detail` line.
 pub(super) fn detail(line: SharedString, error: bool, palette: &Palette) -> Div {
     div()
@@ -325,6 +352,18 @@ pub(super) fn detail(line: SharedString, error: bool, palette: &Palette) -> Div 
         } else {
             palette.secondary
         })
+        .child(line)
+}
+
+/// A `.row-detail` line in the mono face (11 px, as the code lines of
+/// hints and the model folder).
+fn mono_detail(line: SharedString, palette: &Palette) -> Div {
+    div()
+        .mt(px(2.))
+        .font_family(fonts::MONO)
+        .text_size(px(11.))
+        .line_height(relative(1.7))
+        .text_color(palette.secondary)
         .child(line)
 }
 

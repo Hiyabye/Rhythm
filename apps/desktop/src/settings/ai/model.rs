@@ -120,6 +120,8 @@ pub(super) enum Variant {
     /// 분류 모델 설치, or 다시 설치 over an existing model row.
     Offer {
         reinstall: bool,
+        /// A stopped download that can continue where it left off.
+        resume: bool,
     },
     Nothing,
 }
@@ -131,6 +133,7 @@ pub(super) fn variant(model: Option<&AiModel>, entry: Option<&CatalogEntry>) -> 
         Some("verifying") => Variant::Verifying,
         _ if entry.is_some() => Variant::Offer {
             reinstall: model.is_some(),
+            resume: model.is_some_and(|model| model.status == "cancelled"),
         },
         _ => Variant::Nothing,
     }

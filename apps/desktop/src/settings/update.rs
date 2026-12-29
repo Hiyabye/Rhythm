@@ -555,7 +555,6 @@ impl UpdatePane {
             Phase::Downloading(Some(Progress::Verifying)) => "서명 확인 중…".into(),
             Phase::Downloading(_) => "내려받는 중…".into(),
             Phase::Restarting => "앱을 다시 시작합니다…".into(),
-            _ if self.pending.is_some() => "업데이트를 설치할 준비가 됐습니다.".into(),
             _ => return None,
         })
     }

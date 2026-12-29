@@ -56,7 +56,10 @@ pub(crate) fn archive_size(bytes: Option<u64>) -> String {
         None => "크기 알 수 없음".into(),
         Some(bytes) if bytes < 1024 => format!("{bytes} B"),
         Some(bytes) if bytes < 1024 * 1024 => format!("{} KB", tenths(bytes, 1024)),
-        Some(bytes) => format!("{} MB", tenths(bytes, 1024 * 1024)),
+        Some(bytes) if bytes < 1024 * 1024 * 1024 => {
+            format!("{} MB", tenths(bytes, 1024 * 1024))
+        }
+        Some(bytes) => format!("{} GB", tenths(bytes, 1024 * 1024 * 1024)),
     }
 }
 
@@ -180,6 +183,9 @@ mod tests {
         assert_eq!(archive_size(Some(1_310_720)), "1.3 MB");
         assert_eq!(archive_size(Some(1_100_000)), "1.0 MB");
         assert_eq!(archive_size(Some(1024 * 1024 - 1)), "1024.0 KB");
+        assert_eq!(archive_size(Some(1024 * 1024 * 1024 - 1)), "1024.0 MB");
+        assert_eq!(archive_size(Some(1024 * 1024 * 1024)), "1.0 GB");
+        assert_eq!(archive_size(Some(2 * 1024 * 1024 * 1024)), "2.0 GB");
         assert_eq!(resource_status("downloaded"), "내려받음");
         assert_eq!(resource_status("too_large"), "용량 제한 초과");
         assert_eq!(resource_status("other"), "확인 필요");
