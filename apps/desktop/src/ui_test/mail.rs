@@ -51,6 +51,17 @@ fn with_attachment(subject: &str) -> Vec<u8> {
     .into_bytes()
 }
 
+/// A plain-text message to an arbitrary `To` header, for the recipient line.
+fn plain_to(subject: &str, to: &str, body: &str) -> Vec<u8> {
+    format!(
+        "From: 학생회 <c@sogang.ac.kr>\r\nTo: {to}\r\nSubject: =?UTF-8?B?{}?=\r\n\
+         Date: Mon, 14 Dec 2026 09:00:00 +0900\r\n\
+         Content-Type: text/plain; charset=utf-8\r\n\r\n{body}\r\n",
+        base64(subject)
+    )
+    .into_bytes()
+}
+
 fn base64(text: &str) -> String {
     const TABLE: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let bytes = text.as_bytes();
@@ -608,8 +619,7 @@ async fn refresh_syncs_and_says_when_a_sync_already_runs(cx: &mut TestAppContext
     go(&harness, cx, Page::Mail);
     harness
         .until(cx, |window, _| {
-            label_of(window, "mail-empty-title").as_deref()
-                == Some("이 메일함에 받은 메일이 없습니다")
+            label_of(window, "mail-empty-title").as_deref() == Some("아직 받은 메일이 없습니다")
         })
         .await;
     harness.read(cx, |window, cx| click_in(window, "page", "지금 받기", cx));
@@ -663,7 +673,11 @@ async fn search_finds_a_korean_subject_and_clearing_returns_to_the_folder(cx: &m
         click_in(window, "page", "메일 검색", cx);
         window.input("장학금", cx);
     });
-    harness.press(cx, "enter");
+    // The leading magnifier is the submit button, not decoration.
+    harness.read(cx, |window, cx| {
+        let submit = window.within("page").find_by_label("검색");
+        click_on(window, &submit, cx);
+    });
     harness
         .until(cx, |window, _| subjects(window) == [SCHOLARSHIP])
         .await;
@@ -671,6 +685,22 @@ async fn search_finds_a_korean_subject_and_clearing_returns_to_the_folder(cx: &m
         let heading = label_of(window, "mail-list-heading").unwrap();
         assert!(heading.starts_with("‘장학금’ 검색 결과"), "{heading}");
         assert_eq!(window.find_by_label("받은편지함").selected(), Some(false));
+        // A single account: the result names its folder, not the service.
+        let description = row(window, SCHOLARSHIP)
+            .description()
+            .unwrap_or_default()
+            .to_owned();
+        assert!(description.contains("받은편지함"), "{description}");
+        assert!(!description.contains("네이버 메일"), "{description}");
+        // The search submit and clear are icon buttons, named for readers.
+        assert_eq!(
+            window.within("page").find_by_label("검색").role(),
+            Some(Role::Button)
+        );
+        assert_eq!(
+            window.within("page").find_by_label("검색 지우기").role(),
+            Some(Role::Button)
+        );
     });
     harness.read(cx, |window, cx| {
         click_in(window, "page", "메일 검색", cx);
@@ -686,7 +716,7 @@ async fn search_finds_a_korean_subject_and_clearing_returns_to_the_folder(cx: &m
     harness.read(cx, |window, _| {
         assert_eq!(
             label_of(window, "mail-empty-text").as_deref(),
-            Some("띄어 쓴 검색어는 모두 들어 있는 메일을 찾습니다.")
+            Some("검색어가 모두 들어 있는 메일이 없습니다.")
         );
     });
     // One word: nothing more to say than the title.
@@ -709,6 +739,166 @@ async fn search_finds_a_korean_subject_and_clearing_returns_to_the_folder(cx: &m
     harness.read(cx, |window, _| {
         assert_eq!(window.find_by_label("받은편지함").selected(), Some(true));
         assert!(focused(window.find("mail-list-heading")));
+    });
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
+async fn search_results_say_which_account_and_folder_they_belong_to(cx: &mut TestAppContext) {
+    let (harness, _) = open(cx, naver(Login::Accept)).await;
+    seed(&harness, true);
+    harness.core(async |app| {
+        app.mail()
+            .add_account("gmail", "me@gmail.com", "app-pw")
+            .await
+    });
+    harness.core(async |app| app.mail().sync(None).await);
+    go(&harness, cx, Page::Mail);
+    harness
+        .until(cx, |window, _| subjects(window).len() == 4)
+        .await;
+    // Two accounts: each address heads its folders.
+    harness.read(cx, |window, _| {
+        assert!(window.try_find_by_label(ADDRESS).is_some());
+        assert!(window.try_find_by_label("me@gmail.com").is_some());
+        // Outside a search a row names no folder or service.
+        let description = row(window, SCHOLARSHIP)
+            .description()
+            .unwrap_or_default()
+            .to_owned();
+        assert!(!description.contains("네이버 메일"), "{description}");
+        assert!(!description.contains("받은편지함"), "{description}");
+    });
+    harness.read(cx, |window, cx| {
+        click_in(window, "page", "메일 검색", cx);
+        window.input("장학금", cx);
+    });
+    harness.press(cx, "enter");
+    harness
+        .until(cx, |window, _| {
+            subjects(window) == [SCHOLARSHIP, SCHOLARSHIP]
+        })
+        .await;
+    harness.read(cx, |window, _| {
+        // Both accounts' results are listed; the row says which one.
+        let descriptions: Vec<String> = rows(window)
+            .iter()
+            .filter_map(|row| row.description().map(str::to_owned))
+            .collect();
+        assert_eq!(descriptions.len(), 2);
+        assert!(
+            descriptions
+                .iter()
+                .any(|description| description.contains("네이버 메일 · 받은편지함")),
+            "{descriptions:?}"
+        );
+        assert!(
+            descriptions
+                .iter()
+                .any(|description| description.contains("Gmail · 받은편지함")),
+            "{descriptions:?}"
+        );
+    });
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
+async fn a_long_recipient_list_expands_in_place_in_the_reader(cx: &mut TestAppContext) {
+    const MANY: &str = "단체 메일";
+    const OTHER: &str = "다른 단체 메일";
+    const TO: &str = "\"Doe, John\" <john@example.com>, B <b@example.com>, C <c@example.com>, D <d@example.com>, E <e@example.com>";
+    let script = naver(Login::Accept);
+    script.mailboxes.set(
+        "INBOX",
+        Mailbox {
+            uid_validity: 1,
+            messages: vec![
+                Message::new(1, today(), plain_to(MANY, TO, "본문")),
+                Message::new(2, today(), plain_to(OTHER, TO, "다른 본문")),
+            ],
+        },
+    );
+    let (harness, _) = open(cx, script).await;
+    seed(&harness, true);
+    go(&harness, cx, Page::Mail);
+    harness
+        .until(cx, |window, _| subjects(window).len() == 2)
+        .await;
+    harness.read(cx, |window, cx| {
+        let target = row(window, MANY);
+        click_on(window, &target, cx);
+    });
+    harness
+        .until(cx, |window, _| {
+            label_of(window, "mail-subject").as_deref() == Some(MANY)
+        })
+        .await;
+    harness.read(cx, |window, _| {
+        // The stored name is shown as stored, without the header's quotes,
+        // yet its comma does not split it into two recipients.
+        let to = label_of(window, "mail-to").unwrap();
+        assert!(to.contains("Doe, John <john@example.com>"), "{to}");
+        assert!(to.contains("C <c@example.com>"), "{to}");
+        assert!(
+            !to.contains("D <d@example.com>"),
+            "three recipients and a count: {to}"
+        );
+        assert!(window
+            .try_find_by_label("받는 사람 외 2명 더 보기")
+            .is_some());
+    });
+    harness.read(cx, |window, cx| {
+        click(window, "받는 사람 외 2명 더 보기", cx);
+    });
+    harness.settle_motion(cx);
+    harness.read(cx, |window, _| {
+        let to = label_of(window, "mail-to").unwrap();
+        assert!(to.contains("D <d@example.com>"), "{to}");
+        assert!(to.contains("E <e@example.com>"), "{to}");
+        assert!(window.try_find_by_label("받는 사람 접기").is_some());
+    });
+    // Moving to the next message shows its 받는 사람 collapsed again.
+    let next = harness.read(cx, |window, _| {
+        window
+            .try_find("mail-next")
+            .is_some_and(|button| button.disabled() != Some(true))
+    });
+    harness.read(cx, |window, cx| {
+        click(
+            window,
+            if next {
+                "다음 메일"
+            } else {
+                "이전 메일"
+            },
+            cx,
+        );
+    });
+    harness
+        .until(cx, |window, _| {
+            label_of(window, "mail-subject").as_deref() == Some(OTHER)
+        })
+        .await;
+    harness.read(cx, |window, _| {
+        let to = label_of(window, "mail-to").unwrap();
+        assert!(!to.contains("D <d@example.com>"), "{to}");
+        assert!(window
+            .try_find_by_label("받는 사람 외 2명 더 보기")
+            .is_some());
+        assert!(window.try_find_by_label("받는 사람 접기").is_none());
+    });
+    harness.read(cx, |window, cx| {
+        click(window, "받는 사람 외 2명 더 보기", cx)
+    });
+    harness.settle_motion(cx);
+    harness.read(cx, |window, cx| click(window, "받는 사람 접기", cx));
+    harness.settle_motion(cx);
+    harness.read(cx, |window, _| {
+        let to = label_of(window, "mail-to").unwrap();
+        assert!(!to.contains("D <d@example.com>"), "{to}");
+        assert!(window
+            .try_find_by_label("받는 사람 외 2명 더 보기")
+            .is_some());
     });
     harness.finish(cx).await;
 }
@@ -1021,8 +1211,7 @@ async fn the_toolbar_says_when_mail_was_fetched_and_a_result_folds_away(cx: &mut
     go(&harness, cx, Page::Mail);
     harness
         .until(cx, |window, _| {
-            label_of(window, "mail-empty-title").as_deref()
-                == Some("이 메일함에 받은 메일이 없습니다")
+            label_of(window, "mail-empty-title").as_deref() == Some("아직 받은 메일이 없습니다")
         })
         .await;
     harness.read(cx, |window, _| {
@@ -1054,6 +1243,99 @@ async fn the_toolbar_says_when_mail_was_fetched_and_a_result_folds_away(cx: &mut
         .await;
     harness.read(cx, |window, _| {
         assert!(window.try_find("mail-fetched").is_some());
+    });
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
+async fn an_empty_folder_offers_the_fetch_action_and_says_which_empty_it_is(
+    cx: &mut TestAppContext,
+) {
+    // A synced folder the account holds nothing in, beside the inbox and
+    // the sent folder.
+    let mut script = naver(Login::Accept);
+    script.folders.push(entry("\\Archive", "Archive"));
+    script.mailboxes.set(
+        "Archive",
+        Mailbox {
+            uid_validity: 1,
+            messages: Vec::new(),
+        },
+    );
+    let (harness, _) = open(cx, script).await;
+    seed(&harness, false);
+    go(&harness, cx, Page::Mail);
+    harness
+        .until(cx, |window, _| {
+            label_of(window, "mail-empty-title").as_deref() == Some("아직 받은 메일이 없습니다")
+        })
+        .await;
+    harness.read(cx, |window, _| {
+        assert_eq!(
+            label_of(window, "mail-empty-text").as_deref(),
+            Some("지금 받기를 누르면 최근 90일의 메일을 이 기기로 가져옵니다.")
+        );
+        // One account: no address heading, and the folder column no longer
+        // repeats what the empty state says.
+        assert!(window.try_find_by_label(ADDRESS).is_none());
+        assert!(window
+            .try_find_by_label("아직 받은 메일함이 없습니다. 지금 받기를 눌러 주세요.")
+            .is_none());
+        // The empty state's button says it fetches mail, apart from the
+        // toolbar's 지금 받기.
+        assert_eq!(
+            label_of(window, "mail-empty-refresh").as_deref(),
+            Some("메일 지금 받기")
+        );
+        assert_eq!(
+            window
+                .try_find("mail-empty-refresh")
+                .and_then(|node| node.role()),
+            Some(Role::Button)
+        );
+        assert_eq!(
+            window.within("page").find_by_label("지금 받기").role(),
+            Some(Role::Button)
+        );
+    });
+    // The empty state's primary action is the toolbar's sync.
+    harness.read(cx, |window, cx| window.click("mail-empty-refresh", cx));
+    harness
+        .until(cx, |window, _| subjects(window).len() == 4)
+        .await;
+    harness.settle_motion(cx);
+    // 보낸편지함's message is unread on the server, yet its row shows no
+    // count; 받은편지함 keeps its three.
+    harness.read(cx, |window, _| {
+        assert_eq!(
+            window
+                .within("mail-folders")
+                .find_by_label("보낸편지함")
+                .description(),
+            None
+        );
+        assert_eq!(
+            window
+                .within("mail-folders")
+                .find_by_label("받은편지함")
+                .description(),
+            Some("현재 페이지, 읽지 않은 메일 3통")
+        );
+    });
+    // A folder that synced and holds nothing says it is empty, with the
+    // action still at hand.
+    harness.read(cx, |window, cx| click(window, "보관 편지함", cx));
+    harness
+        .until(cx, |window, _| {
+            label_of(window, "mail-empty-title").as_deref() == Some("이 메일함은 비어 있습니다")
+        })
+        .await;
+    harness.read(cx, |window, _| {
+        assert_eq!(
+            label_of(window, "mail-empty-text").as_deref(),
+            Some("최근 90일 동안 받은 메일만 이 기기에 둡니다.")
+        );
+        assert!(window.try_find("mail-empty-refresh").is_some());
     });
     harness.finish(cx).await;
 }
@@ -1127,6 +1409,29 @@ async fn an_account_that_syncs_again_loses_its_error(cx: &mut TestAppContext) {
                 .is_some_and(|error| error.starts_with(&format!("{ADDRESS}: ")))
         })
         .await;
+    // A failed account's line leads to the pane that can fix it.
+    harness.read(cx, |window, _| {
+        assert_eq!(
+            window
+                .try_find("mail-sync-settings")
+                .and_then(|node| node.role()),
+            Some(Role::Button)
+        );
+        assert!(shown(window, "메일 설정 열기"));
+    });
+    harness.settle_motion(cx);
+    harness.read(cx, |window, cx| click(window, "메일 설정 열기", cx));
+    harness
+        .until(cx, |window, _| shown(window, "메일 계정 추가"))
+        .await;
+    harness.read(cx, |window, _| {
+        assert_eq!(
+            label_of(window, "settings-pane-title").as_deref(),
+            Some("메일")
+        );
+        assert!(focused(window.find("settings-pane-title")));
+    });
+    go(&harness, cx, Page::Mail);
     // The automatic sync, say, gets through.
     refuse.store(false, Ordering::SeqCst);
     harness.core(async |app| app.mail().sync(None).await);

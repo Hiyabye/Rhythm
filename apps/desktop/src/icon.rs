@@ -19,6 +19,8 @@ pub(crate) enum Name {
     Extensions,
     Inbox,
     Search,
+    /// The clear (✕) control inside a field.
+    Close,
     Bookmark,
     Opportunities,
     Mail,
@@ -65,6 +67,7 @@ impl Name {
             Self::Extensions => "M4 7h4a2 2 0 1 1 4 0h4v4a2 2 0 1 1 0 4v4h-4a2 2 0 1 0-4 0H4v-4a2 2 0 1 0 0-4V7Z",
             Self::Inbox => "M4 4h16v16H4V4Zm0 10h5l1 3h4l1-3h5",
             Self::Search => "m21 21-5-5M18 10a8 8 0 1 1-16 0 8 8 0 0 1 16 0Z",
+            Self::Close => "M6 6l12 12M18 6 6 18",
             Self::Bookmark => "M6 3h12v18l-6-4-6 4V3Z",
             Self::Opportunities => "M5 21V4m0 0h12l-2.5 4.5L17 13H5",
             Self::Mail => "M3 5h18v14H3V5Zm0 1 9 7 9-7",

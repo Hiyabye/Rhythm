@@ -102,6 +102,9 @@ pub(crate) struct MailPage {
     /// draw, which has the window it needs.
     clear_field: bool,
     open: Option<Open>,
+    /// Whether the reader's 받는 사람 line shows every recipient instead of
+    /// the first three and a 외 N명 button. Reset for each message.
+    recipients_expanded: bool,
     reader_navigation_busy: bool,
     syncing: bool,
     /// The last 새로고침's result, shown for [`NOTICE_FOR`], and each
@@ -162,6 +165,7 @@ impl MailPage {
             search,
             clear_field: false,
             open: None,
+            recipients_expanded: false,
             reader_navigation_busy: false,
             syncing: false,
             sync_notice: None,
@@ -458,6 +462,7 @@ impl MailPage {
     fn open_message(&mut self, id: i64, cx: &mut Context<Self>) {
         self.open_generation += 1;
         self.reader_navigation_busy = false;
+        self.recipients_expanded = false;
         let generation = self.open_generation;
         self.open = Some(Open { id, message: None });
         self.tables.borrow_mut().clear();
@@ -543,6 +548,7 @@ impl MailPage {
                                 .map(Document::parse)
                                 .unwrap_or_default();
                             this.open_generation += 1;
+                            this.recipients_expanded = false;
                             this.open = Some(Open {
                                 id,
                                 message: Some((Box::new(message), document)),

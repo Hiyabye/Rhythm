@@ -75,15 +75,27 @@ impl MailPage {
                     .min_w(px(240.))
                     .h_flex()
                     .items_center()
-                    .gap(px(10.))
-                    .px(px(14.))
+                    .gap(px(8.))
+                    .px(px(10.))
                     .py(px(6.))
                     .border_1()
                     .border_color(palette.line)
                     .rounded(px(6.))
                     .bg(palette.field)
                     .text_color(palette.secondary)
-                    .child(icon(Name::Search).size(px(17.)))
+                    .child(
+                        Button::new("mail-search-submit")
+                            .ghost()
+                            .xsmall()
+                            .compact()
+                            .rounded(px(11.))
+                            .text_color(palette.muted)
+                            .icon(icon(Name::Search).size(px(16.)))
+                            .accessibility_label("검색")
+                            .on_click(
+                                cx.listener(|this, _: &ClickEvent, _, cx| this.submit_search(cx)),
+                            ),
+                    )
                     .child(
                         div().flex_1().min_w_0().child(
                             Input::new(&self.search)
@@ -92,21 +104,16 @@ impl MailPage {
                                 .aria_label("메일 검색"),
                         ),
                     )
-                    .child(
-                        Button::new("mail-search-submit")
-                            .link()
-                            .role(Role::Button)
-                            .label("검색")
-                            .on_click(
-                                cx.listener(|this, _: &ClickEvent, _, cx| this.submit_search(cx)),
-                            ),
-                    )
                     .when(searching, |form| {
                         form.child(
                             Button::new("mail-search-clear")
-                                .link()
-                                .role(Role::Button)
-                                .label("검색 지우기")
+                                .ghost()
+                                .xsmall()
+                                .compact()
+                                .rounded(px(11.))
+                                .text_color(palette.muted)
+                                .icon(icon(Name::Close).size(px(15.)))
+                                .accessibility_label("검색 지우기")
                                 .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                                     this.clear_search(window, cx)
                                 })),
@@ -136,10 +143,13 @@ impl MailPage {
             )
     }
 
-    /// The accounts with their listed folders (`role="navigation"`).
+    /// The accounts with their listed folders (`role="navigation"`). The
+    /// address heads an account's folders only while there are two or more
+    /// accounts to tell apart.
     fn folders(&self, accounts: &[MailAccount], cx: &mut Context<Self>) -> a11y::Node {
         let palette = theme::palette(cx);
         let order = self.folder_order();
+        let multiple = accounts.len() > 1;
         let mut index = 0;
         div()
             .id("mail-folders")
@@ -163,8 +173,9 @@ impl MailPage {
                         let id = folder.id;
                         let name = format::folder_name(folder);
                         let selected = self.query.is_none() && self.folder == Some(id);
-                        let unread = (folder.unread > 0)
-                            .then(|| format!("읽지 않은 메일 {}통", folder.unread));
+                        let unread_count = format::shown_unread(folder);
+                        let unread =
+                            (unread_count > 0).then(|| format!("읽지 않은 메일 {unread_count}통"));
                         let order = order.clone();
                         div()
                             .id(("mail-folder", id as u64))
@@ -193,14 +204,14 @@ impl MailPage {
                             })
                             .focus_visible(|item| a11y::focus_ring(item, palette.accent))
                             .child(div().flex_1().min_w_0().truncate().child(name))
-                            .when(folder.unread > 0, |item| {
+                            .when(unread_count > 0, |item| {
                                 item.child(
                                     div()
                                         .text_size(px(11.))
                                         .text_color(palette.accent)
                                         .font_weight(fonts::weight(650))
                                         .tabular()
-                                        .child(folder.unread.to_string()),
+                                        .child(unread_count.to_string()),
                                 )
                             })
                             .on_press(cx.listener(move |this, _: &ClickEvent, window, cx| {
@@ -229,31 +240,22 @@ impl MailPage {
                 div()
                     .v_flex()
                     .gap(px(2.))
-                    .child(
-                        a11y::heading(
-                            ("mail-account", account.id as u64),
-                            2,
-                            account.address.clone(),
-                        )
-                        .px(px(10.))
-                        .pb(px(4.))
-                        .text_size(px(12.))
-                        .font_weight(fonts::weight(650))
-                        .text_color(palette.secondary)
-                        .truncate(),
-                    )
-                    .children(rows)
-                    .when(format::listed(account).is_empty(), |column| {
+                    .when(multiple, |column| {
                         column.child(
-                            a11y::label(
-                                ("mail-account-empty", account.id as u64),
-                                "아직 받은 메일함이 없습니다. 지금 받기를 눌러 주세요.",
+                            a11y::heading(
+                                ("mail-account", account.id as u64),
+                                2,
+                                account.address.clone(),
                             )
                             .px(px(10.))
+                            .pb(px(4.))
                             .text_size(px(12.))
-                            .text_color(palette.muted),
+                            .font_weight(fonts::weight(650))
+                            .text_color(palette.secondary)
+                            .truncate(),
                         )
                     })
+                    .children(rows)
             }))
     }
 
@@ -296,28 +298,21 @@ impl MailPage {
             .map(|item| {
                 a11y::reveal(
                     ("mail-unit", item.id as u64),
-                    self.row(item, &order, &palette, cx),
+                    self.row(item, &order, accounts, &palette, cx),
                 )
                 .flip(("mail-flip", item.id as u64))
                 .into_any_element()
             })
             .collect();
         let empty = rows.is_empty() && !self.list.loading && self.error.is_none();
-        // Only a query of several words that found nothing says that every
-        // word must occur; the field's placeholder says it stays local.
-        let (empty_title, empty_text) = match &self.query {
-            Some(query) => (
-                "검색 결과가 없습니다",
-                query
-                    .split_whitespace()
-                    .nth(1)
-                    .is_some()
-                    .then_some("띄어 쓴 검색어는 모두 들어 있는 메일을 찾습니다."),
-            ),
-            None => (
-                "이 메일함에 받은 메일이 없습니다",
-                Some("최근 90일 동안 받은 메일만 이 기기에 둡니다. 지금 받기를 누르면 새 메일을 받습니다."),
-            ),
+        // An account that has never synced has nothing yet; one that has
+        // may simply hold no mail in this folder. With no folder at all, the
+        // state is only "nothing yet" when no account has synced.
+        let never_synced = match self.folder {
+            None => accounts.iter().all(|account| account.synced_at.is_none()),
+            Some(id) => accounts.iter().any(|account| {
+                account.synced_at.is_none() && account.folders.iter().any(|folder| folder.id == id)
+            }),
         };
         div()
             .v_flex()
@@ -375,26 +370,52 @@ impl MailPage {
                 )
             })
             .when(empty, |list| {
-                list.child(a11y::reveal(
-                    "mail-empty-unit",
-                    empty_state(
-                        "mail-empty",
-                        if self.query.is_some() {
-                            Name::Search
-                        } else {
-                            Name::Mail
-                        },
-                        empty_title,
-                    )
-                    .when_some(empty_text, |state, text| state.line(text)),
-                ))
+                // Only a query of several words that found nothing says
+                // that every word must occur; the field's placeholder says
+                // it stays local.
+                let state = if let Some(query) = &self.query {
+                    let state = empty_state("mail-empty", Name::Search, "검색 결과가 없습니다");
+                    if query.split_whitespace().nth(1).is_some() {
+                        state.line("검색어가 모두 들어 있는 메일이 없습니다.")
+                    } else {
+                        state
+                    }
+                } else if never_synced {
+                    empty_state("mail-empty", Name::Mail, "아직 받은 메일이 없습니다")
+                        .line("지금 받기를 누르면 최근 90일의 메일을 이 기기로 가져옵니다.")
+                        .action(self.empty_refresh(cx))
+                } else {
+                    empty_state("mail-empty", Name::Mail, "이 메일함은 비어 있습니다")
+                        .line("최근 90일 동안 받은 메일만 이 기기에 둡니다.")
+                        .action(self.empty_refresh(cx))
+                };
+                list.child(a11y::reveal("mail-empty-unit", state))
             })
+    }
+
+    /// The primary 지금 받기 in an empty folder's place: the toolbar's sync,
+    /// with a visible name while it runs.
+    fn empty_refresh(&self, cx: &mut Context<Self>) -> Button {
+        Button::new("mail-empty-refresh")
+            .primary()
+            .label(if self.syncing {
+                "받는 중…"
+            } else {
+                "지금 받기"
+            })
+            // The toolbar already has a 지금 받기; this one names where it
+            // is, so screen readers can tell the two apart.
+            .accessibility_label("메일 지금 받기")
+            .loading(self.syncing)
+            .disabled(self.syncing)
+            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.refresh(cx)))
     }
 
     fn row(
         &self,
         item: &MailMessageItem,
         order: &[i64],
+        accounts: &[MailAccount],
         palette: &Palette,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
@@ -402,6 +423,11 @@ impl MailPage {
         let unread = !item.seen;
         let order = order.to_vec();
         let group = SharedString::from(format!("mail-row-{id}"));
+        // Only a search spreads rows over several folders and accounts.
+        let meta = self
+            .query
+            .as_ref()
+            .and_then(|_| format::search_meta(accounts, item));
         div()
             .id(("mail-row", id as u64))
             .role(Role::ListItem)
@@ -418,7 +444,7 @@ impl MailPage {
                     .track_focus(&self.row_focus.get(id, cx))
                     .role(Role::Button)
                     .aria_label(format::row_label(item))
-                    .aria_description(format::row_description(item, self.clock))
+                    .aria_description(format::row_description(item, self.clock, meta.as_deref()))
                     .v_flex()
                     .gap(px(3.))
                     .pl(px(22.))
@@ -474,6 +500,18 @@ impl MailPage {
                                     .text_color(if unread { palette.text } else { palette.text_2 })
                                     .child(format::sender(&item.from).to_owned()),
                             )
+                            .when_some(meta, |line, meta| {
+                                // The full folder and service stay in the
+                                // row's description if this truncates.
+                                line.child(
+                                    div()
+                                        .min_w_0()
+                                        .truncate()
+                                        .text_size(px(12.))
+                                        .text_color(palette.secondary)
+                                        .child(meta),
+                                )
+                            })
                             .child(
                                 div()
                                     .flex_shrink_0()
@@ -584,6 +622,31 @@ impl MailPage {
         };
         // The time the list shows and sorts by (#742).
         let date = item.received_at.as_str();
+        // 받는 사람 keeps three entries and offers the rest; a long list
+        // would otherwise push the body screens down.
+        let recipient_count = format::recipients(&message.to).len();
+        let (to_shown, to_hidden) =
+            format::recipient_preview(&message.to, self.recipients_expanded);
+        let to_toggle = (recipient_count > format::RECIPIENTS_SHOWN).then(|| {
+            let (label, name) = if to_hidden > 0 {
+                (
+                    format!("외 {to_hidden}명"),
+                    format!("받는 사람 외 {to_hidden}명 더 보기"),
+                )
+            } else {
+                ("접기".to_owned(), "받는 사람 접기".to_owned())
+            };
+            Button::new("mail-to-toggle")
+                .link()
+                .role(Role::Button)
+                .text_size(px(12.))
+                .label(label)
+                .accessibility_label(name)
+                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                    this.recipients_expanded = !this.recipients_expanded;
+                    cx.notify();
+                }))
+        });
         div()
             .id("mail-reader")
             .v_flex()
@@ -652,7 +715,35 @@ impl MailPage {
                     .border_color(palette.line)
                     .child(line("mail-from", "보낸 사람", item.from.clone()))
                     .when(!message.to.is_empty(), |lines| {
-                        lines.child(line("mail-to", "받는 사람", message.to.clone()))
+                        lines.child(
+                            div()
+                                .id("mail-to")
+                                .test_support()
+                                .role(Role::Label)
+                                .aria_value(format!("받는 사람 {to_shown}"))
+                                .h_flex()
+                                .gap(px(8.))
+                                .text_size(px(12.))
+                                .line_height(relative(1.6))
+                                .child(
+                                    div()
+                                        .flex_shrink_0()
+                                        .w(px(64.))
+                                        .text_color(palette.secondary)
+                                        .child("받는 사람"),
+                                )
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .h_flex()
+                                        .flex_wrap()
+                                        .items_center()
+                                        .gap_x(px(6.))
+                                        .child(div().min_w_0().child(to_shown))
+                                        .children(to_toggle),
+                                ),
+                        )
                     })
                     .child(line(
                         "mail-date",
@@ -765,6 +856,9 @@ fn attachments(message: &MailMessage, palette: &Palette) -> Div {
                         .items_center()
                         .gap(px(8.))
                         .text_size(px(13.))
+                        // Plain text, not a link: Rhythm never fetches or
+                        // opens a mail attachment (MAIL-14).
+                        .text_color(palette.secondary)
                         .child(
                             icon(Name::Attachment)
                                 .size(px(14.))
@@ -810,6 +904,14 @@ impl MailPage {
             .collect();
         let result = (self.sync_notice.clone(), errors);
         let shown = (result.0.is_some() || !result.1.is_empty()).then_some(result);
+        // A failed account's line leads to the pane that can fix it.
+        let failed = !self.sync_errors.is_empty();
+        let mail_settings = Button::new("mail-sync-settings")
+            .outline()
+            .small()
+            .label("메일 설정 열기")
+            .child(icon(Name::Arrow).size(px(15.)))
+            .on_click(cx.listener(|_, _: &ClickEvent, _, cx| cx.emit(MailEvent::Settings)));
         let sync = motion::presence("mail-sync-presence", shown, window, cx).map(|shown| {
             let (notice, errors) = shown.value.clone();
             shown.reveal(
@@ -826,7 +928,10 @@ impl MailPage {
                     })
                     .children(errors.into_iter().enumerate().map(|(index, error)| {
                         error_line(("mail-sync-error", index), error, None, &palette).py_0()
-                    })),
+                    }))
+                    .when(failed, |lines| {
+                        lines.child(div().pt(px(6.)).h_flex().child(mail_settings))
+                    }),
                 px(0.),
             )
         });
