@@ -149,9 +149,19 @@ impl MainWindow {
         let (pane, _) = self.mail_pane.get_or_insert_with(|| {
             let pane = cx.new(|cx| MailPane::new(clock, window, cx));
             let subscription = cx.subscribe(&pane, |this, _, event, cx| {
-                let mail_pane::PaneEvent::Notice(notice) = event;
-                if this.shows_notice_of(Page::Settings(Pane::Mail)) {
-                    this.set_notice(notice.clone());
+                match event {
+                    mail_pane::PaneEvent::Notice(notice) => {
+                        if this.shows_notice_of(Page::Settings(Pane::Mail)) {
+                            this.set_notice(notice.clone());
+                        }
+                    }
+                    mail_pane::PaneEvent::Added => {
+                        if this.shows_notice_of(Page::Settings(Pane::Mail)) {
+                            this.set_notice(Some(mail_pane::ADDED.into()));
+                            this.notice_action = Some(super::NoticeAction::Mail);
+                        }
+                    }
+                    mail_pane::PaneEvent::Open(pane) => this.open_settings(*pane, cx),
                 }
                 cx.notify();
             });

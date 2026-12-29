@@ -17,7 +17,7 @@
 mod format;
 mod view;
 
-pub(crate) use format::{service, synced_line};
+pub(crate) use format::synced_line;
 
 use crate::{a11y, backend::Backend, clock::ClockFormat, motion::Enter, reader::archive_error};
 use gpui_kit::{
