@@ -1,17 +1,20 @@
 //! 설정 › 메일 (#586), shown while the `email` extension is on: the added
-//! accounts first, with 삭제 and 연결 확인 only on one that failed last time;
-//! the form that adds one (its service comes from the address domain, and
-//! the address and app password are checked by logging in first); the
-//! automatic sync switch with 새 메일 알림 nested under it; and what happens
-//! to mail on this device.
+//! accounts first, with 삭제 and, on one that failed last time, 비밀번호 다시
+//! 입력 and 연결 확인; the form that adds one (its service comes from the
+//! address domain, the address and app password are checked by logging in
+//! first, and its first sync starts right after it is saved); the automatic
+//! sync switch with 새 메일 알림 nested under it; and what happens to mail on
+//! this device.
 //!
-//! The password lives in the field only until 추가 hands it to core, which
-//! keeps it in the OS credential store; the field is cleared after every
-//! attempt and the pane keeps no copy.
+//! The password lives in a field only until 추가 or 저장 hands it to core,
+//! which keeps it in the OS credential store; the fields are cleared after
+//! every attempt and the pane keeps no copy.
 //!
 //! Focus: `+ 계정 추가` goes to the address field and 취소 back to that
 //! button; after 추가 it goes to the address field (success, ready for
 //! another account) or the password field (refused, to type it again);
+//! 비밀번호 다시 입력 opens the account's password field, 취소 returns to
+//! that button and a saved password moves to the 계정 heading;
 //! after a removal to the next account's 삭제, else the previous one's,
 //! else the 계정 heading; each only while the user has not moved it.
 
@@ -121,9 +124,14 @@ pub(crate) struct MailPane {
     notifications: Option<NotifyDelivery>,
     address: Entity<InputState>,
     password: Entity<InputState>,
+    /// The 비밀번호 다시 입력 field of `reset_for`.
+    reset_password: Entity<InputState>,
     /// The add form is open; it always shows while there are no accounts.
     form_open: bool,
     adding: bool,
+    /// The account whose 비밀번호 다시 입력 form is open.
+    reset_for: Option<i64>,
+    resetting_password: bool,
     /// Each account with a check or removal in flight.
     account_busy: BTreeMap<i64, AccountBusy>,
     saving_auto_sync: bool,
@@ -133,6 +141,9 @@ pub(crate) struct MailPane {
     /// Counts account reads, so a removal knows which read shows it.
     generation: u64,
     remove_focus: a11y::Handles<i64>,
+    /// Each failed account's 비밀번호 다시 입력 button, which its own form
+    /// hides while it shows.
+    reset_focus: a11y::Handles<i64>,
     /// The 계정 heading, where focus goes after the last account leaves.
     title_focus: FocusHandle,
     /// `+ 계정 추가`, where focus returns when the form closes.
@@ -140,14 +151,16 @@ pub(crate) struct MailPane {
     removals: Vec<a11y::Removal<i64>>,
     /// Where focus goes on the next frame, if it is still where it was.
     focus_to: Option<(a11y::Opener, PaneFocus)>,
-    enter: [EnterGuard; 2],
-    _subscriptions: [Subscription; 3],
+    enter: [EnterGuard; 3],
+    _subscriptions: [Subscription; 5],
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum PaneFocus {
     Address,
     Password,
+    ResetPassword,
+    ResetButton(i64),
     Remove(i64),
     Title,
     AddOpen,
@@ -157,6 +170,8 @@ enum PaneFocus {
 enum AccountBusy {
     Checking,
     Removing,
+    /// The first sync that runs right after the account was added.
+    Syncing,
 }
 
 /// The service the address's domain names; mirrors core's address validation
@@ -178,13 +193,36 @@ fn check_label(address: &str) -> String {
     format!("{address} 연결 확인")
 }
 
+fn reenter_label(address: &str) -> String {
+    format!("{address} 비밀번호 다시 입력")
+}
+
+fn save_password_label(address: &str) -> String {
+    format!("{address} 비밀번호 저장")
+}
+
+fn cancel_password_label(address: &str) -> String {
+    format!("{address} 비밀번호 다시 입력 취소")
+}
+
+/// The account row's detail line while its first sync runs.
+fn syncing_line(account: &MailAccount) -> String {
+    let service = PRESETS
+        .iter()
+        .find(|preset| preset.id == account.preset)
+        .map_or(account.preset.as_str(), |preset| preset.name);
+    format!("{service} · 메일 받는 중…")
+}
+
 impl MailPane {
     pub(crate) fn new(clock: ClockFormat, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let address = cx.new(|cx| InputState::new(window, cx).placeholder(PLACEHOLDER));
         let password = cx.new(|cx| InputState::new(window, cx).masked(true));
-        // Enter in either field adds, unless it commits an IME syllable.
-        let inputs = [&address, &password];
-        let [address_events, password_events] = [0, 1].map(|index| {
+        let reset_password = cx.new(|cx| InputState::new(window, cx).masked(true));
+        // Enter in either add field adds and Enter in the re-entry field
+        // saves, unless it commits an IME syllable.
+        let inputs = [&address, &password, &reset_password];
+        let [address_events, password_events, reset_events] = [0, 1, 2].map(|index| {
             cx.subscribe_in(
                 inputs[index],
                 window,
@@ -198,13 +236,22 @@ impl MailPane {
                         });
                         cx.notify();
                     }
-                    Step::Submit => this.add(window, cx),
+                    Step::Submit => {
+                        if index == 2 {
+                            if let Some(id) = this.reset_for {
+                                this.save_password(id, window, cx);
+                            }
+                        } else {
+                            this.add(window, cx);
+                        }
+                    }
                     Step::Redraw | Step::Nothing => {}
                 },
             )
         });
         // Marked text notifies the input without emitting Change.
         let password_changed = cx.observe(&password, |_, _, cx| cx.notify());
+        let reset_changed = cx.observe(&reset_password, |_, _, cx| cx.notify());
         let mut this = Self {
             clock,
             accounts: None,
@@ -213,8 +260,11 @@ impl MailPane {
             notifications: None,
             address,
             password,
+            reset_password,
             form_open: false,
             adding: false,
+            reset_for: None,
+            resetting_password: false,
             account_busy: BTreeMap::new(),
             saving_auto_sync: false,
             saving_notify: false,
@@ -222,12 +272,19 @@ impl MailPane {
             read_error: None,
             generation: 0,
             remove_focus: a11y::Handles::default(),
+            reset_focus: a11y::Handles::default(),
             title_focus: cx.focus_handle(),
             add_open_focus: cx.focus_handle().tab_stop(true),
             removals: Vec::new(),
             focus_to: None,
             enter: Default::default(),
-            _subscriptions: [address_events, password_events, password_changed],
+            _subscriptions: [
+                address_events,
+                password_events,
+                reset_events,
+                password_changed,
+                reset_changed,
+            ],
         };
         this.load(cx);
         this
@@ -238,6 +295,12 @@ impl MailPane {
     #[cfg(test)]
     pub(crate) fn password_for_test(&self, cx: &App) -> String {
         self.password.read(cx).text().to_string()
+    }
+
+    /// What the 비밀번호 다시 입력 field holds, for the same reason.
+    #[cfg(test)]
+    pub(crate) fn reset_password_for_test(&self, cx: &App) -> String {
+        self.reset_password.read(cx).text().to_string()
     }
 
     pub(crate) fn set_clock(&mut self, clock: ClockFormat, cx: &mut Context<Self>) {
@@ -297,6 +360,9 @@ impl MailPane {
                         if let Some((from, target)) = settled.pop() {
                             this.focus_to = target.map(|target| (from, target));
                         }
+                        if this.reset_for.is_some_and(|id| !ids.contains(&id)) {
+                            this.reset_for = None;
+                        }
                         this.accounts = Some(accounts);
                         this.auto_sync = Some(auto_sync);
                         this.notify = Some(notify);
@@ -347,12 +413,13 @@ impl MailPane {
                 let _ = this.update(cx, |this, cx| {
                     this.adding = false;
                     let target = match result {
-                        Ok(_) => {
+                        Ok(account) => {
                             this.address
                                 .update(cx, |field, cx| field.set_value("", window, cx));
                             this.form_open = true;
                             cx.emit(PaneEvent::Added);
                             this.load(cx);
+                            this.first_sync(account.id, cx);
                             PaneFocus::Address
                         }
                         Err(error) => {
@@ -363,6 +430,101 @@ impl MailPane {
                     this.focus_to = Some((from, target));
                     cx.notify();
                 });
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// Fetches the newly added account's mail right away. The sync records
+    /// its own outcome on the account; the row is reread when it ends.
+    fn first_sync(&mut self, id: i64, cx: &mut Context<Self>) {
+        self.account_busy.insert(id, AccountBusy::Syncing);
+        let task = cx
+            .global::<Backend>()
+            .run(move |app| async move { app.mail().sync_new_account(id).await });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            let _ = this.update(cx, |this, cx| {
+                this.account_busy.remove(&id);
+                if let Err(error) = result {
+                    this.error = Some(archive_error(&error).into());
+                }
+                this.load(cx);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn open_reset_password(&mut self, id: i64, window: &mut Window, cx: &mut Context<Self>) {
+        if self.reset_for == Some(id) || self.account_busy.contains_key(&id) {
+            return;
+        }
+        let from = a11y::Opener::record(window, cx);
+        self.reset_for = Some(id);
+        self.reset_password
+            .update(cx, |field, cx| field.set_value("", window, cx));
+        self.error = None;
+        self.notice(None, cx);
+        self.focus_to = Some((from, PaneFocus::ResetPassword));
+        cx.notify();
+    }
+
+    fn close_reset_password(&mut self, id: i64, window: &mut Window, cx: &mut Context<Self>) {
+        if self.resetting_password || self.reset_for != Some(id) {
+            return;
+        }
+        let from = a11y::Opener::record(window, cx);
+        self.reset_for = None;
+        self.reset_password
+            .update(cx, |field, cx| field.set_value("", window, cx));
+        self.error = None;
+        self.focus_to = Some((from, PaneFocus::ResetButton(id)));
+        cx.notify();
+    }
+
+    /// 저장 in the 비밀번호 다시 입력 form: core logs in with the password
+    /// before it replaces the stored one. The field is emptied now, whatever
+    /// the answer.
+    fn save_password(&mut self, id: i64, window: &mut Window, cx: &mut Context<Self>) {
+        if self.resetting_password
+            || self.reset_for != Some(id)
+            || self.account_busy.contains_key(&id)
+        {
+            return;
+        }
+        let password = self.reset_password.read(cx).text().to_string();
+        if password.is_empty() {
+            return;
+        }
+        let from = a11y::Opener::record(window, cx);
+        self.reset_password
+            .update(cx, |field, cx| field.set_value("", window, cx));
+        self.resetting_password = true;
+        self.error = None;
+        self.notice(None, cx);
+        let task = cx
+            .global::<Backend>()
+            .run(move |app| async move { app.mail().set_password(id, &password).await });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            let _ = this.update(cx, |this, cx| {
+                this.resetting_password = false;
+                match result {
+                    Ok(_) => {
+                        this.reset_for = None;
+                        this.notice(Some(CHECKED), cx);
+                        this.focus_to = Some((from, PaneFocus::Title));
+                    }
+                    Err(error) => {
+                        this.error = Some(archive_error(&error).into());
+                        this.focus_to = Some((from, PaneFocus::ResetPassword));
+                    }
+                }
+                // The failure is the account's last error too.
+                this.load(cx);
+                cx.notify();
             });
         })
         .detach();
@@ -521,22 +683,47 @@ impl MailPane {
             .any(|busy| *busy == AccountBusy::Checking)
             && !checking;
         let address = account.address.clone();
-        let mut row = Row::new(account.address.clone()).detail(synced_line(account, self.clock));
+        let mut row =
+            Row::new(account.address.clone()).detail(if busy == Some(AccountBusy::Syncing) {
+                syncing_line(account)
+            } else {
+                synced_line(account, self.clock)
+            });
         if let Some(error) = &account.last_error {
             row = row.error_detail(error.clone());
-            row = row.control(
-                Button::new(("mail-check", id as u64))
-                    .small()
-                    .label(if checking {
-                        "확인하는 중…"
-                    } else {
-                        "연결 확인"
-                    })
-                    .accessibility_label(check_label(&account.address))
-                    .loading(checking)
-                    .disabled(busy.is_some() || another_checking)
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.check(id, cx))),
-            );
+        }
+        if self.reset_for == Some(id) {
+            return row.stacked().control(self.reset_form(account, cx));
+        }
+        if account.last_error.is_some() {
+            row = row
+                .control(
+                    Button::new(("mail-reenter", id as u64))
+                        .track_focus(&self.reset_focus.get(id, cx))
+                        .small()
+                        .label("비밀번호 다시 입력")
+                        .accessibility_label(reenter_label(&account.address))
+                        .disabled(busy.is_some())
+                        .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                            this.open_reset_password(id, window, cx)
+                        })),
+                )
+                .control(
+                    Button::new(("mail-check", id as u64))
+                        .small()
+                        .outline()
+                        .label(if checking {
+                            "확인하는 중…"
+                        } else {
+                            "연결 확인"
+                        })
+                        .accessibility_label(check_label(&account.address))
+                        .loading(checking)
+                        .disabled(busy.is_some() || another_checking)
+                        .on_click(
+                            cx.listener(move |this, _: &ClickEvent, _, cx| this.check(id, cx)),
+                        ),
+                );
         }
         row.control(
             Button::new(("mail-remove", id as u64))
@@ -550,6 +737,71 @@ impl MailPane {
                     this.remove(id, address.clone(), window, cx)
                 })),
         )
+    }
+
+    /// The account's 비밀번호 다시 입력 form, shown under its row.
+    fn reset_form(&self, account: &MailAccount, cx: &mut Context<Self>) -> impl IntoElement {
+        let palette = *theme::palette(cx);
+        let id = account.id;
+        let label = PRESETS
+            .iter()
+            .find(|preset| preset.id == account.preset)
+            .map_or("비밀번호", |preset| preset.password_label);
+        let ready = !self.resetting_password && self.reset_password.read(cx).text().len() > 0;
+        let aria_label = format!("{} {label}", account.address);
+        div()
+            .id("mail-reset-form")
+            .test_support()
+            .h_flex()
+            .flex_wrap()
+            .items_end()
+            .gap(px(8.))
+            .child(
+                div()
+                    .v_flex()
+                    .gap(px(5.))
+                    .flex_1()
+                    .min_w(px(180.))
+                    .text_size(px(11.))
+                    .text_color(palette.secondary)
+                    .child(label)
+                    .child(
+                        Input::new(&self.reset_password)
+                            .small()
+                            .w_full()
+                            .content_type(InputContentType::Password)
+                            .aria_label(aria_label)
+                            .disabled(self.resetting_password)
+                            .on_paste(password_paste::without_line_breaks(&self.reset_password)),
+                    ),
+            )
+            .child(
+                Button::new(("mail-password-save", id as u64))
+                    .outline()
+                    .small()
+                    .label(if self.resetting_password {
+                        "확인하는 중…"
+                    } else {
+                        "저장"
+                    })
+                    .accessibility_label(save_password_label(&account.address))
+                    .loading(self.resetting_password)
+                    .disabled(!ready)
+                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                        this.save_password(id, window, cx)
+                    })),
+            )
+            .child(
+                Button::new(("mail-password-cancel", id as u64))
+                    .ghost()
+                    .small()
+                    .label("취소")
+                    .accessibility_label(cancel_password_label(&account.address))
+                    .disabled(self.resetting_password)
+                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                        this.close_reset_password(id, window, cx)
+                    })),
+            )
     }
 
     fn open_add_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -736,6 +988,13 @@ impl Render for MailPane {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = *theme::palette(cx);
         self.remove_focus.prune(window);
+        let returning = match self.focus_to.as_ref() {
+            Some((_, PaneFocus::ResetButton(id))) => Some(*id),
+            _ => None,
+        };
+        self.reset_focus.prune_keeping(window, |id| {
+            self.reset_for == Some(*id) || returning == Some(*id)
+        });
         self.apply_focus(window, cx);
         let error = self.error.clone().or_else(|| self.read_error.clone());
         let error = motion_error(error, window, cx);
@@ -825,6 +1084,8 @@ impl MailPane {
         let handle = match target {
             PaneFocus::Address => Some(self.address.read(cx).focus_handle(cx)),
             PaneFocus::Password => Some(self.password.read(cx).focus_handle(cx)),
+            PaneFocus::ResetPassword => Some(self.reset_password.read(cx).focus_handle(cx)),
+            PaneFocus::ResetButton(id) => self.reset_focus.find(&id),
             PaneFocus::Remove(id) => self.remove_focus.find(&id),
             PaneFocus::Title => Some(self.title_focus.clone()),
             PaneFocus::AddOpen => Some(self.add_open_focus.clone()),
