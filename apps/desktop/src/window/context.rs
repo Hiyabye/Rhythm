@@ -3,7 +3,11 @@
 //! writes and page changes and polled while the window is open.
 
 use super::MainWindow;
-use crate::{backend::Backend, nav::Page, reader};
+use crate::{
+    backend::Backend,
+    nav::{self, Page},
+    reader,
+};
 use gpui_kit::*;
 use rhythm_core::{
     archive::{catalog, model::SyncStatus},
@@ -169,6 +173,7 @@ impl MainWindow {
                 });
                 let feed_finished = this.set_feed(feed, cx);
                 this.leave_unreachable();
+                this.sync_tray(cx);
                 if archive_finished || feed_finished {
                     this.refresh_after_sync(cx);
                 }
@@ -176,6 +181,39 @@ impl MainWindow {
             });
         })
         .detach();
+    }
+
+    /// The open Cybercampus tasks, from the same rows the sidebar counts.
+    pub(super) fn open_task_count(&self) -> u64 {
+        let now = crate::clock::utc_now();
+        self.tasks.iter().filter(|task| task.open(now)).count() as u64
+    }
+
+    /// The tray's page shortcuts, from the counts already polled here: the
+    /// pages the sidebar shows, with unread notices, open tasks and today's
+    /// deadlines; a deadline entry appears only when one is due today.
+    pub(crate) fn tray_counts(&self) -> crate::tray::Counts {
+        let enabled = self.enabled();
+        let trashed = self.trashed();
+        let summary = self.summary.as_ref();
+        let inbox = nav::shown(Page::Inbox, &enabled, trashed)
+            .then(|| summary.map_or(0, |summary| summary.unread));
+        let tasks = nav::shown(Page::Tasks, &enabled, trashed).then(|| self.open_task_count());
+        let due_today = nav::shown(Page::Opportunities, &enabled, trashed)
+            .then(|| summary.map_or(0, |summary| summary.due_today))
+            .filter(|count| *count > 0);
+        crate::tray::Counts {
+            inbox,
+            tasks,
+            due_today,
+        }
+    }
+
+    /// Hands the tray the counts its menu shows; it never creates a tray.
+    pub(super) fn sync_tray(&self, cx: &mut Context<Self>) {
+        if let Err(error) = crate::tray::show_counts(self.tray_counts(), cx) {
+            eprintln!("트레이 항목을 갱신하지 못했습니다: {error}");
+        }
     }
 
     pub(super) fn set_feed(&mut self, feed: Option<FeedStatus>, cx: &mut Context<Self>) -> bool {

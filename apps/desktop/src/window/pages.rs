@@ -8,7 +8,7 @@ use crate::{
     calendar::TodoPrefill,
     mail::{MailEvent, MailPage},
     meals::{MealsEvent, MealsPage},
-    nav::{self, Link, Page, Pane},
+    nav::{self, Link, Page, Pane, Route},
     reader::{NoticeReader, ReaderEvent},
     sidebar,
     studium::{StudiumEvent, StudiumPage},
@@ -292,11 +292,16 @@ impl MainWindow {
     fn make_list(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let (page, enabled, clock) = (self.page, self.enabled(), self.clock());
         let (scope, category) = (self.scope.clone(), self.scope_category.clone());
-        let memory = self
-            .list_memory
-            .iter()
-            .find(|(saved_page, _)| *saved_page == page)
-            .map(|(_, memory)| memory.clone());
+        let memory = if page == Page::Inbox && matches!(self.route, Some(Route::Digest)) {
+            // A digest click starts a fresh unread-only list, not the
+            // filters remembered from an earlier visit.
+            Some(crate::archive::ListMemory::unread_only())
+        } else {
+            self.list_memory
+                .iter()
+                .find(|(saved_page, _)| *saved_page == page)
+                .map(|(_, memory)| memory.clone())
+        };
         let initial_query = if page == Page::Search {
             self.search_query.take()
         } else {
@@ -726,7 +731,6 @@ impl MainWindow {
         self.reader = None;
         self.list = None;
         self.page_offset = None;
-        self.reveal_history = false;
         self.reader_return = None;
         // The new page starts at its top, with focus on the page
         // column. The page left takes its controls, text fields included,

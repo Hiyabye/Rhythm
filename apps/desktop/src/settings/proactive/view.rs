@@ -33,7 +33,6 @@ use gpui_kit::{
 };
 use jiff::tz::TimeZone;
 use rhythm_core::storage::proactive::{NotificationSensitivity, QuietHours};
-use std::{cell::Cell, rc::Rc};
 
 impl ProactivePane {
     fn interval_select(
@@ -457,14 +456,11 @@ impl ProactivePane {
     pub(super) fn history(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         self.open_focus.prune(window);
         let palette = *theme::palette(cx);
-        let mut title = group_heading(
+        let title = group_heading(
             "알림 기록",
             Some(Hint::new("알림 기록", HISTORY_HINT)),
             Some(&self.history_focus),
         );
-        if std::mem::take(&mut self.reveal) {
-            title = title.relative().child(self.reveal_target(window));
-        }
         let mut part = div().v_flex().section("history-title", title);
         if self.history.is_empty() {
             // `.group-empty`
@@ -560,39 +556,6 @@ impl ProactivePane {
                         })),
                 ),
         )
-    }
-
-    /// Measures the 알림 기록 heading as it is painted, then on the next
-    /// frame scrolls the page so it sits at the top (as far as the page
-    /// scrolls) and focuses it.
-    fn reveal_target(&self, window: &mut Window) -> impl IntoElement {
-        let target = Rc::new(Cell::new(None::<Bounds<Pixels>>));
-        let measured = target.clone();
-        let scroll = self.scroll.clone();
-        let focus = self.history_focus.clone();
-        window.on_next_frame(move |window, cx| {
-            if let Some(bounds) = target.get() {
-                let offset = scroll.offset();
-                let max = scroll.max_offset();
-                // Offsets grow more negative as the page scrolls down.
-                let mut top = offset.y - (bounds.top() - scroll.bounds().top());
-                if top < -max.y {
-                    top = -max.y;
-                }
-                if top > px(0.) {
-                    top = px(0.);
-                }
-                scroll.set_offset(point(offset.x, top));
-                window.refresh();
-            }
-            focus.focus(window, cx);
-        });
-        canvas(
-            move |bounds, _, _| measured.set(Some(bounds)),
-            |_, _, _, _| {},
-        )
-        .absolute()
-        .size_full()
     }
 }
 

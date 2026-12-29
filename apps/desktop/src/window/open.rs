@@ -48,9 +48,15 @@ const TOKEN_WAIT: Duration = Duration::from_secs(10);
 /// [`show_main`] for a click that came with an activation token.
 pub(crate) fn show_main_activated(token: Option<String>, cx: &mut App) {
     if let Some(token) = token {
-        cx.set_global(ActivationToken(token, Instant::now()));
+        hold_activation(token, cx);
     }
     show_main(cx);
+}
+
+/// Keeps `token` for the window this click asks for; [`activate`] takes it
+/// within [`TOKEN_WAIT`].
+pub(crate) fn hold_activation(token: String, cx: &mut App) {
+    cx.set_global(ActivationToken(token, Instant::now()));
 }
 
 /// Brings `window` forward with focus. On Wayland it uses the activation

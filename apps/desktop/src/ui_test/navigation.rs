@@ -283,3 +283,59 @@ async fn an_extension_turned_off_on_its_page_leaves_it_for_today(cx: &mut TestAp
     });
     harness.finish(cx).await;
 }
+
+#[gpui_kit::test]
+async fn a_digest_click_opens_received_notices_with_only_unread_notices_on(
+    cx: &mut TestAppContext,
+) {
+    use rhythm_core::{proactive::NotificationActivation, shell::Event};
+
+    fn seed_read(store: &Store, board: &str) -> Result<(), String> {
+        let (id, _) = store.upsert_article(board, &notice(1, "읽은 공지"), false)?;
+        store.set_document_state(id, Some(true), None)
+    }
+
+    let harness = Harness::open(
+        cx,
+        Start {
+            page: Page::Inbox,
+            extensions: &[extensions::NOTICES],
+            notices: &["새 공지"],
+            seed: Some(&seed_read),
+            ..Start::default()
+        },
+    )
+    .await;
+    harness
+        .until(cx, |window, _| {
+            row_titles(window) == ["새 공지", "읽은 공지"]
+        })
+        .await;
+    harness.read(cx, |window, cx| open_page(window, "오늘", cx));
+    harness
+        .until(cx, |window, _| title(window).as_deref() == Some("오늘"))
+        .await;
+
+    let activation = NotificationActivation {
+        event_id: 4,
+        document_id: 1,
+        revision_id: 1,
+        attempt_count: 1,
+        event_ids: vec![4, 5],
+        event_attempts: vec![(4, 1), (5, 1)],
+    };
+    cx.update(|cx| window::apply_event(Event::NoticeClicked(activation), cx));
+    harness
+        .until(cx, |window, _| {
+            title(window).as_deref() == Some("받은 소식") && row_titles(window) == ["새 공지"]
+        })
+        .await;
+    // The unread toggle is on: turning it off brings the read notice back.
+    harness.read(cx, |window, cx| click(window, "읽지 않음", cx));
+    harness
+        .until(cx, |window, _| {
+            row_titles(window) == ["새 공지", "읽은 공지"]
+        })
+        .await;
+    harness.finish(cx).await;
+}

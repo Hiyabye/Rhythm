@@ -196,10 +196,7 @@ impl MainWindow {
     /// make up the sidebar's keyboard order.
     fn sidebar_items(&self, icon_column: bool, cx: &App) -> (Vec<Item>, Vec<Entry>) {
         let enabled = self.enabled();
-        let open_tasks = {
-            let now = crate::clock::utc_now();
-            self.tasks.iter().filter(|task| task.open(now)).count() as u64
-        };
+        let open_tasks = self.open_task_count();
         let pages = nav::primary(&enabled, self.trashed());
         let inbox_shown = pages.iter().any(|item| item.id == Page::Inbox);
         // Under 받은 소식 while it is open and the sidebar has room; on their
