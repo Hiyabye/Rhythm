@@ -23,7 +23,7 @@ use rhythm_core::{
     archive::model::{ArchiveQuery, SourceInfo},
     extensions,
     storage::{
-        calendar::TodoInput, cybercampus::CybercampusTask,
+        calendar::TodoInput, cybercampus::CybercampusTask, dday::Countdown,
         personalization::PersonalizationRecommendations,
     },
 };
@@ -38,6 +38,7 @@ pub(crate) enum TodayEvent {
     Link(Link),
     CalendarDay(String),
     Settings(Pane),
+    Dday,
     /// 초기 설정 이어서 하기 while the archive is empty.
     Setup,
     RetryContext,
@@ -97,6 +98,12 @@ pub(crate) struct Today {
     campus: campus::Glance,
     campus_generation: u64,
     campus_checked: Option<std::time::Instant>,
+    /// The optional 디데이 extension and its countdowns for the 오늘 section.
+    dday: bool,
+    countdowns: Option<Vec<Countdown>>,
+    countdown_error: Option<SharedString>,
+    countdown_generation: u64,
+    countdown_day: Option<Date>,
 }
 
 impl EventEmitter<TodayEvent> for Today {}
@@ -142,6 +149,11 @@ impl Today {
             campus: campus::Glance::default(),
             campus_generation: 0,
             campus_checked: None,
+            dday: false,
+            countdowns: None,
+            countdown_error: None,
+            countdown_generation: 0,
+            countdown_day: None,
         }
     }
 
@@ -261,6 +273,7 @@ impl Today {
     ) {
         let week = enabled.contains(&extensions::WEEK);
         let calendar = enabled.contains(&extensions::CALENDAR);
+        let dday = enabled.contains(&extensions::DDAY);
         let clock_changed = self.clock != Some(clock);
         self.clock = Some(clock);
         if self.enabled != enabled {
@@ -278,6 +291,17 @@ impl Today {
             self.load_campus(cx);
         }
         self.tasks = tasks;
+        if self.dday != dday {
+            self.dday = dday;
+            if dday {
+                self.load_countdowns(cx);
+            } else {
+                self.countdown_generation += 1;
+                self.countdowns = None;
+                self.countdown_error = None;
+                self.countdown_day = None;
+            }
+        }
         if self.week != week || self.calendar != calendar {
             self.week = week;
             self.calendar = calendar;
@@ -317,6 +341,9 @@ impl Today {
     pub(crate) fn refresh(&mut self, cx: &mut Context<Self>) {
         self.load(cx);
         self.load_campus(cx);
+        if self.dday {
+            self.load_countdowns(cx);
+        }
         if self.week {
             self.load_week(cx);
         }
@@ -329,11 +356,16 @@ impl Today {
         {
             self.load_campus(cx);
         }
+        let now = crate::clock::local_now();
+        let today = now.date();
+        if self.dday && self.countdown_day != Some(today) {
+            self.countdown_day = Some(today);
+            cx.notify();
+        }
         if !self.week {
             return;
         }
-        let now = crate::clock::local_now();
-        let day_changed = self.week_day != Some(now.date());
+        let day_changed = self.week_day != Some(today);
         if day_changed {
             self.load_week(cx);
         }
@@ -342,6 +374,39 @@ impl Today {
             self.week_deadlines = deadlines;
             cx.notify();
         }
+    }
+
+    fn load_countdowns(&mut self, cx: &mut Context<Self>) {
+        if !self.dday {
+            return;
+        }
+        self.countdown_generation += 1;
+        let generation = self.countdown_generation;
+        self.countdown_day = Some(crate::clock::local_now().date());
+        let read = cx
+            .global::<Backend>()
+            .run(|app| async move { app.dday().list().await });
+        cx.spawn(async move |this, cx| {
+            let result = read.await;
+            let _ = this.update(cx, |this, cx| {
+                if generation != this.countdown_generation {
+                    return;
+                }
+                match result {
+                    Ok(countdowns) => {
+                        this.countdowns = Some(countdowns);
+                        this.countdown_error = None;
+                    }
+                    Err(error) => {
+                        if !is_maintenance(&error) {
+                            this.countdown_error = Some(archive_error(&error).into());
+                        }
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     fn load_campus(&mut self, cx: &mut Context<Self>) {

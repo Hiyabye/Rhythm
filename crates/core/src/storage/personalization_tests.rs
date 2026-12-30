@@ -425,7 +425,7 @@ fn schema_fifty_two_clears_the_legacy_university_and_keeps_the_other_fields() {
     // A profile saved by schema 51 still carries the retired field.
     store
         .connection
-        .execute_batch(&format!("{UNDO_MAIL_CC}PRAGMA user_version=51;"))
+        .execute_batch(&format!("{UNDO_MAIL_CC}{UNDO_DDAY}PRAGMA user_version=51;"))
         .unwrap();
     drop(store);
     let reopened = Store::open(&path).unwrap();
@@ -2215,7 +2215,7 @@ fn at_schema_forty_five(path: &std::path::Path, extra: &str) {
     store
         .connection
         .execute_batch(&format!(
-            "{UNDO_SKIPPED_TITLE}{UNDO_MAIL_CC}{UNDO_MAIL_OPENED}{UNDO_MAIL_NOTIFY}{UNDO_MAIL}{UNDO_LEGACY_INTERESTS}UPDATE settings SET interests='보안 · 장학금' WHERE id=1; {extra}PRAGMA user_version=45;"
+            "{UNDO_SKIPPED_TITLE}{UNDO_MAIL_CC}{UNDO_DDAY}{UNDO_MAIL_OPENED}{UNDO_MAIL_NOTIFY}{UNDO_MAIL}{UNDO_LEGACY_INTERESTS}UPDATE settings SET interests='보안 · 장학금' WHERE id=1; {extra}PRAGMA user_version=45;"
         ))
         .unwrap();
 }

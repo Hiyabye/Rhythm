@@ -6,6 +6,7 @@ use crate::{
     a11y,
     archive::{self, ArchiveList, ListEvent},
     calendar::TodoPrefill,
+    dday::{DdayEvent, DdayPage},
     mail::{MailEvent, MailPage},
     meals::{MealsEvent, MealsPage},
     nav::{self, Link, Page, Pane, Route},
@@ -429,6 +430,7 @@ impl MainWindow {
                     TodayEvent::Link(link) => this.open_link(link, cx),
                     TodayEvent::CalendarDay(day) => this.open_link(&Link::Day(day.clone()), cx),
                     TodayEvent::Settings(pane) => this.open_settings(*pane, cx),
+                    TodayEvent::Dday => this.navigate(Page::Dday, String::new(), String::new(), cx),
                     TodayEvent::Setup => this.resume_setup(cx),
                     TodayEvent::RetryContext => this.refresh_context(cx),
                     TodayEvent::Refused => this.retry_after_maintenance(cx),
@@ -644,6 +646,20 @@ impl MainWindow {
         page.update(cx, |page, cx| page.set_context(notices, clock, cx));
     }
 
+    pub(super) fn sync_dday(&mut self, cx: &mut Context<Self>) {
+        if self.page != Page::Dday || self.snapshot.is_none() || self.reader.is_some() {
+            self.dday = None;
+            return;
+        }
+        if self.dday.is_none() {
+            let page = cx.new(DdayPage::new);
+            let subscription = cx.subscribe(&page, |this, _, event, cx| match event {
+                DdayEvent::Notice(message) => this.confirm_action((*message).into(), None, cx),
+            });
+            self.dday = Some((page, subscription));
+        }
+    }
+
     /// The 메일 page stays while `email` is on, so leaving and coming back
     /// keeps its folder, search and open message; it is made when first
     /// shown.
@@ -686,6 +702,9 @@ impl MainWindow {
         }
         if page != Page::Meals {
             self.meals = None;
+        }
+        if page != Page::Dday {
+            self.dday = None;
         }
         if page == Page::Mail && self.page != Page::Mail {
             // Back on a kept page: whatever synced meanwhile shows.

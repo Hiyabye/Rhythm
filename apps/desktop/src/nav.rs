@@ -15,6 +15,7 @@ pub(crate) enum Page {
     Tasks,
     Mail,
     Calendar,
+    Dday,
     Studium,
     Meals,
     Trash,
@@ -54,7 +55,7 @@ const fn item<T>(id: T, label: &'static str, extension: Option<&'static str>) ->
 /// menu, ⌘1…⌘9 and the sidebar's keyboard moves. [`place`] splits them into
 /// the spacing groups and the bottom block. 검색 is not one of them: it is a
 /// field at the top of the sidebar ([`SEARCH`]).
-pub(crate) const NAVIGATION: [Item<Page>; 10] = [
+pub(crate) const NAVIGATION: [Item<Page>; 11] = [
     item(Page::Today, "오늘", None),
     item(Page::Inbox, "받은 소식", Some("sogang_notices")),
     // AI categories with the deadlines found in each notice (#87).
@@ -62,6 +63,7 @@ pub(crate) const NAVIGATION: [Item<Page>; 10] = [
     item(Page::Bookmark, "보관함", Some("saved")),
     item(Page::Tasks, "과제·마감", Some("cybercampus")),
     item(Page::Calendar, "캘린더", Some("calendar")),
+    item(Page::Dday, "디데이", Some("dday")),
     // The user's own mail accounts, read-only (#586).
     item(Page::Mail, "메일", Some("email")),
     item(Page::Studium, "열람실", Some("studium")),
@@ -92,7 +94,7 @@ pub(crate) fn place(page: Page) -> Place {
         Page::Today | Page::Inbox | Page::Opportunities | Page::Bookmark | Page::Search => {
             Place::Group(0)
         }
-        Page::Tasks | Page::Calendar => Place::Group(1),
+        Page::Tasks | Page::Calendar | Page::Dday => Place::Group(1),
         Page::Mail | Page::Studium | Page::Meals => Place::Group(2),
         Page::Trash | Page::Settings(_) => Place::Bottom,
     }
@@ -371,7 +373,7 @@ mod tests {
 
     #[test]
     fn each_extension_adds_its_own_items() {
-        let cases: [(&str, &[Page], &[Pane]); 13] = [
+        let cases: [(&str, &[Page], &[Pane]); 14] = [
             (
                 "sogang_notices",
                 &[Page::Inbox, Page::Trash],
@@ -389,6 +391,7 @@ mod tests {
             ("recommendations", &[], &[Pane::Personalization]),
             ("week", &[], &[]),
             ("calendar", &[Page::Calendar], &[]),
+            ("dday", &[Page::Dday], &[]),
             ("ai", &[Page::Opportunities], &[Pane::Ai]),
             ("proactive", &[], &[Pane::Notifications]),
             ("studium", &[Page::Studium], &[Pane::Studium]),
@@ -435,6 +438,7 @@ mod tests {
                 (Page::Bookmark, Place::Group(0)),
                 (Page::Tasks, Place::Group(1)),
                 (Page::Calendar, Place::Group(1)),
+                (Page::Dday, Place::Group(1)),
                 (Page::Mail, Place::Group(2)),
                 (Page::Studium, Place::Group(2)),
                 (Page::Meals, Place::Group(2)),

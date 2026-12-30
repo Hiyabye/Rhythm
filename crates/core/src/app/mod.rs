@@ -14,6 +14,7 @@ mod backup;
 mod calendar;
 mod cli;
 mod cybercampus;
+mod dday;
 mod feed;
 mod loops;
 mod mail;
@@ -38,6 +39,7 @@ pub use calendar::seed_academic_events_for_test;
 pub use calendar::Calendar;
 pub use cli::Cli;
 pub use cybercampus::Cybercampus;
+pub use dday::Dday;
 pub use feed::Feed;
 pub use mail::{
     AccountSync, Mail, SyncOutcome, MAX_PAGE as MAIL_MAX_PAGE, MAX_SEARCH as MAIL_MAX_SEARCH,
@@ -419,6 +421,10 @@ impl App {
 
     pub fn cybercampus(&self) -> Cybercampus<'_> {
         Cybercampus(self)
+    }
+
+    pub fn dday(&self) -> Dday<'_> {
+        Dday(self)
     }
 
     pub fn feed(&self) -> Feed<'_> {

@@ -16,6 +16,7 @@ mod backup;
 mod calendar;
 mod cli;
 mod clock;
+mod dday;
 mod decorations;
 mod dialog;
 mod fonts;

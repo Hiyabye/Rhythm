@@ -151,6 +151,7 @@ fn page_hint(page: Page) -> Option<&'static str> {
         Page::Search | Page::Opportunities | Page::Trash => crate::archive::page_hint(page),
         Page::Tasks => Some(crate::tasks::HINT),
         Page::Meals => Some(crate::meals::HINT),
+        Page::Dday => Some(crate::dday::HINT),
         _ => None,
     }
 }
@@ -193,6 +194,7 @@ impl MainWindow {
         self.sync_tasks_page(cx);
         self.sync_studium(window, cx);
         self.sync_meals(cx);
+        self.sync_dday(cx);
         self.sync_mail(window, cx);
         self.sync_proactive(cx);
         self.sync_personalization(window, cx);
@@ -236,6 +238,9 @@ impl MainWindow {
             (Page::Meals, None, None) => div()
                 .children(self.meals.as_ref().map(|(page, _)| page.clone()))
                 .into_any_element(),
+            (Page::Dday, None, None) => div()
+                .children(self.dday.as_ref().map(|(page, _)| page.clone()))
+                .into_any_element(),
             (Page::Mail, None, None) => div()
                 .children(self.mail.as_ref().map(|(page, _)| page.clone()))
                 .into_any_element(),
@@ -266,6 +271,7 @@ impl MainWindow {
                     | Page::Trash
                     | Page::Tasks
                     | Page::Meals
+                    | Page::Dday
                     | Page::Studium
             );
         self.sidebar_focus.prune(window);

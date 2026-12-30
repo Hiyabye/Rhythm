@@ -19,6 +19,7 @@ use crate::{
     backup::BackupPane,
     calendar::{Calendar, CalendarEvent},
     clock::ClockFormat,
+    dday::DdayPage,
     mail::MailPage,
     meals::MealsPage,
     motion::{self, Enter},
@@ -220,6 +221,8 @@ pub(crate) struct MainWindow {
     studium: Option<Entity<StudiumPage>>,
     /// 식단 reads the stored menu weeks on entry, only while shown.
     meals: Option<(Entity<MealsPage>, Subscription)>,
+    /// 디데이 reads and writes the user's countdowns only while shown.
+    dday: Option<(Entity<DdayPage>, Subscription)>,
     /// 메일 reads the stored accounts and messages on entry, only while
     /// shown.
     mail: Option<(Entity<MailPage>, Subscription)>,
@@ -337,6 +340,9 @@ impl MainWindow {
                 if let Some((page, _)) = &this.tasks_page {
                     page.update(cx, |page, cx| page.tick(cx));
                 }
+                if let Some((page, _)) = &this.dday {
+                    page.update(cx, |page, cx| page.tick(cx));
+                }
                 if let Some(page) = &this.studium {
                     page.update(cx, |page, cx| page.tick(cx));
                 }
@@ -448,6 +454,7 @@ impl MainWindow {
             studium: None,
             studium_settings: None,
             meals: None,
+            dday: None,
             mail: None,
             page_offset: None,
             scroll,

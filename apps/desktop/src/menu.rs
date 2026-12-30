@@ -423,11 +423,11 @@ mod tests {
                 format!("검색 {}", key("secondary-f")),
             ]
         );
-        // Every extension on: ten pages (검색 is the field, reached by its
+        // Every extension on: eleven pages (검색 is the field, reached by its
         // own entry), and only the first nine get a number.
         let all: Vec<&str> = BUILT_IN.iter().map(|extension| extension.id).collect();
         let pages = nav::primary(&all, 0);
-        assert_eq!(pages.len(), 10);
+        assert_eq!(pages.len(), 11);
         let go = entries(menu(&menus(&pages, false), "이동"), &bindings);
         for (index, (entry, page)) in go.iter().zip(&pages).enumerate() {
             if index < 9 {

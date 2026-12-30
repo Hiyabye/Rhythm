@@ -1,7 +1,7 @@
 //! Migration 047 and the mail account tables.
 use super::{
-    temp_store, Store, SCHEMA_VERSION, UNDO_MAIL, UNDO_MAIL_CC, UNDO_MAIL_NOTIFY, UNDO_MAIL_OPENED,
-    UNDO_SKIPPED_TITLE,
+    temp_store, Store, SCHEMA_VERSION, UNDO_DDAY, UNDO_MAIL, UNDO_MAIL_CC, UNDO_MAIL_NOTIFY,
+    UNDO_MAIL_OPENED, UNDO_SKIPPED_TITLE,
 };
 
 use crate::mail::session::{Folder, Role};
@@ -254,7 +254,7 @@ fn at_schema_46(path: &std::path::Path, extra: &str) {
     store
         .connection
         .execute_batch(&format!(
-            "{UNDO_SKIPPED_TITLE}{UNDO_MAIL_CC}{UNDO_MAIL_OPENED}{UNDO_MAIL_NOTIFY}{UNDO_MAIL}{extra}PRAGMA user_version=46;"
+            "{UNDO_SKIPPED_TITLE}{UNDO_MAIL_CC}{UNDO_DDAY}{UNDO_MAIL_OPENED}{UNDO_MAIL_NOTIFY}{UNDO_MAIL}{extra}PRAGMA user_version=46;"
         ))
         .unwrap();
 }
@@ -581,7 +581,7 @@ fn at_schema_47(path: &std::path::Path, extra: &str) {
     store
         .connection
         .execute_batch(&format!(
-            "{UNDO_SKIPPED_TITLE}{UNDO_MAIL_CC}{UNDO_MAIL_OPENED}{UNDO_MAIL_NOTIFY}{extra}PRAGMA user_version=47;"
+            "{UNDO_SKIPPED_TITLE}{UNDO_MAIL_CC}{UNDO_DDAY}{UNDO_MAIL_OPENED}{UNDO_MAIL_NOTIFY}{extra}PRAGMA user_version=47;"
         ))
         .unwrap();
 }
@@ -676,7 +676,7 @@ fn at_schema_48(path: &std::path::Path, extra: &str) {
     store
         .connection
         .execute_batch(&format!(
-            "{UNDO_SKIPPED_TITLE}{UNDO_MAIL_CC}{UNDO_MAIL_OPENED}{extra}PRAGMA user_version=48;"
+            "{UNDO_SKIPPED_TITLE}{UNDO_MAIL_CC}{UNDO_DDAY}{UNDO_MAIL_OPENED}{extra}PRAGMA user_version=48;"
         ))
         .unwrap();
 }
@@ -761,7 +761,9 @@ fn at_schema_52(path: &std::path::Path, extra: &str) {
         .unwrap();
     store
         .connection
-        .execute_batch(&format!("{UNDO_MAIL_CC}{extra}PRAGMA user_version=52;"))
+        .execute_batch(&format!(
+            "{UNDO_MAIL_CC}{UNDO_DDAY}{extra}PRAGMA user_version=52;"
+        ))
         .unwrap();
 }
 

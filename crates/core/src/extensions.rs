@@ -14,6 +14,7 @@ pub const STUDIUM: &str = "studium";
 pub const MEALS: &str = "meals";
 pub const CLI: &str = "cli";
 pub const EMAIL: &str = "email";
+pub const DDAY: &str = "dday";
 
 #[derive(Serialize)]
 pub struct ExtensionInfo {
@@ -153,6 +154,7 @@ pub const BUILT_IN: &[Extension] = &[
     Extension::new(WEEK, "앞으로 7일", "오늘 화면의 일주일 일정"),
     Extension::new(CALENDAR, "캘린더", "마감·공지 날짜·할 일 달력")
         .clears(&[Tokens::CalendarReminders]),
+    Extension::new(DDAY, "디데이", "시험·신청일까지 남은 날"),
     Extension::new(AI, "AI 분류", "주제 분류, 비슷한 공지, 기회").runs(&[Loop::Classifier]),
     Extension::new(PROACTIVE, "알림·백그라운드", "새 공지 알림, 로그인 시 실행")
         .runs(&[Loop::Scheduler])
@@ -372,6 +374,7 @@ mod tests {
                 (RECOMMENDATIONS, "오늘 화면의 추천 공지"),
                 (WEEK, "오늘 화면의 일주일 일정"),
                 (CALENDAR, "마감·공지 날짜·할 일 달력"),
+                (DDAY, "시험·신청일까지 남은 날"),
                 (AI, "주제 분류, 비슷한 공지, 기회"),
                 (PROACTIVE, "새 공지 알림, 로그인 시 실행"),
                 (STUDIUM, "빈 좌석 확인"),
@@ -402,6 +405,7 @@ mod tests {
                 RECOMMENDATIONS,
                 WEEK,
                 CALENDAR,
+                DDAY,
                 AI,
                 PROACTIVE,
                 STUDIUM,

@@ -688,6 +688,47 @@ async fn the_menu_opens_only_while_its_extension_is_on() {
     app.shutdown().await;
 }
 
+#[tokio::test]
+async fn countdowns_open_only_while_their_extension_is_on() {
+    use crate::extensions::DDAY;
+    use crate::storage::dday::CountdownInput;
+    let directory = tempfile::tempdir().unwrap();
+    let app = open(directory.path()).unwrap();
+    let off = "디데이 확장 기능이 꺼져 있습니다.";
+    let input = CountdownInput {
+        title: "기말고사".into(),
+        target_day: "2027-01-15".into(),
+    };
+    assert_eq!(app.dday().list().await.unwrap_err(), off);
+    assert_eq!(app.dday().create(&input).await.unwrap_err(), off);
+
+    app.settings().set_extension(DDAY, true).await.unwrap();
+    let created = app.dday().create(&input).await.unwrap();
+    assert_eq!(created.title, "기말고사");
+    assert_eq!(
+        app.dday().list().await.unwrap(),
+        std::slice::from_ref(&created)
+    );
+    let changed = app
+        .dday()
+        .update(
+            created.id,
+            &CountdownInput {
+                title: "기말고사".into(),
+                target_day: "2027-01-20".into(),
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(changed.target_day, "2027-01-20");
+    app.dday().delete(created.id).await.unwrap();
+    assert!(app.dday().list().await.unwrap().is_empty());
+
+    app.settings().set_extension(DDAY, false).await.unwrap();
+    assert_eq!(app.dday().list().await.unwrap_err(), off);
+    app.shutdown().await;
+}
+
 // `studium::jobs::tests` covers admission to `start` and `automatic_start`
 // with a fake transport. This test checks the handle's settings.
 #[tokio::test]
@@ -1071,7 +1112,7 @@ async fn assert_core_only(app: &App) {
         );
     }
     let snapshot = app.settings().snapshot().await.unwrap();
-    assert_eq!(snapshot.extensions.len(), 13);
+    assert_eq!(snapshot.extensions.len(), 14);
     assert!(snapshot.extensions.iter().all(|e| !e.enabled));
     assert!(!app.archive.status().unwrap().running);
     assert!(!app.feed.running());
@@ -1120,7 +1161,7 @@ async fn a_fresh_profile_runs_only_the_core_and_returns_to_it_after_each_extensi
 #[test]
 fn every_extension_is_declared_once_and_its_links_exist() {
     use crate::extensions::{Loop, Tokens, BUILT_IN};
-    assert_eq!(BUILT_IN.len(), 13);
+    assert_eq!(BUILT_IN.len(), 14);
     let mut ids: Vec<_> = BUILT_IN.iter().map(|e| e.id).collect();
     ids.sort_unstable();
     ids.dedup();
@@ -1805,6 +1846,7 @@ async fn a_store_that_cannot_be_locked_gives_one_message_on_every_handle() {
     locked(app.studium().automatic_start().await);
     locked(app.ai().snapshot().await);
     locked(app.meals().weeks().await);
+    locked(app.dday().list().await);
     locked(app.cybercampus().tasks().await);
     locked(app.proactive().snapshot().await);
     locked(app.personalization().snapshot().await);

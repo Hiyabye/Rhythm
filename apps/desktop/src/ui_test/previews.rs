@@ -19,6 +19,30 @@ fn written_day(day: jiff::civil::Date) -> String {
     format!("{}년 {}월 {}일", day.year(), day.month(), day.day())
 }
 
+/// Pins the window clock to noon of the current local day on this test thread,
+/// so deadlines later today are open whenever the test runs.
+struct PinnedClock;
+
+impl PinnedClock {
+    fn noon_today() -> Self {
+        let now = jiff::Timestamp::now();
+        let zone = jiff::tz::TimeZone::system();
+        let day = now.to_zoned_datetime(zone.clone()).date();
+        let target = day
+            .at(12, 0, 0, 0)
+            .to_zoned_datetime(zone)
+            .expect("noon is a valid local time");
+        crate::clock::TEST_SHIFT.set(target.timestamp() - now);
+        Self
+    }
+}
+
+impl Drop for PinnedClock {
+    fn drop(&mut self) {
+        crate::clock::TEST_SHIFT.set(jiff::SignedDuration::ZERO);
+    }
+}
+
 /// An unread notice published today whose deadline is today at 18:00.
 fn seed_notice(store: &Store, board: &str) -> Result<(), String> {
     store_notice(store, board).map(drop)
@@ -129,6 +153,7 @@ fn no_preview(harness: &Harness, cx: &mut TestAppContext) -> bool {
 async fn keyboard_focus_previews_a_calendar_notice_without_opening_or_reading_it(
     cx: &mut TestAppContext,
 ) {
+    let _clock = PinnedClock::noon_today();
     let harness = Harness::open(
         cx,
         Start {
@@ -194,7 +219,8 @@ async fn keyboard_focus_previews_a_calendar_notice_without_opening_or_reading_it
 }
 
 /// The calendar on today with one task due tonight, and its entry's name.
-async fn calendar_task(cx: &mut TestAppContext) -> (Harness, String) {
+async fn calendar_task(cx: &mut TestAppContext) -> (Harness, String, PinnedClock) {
+    let clock = PinnedClock::noon_today();
     let harness = Harness::open(
         cx,
         Start {
@@ -208,7 +234,7 @@ async fn calendar_task(cx: &mut TestAppContext) -> (Harness, String) {
     let entry = format!("마감 오후 11:59 {TASK}");
     harness.until(cx, |window, _| shown(window, &entry)).await;
     harness.settle_motion(cx);
-    (harness, entry)
+    (harness, entry, clock)
 }
 
 /// A point over no control, for moving the pointer away.
@@ -218,7 +244,7 @@ fn away() -> gpui_kit::Point<gpui_kit::Pixels> {
 
 #[gpui_kit::test]
 async fn a_calendar_task_previews_its_course_deadline_and_state(cx: &mut TestAppContext) {
-    let (harness, entry) = calendar_task(cx).await;
+    let (harness, entry, _clock) = calendar_task(cx).await;
     let due = "오늘 마감 오후 11:59".to_owned();
 
     // The pointer opens it after the delay; the card stays open while the
@@ -272,7 +298,7 @@ async fn a_calendar_task_previews_its_course_deadline_and_state(cx: &mut TestApp
 /// gone, the next card still closes when the pointer leaves.
 #[gpui_kit::test]
 async fn a_card_entered_while_it_fades_out_does_not_hold_the_next_one(cx: &mut TestAppContext) {
-    let (harness, entry) = calendar_task(cx).await;
+    let (harness, entry, _clock) = calendar_task(cx).await;
     let row = harness.read(cx, |window, _| {
         window.find_by_label(&entry).bounds().center()
     });
@@ -342,6 +368,7 @@ async fn a_todo_s_original_link_previews_its_notice(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 async fn a_today_deadline_previews_its_notice(cx: &mut TestAppContext) {
+    let _clock = PinnedClock::noon_today();
     let harness = Harness::open(
         cx,
         Start {
