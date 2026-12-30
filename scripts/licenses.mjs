@@ -29,6 +29,7 @@ export const macosLicenses = new Map([
     // Its MIME parser for synced mail.
     'mail-parser-MIT.txt',
     'encodify-MIT.txt',
+    'zstd-BSD-3-Clause.txt',
     'gpui-Apache-2.0.txt',
     'gpui-component-Apache-2.0.txt',
     'Lucide-ISC.txt',
