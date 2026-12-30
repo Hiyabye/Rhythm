@@ -11,7 +11,8 @@ pub const MAX_BODY_TEXT: usize = 1024 * 1024;
 pub const MAX_BODY_HTML: usize = 1024 * 1024;
 /// HTML larger than this is not sanitized (the text body still is stored).
 const MAX_HTML_INPUT: usize = 4 * 1024 * 1024;
-/// Subject and From are cut at this many bytes, the To list at the second.
+/// Subject and From are cut at this many bytes, the To and Cc lists at the
+/// second.
 pub const MAX_HEADER: usize = 2 * 1024;
 pub const MAX_RECIPIENTS: usize = 8 * 1024;
 const MAX_MESSAGE_ID: usize = 998;
@@ -29,6 +30,7 @@ pub struct Parsed {
     pub subject: String,
     pub from: String,
     pub to: String,
+    pub cc: String,
     /// The Date header, UTC RFC 3339.
     pub sent_at: Option<String>,
     pub body_text: String,
@@ -78,17 +80,8 @@ fn parse(raw: &[u8], with_body: bool) -> Parsed {
             .map(|mailbox| mailbox_text(mailbox.name(), mailbox.address()))
             .map(|from| cut(&from, MAX_HEADER).to_owned())
             .unwrap_or_default(),
-        to: message
-            .to()
-            .map(|list| {
-                let joined = list
-                    .mailboxes()
-                    .map(|mailbox| mailbox_text(mailbox.name(), mailbox.address()))
-                    .collect::<Vec<_>>()
-                    .join(", ");
-                cut(&joined, MAX_RECIPIENTS).to_owned()
-            })
-            .unwrap_or_default(),
+        to: message.to().map(recipients).unwrap_or_default(),
+        cc: message.cc().map(recipients).unwrap_or_default(),
         sent_at: message
             .date()
             .filter(|date| date.is_valid())
@@ -185,6 +178,15 @@ fn mailbox_text(name: Option<&str>, address: Option<&str>) -> String {
     }
 }
 
+fn recipients(list: mail_parser::AddressList<'_>) -> String {
+    let joined = list
+        .mailboxes()
+        .map(|mailbox| mailbox_text(mailbox.name(), mailbox.address()))
+        .collect::<Vec<_>>()
+        .join(", ");
+    cut(&joined, MAX_RECIPIENTS).to_owned()
+}
+
 /// The sanitizer turns each http(s) image into `<img data-resource-url=…>`
 /// (and drops `cid:` and `data:` ones). Mail never fetches or shows remote
 /// images, so every such tag goes. Text is escaped in the sanitizer's
@@ -220,6 +222,7 @@ mod tests {
         let parsed = message(
             "From: =?UTF-8?B?6rmA7KGw6rWQ?= <ta@sogang.ac.kr>\r\n\
              To: me@sogang.ac.kr, Lee <lee@sogang.ac.kr>\r\n\
+             Cc: =?UTF-8?B?6rmA7JOA?= <cc@sogang.ac.kr>, team@sogang.ac.kr\r\n\
              Subject: 과제 제출 안내\r\n\
              Date: Mon, 14 Dec 2026 09:00:00 +0900\r\n\
              Message-ID: <a1@sogang.ac.kr>\r\n\
@@ -230,6 +233,7 @@ mod tests {
         assert_eq!(parsed.subject, "과제 제출 안내");
         assert_eq!(parsed.from, "김조교 <ta@sogang.ac.kr>");
         assert_eq!(parsed.to, "me@sogang.ac.kr, Lee <lee@sogang.ac.kr>");
+        assert_eq!(parsed.cc, "김쓀 <cc@sogang.ac.kr>, team@sogang.ac.kr");
         assert_eq!(parsed.sent_at.as_deref(), Some("2026-12-14T00:00:00Z"));
         assert_eq!(parsed.message_id.as_deref(), Some("a1@sogang.ac.kr"));
         assert_eq!(parsed.body_text, "금요일까지 제출해 주세요.\n둘째 줄\n");
@@ -351,10 +355,23 @@ mod tests {
 
     #[test]
     fn a_header_only_fetch_keeps_headers_and_no_body() {
-        let parsed = headers(b"Subject: big file\r\nFrom: a@b.c\r\n\r\n");
+        let parsed = headers(b"Subject: big file\r\nFrom: a@b.c\r\nCc: c@d.e\r\n\r\n");
         assert_eq!(parsed.subject, "big file");
         assert_eq!(parsed.from, "a@b.c");
+        assert_eq!(parsed.cc, "c@d.e");
         assert!(parsed.body_text.is_empty() && parsed.body_html.is_none());
+    }
+
+    #[test]
+    fn cc_is_decoded_and_cut_at_the_same_limit_as_to() {
+        let cc = format!("{}, 끝 <last@sogang.ac.kr>", "가".repeat(MAX_RECIPIENTS));
+        let parsed =
+            message(format!("Cc: {cc}\r\nContent-Type: text/plain\r\n\r\nbody").as_bytes());
+        assert_eq!(parsed.to, "");
+        assert_eq!(parsed.cc, "가".repeat(MAX_RECIPIENTS / 3));
+        assert!(parsed.cc.len() <= MAX_RECIPIENTS);
+        assert!(!parsed.cc.contains("last@sogang.ac.kr"));
+        assert_eq!(message(b"To: a@b.c\r\n\r\n").cc, "");
     }
 
     #[test]

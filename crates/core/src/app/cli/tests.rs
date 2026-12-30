@@ -620,6 +620,7 @@ fn seed_mail(app: &App) -> [i64; 3] {
             subject: subject.into(),
             from: "조교 <ta@sogang.ac.kr>".into(),
             to: "me@gmail.com".into(),
+            cc: "참조 <copy@gmail.com>".into(),
             sent_at: Some("2026-12-13T00:00:00Z".into()),
             body_text: body,
             body_html: Some("<p>html only</p>".into()),
@@ -774,6 +775,7 @@ async fn mail_is_listed_and_read_as_plain_text_while_email_is_on() {
         json!({
             "message": file,
             "to": "me@gmail.com",
+            "cc": "참조 <copy@gmail.com>",
             "body": "x".repeat(MAX_MAIL_BODY),
             "body_truncated": true,
             "attachments": [{"name": "과제.pdf", "mime": "application/pdf", "size": 9}],
@@ -785,6 +787,7 @@ async fn mail_is_listed_and_read_as_plain_text_while_email_is_on() {
         json!({
             "message": read,
             "to": "me@gmail.com",
+            "cc": "참조 <copy@gmail.com>",
             "body": "월요일 수업은 휴강입니다.",
             "body_truncated": false,
             "attachments": [],

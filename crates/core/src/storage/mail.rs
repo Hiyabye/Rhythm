@@ -103,6 +103,7 @@ pub struct MailMessage {
     #[serde(flatten)]
     pub item: MailMessageItem,
     pub to: String,
+    pub cc: String,
     pub message_id: Option<String>,
     pub flags: Vec<String>,
     pub size: u64,
@@ -403,8 +404,8 @@ impl Store {
                 let mut insert = transaction.prepare(
                     "INSERT OR IGNORE INTO mail_messages(folder_id,uid,message_id,subject,
                        from_address,to_addresses,sent_at,received_at,flags,seen,size,body_text,
-                       body_html,attachments,too_large)
-                     VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15)",
+                       body_html,attachments,too_large,cc_addresses)
+                     VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16)",
                 )?;
                 for message in messages {
                     let parsed = &message.parsed;
@@ -431,6 +432,7 @@ impl Store {
                         parsed.body_html,
                         serde_json::to_string(&parsed.attachments).unwrap_or_else(|_| "[]".into()),
                         message.too_large,
+                        parsed.cc,
                     ])?;
                     inserted += added;
                     if added == 1
@@ -544,7 +546,7 @@ impl Store {
     pub fn mail_message(&self, id: i64) -> Result<Option<MailMessage>, String> {
         let sql = format!(
             "SELECT {ITEM_COLUMNS},m.to_addresses,m.message_id,m.flags,m.size,m.body_text,
-               m.body_html,m.attachments
+               m.body_html,m.attachments,m.cc_addresses
              FROM mail_messages m JOIN mail_folders f ON f.id=m.folder_id WHERE m.id=?1"
         );
         self.connection
@@ -560,6 +562,7 @@ impl Store {
                     body_text: row.get(ITEM_COUNT + 4)?,
                     body_html: row.get(ITEM_COUNT + 5)?,
                     attachments: serde_json::from_str(&attachments).unwrap_or_default(),
+                    cc: row.get(ITEM_COUNT + 7)?,
                 })
             })
             .optional()
@@ -801,7 +804,7 @@ impl Store {
         self.connection
             .execute(
                 "UPDATE mail_messages SET message_id=?3,subject=?4,from_address=?5,
-                   to_addresses=?6,sent_at=?7
+                   to_addresses=?6,sent_at=?7,cc_addresses=?8
                  WHERE folder_id=?1 AND uid=?2",
                 params![
                     folder_id,
@@ -810,7 +813,8 @@ impl Store {
                     parsed.subject,
                     parsed.from,
                     parsed.to,
-                    parsed.sent_at
+                    parsed.sent_at,
+                    parsed.cc
                 ],
             )
             .map(|_| ())

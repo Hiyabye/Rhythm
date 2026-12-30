@@ -41,6 +41,36 @@ const HEADERS_ONLY_NOTE: &str =
     "이 메일은 머리글만 저장했습니다. 본문과 첨부 파일은 메일 서비스에서 확인해 주세요.";
 const BODY_LABEL: &str = "메일 본문";
 
+/// A reader line whose recipient list can expand in place.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RecipientLine {
+    To,
+    Cc,
+}
+
+impl RecipientLine {
+    fn id(self) -> &'static str {
+        match self {
+            Self::To => "mail-to",
+            Self::Cc => "mail-cc",
+        }
+    }
+
+    fn toggle_id(self) -> &'static str {
+        match self {
+            Self::To => "mail-to-toggle",
+            Self::Cc => "mail-cc-toggle",
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::To => "받는 사람",
+            Self::Cc => "참조",
+        }
+    }
+}
+
 impl MailPage {
     /// The service name and fixed webmail page of the account that owns
     /// this message.
@@ -598,6 +628,69 @@ impl MailPage {
         })
     }
 
+    fn recipient_line(
+        &self,
+        target: RecipientLine,
+        value: &str,
+        expanded: bool,
+        palette: &Palette,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let label = target.label();
+        let recipient_count = format::recipients(value).len();
+        let (shown, hidden) = format::recipient_preview(value, expanded);
+        let toggle = (recipient_count > format::RECIPIENTS_SHOWN).then(|| {
+            let (text, name) = if hidden > 0 {
+                (
+                    format!("외 {hidden}명"),
+                    format!("{label} 외 {hidden}명 더 보기"),
+                )
+            } else {
+                ("접기".to_owned(), format!("{label} 접기"))
+            };
+            Button::new(target.toggle_id())
+                .link()
+                .role(Role::Button)
+                .text_size(px(12.))
+                .label(text)
+                .accessibility_label(name)
+                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    match target {
+                        RecipientLine::To => this.to_expanded = !this.to_expanded,
+                        RecipientLine::Cc => this.cc_expanded = !this.cc_expanded,
+                    }
+                    cx.notify();
+                }))
+        });
+        div()
+            .id(target.id())
+            .test_support()
+            .role(Role::Label)
+            .aria_value(format!("{label} {shown}"))
+            .h_flex()
+            .gap(px(8.))
+            .text_size(px(12.))
+            .line_height(relative(1.6))
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .w(px(64.))
+                    .text_color(palette.secondary)
+                    .child(label),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .h_flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap_x(px(6.))
+                    .child(div().min_w_0().child(shown))
+                    .children(toggle),
+            )
+    }
+
     fn reader(&self, cx: &mut Context<Self>) -> AnyElement {
         let palette = *theme::palette(cx);
         let back = states::reader_back(
@@ -653,31 +746,6 @@ impl MailPage {
         };
         // The time the list shows and sorts by (#742).
         let date = item.received_at.as_str();
-        // 받는 사람 keeps three entries and offers the rest; a long list
-        // would otherwise push the body screens down.
-        let recipient_count = format::recipients(&message.to).len();
-        let (to_shown, to_hidden) =
-            format::recipient_preview(&message.to, self.recipients_expanded);
-        let to_toggle = (recipient_count > format::RECIPIENTS_SHOWN).then(|| {
-            let (label, name) = if to_hidden > 0 {
-                (
-                    format!("외 {to_hidden}명"),
-                    format!("받는 사람 외 {to_hidden}명 더 보기"),
-                )
-            } else {
-                ("접기".to_owned(), "받는 사람 접기".to_owned())
-            };
-            Button::new("mail-to-toggle")
-                .link()
-                .role(Role::Button)
-                .text_size(px(12.))
-                .label(label)
-                .accessibility_label(name)
-                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                    this.recipients_expanded = !this.recipients_expanded;
-                    cx.notify();
-                }))
-        });
         div()
             .id("mail-reader")
             .v_flex()
@@ -754,35 +822,22 @@ impl MailPage {
                     .border_color(palette.line)
                     .child(line("mail-from", "보낸 사람", item.from.clone()))
                     .when(!message.to.is_empty(), |lines| {
-                        lines.child(
-                            div()
-                                .id("mail-to")
-                                .test_support()
-                                .role(Role::Label)
-                                .aria_value(format!("받는 사람 {to_shown}"))
-                                .h_flex()
-                                .gap(px(8.))
-                                .text_size(px(12.))
-                                .line_height(relative(1.6))
-                                .child(
-                                    div()
-                                        .flex_shrink_0()
-                                        .w(px(64.))
-                                        .text_color(palette.secondary)
-                                        .child("받는 사람"),
-                                )
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .h_flex()
-                                        .flex_wrap()
-                                        .items_center()
-                                        .gap_x(px(6.))
-                                        .child(div().min_w_0().child(to_shown))
-                                        .children(to_toggle),
-                                ),
-                        )
+                        lines.child(self.recipient_line(
+                            RecipientLine::To,
+                            &message.to,
+                            self.to_expanded,
+                            &palette,
+                            cx,
+                        ))
+                    })
+                    .when(!message.cc.is_empty(), |lines| {
+                        lines.child(self.recipient_line(
+                            RecipientLine::Cc,
+                            &message.cc,
+                            self.cc_expanded,
+                            &palette,
+                            cx,
+                        ))
                     })
                     .child(line(
                         "mail-date",

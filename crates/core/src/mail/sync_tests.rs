@@ -24,6 +24,7 @@ const OLD: Date = date(2026, 9, 14);
 fn raw(subject: &str, body: &str) -> Vec<u8> {
     format!(
         "From: Kim <kim@example.com>\r\nTo: me@gmail.com\r\nSubject: {subject}\r\n\
+         Cc: Copy <copy@example.com>, team@example.com\r\n\
          Date: Tue, 01 Dec 2026 09:00:00 +0900\r\nMessage-ID: <{subject}@example.com>\r\n\
          Content-Type: text/plain; charset=utf-8\r\n\r\n{body}\r\n"
     )
@@ -254,6 +255,7 @@ async fn a_first_sync_stores_the_window_of_the_synced_folders_only() {
     assert_eq!(full.flags, ["\\Seen", "\\Flagged"]);
     assert_eq!(full.body_text, "body 2\n");
     assert_eq!(full.to, "me@gmail.com");
+    assert_eq!(full.cc, "Copy <copy@example.com>, team@example.com");
 }
 
 fn setup_folder(store: &crate::storage::Store, account: i64, name: &str) -> i64 {
@@ -348,6 +350,7 @@ async fn a_message_over_the_size_cap_is_stored_as_its_headers() {
     assert!(items[0].too_large && !items[1].too_large);
     let full = store.mail_message(items[0].id).unwrap().unwrap();
     assert_eq!(full.body_text, "");
+    assert_eq!(full.cc, "Copy <copy@example.com>, team@example.com");
     assert_eq!(full.size, u64::from(Limits::DEFAULT.max_message + 1));
 }
 
