@@ -12,7 +12,7 @@ publish = false
 ring = "0.17"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-zstd = "0.13"
+zstd = "0.14"
 
 [features]
 # Disposable RFC 8032 signing keys (`test_keys`) for the collector's and the
