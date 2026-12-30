@@ -5,6 +5,7 @@ use super::{
     Today, TodayEvent,
 };
 use crate::a11y::RevealExt as _;
+use crate::dday::format as dday_format;
 use crate::theme::text::Tabular as _;
 use crate::{
     a11y::{self, Press as _},
@@ -56,6 +57,7 @@ impl Render for Today {
         let palette = theme::palette(cx);
         if !self.recommendations
             && !self.week
+            && !self.dday
             && self.campus.meal.is_none()
             && self.campus.seats.is_none()
         {
@@ -131,6 +133,9 @@ impl Render for Today {
             .when(show_agenda, |this| {
                 this.section("today-agenda", self.today_agenda(cx))
             })
+            .when(self.dday, |this| {
+                this.section("today-dday", self.dday_section(cx))
+            })
             .when(
                 self.campus.meal.is_some() || self.campus.seats.is_some(),
                 |this| {
@@ -199,6 +204,50 @@ impl Render for Today {
             )
             .into_any_element()
     }
+}
+
+fn today_dday_row(view: &dday_format::View, palette: &Palette) -> impl IntoElement {
+    div()
+        .id(("today-dday-row", view.id as u64))
+        .test_support()
+        .role(Role::ListItem)
+        .aria_label(format!(
+            "{} · {} · {}",
+            view.title, view.target_label, view.badge
+        ))
+        .h_flex()
+        .items_center()
+        .justify_between()
+        .gap_3()
+        .px(px(4.))
+        .py(px(6.))
+        .child(
+            text::TITLE
+                .apply(div().min_w_0().flex_1().whitespace_normal())
+                .child(view.title.clone()),
+        )
+        .child(
+            div()
+                .h_flex()
+                .flex_shrink_0()
+                .items_center()
+                .gap_2()
+                .child(a11y::text_node(
+                    div().text_size(px(12.)).text_color(palette.secondary),
+                    view.target_label.clone(),
+                ))
+                .child(a11y::text_node(
+                    div()
+                        .px(px(8.))
+                        .py(px(2.))
+                        .rounded(radius::PILL)
+                        .bg(palette.soft)
+                        .text_color(palette.accent)
+                        .text_size(px(12.))
+                        .font_weight(FontWeight::SEMIBOLD),
+                    view.badge.clone(),
+                )),
+        )
 }
 
 fn week_width(window: &Window) -> Option<Pixels> {
@@ -652,6 +701,87 @@ fn first_run(receiving: bool, palette: &Palette, cx: &mut Context<Today>) -> Div
 }
 
 impl Today {
+    fn dday_section(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let palette = theme::palette(cx);
+        let today = crate::clock::local_now().date();
+        let mut section = div()
+            .id("today-dday")
+            .test_support()
+            .v_flex()
+            .gap_2()
+            .child(
+                div()
+                    .h_flex()
+                    .items_baseline()
+                    .justify_between()
+                    .gap_2()
+                    .pb_2()
+                    .border_b_1()
+                    .border_color(palette.line)
+                    .child(text::HEADLINE.apply(a11y::heading("today-dday-heading", 2, "디데이")))
+                    .child(
+                        Button::new("today-dday-open")
+                            .small()
+                            .link()
+                            .role(Role::Button)
+                            .label("디데이 페이지 열기")
+                            .on_click(cx.listener(|_, _, _, cx| cx.emit(TodayEvent::Dday))),
+                    ),
+            );
+        if let Some(error) = self.countdown_error.clone() {
+            return section.child(
+                error_line(
+                    "today-dday-error",
+                    error,
+                    Some(states::retry("today-dday-retry").on_click(
+                        cx.listener(|_, _: &ClickEvent, _, cx| cx.emit(TodayEvent::RetryContext)),
+                    )),
+                    palette,
+                )
+                .py_0(),
+            );
+        }
+        match self.countdowns.as_deref() {
+            None => section.child(loading_status(
+                "today-dday-loading",
+                "디데이를 불러오는 중입니다…",
+                palette,
+            )),
+            Some([]) => section.child(
+                text::META
+                    .apply(div())
+                    .text_color(palette.secondary)
+                    .child("등록한 디데이가 없습니다."),
+            ),
+            Some(entries) => {
+                let views = dday_format::views(entries, today);
+                section = section.child(
+                    div()
+                        .id("today-dday-list")
+                        .test_support()
+                        .role(Role::List)
+                        .aria_label("디데이")
+                        .v_flex()
+                        .children(
+                            views
+                                .iter()
+                                .take(5)
+                                .map(|view| today_dday_row(view, palette)),
+                        ),
+                );
+                if views.len() > 5 {
+                    section = section.child(
+                        text::META
+                            .apply(div())
+                            .text_color(palette.secondary)
+                            .child(format!("외 {}개", views.len() - 5)),
+                    );
+                }
+                section
+            }
+        }
+    }
+
     fn today_agenda(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = theme::palette(cx);
         let now = crate::clock::local_now();

@@ -650,7 +650,7 @@ mod tests {
                 ("오늘 화면", vec!["recommendations", "week"]),
                 (
                     "페이지",
-                    vec!["search", "saved", "calendar", "studium", "meals"]
+                    vec!["search", "saved", "calendar", "dday", "studium", "meals"]
                 ),
                 ("연결과 자동화", vec!["ai", "proactive", "cli"]),
             ]
@@ -693,7 +693,15 @@ mod tests {
                 );
             }
         }
-        for id in ["calendar", "studium", "meals", "proactive", "cli", "email"] {
+        for id in [
+            "calendar",
+            "dday",
+            "studium",
+            "meals",
+            "proactive",
+            "cli",
+            "email",
+        ] {
             assert!(!row(id, false, &[]).dimmed, "{id}");
         }
     }

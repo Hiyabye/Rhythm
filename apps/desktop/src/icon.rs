@@ -13,6 +13,8 @@ pub(crate) enum Name {
     Today,
     Tasks,
     Calendar,
+    /// 디데이: an hourglass.
+    Dday,
     Boards,
     Meals,
     Settings,
@@ -61,6 +63,7 @@ impl Name {
             Self::Today => "M12 3v2m0 14v2M3 12h2m14 0h2M5.6 5.6 7 7m10 10 1.4 1.4M5.6 18.4 7 17M17 7l1.4-1.4M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0Z",
             Self::Tasks => "M9 6h11M9 12h11M9 18h11M4 5.5l1 1 2-2M4 11.5l1 1 2-2M4 17.5l1 1 2-2",
             Self::Calendar => "M4 6h16v14H4V6Zm0 4h16M8 3v4m8-4v4",
+            Self::Dday => "M6 3h12M6 21h12M7 3c0 4 5 5 5 9s-5 5-5 9m10-18c0 4-5 5-5 9s5 5 5 9",
             Self::Boards => "M4 4h7v7H4V4Zm9 0h7v7h-7V4ZM4 13h7v7H4v-7Zm9 0h7v7h-7v-7Z",
             Self::Meals => "M3 11h18a9 9 0 0 1-18 0Zm5-4c0-1.5 1-2 1-3.5M12 7c0-1.5 1-2 1-3.5M16 7c0-1.5 1-2 1-3.5",
             Self::Settings => "M12 8a4 4 0 1 1 0 8 4 4 0 0 1 0-8Zm-3-5h6l1 3 3 1 2 5-2 5-3 1-1 3H9l-1-3-3-1-2-5 2-5 3-1 1-3Z",

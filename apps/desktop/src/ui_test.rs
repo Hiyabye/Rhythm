@@ -718,6 +718,7 @@ const NOTICES: [&str; 3] = [
 mod banners;
 mod calendar;
 mod calendar_coverage;
+mod dday;
 mod failures;
 mod lists;
 mod mail;

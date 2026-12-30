@@ -238,6 +238,11 @@ impl MainWindow {
                 if this.page == Page::Calendar {
                     this.calendar.update(cx, |calendar, cx| calendar.tick(cx));
                 }
+                if this.page == Page::Dday {
+                    if let Some((page, _)) = &this.dday {
+                        page.update(cx, |page, cx| page.tick(cx));
+                    }
+                }
                 // A sync the page did not start (the automatic one) shows
                 // once it ends.
                 if let (Page::Mail, None, Some((mail, _))) = (this.page, &this.reader, &this.mail) {
