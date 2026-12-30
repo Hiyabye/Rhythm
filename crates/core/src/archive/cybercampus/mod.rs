@@ -31,6 +31,8 @@ pub use rhythm_sources::catalog::{
 /// pages, so this bounds a malformed total, not a real board.
 const NOTICE_PAGES: u32 = 25;
 const NOTICE_DISPLAY: u32 = 20;
+/// TA rooms list 8 notices per page (eclass-cli `notice.go`).
+const NOTICE_DISPLAY_ASSISTANT: u32 = 8;
 /// Rows asked of the TODO list; the response carries no total, so a page this
 /// full may continue.
 const TODO_DISPLAY: usize = 50;
@@ -153,6 +155,13 @@ fn text(response: &client::Response) -> Result<String, String> {
         .map_err(|_| "사이버캠퍼스 응답의 문자 인코딩을 지원하지 않습니다.".into())
 }
 
+struct SyncedCourse {
+    year: i32,
+    term: String,
+    course: parser::Course,
+    assistant: bool,
+}
+
 pub struct Progress<'a> {
     pub report: &'a (dyn Fn(&str) + Sync),
 }
@@ -220,48 +229,109 @@ pub async fn sync<H: Http>(
     if let Some(regular) = parser::regular_before(newest).filter(|term| terms.contains(term)) {
         courses.extend(term_courses(regular).await?);
     }
-    with_store(store, |s| {
-        sync::ensure_active(cancel)?;
-        s.cybercampus_set_courses(
-            &courses
-                .iter()
-                .map(|(year, term, course)| CourseInput {
-                    key: course.key.clone(),
-                    name: course.name.clone(),
-                    year: *year,
-                    term: term.clone(),
-                })
-                .collect::<Vec<_>>(),
-        )
-    })?;
-    let years: HashMap<&str, i32> = courses
-        .iter()
-        .map(|(year, _, course)| (course.key.as_str(), *year))
+    let mut synced: Vec<SyncedCourse> = courses
+        .into_iter()
+        .map(|(year, term, course)| SyncedCourse {
+            year,
+            term,
+            course,
+            assistant: false,
+        })
         .collect();
     // The first sync archives what is already there as history, so it does not
     // announce every existing notice as new.
     let historical = !with_store(store, |s| s.seed_complete(SOURCE_ID))?;
     let mut failures = Vec::new();
-    let mut tasks: HashMap<String, Vec<TaskInput>> = HashMap::new();
-    for (index, (year, _, course)) in courses.iter().enumerate() {
+    let mut replace_assistant = false;
+    let mut assistant_historical = historical;
+    if with_store(store, |s| s.cybercampus_ta())? {
+        match request("/ilos/main/main_form.acl", None)
+            .await
+            .and_then(|page| text(&page))
+        {
+            Ok(page) => {
+                if with_store(store, |s| s.cybercampus_ta())? {
+                    let assistants = parser::assistant_courses(&page);
+                    assistant_historical = historical
+                        || !with_store(store, |s| s.cybercampus_has_assistant_courses())?;
+                    replace_assistant = true;
+                    let added: Vec<SyncedCourse> = assistants
+                        .into_iter()
+                        .filter(|course| !synced.iter().any(|entry| entry.course.key == course.key))
+                        .map(|course| SyncedCourse {
+                            year: course.year,
+                            term: course.term,
+                            course: parser::Course {
+                                key: course.key,
+                                name: course.name,
+                            },
+                            assistant: true,
+                        })
+                        .collect();
+                    synced.extend(added);
+                }
+            }
+            Err(error) if cancel.load(Ordering::Acquire) => return Err(error),
+            Err(error) => failures.push(format!("조교 강좌: {error}")),
+        }
+    }
+    let inputs: Vec<CourseInput> = synced
+        .iter()
+        .map(|entry| CourseInput {
+            key: entry.course.key.clone(),
+            name: entry.course.name.clone(),
+            year: entry.year,
+            term: entry.term.clone(),
+            assistant: entry.assistant,
+        })
+        .collect();
+    with_store(store, |s| {
         sync::ensure_active(cancel)?;
+        s.cybercampus_set_courses(&inputs, replace_assistant)
+    })?;
+    let years: HashMap<&str, i32> = synced
+        .iter()
+        .map(|entry| (entry.course.key.as_str(), entry.year))
+        .collect();
+    let mut tasks: HashMap<String, Vec<TaskInput>> = HashMap::new();
+    for (index, entry) in synced.iter().enumerate() {
+        sync::ensure_active(cancel)?;
+        // TA courses are last; once their switch is off, the rest are not
+        // requested and the stored rows stay hidden.
+        if entry.assistant && !with_store(store, |s| s.cybercampus_ta())? {
+            break;
+        }
+        let course = &entry.course;
         (progress.report)(&format!(
             "{} 강좌를 확인하고 있습니다. ({}/{})",
             course.name,
             index + 1,
-            courses.len()
+            synced.len()
         ));
         let outcome = async {
-            parser::entered(&text(
-                &request(
-                    "/ilos/cls/st/co/eclass_room2.acl",
-                    Some(vec![
-                        ("KJKEY", course.key.clone()),
-                        ("returnURI", "/ilos/cls/st/submain/submain_form.acl".into()),
-                    ]),
-                )
-                .await?,
-            )?)?;
+            if entry.assistant {
+                parser::assistant_entered(&text(
+                    &request(
+                        "/ilos/cls/st/co/eclass_assist_room.acl",
+                        Some(vec![
+                            ("KJKEY", course.key.clone()),
+                            ("returnURI", "/ilos/cls/pf/submain/submain_form.acl".into()),
+                        ]),
+                    )
+                    .await?,
+                )?)?;
+            } else {
+                parser::entered(&text(
+                    &request(
+                        "/ilos/cls/st/co/eclass_room2.acl",
+                        Some(vec![
+                            ("KJKEY", course.key.clone()),
+                            ("returnURI", "/ilos/cls/st/submain/submain_form.acl".into()),
+                        ]),
+                    )
+                    .await?,
+                )?)?;
+            }
             // The deadlines do not depend on the notices: a notice step that
             // failed still lets them refresh, and its error is the one reported.
             let noticed = notices(
@@ -272,12 +342,17 @@ pub async fn sync<H: Http>(
                 cancel,
                 current,
                 course,
-                *year,
-                historical,
+                entry.year,
+                if entry.assistant {
+                    assistant_historical
+                } else {
+                    historical
+                },
                 resource_bytes,
+                entry.assistant,
             )
             .await;
-            if cancel.load(Ordering::Acquire) {
+            if cancel.load(Ordering::Acquire) || entry.assistant {
                 return noticed;
             }
             let assigned = assignments(connector, http, store, cancel, course).await;
@@ -301,9 +376,10 @@ pub async fn sync<H: Http>(
     sync::ensure_active(cancel)?;
     // The TODO list covers every course in one request and adds the other
     // deadline kinds (quizzes, lectures) that are not assignments.
-    let keys = courses
+    let keys = synced
         .iter()
-        .map(|(_, _, course)| course.key.as_str())
+        .filter(|entry| !entry.assistant)
+        .map(|entry| entry.course.key.as_str())
         .collect::<Vec<_>>()
         .join(",");
     let todo = request(
@@ -382,6 +458,7 @@ async fn notices<H: Http>(
     year: i32,
     historical: bool,
     resource_bytes: &AtomicU64,
+    assistant: bool,
 ) -> Result<(), String> {
     let request = |path: &'static str, form: Vec<(&'static str, String)>| {
         connector.session.request(
@@ -395,14 +472,27 @@ async fn notices<H: Http>(
         )
     };
     let mut rows = Vec::new();
+    let list_path = if assistant {
+        "/ilos/cls/pf/notice/notice_list.acl"
+    } else {
+        "/ilos/cls/st/notice/notice_list.acl"
+    };
+    let display = if assistant {
+        NOTICE_DISPLAY_ASSISTANT
+    } else {
+        NOTICE_DISPLAY
+    };
     for page in 0..NOTICE_PAGES {
+        if assistant && !with_store(store, |s| s.cybercampus_ta())? {
+            return Ok(());
+        }
         // `start` is the 1-based row offset, not a page number.
         let list = parser::notice_list(&text(
             &request(
-                "/ilos/cls/st/notice/notice_list.acl",
+                list_path,
                 vec![
-                    ("start", (page * NOTICE_DISPLAY + 1).to_string()),
-                    ("display", NOTICE_DISPLAY.to_string()),
+                    ("start", (page * display + 1).to_string()),
+                    ("display", display.to_string()),
                     ("SCH_VALUE", String::new()),
                     ("ODR", String::new()),
                 ],
@@ -418,6 +508,9 @@ async fn notices<H: Http>(
     let mut failure = None;
     for row in rows {
         sync::ensure_active(cancel)?;
+        if assistant && !with_store(store, |s| s.cybercampus_ta())? {
+            return Ok(());
+        }
         let external_id = format!("{}-{}", course.key, row.seq);
         let marker = fingerprint(&row);
         let existing = with_store(store, |s| s.document_id(SOURCE_ID, &external_id))?;
@@ -445,7 +538,7 @@ async fn notices<H: Http>(
             }
             continue;
         }
-        match notice(
+        let fetched = notice(
             connector,
             http,
             store,
@@ -455,9 +548,13 @@ async fn notices<H: Http>(
             &external_id,
             &marker,
             year,
+            assistant,
         )
-        .await
-        {
+        .await;
+        if assistant && !with_store(store, |s| s.cybercampus_ta())? {
+            return Ok(());
+        }
+        match fetched {
             Ok(Fetched::Article(article)) => {
                 let (id, _) = with_store(store, |s| {
                     sync::ensure_active(cancel)?;
@@ -522,6 +619,7 @@ async fn notice<H: Http>(
     external_id: &str,
     marker: &str,
     year: i32,
+    assistant: bool,
 ) -> Result<Fetched, String> {
     let page = connector
         .session
@@ -529,7 +627,11 @@ async fn notice<H: Http>(
             http,
             &connector.vault,
             store,
-            "/ilos/cls/st/notice/notice_view_pop.acl",
+            if assistant {
+                "/ilos/cls/pf/notice/notice_view_pop.acl"
+            } else {
+                "/ilos/cls/st/notice/notice_view_pop.acl"
+            },
             Some(vec![("ARTL_NUM", row.seq.clone())]),
             PAGE_LIMIT,
             cancel,
@@ -553,11 +655,7 @@ async fn notice<H: Http>(
                     http,
                     &connector.vault,
                     store,
-                    if files.path == "/ilos/co/efile_list.acl" {
-                        "/ilos/co/efile_list.acl"
-                    } else {
-                        "/ilos/cls/st/co/efile_list.acl"
-                    },
+                    files.path.as_str(),
                     Some(
                         files
                             .fields

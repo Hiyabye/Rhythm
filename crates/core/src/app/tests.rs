@@ -1698,6 +1698,8 @@ async fn cybercampus_opens_only_while_its_extension_is_on_and_a_login_can_always
     off(cybercampus.status().await.unwrap_err());
     off(cybercampus.courses().await.unwrap_err());
     off(cybercampus.tasks().await.unwrap_err());
+    off(cybercampus.ta_courses().await.unwrap_err());
+    off(cybercampus.set_ta_courses(true).await.unwrap_err());
     assert_eq!(
         cybercampus
             .save_login("20201234", "secret")
@@ -1716,6 +1718,11 @@ async fn cybercampus_opens_only_while_its_extension_is_on_and_a_login_can_always
     assert!(!status.rejected && status.courses.is_empty());
     assert!(cybercampus.courses().await.unwrap().is_empty());
     assert!(cybercampus.tasks().await.unwrap().is_empty());
+    assert!(!cybercampus.ta_courses().await.unwrap(), "off by default");
+    cybercampus.set_ta_courses(true).await.unwrap();
+    assert!(cybercampus.ta_courses().await.unwrap());
+    cybercampus.set_ta_courses(false).await.unwrap();
+    assert!(!cybercampus.ta_courses().await.unwrap());
 
     // Removing the credential works with the extension off too.
     app.settings()

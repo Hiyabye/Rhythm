@@ -493,6 +493,7 @@ mod tests {
             name: "자료구조".into(),
             year: 2026,
             term: "2".into(),
+            assistant: false,
             unread: 0,
         });
         assert_eq!(
@@ -517,6 +518,7 @@ mod tests {
             name: name.into(),
             year: 2026,
             term: "2".into(),
+            assistant: false,
             unread: 0,
         };
         let mut status = Status {

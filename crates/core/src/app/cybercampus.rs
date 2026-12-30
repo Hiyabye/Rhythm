@@ -70,10 +70,26 @@ impl Cybercampus<'_> {
     }
 
     /// The synced term's courses with their unread counts, for the sidebar.
+    /// TA (조교) courses are included only while their setting is on.
     /// Unlike [`Self::status`] it does not read the credential store.
     pub async fn courses(&self) -> Result<Vec<CybercampusCourse>, String> {
         self.0
             .with_extension(CYBERCAMPUS, Store::cybercampus_courses)
+            .await
+    }
+
+    /// Whether TA (조교) courses are fetched and listed; off by default.
+    pub async fn ta_courses(&self) -> Result<bool, String> {
+        self.0
+            .with_extension(CYBERCAMPUS, Store::cybercampus_ta)
+            .await
+    }
+
+    /// Stores the TA-course setting. Turning it off stops further TA-room
+    /// requests and hides the courses; stored TA notices stay archived.
+    pub async fn set_ta_courses(&self, enabled: bool) -> Result<(), String> {
+        self.0
+            .with_extension(CYBERCAMPUS, |store| store.set_cybercampus_ta(enabled))
             .await
     }
 

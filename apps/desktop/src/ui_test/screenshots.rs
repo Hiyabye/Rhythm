@@ -407,8 +407,9 @@ pub(super) fn seed_with(
         name: name.into(),
         year: 2026,
         term: "2".into(),
+        assistant: false,
     });
-    store.cybercampus_set_courses(&courses)?;
+    store.cybercampus_set_courses(&courses, true)?;
     let due = |day: Date, hour| format!("{day}T{hour:02}:59");
     let assignment = |id: &str, title: &str, offset: i64, hour| TaskInput {
         category: "report".into(),

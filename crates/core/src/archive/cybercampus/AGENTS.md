@@ -7,7 +7,7 @@ Area instructions for `crates/core/src/archive/cybercampus/` (in `rhythm-core`),
 
 ## Rules
 
-- Requests go only to the fixed read-only routes in `client.rs::ROUTES`; never add a submit, post, delete or confirm route.
+- Requests go only to the fixed read-only routes in `client.rs::ROUTES`; never add a submit, post, delete or confirm route. TA (조교) rooms are listed from `/ilos/main/main_form.acl` (`eclassAssistRoom` anchors), entered through `eclass_assist_room.acl`, and read for notices only through the `/ilos/cls/pf/` notice-list, notice-view and attachment-list routes; never fetch their assignment or TODO pages. TA course listing and requests run only while `settings.cybercampus_ta` is on (default off), and turning it off hides their stored sidebar rows while keeping archived notices and stored rows.
 - The login (학번 + SAINT password) lives only in the OS credential store and is sent only to `/ilos/lo/login.acl`; never put it in SQLite, backups, logs or diagnostics. Cookies stay in memory.
 - A rejected login must stop every automatic retry until the user saves the login again (account-lock protection) or forgets it. The stop is persisted (`cybercampus_login_guard`, migration 045: a rejection, or three unrecognised login answers in a row), so a relaunch keeps it; it holds no login data. The text of a full notice page never decides session expiry (`client::expired`: the login form, a script, or a page of a few words).
 - Saving a login also subscribes its only board, 강의 공지 (#742 D6); a refused save changes no subscription.

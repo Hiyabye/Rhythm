@@ -64,12 +64,16 @@ fn store_notice(store: &Store, board: &str) -> Result<i64, String> {
 
 fn seed_task(store: &Store, _: &str) -> Result<(), String> {
     store.subscribe("cybercampus", true)?;
-    store.cybercampus_set_courses(&[CourseInput {
-        key: "A1".into(),
-        name: COURSE.into(),
-        year: today().year().into(),
-        term: "2".into(),
-    }])?;
+    store.cybercampus_set_courses(
+        &[CourseInput {
+            key: "A1".into(),
+            name: COURSE.into(),
+            year: today().year().into(),
+            term: "2".into(),
+            assistant: false,
+        }],
+        true,
+    )?;
     store.cybercampus_replace_tasks(
         "A1",
         &[TaskInput {
@@ -664,6 +668,7 @@ fn seed_courses(store: &Store, _: &str) -> Result<(), String> {
         name: name.into(),
         year: today().year().into(),
         term: "2".into(),
+        assistant: false,
     };
     let task = |id: &str, title: &str, due: jiff::civil::Date, submitted: bool| TaskInput {
         category: "report".into(),
@@ -676,7 +681,7 @@ fn seed_courses(store: &Store, _: &str) -> Result<(), String> {
         ..TaskInput::default()
     };
     store.subscribe("cybercampus", true)?;
-    store.cybercampus_set_courses(&[course("A1", COURSE), course("B2", COURSE_DONE)])?;
+    store.cybercampus_set_courses(&[course("A1", COURSE), course("B2", COURSE_DONE)], true)?;
     for index in 0..2 {
         let mut article = notice(10 + index, &format!("{COURSE} 공지 {index}"));
         article.category = Some(COURSE.into());

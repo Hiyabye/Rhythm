@@ -5,7 +5,7 @@ use super::{
     labels::{
         alert, category_label, feed_label, group_count, history_label, running_label,
         source_status, ARCHIVED_SKIP, COLLECT_HINT, FILTER_EMPTY, FILTER_LABEL, LOADING,
-        NOT_RECEIVED, SKIPPED_NOTE, UNSUPPORTED_NOTE,
+        NOT_RECEIVED, SKIPPED_NOTE, TA_DETAIL, TA_HINT, TA_SWITCH, TA_TITLE, UNSUPPORTED_NOTE,
     },
     tree::{
         chips, collected, holds_match, is_open, layout, matched, matching, nodes, normalize,
@@ -16,7 +16,7 @@ use super::{
 use crate::settings::{
     cybercampus::{LoginEvent, LoginForm},
     interest_picker::Entering,
-    widgets::{disclosure, group_title, popover, Hint},
+    widgets::{disclosure, group_title, popover, Group, Hint, Row},
 };
 use crate::states::{error_line, footnote};
 use crate::{
@@ -1187,6 +1187,34 @@ impl Render for SourcesPane {
             )
         });
         let collect_bar = collected(&sources).then(|| self.collect_bar(&sources, look, cx));
+        // The TA setting sits under 계정 and above the collect bar; it is
+        // always available while Cybercampus is on, even without a saved login.
+        let (ta_title, ta_row) = if cybercampus {
+            let ta = self.ta_courses.unwrap_or(false);
+            (
+                Some(group_title(TA_TITLE, Some(Hint::new(TA_TITLE, TA_HINT)))),
+                Some(
+                    Group::new("cybercampus-ta").row(
+                        Row::new(TA_SWITCH).detail(TA_DETAIL).control(
+                            Switch::new("cybercampus-ta")
+                                .checked(ta)
+                                .disabled(
+                                    self.ta_busy
+                                        || self.ta_courses.is_none()
+                                        || self.loading
+                                        || !self.enabled,
+                                )
+                                .accessibility_label(TA_SWITCH)
+                                .on_click(cx.listener(|this, checked: &bool, _, cx| {
+                                    this.set_ta_courses(*checked, cx)
+                                })),
+                        ),
+                    ),
+                ),
+            )
+        } else {
+            (None, None)
+        };
         let unsupported_open = self.unsupported_open;
         div()
             .id(SharedString::from(format!(
@@ -1197,6 +1225,8 @@ impl Render for SourcesPane {
             .aria_label("구독 관리")
             .v_flex()
             .when_some(login, |pane, login| pane.section("source-login", login))
+            .when_some(ta_title, |pane, title| pane.child(title))
+            .when_some(ta_row, |pane, row| pane.section("cybercampus-ta", row))
             .when_some(collect_bar, |pane, bar| pane.section("source-collect", bar))
             .when_some(self.error.clone(), |pane, error| {
                 pane.section(

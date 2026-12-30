@@ -9,12 +9,16 @@ fn seed_notice_and_tasks(store: &Store, board: &str) -> Result<(), String> {
     let (id, _) = store.upsert_article(board, &notice(1, "읽은 공지"), false)?;
     store.set_document_state(id, Some(true), None)?;
     store.subscribe("cybercampus", true)?;
-    store.cybercampus_set_courses(&[CourseInput {
-        key: "A1".into(),
-        name: "자료구조실습".into(),
-        year: 2026,
-        term: "2".into(),
-    }])?;
+    store.cybercampus_set_courses(
+        &[CourseInput {
+            key: "A1".into(),
+            name: "자료구조실습".into(),
+            year: 2026,
+            term: "2".into(),
+            assistant: false,
+        }],
+        true,
+    )?;
     let task = |id: &str, title: &str, submitted: bool| TaskInput {
         category: "report".into(),
         item_id: id.into(),

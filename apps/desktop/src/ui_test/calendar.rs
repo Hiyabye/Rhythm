@@ -655,12 +655,16 @@ fn seed_week_task(store: &Store, day: Date) -> Result<(), String> {
     use rhythm_core::storage::cybercampus::CourseInput;
 
     store.subscribe("cybercampus", true)?;
-    store.cybercampus_set_courses(&[CourseInput {
-        key: "course".into(),
-        name: COURSE.into(),
-        year: day.year().into(),
-        term: "2".into(),
-    }])?;
+    store.cybercampus_set_courses(
+        &[CourseInput {
+            key: "course".into(),
+            name: COURSE.into(),
+            year: day.year().into(),
+            term: "2".into(),
+            assistant: false,
+        }],
+        true,
+    )?;
     store.cybercampus_replace_tasks("course", &[week_task(day)])
 }
 

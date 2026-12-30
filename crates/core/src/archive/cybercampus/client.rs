@@ -22,16 +22,21 @@ const INDEX: &str = "/ilos/index.acl";
 const LOGIN_FORM: &str = "/ilos/main/member/login_form.acl";
 /// The read-only routes the connector uses. Every request path must be one of
 /// these or an editor image below `/ilosfiles/editor-file/`.
-const ROUTES: [&str; 15] = [
+const ROUTES: [&str; 20] = [
     INDEX,
     LOGIN_FORM,
     LOGIN,
+    "/ilos/main/main_form.acl",
     "/ilos/main/rg/regular_register_list_form.acl",
     "/ilos/main/rg/regular_register_list.acl",
     "/ilos/cls/st/co/eclass_room2.acl",
+    "/ilos/cls/st/co/eclass_assist_room.acl",
     "/ilos/cls/st/notice/notice_list.acl",
     "/ilos/cls/st/notice/notice_view_pop.acl",
+    "/ilos/cls/pf/notice/notice_list.acl",
+    "/ilos/cls/pf/notice/notice_view_pop.acl",
     "/ilos/cls/st/co/efile_list.acl",
+    "/ilos/cls/pf/co/efile_list.acl",
     "/ilos/co/efile_list.acl",
     "/ilos/cls/st/activity/activity_list.acl",
     "/ilos/cls/st/report/report_view_form.acl",
