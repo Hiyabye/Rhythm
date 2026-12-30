@@ -320,7 +320,7 @@ mod packaging_tests {
                 translated.push(section.to_string());
             }
         }
-        assert_eq!(keys.len(), 133, "the vendored locale key count");
+        assert_eq!(keys.len(), 173, "the vendored locale key count");
         let missing: Vec<_> = keys
             .iter()
             .filter(|key| !translated.contains(key))

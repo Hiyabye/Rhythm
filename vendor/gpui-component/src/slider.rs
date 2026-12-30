@@ -1,6 +1,9 @@
 use std::sync::Arc;
 
-use crate::{ActiveTheme, AxisExt, StyledExt, ThemeStyled as _};
+use crate::{
+    ActiveTheme, AxisExt, StyledExt, ThemeStyled as _,
+    styled::{DISABLED_OPACITY, opaque_background},
+};
 pub use gpui_base::ValueMapping;
 #[allow(deprecated)]
 pub use gpui_base::slider::{SliderEvent, SliderScale, SliderState, SliderValue};
@@ -23,6 +26,10 @@ const THUMB_MAIN_OFFSET: Rems = rems(-0.5);
 const THUMB_RING_WIDTH: Pixels = px(3.);
 /// Opacity of the fully grown thumb ring.
 const THUMB_RING_OPACITY: f32 = 0.5;
+/// Opacity of the thumb's outline, relative to the fill's color.
+const THUMB_BORDER_OPACITY: f32 = 0.5;
+/// Opacity of the unfilled track, relative to the fill's color.
+const TRACK_OPACITY: f32 = 0.2;
 /// The animated hover ring of one thumb.
 struct ThumbRing {
     interaction: Entity<ThumbInteraction>,
@@ -105,6 +112,7 @@ pub struct Slider {
     style: StyleRefinement,
     disabled: bool,
     accessibility_label: Option<SharedString>,
+    accessibility_id: Option<SharedString>,
     reverse: bool,
     tab_stop: bool,
     tab_index: isize,
@@ -119,6 +127,7 @@ impl Slider {
             style: StyleRefinement::default(),
             disabled: false,
             accessibility_label: None,
+            accessibility_id: None,
             reverse: false,
             tab_stop: true,
             tab_index: 0,
@@ -146,6 +155,12 @@ impl Slider {
     /// Sets the label exposed to accessibility clients.
     pub fn accessibility_label(mut self, label: impl Into<SharedString>) -> Self {
         self.accessibility_label = Some(label.into());
+        self
+    }
+
+    /// Sets the author-provided identifier exposed to accessibility clients (AXIdentifier on macOS, AutomationId on Windows, AT-SPI id on Linux).
+    pub fn accessibility_id(mut self, id: impl Into<SharedString>) -> Self {
+        self.accessibility_id = Some(id.into());
         self
     }
 
@@ -208,6 +223,23 @@ impl RenderOnce for Slider {
             .color
             .map(Into::into)
             .unwrap_or_else(|| cx.theme().tokens.slider_thumb.into());
+        let disabled = self.disabled;
+        let (track_bg, fill_bg, thumb_bg) = if disabled {
+            let track_opacity = TRACK_OPACITY * DISABLED_OPACITY;
+            // The fill lies on the track, so it only adds what the track lacks.
+            let fill_opacity = (DISABLED_OPACITY - track_opacity) / (1. - track_opacity);
+            (
+                bar_color.opacity(track_opacity),
+                bar_color.opacity(fill_opacity),
+                thumb_bg.opacity(DISABLED_OPACITY),
+            )
+        } else {
+            (bar_color.opacity(TRACK_OPACITY), bar_color, thumb_bg)
+        };
+        let disabled_thumb_border = bar_color
+            .as_solid()
+            .unwrap_or(cx.theme().slider_bar)
+            .opacity(THUMB_BORDER_OPACITY * DISABLED_OPACITY);
         let corner_radii = self.style.corner_radii.clone();
         // The track is a pill by default, and square when the theme squares its
         // corners. A caller's own corner radii still win.
@@ -266,13 +298,19 @@ impl RenderOnce for Slider {
                 .justify_center()
                 .flex_shrink_0()
                 .rounded_full_style(cx)
-                .bg(bar_color.opacity(0.5))
                 .size_4()
-                .p(px(1.))
-                // A disabled thumb stands on its value and keeps its look; only
-                // the pointer state that the hover ring and the drag need is
-                // dropped.
-                .when(!self.disabled, |this| {
+                // A disabled thumb stands on its value too. It is translucent,
+                // so an opaque disc keeps the track from showing through it.
+                .map(|this| {
+                    if disabled {
+                        this.bg(opaque_background(cx))
+                            .border_1()
+                            .border_color(disabled_thumb_border)
+                    } else {
+                        this.bg(bar_color.opacity(THUMB_BORDER_OPACITY)).p(px(1.))
+                    }
+                })
+                .when(!disabled, |this| {
                     this.on_hover({
                         let interaction = ring.interaction.clone();
                         move |entered, _, cx| {
@@ -329,6 +367,7 @@ impl RenderOnce for Slider {
             .when_some(self.accessibility_label, |this, label| {
                 this.accessibility_label(label)
             })
+            .when_some(self.accessibility_id, |this, id| this.accessibility_id(id))
             .flex()
             .flex_1()
             .items_center()
@@ -355,8 +394,10 @@ impl RenderOnce for Slider {
                             .relative()
                             .when(axis.is_horizontal(), |this| this.w_full().h_1p5())
                             .when(axis.is_vertical(), |this| this.h_full().w_1p5())
-                            .bg(bar_color.opacity(0.2))
-                            .active(|this| this.bg(bar_color.opacity(0.4)))
+                            .bg(track_bg)
+                            .when(!disabled, |this| {
+                                this.active(|this| this.bg(bar_color.opacity(0.4)))
+                            })
                             .corner_radii(radius)
                             .child(
                                 div()
@@ -368,7 +409,7 @@ impl RenderOnce for Slider {
                                     .when(axis.is_vertical(), |this| {
                                         this.w_full().bottom(bar_start).top(bar_end)
                                     })
-                                    .bg(bar_color)
+                                    .bg(fill_bg)
                                     .rounded_full_style(cx),
                             )
                             .when_some(start_ring, |this, ring| {

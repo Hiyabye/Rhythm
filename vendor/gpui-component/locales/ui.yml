@@ -1,14 +1,14 @@
-# Rhythm added the Korean (`ko`) entries in this file.
+# Rhythm kept its Korean (`ko`) entries and added the missing ones in this file.
 _version: 2
 Attachment:
   Remove:
     en: Remove
-    ko: "제거"
     ar: "إزالة"
     da: "Fjern"
     es: "Quitar"
     fr: "Retirer"
     ja: "削除"
+    ko: "제거"
     pt-BR: "Remover"
     ru: "Удалить"
     uk: "Видалити"
@@ -17,12 +17,12 @@ Attachment:
     zh-TW: 移除
   Retry:
     en: Retry
-    ko: "다시 시도"
     ar: "إعادة المحاولة"
     da: "Prøv igen"
     es: "Reintentar"
     fr: "Réessayer"
     ja: "再試行"
+    ko: "다시 시도"
     pt-BR: "Tentar de novo"
     ru: "Повторить"
     uk: "Повторити"
@@ -32,12 +32,12 @@ Attachment:
 Calendar:
   week.0:
     en: Su
-    ko: "일"
     ar: "ح"
     da: "Sø"
     es: "Do"
     fr: "Di"
     ja: "日"
+    ko: "일"
     pt-BR: "Do"
     ru: "Вс"
     uk: "Нд"
@@ -47,12 +47,12 @@ Calendar:
     it: Do
   week.1:
     en: Mo
-    ko: "월"
     ar: "ن"
     da: "Ma"
     es: "Lu"
     fr: "Lu"
     ja: "月"
+    ko: "월"
     pt-BR: "Se"
     ru: "Пн"
     uk: "Пн"
@@ -62,12 +62,12 @@ Calendar:
     it: Lu
   week.2:
     en: Tu
-    ko: "화"
     ar: "ث"
     da: "Ti"
     es: "Ma"
     fr: "Ma"
     ja: "火"
+    ko: "화"
     pt-BR: "Te"
     ru: "Вт"
     uk: "Вт"
@@ -77,12 +77,12 @@ Calendar:
     it: Ma
   week.3:
     en: We
-    ko: "수"
     ar: "ر"
     da: "On"
     es: "Mi"
     fr: "Me"
     ja: "水"
+    ko: "수"
     pt-BR: "Qa"
     ru: "Ср"
     uk: "Ср"
@@ -92,12 +92,12 @@ Calendar:
     it: Me
   week.4:
     en: Th
-    ko: "목"
     ar: "خ"
     da: "To"
     es: "Ju"
     fr: "Je"
     ja: "木"
+    ko: "목"
     pt-BR: "Qi"
     ru: "Чт"
     uk: "Чт"
@@ -107,12 +107,12 @@ Calendar:
     it: Gi
   week.5:
     en: Fr
-    ko: "금"
     ar: "ج"
     da: "Fr"
     es: "Vi"
     fr: "Ve"
     ja: "金"
+    ko: "금"
     pt-BR: "Sx"
     ru: "Пт"
     uk: "Пт"
@@ -122,12 +122,12 @@ Calendar:
     it: Ve
   week.6:
     en: Sa
-    ko: "토"
     ar: "س"
     da: "Lø"
     es: "Sá"
     fr: "Sa"
     ja: "土"
+    ko: "토"
     pt-BR: "Sá"
     ru: "Сб"
     uk: "Сб"
@@ -137,12 +137,12 @@ Calendar:
     it: Sa
   month.January:
     en: January
-    ko: "1월"
     ar: "يناير"
     da: "Januar"
     es: "Enero"
     fr: "Janvier"
     ja: "1月"
+    ko: "1월"
     pt-BR: "Janeiro"
     ru: "Январь"
     uk: "Січень"
@@ -152,12 +152,12 @@ Calendar:
     it: Gennaio
   month.February:
     en: February
-    ko: "2월"
     ar: "فبراير"
     da: "Februar"
     es: "Febrero"
     fr: "Février"
     ja: "2月"
+    ko: "2월"
     pt-BR: "Fevereiro"
     ru: "Февраль"
     uk: "Лютий"
@@ -167,12 +167,12 @@ Calendar:
     it: Febbraio
   month.March:
     en: March
-    ko: "3월"
     ar: "مارس"
     da: "Marts"
     es: "Marzo"
     fr: "Mars"
     ja: "3月"
+    ko: "3월"
     pt-BR: "Março"
     ru: "Март"
     uk: "Березень"
@@ -182,12 +182,12 @@ Calendar:
     it: Marzo
   month.April:
     en: April
-    ko: "4월"
     ar: "أبريل"
     da: "April"
     es: "Abril"
     fr: "Avril"
     ja: "4月"
+    ko: "4월"
     pt-BR: "Abril"
     ru: "Апрель"
     uk: "Квітень"
@@ -197,12 +197,12 @@ Calendar:
     it: Aprile
   month.May:
     en: May
-    ko: "5월"
     ar: "مايو"
     da: "Maj"
     es: "Mayo"
     fr: "Mai"
     ja: "5月"
+    ko: "5월"
     pt-BR: "Maio"
     ru: "Май"
     uk: "Травень"
@@ -212,12 +212,12 @@ Calendar:
     it: Maggio
   month.June:
     en: June
-    ko: "6월"
     ar: "يونيو"
     da: "Juni"
     es: "Junio"
     fr: "Juin"
     ja: "6月"
+    ko: "6월"
     pt-BR: "Junho"
     ru: "Июнь"
     uk: "Червень"
@@ -227,12 +227,12 @@ Calendar:
     it: Giugno
   month.July:
     en: July
-    ko: "7월"
     ar: "يوليو"
     da: "Juli"
     es: "Julio"
     fr: "Juillet"
     ja: "7月"
+    ko: "7월"
     pt-BR: "Julho"
     ru: "Июль"
     uk: "Липень"
@@ -242,12 +242,12 @@ Calendar:
     it: Luglio
   month.August:
     en: August
-    ko: "8월"
     ar: "أغسطس"
     da: "August"
     es: "Agosto"
     fr: "Août"
     ja: "8月"
+    ko: "8월"
     pt-BR: "Agosto"
     ru: "Август"
     uk: "Серпень"
@@ -257,12 +257,12 @@ Calendar:
     it: Agosto
   month.September:
     en: September
-    ko: "9월"
     ar: "سبتمبر"
     da: "September"
     es: "Septiembre"
     fr: "Septembre"
     ja: "9月"
+    ko: "9월"
     pt-BR: "Setembro"
     ru: "Сентябрь"
     uk: "Вересень"
@@ -272,12 +272,12 @@ Calendar:
     it: Settembre
   month.October:
     en: October
-    ko: "10월"
     ar: "أكتوبر"
     da: "Oktober"
     es: "Octubre"
     fr: "Octobre"
     ja: "10月"
+    ko: "10월"
     pt-BR: "Outubro"
     ru: "Октябрь"
     uk: "Жовтень"
@@ -287,12 +287,12 @@ Calendar:
     it: Ottobre
   month.November:
     en: November
-    ko: "11월"
     ar: "نوفمبر"
     da: "November"
     es: "Noviembre"
     fr: "Novembre"
     ja: "11月"
+    ko: "11월"
     pt-BR: "Novembro"
     ru: "Ноябрь"
     uk: "Листопад"
@@ -302,12 +302,12 @@ Calendar:
     it: Novembre
   month.December:
     en: December
-    ko: "12월"
     ar: "ديسمبر"
     da: "December"
     es: "Diciembre"
     fr: "Décembre"
     ja: "12月"
+    ko: "12월"
     pt-BR: "Dezembro"
     ru: "Декабрь"
     uk: "Грудень"
@@ -315,15 +315,22 @@ Calendar:
     zh-HK: 十二月
     zh-TW: 十二月
     it: Dicembre
+  year_first:
+    en: "false"
+    ja: "true"
+    ko: "true"
+    zh-CN: "true"
+    zh-HK: "true"
+    zh-TW: "true"
 DatePicker:
   placeholder:
     en: "Select date"
-    ko: "날짜 선택"
     ar: "حدد تاريخًا"
     da: "Vælg dato"
     es: "Seleccionar fecha"
     fr: "Sélectionner une date"
     ja: "日付を選択"
+    ko: "날짜 선택"
     pt-BR: "Escolha uma data"
     ru: "Выберите дату"
     uk: "Виберіть дату"
@@ -333,26 +340,27 @@ DatePicker:
     it: "Seleziona data"
   time:
     en: Time
-    ko: "시간"
     ar: "الوقت"
     da: "Tid"
     es: "Hora"
     fr: "Heure"
     ja: "時刻"
+    ko: "시간"
     pt-BR: "Hora"
     ru: "Время"
     uk: "Час"
     zh-CN: 时间
     zh-HK: 時間
+    zh-TW: 時間
 Select:
   placeholder:
     en: "Please select"
-    ko: "선택하세요"
     ar: "حدد خيارًا"
     da: "Vælg"
     es: "Selecciona una opción"
     fr: "Sélectionner"
     ja: "選択してください"
+    ko: "선택하세요"
     pt-BR: "Escolha"
     ru: "Выберите"
     uk: "Виберіть"
@@ -363,12 +371,12 @@ Select:
 ComboBox:
   placeholder:
     en: "Please select"
-    ko: "선택하세요"
     ar: "حدد خيارًا"
     da: "Vælg"
     es: "Selecciona una opción"
     fr: "Sélectionner"
     ja: "選択してください"
+    ko: "선택하세요"
     pt-BR: "Escolha"
     ru: "Выберите"
     uk: "Виберіть"
@@ -378,12 +386,12 @@ ComboBox:
     it: Seleziona
   search_placeholder:
     en: "Search..."
-    ko: "검색…"
     ar: "بحث..."
     da: "Søg …"
     es: "Buscar…"
     fr: "Rechercher…"
     ja: "検索..."
+    ko: "검색…"
     pt-BR: "Buscar…"
     ru: "Поиск…"
     uk: "Пошук…"
@@ -393,12 +401,12 @@ ComboBox:
     it: "Cerca..."
   empty:
     en: "No results"
-    ko: "결과 없음"
     ar: "لا توجد نتائج"
     da: "Ingen resultater"
     es: "Sin resultados"
     fr: "Aucun résultat"
     ja: "結果はありません"
+    ko: "결과 없음"
     pt-BR: "Nada encontrado"
     ru: "Ничего не найдено"
     uk: "Нічого не знайдено"
@@ -409,12 +417,12 @@ ComboBox:
 DropdownButton:
   more_options:
     en: More options
-    ko: "추가 옵션"
     ar: "مزيد من الخيارات"
     da: "Flere valg"
     es: "Más opciones"
     fr: "Plus d’options"
     ja: "その他のオプション"
+    ko: "추가 옵션"
     pt-BR: "Mais opções"
     ru: "Другие действия"
     uk: "Більше параметрів"
@@ -424,12 +432,12 @@ DropdownButton:
 Dock:
   Unnamed:
     en: Unnamed
-    ko: "이름 없음"
     ar: "بلا اسم"
     da: "Uden navn"
     es: "Sin nombre"
     fr: "Sans nom"
     ja: "名前なし"
+    ko: "이름 없음"
     pt-BR: "Sem nome"
     ru: "Без названия"
     uk: "Без назви"
@@ -439,12 +447,12 @@ Dock:
     it: "Senza nome"
   Close:
     en: Close
-    ko: "닫기"
     ar: "إغلاق"
     da: "Luk"
     es: "Cerrar"
     fr: "Fermer"
     ja: "閉じる"
+    ko: "닫기"
     pt-BR: "Fechar"
     ru: "Закрыть"
     uk: "Закрити"
@@ -454,12 +462,12 @@ Dock:
     it: Chiudi
   Zoom In:
     en: Zoom In
-    ko: "확대"
     ar: "تكبير اللوحة"
     da: "Zoom ind"
     es: "Ampliar"
     fr: "Agrandir"
     ja: "最大化"
+    ko: "확대"
     pt-BR: "Ampliar"
     ru: "Увеличить"
     uk: "Збільшити"
@@ -469,12 +477,12 @@ Dock:
     it: Zoom In
   Zoom Out:
     en: Zoom Out
-    ko: "축소"
     ar: "استعادة حجم اللوحة"
     da: "Zoom ud"
     es: "Reducir"
     fr: "Réduire"
     ja: "最大化解除"
+    ko: "축소"
     pt-BR: "Reduzir"
     ru: "Уменьшить"
     uk: "Зменшити"
@@ -484,12 +492,12 @@ Dock:
     it: Zoom Out
   Collapse:
     en: Collapse
-    ko: "접기"
     ar: "طي"
     da: "Fold sammen"
     es: "Contraer"
     fr: "Replier"
     ja: "折りたたむ"
+    ko: "접기"
     pt-BR: "Recolher"
     ru: "Свернуть"
     uk: "Згорнути"
@@ -499,12 +507,12 @@ Dock:
     it: Nascondi
   Expand:
     en: Expand
-    ko: "펼치기"
     ar: "توسيع"
     da: "Fold ud"
     es: "Expandir"
     fr: "Déplier"
     ja: "展開"
+    ko: "펼치기"
     pt-BR: "Expandir"
     ru: "Развернуть"
     uk: "Розгорнути"
@@ -514,12 +522,12 @@ Dock:
     it: Espandi
   Unavailable Panel:
     en: This panel isn’t available in this version.
-    ko: "이 패널은 이 버전에서 사용할 수 없습니다."
     ar: "هذه اللوحة غير متاحة في هذا الإصدار."
     da: "Panelet findes ikke i denne version."
     es: "Este panel no está disponible en esta versión."
     fr: "Ce panneau n’est pas disponible dans cette version."
     ja: "このパネルはこのバージョンでは利用できません。"
+    ko: "이 패널은 이 버전에서 사용할 수 없습니다."
     pt-BR: "Este painel não está disponível nesta versão."
     ru: "Эта панель недоступна в текущей версии."
     uk: "Ця панель недоступна в цій версії."
@@ -530,12 +538,12 @@ Dock:
 ColorPicker:
   Palette:
     en: Palette
-    ko: "팔레트"
     ar: "لوحة الألوان"
     da: "Palet"
     es: "Paleta"
     fr: "Palette"
     ja: "パレット"
+    ko: "팔레트"
     pt-BR: "Paleta"
     ru: "Палитра"
     uk: "Палітра"
@@ -545,12 +553,12 @@ ColorPicker:
     it: Tavolozza
   HSLA:
     en: HSLA
-    ko: "HSLA"
     ar: "HSLA"
     da: "HSLA"
     es: "HSLA"
     fr: "HSLA"
     ja: "HSLA"
+    ko: "HSLA"
     pt-BR: "HSLA"
     ru: "HSLA"
     uk: "HSLA"
@@ -560,12 +568,12 @@ ColorPicker:
     it: HSLA
   Hue:
     en: Hue
-    ko: "색조"
     ar: "درجة اللون"
     da: "Farvetone"
     es: "Tono"
     fr: "Teinte"
     ja: "色相"
+    ko: "색조"
     pt-BR: "Matiz"
     ru: "Оттенок"
     uk: "Відтінок"
@@ -575,12 +583,12 @@ ColorPicker:
     it: Tonalità
   Saturation:
     en: Saturation
-    ko: "채도"
     ar: "التشبع"
     da: "Mætning"
     es: "Saturación"
     fr: "Saturation"
     ja: "彩度"
+    ko: "채도"
     pt-BR: "Saturação"
     ru: "Насыщенность"
     uk: "Насиченість"
@@ -590,12 +598,12 @@ ColorPicker:
     it: Saturazione
   Lightness:
     en: Lightness
-    ko: "명도"
     ar: "الإضاءة"
     da: "Lyshed"
     es: "Luminosidad"
     fr: "Luminosité"
     ja: "明度"
+    ko: "명도"
     pt-BR: "Luminosidade"
     ru: "Светлота"
     uk: "Світлість"
@@ -605,12 +613,12 @@ ColorPicker:
     it: Luminosità
   Alpha:
     en: Alpha
-    ko: "알파"
     ar: "العتامة"
     da: "Gennemsigtighed"
     es: "Opacidad"
     fr: "Opacité"
     ja: "アルファ"
+    ko: "알파"
     pt-BR: "Opacidade"
     ru: "Непрозрачность"
     uk: "Альфа"
@@ -621,12 +629,12 @@ ColorPicker:
 Dialog:
   ok:
     en: OK
-    ko: "확인"
     ar: "موافق"
     da: "OK"
     es: "Aceptar"
     fr: "OK"
     ja: "OK"
+    ko: "확인"
     pt-BR: "OK"
     ru: "ОК"
     uk: "OK"
@@ -636,12 +644,12 @@ Dialog:
     it: OK
   cancel:
     en: Cancel
-    ko: "취소"
     ar: "إلغاء"
     da: "Annullér"
     es: "Cancelar"
     fr: "Annuler"
     ja: "キャンセル"
+    ko: "취소"
     pt-BR: "Cancelar"
     ru: "Отмена"
     uk: "Скасувати"
@@ -652,12 +660,12 @@ Dialog:
 Command:
   placeholder:
     en: Type a command or search...
-    ko: "명령 입력 또는 검색…"
     ar: "اكتب أمرًا أو ابحث..."
     da: "Skriv en kommando, eller søg …"
     es: "Escribe un comando o busca…"
     fr: "Saisissez une commande ou recherchez…"
     ja: "コマンドを入力、または検索..."
+    ko: "명령 입력 또는 검색…"
     pt-BR: "Digite um comando ou busque…"
     ru: "Введите команду или запрос…"
     uk: "Введіть команду або пошуковий запит…"
@@ -667,12 +675,12 @@ Command:
     it: Digita un comando o cerca...
   empty:
     en: No results found.
-    ko: "검색 결과가 없습니다."
     ar: "لا توجد نتائج."
     da: "Ingen resultater."
     es: "No se encontraron resultados."
     fr: "Aucun résultat trouvé."
     ja: "結果はありません。"
+    ko: "검색 결과가 없습니다."
     pt-BR: "Nada encontrado."
     ru: "Ничего не найдено."
     uk: "Нічого не знайдено."
@@ -683,12 +691,12 @@ Command:
 List:
   search_placeholder:
     en: Search...
-    ko: "검색…"
     ar: "بحث..."
     da: "Søg …"
     es: "Buscar…"
     fr: "Rechercher…"
     ja: "検索..."
+    ko: "검색…"
     pt-BR: "Buscar…"
     ru: "Поиск…"
     uk: "Пошук…"
@@ -698,13 +706,13 @@ List:
     it: Ricerca...
 Copy:
   en: Copy
-  ko: "복사"
   ar: "نسخ"
   da: "Kopiér"
   es: "Copiar"
   fr: "Copier"
   it: Copia
   ja: "コピー"
+  ko: "복사"
   pt-BR: "Copiar"
   ru: "Скопировать"
   uk: "Копіювати"
@@ -714,12 +722,12 @@ Copy:
 Input:
   Decrement:
     en: Decrement
-    ko: "줄이기"
     ar: "إنقاص"
     da: "Mindre"
     es: "Disminuir"
     fr: "Diminuer"
     ja: "減らす"
+    ko: "줄이기"
     pt-BR: "Diminuir"
     ru: "Уменьшить"
     uk: "Зменшити"
@@ -728,12 +736,12 @@ Input:
     zh-TW: 減少
   Increment:
     en: Increment
-    ko: "늘리기"
     ar: "زيادة"
     da: "Mere"
     es: "Aumentar"
     fr: "Augmenter"
     ja: "増やす"
+    ko: "늘리기"
     pt-BR: "Aumentar"
     ru: "Увеличить"
     uk: "Збільшити"
@@ -742,12 +750,12 @@ Input:
     zh-TW: 增加
   Replace:
     en: Replace
-    ko: "바꾸기"
     ar: "استبدال"
     da: "Erstat"
     es: "Reemplazar"
     fr: "Remplacer"
     ja: "置換"
+    ko: "바꾸기"
     pt-BR: "Substituir"
     ru: "Заменить"
     uk: "Замінити"
@@ -756,12 +764,12 @@ Input:
     zh-TW: 取代
   Replace All:
     en: Replace All
-    ko: "모두 바꾸기"
     ar: "استبدال الكل"
     da: "Erstat alle"
     es: "Reemplazar todo"
     fr: "Tout remplacer"
     ja: "すべて置換"
+    ko: "모두 바꾸기"
     pt-BR: "Substituir tudo"
     ru: "Заменить все"
     uk: "Замінити все"
@@ -770,17 +778,34 @@ Input:
     zh-TW: 全部取代
   Whole Word:
     en: Whole Word
+    ar: "مطابقة الكلمة كاملة"
+    fr: "Mot entier"
     ko: "단어 단위로 일치"
+    pt-BR: "Palavra inteira"
+    uk: "Ціле слово"
     zh-CN: 全字匹配
     zh-HK: 全字匹配
+    zh-TW: 全字相符
+  Regular Expression:
+    en: Regular Expression
+    ko: "정규식"
+    zh-CN: 正则表达式
+    zh-HK: 正則表達式
+    zh-TW: 正規表示式
+  Invalid:
+    en: Invalid
+    ko: "올바르지 않음"
+    zh-CN: 无效
+    zh-HK: 無效
+    zh-TW: 無效
   Clear:
     en: Clear
-    ko: "지우기"
     ar: "مسح"
     da: "Ryd"
     es: "Borrar"
     fr: "Effacer"
     ja: "クリア"
+    ko: "지우기"
     pt-BR: "Limpar"
     ru: "Очистить"
     uk: "Очистити"
@@ -789,12 +814,12 @@ Input:
     zh-TW: 清除
   Cut:
     en: Cut
-    ko: "오려두기"
     ar: "قص"
     da: "Klip"
     es: "Cortar"
     fr: "Couper"
     ja: "切り取り"
+    ko: "오려두기"
     pt-BR: "Recortar"
     ru: "Вырезать"
     uk: "Вирізати"
@@ -803,12 +828,12 @@ Input:
     zh-TW: 剪下
   Copy:
     en: Copy
-    ko: "복사하기"
     ar: "نسخ"
     da: "Kopiér"
     es: "Copiar"
     fr: "Copier"
     ja: "コピー"
+    ko: "복사하기"
     pt-BR: "Copiar"
     ru: "Скопировать"
     uk: "Копіювати"
@@ -817,12 +842,12 @@ Input:
     zh-TW: 複製
   Paste:
     en: Paste
-    ko: "붙여넣기"
     ar: "لصق"
     da: "Sæt ind"
     es: "Pegar"
     fr: "Coller"
     ja: "貼り付け"
+    ko: "붙여넣기"
     pt-BR: "Colar"
     ru: "Вставить"
     uk: "Вставити"
@@ -831,12 +856,12 @@ Input:
     zh-TW: 貼上
   Select All:
     en: Select All
-    ko: "모두 선택"
     ar: "تحديد الكل"
     da: "Markér alt"
     es: "Seleccionar todo"
     fr: "Tout sélectionner"
     ja: "すべて選択"
+    ko: "모두 선택"
     pt-BR: "Selecionar tudo"
     ru: "Выбрать все"
     uk: "Виділити все"
@@ -845,12 +870,12 @@ Input:
     zh-TW: 全選
   No Guesses Found:
     en: No Guesses Found
-    ko: "맞춤법 제안 없음"
     ar: "لا توجد اقتراحات"
     da: "Ingen forslag"
     es: "No hay sugerencias"
     fr: "Aucune suggestion"
     ja: "候補が見つかりません"
+    ko: "맞춤법 제안 없음"
     pt-BR: "Nenhuma sugestão encontrada"
     ru: "Нет вариантов"
     uk: "Варіантів не знайдено"
@@ -859,12 +884,12 @@ Input:
     zh-TW: 找不到建議
   Learn Spelling:
     en: Learn Spelling
-    ko: "사전에 추가"
     ar: "تعلُّم التهجئة"
     da: "Lær stavemåden"
     es: "Aprender ortografía"
     fr: "Mémoriser l’orthographe"
     ja: "スペルを学習"
+    ko: "사전에 추가"
     pt-BR: "Aprender ortografia"
     ru: "Запомнить написание"
     uk: "Запам’ятати написання"
@@ -873,12 +898,12 @@ Input:
     zh-TW: 學習拼字
   Go to Definition:
     en: Go to Definition
-    ko: "정의로 이동"
     ar: "الانتقال إلى التعريف"
     da: "Gå til definition"
     es: "Ir a la definición"
     fr: "Aller à la définition"
     ja: "定義へ移動"
+    ko: "정의로 이동"
     pt-BR: "Ir para a definição"
     ru: "Перейти к определению"
     uk: "Перейти до визначення"
@@ -887,12 +912,12 @@ Input:
     zh-TW: 前往定義
   Show Code Actions:
     en: Show Code Actions
-    ko: "코드 작업 보기"
     ar: "إظهار إجراءات الكود"
     da: "Vis kodehandlinger"
     es: "Mostrar acciones de código"
     fr: "Afficher les actions de code"
     ja: "コード アクションの表示"
+    ko: "코드 작업 보기"
     pt-BR: "Mostrar ações de código"
     ru: "Показать действия с кодом"
     uk: "Показати дії з кодом"
@@ -901,12 +926,12 @@ Input:
     zh-TW: 顯示程式碼動作
   Show Password:
     en: Show password
-    ko: "암호 보기"
     ar: "إظهار كلمة المرور"
     da: "Vis adgangskode"
     es: "Mostrar contraseña"
     fr: "Afficher le mot de passe"
     ja: "パスワードを表示"
+    ko: "암호 보기"
     pt-BR: "Mostrar senha"
     ru: "Показать пароль"
     uk: "Показати пароль"
@@ -915,27 +940,55 @@ Input:
     zh-TW: 顯示密碼
   Hide Password:
     en: Hide password
-    ko: "암호 가리기"
     ar: "إخفاء كلمة المرور"
     da: "Skjul adgangskode"
     es: "Ocultar contraseña"
     fr: "Masquer le mot de passe"
     ja: "パスワードを非表示"
+    ko: "암호 가리기"
     pt-BR: "Esconder senha"
     ru: "Скрыть пароль"
     uk: "Сховати пароль"
     zh-CN: 隐藏密码
     zh-HK: 隱藏密碼
     zh-TW: 隱藏密碼
+  Fold:
+    en: Fold
+    ar: "طي"
+    da: "Fold sammen"
+    es: "Contraer"
+    fr: "Replier"
+    ja: "折りたたむ"
+    ko: "접기"
+    pt-BR: "Recolher"
+    ru: "Свернуть"
+    uk: "Згорнути"
+    zh-CN: 折叠
+    zh-HK: 摺疊
+    zh-TW: 摺疊
+  Unfold:
+    en: Unfold
+    ar: "توسيع"
+    da: "Fold ud"
+    es: "Expandir"
+    fr: "Déplier"
+    ja: "展開"
+    ko: "펼치기"
+    pt-BR: "Expandir"
+    ru: "Развернуть"
+    uk: "Розгорнути"
+    zh-CN: 展开
+    zh-HK: 展開
+    zh-TW: 展開
 Settings:
   search_placeholder:
     en: Search...
-    ko: "검색…"
     ar: "بحث..."
     da: "Søg …"
     es: "Buscar…"
     fr: "Rechercher…"
     ja: "検索..."
+    ko: "검색…"
     pt-BR: "Buscar…"
     ru: "Поиск…"
     uk: "Пошук…"
@@ -945,12 +998,12 @@ Settings:
     it: Ricerca...
   no_results:
     en: No matching settings
-    ko: "일치하는 설정 없음"
     ar: "لا توجد إعدادات مطابقة"
     da: "Ingen indstillinger passer"
     es: "Ningún ajuste coincide"
     fr: "Aucun paramètre correspondant"
     ja: "一致する設定がありません"
+    ko: "일치하는 설정 없음"
     pt-BR: "Nenhuma configuração encontrada"
     ru: "Подходящих настроек нет"
     uk: "Немає відповідних налаштувань"
@@ -960,12 +1013,12 @@ Settings:
     it: Nessuna impostazione corrispondente
   no_results_description:
     en: Try a different keyword.
-    ko: "다른 검색어를 입력해 보십시오."
     ar: "جرب كلمة أخرى."
     da: "Prøv et andet søgeord."
     es: "Prueba con otra palabra."
     fr: "Essayez un autre mot-clé."
     ja: "別のキーワードをお試しください。"
+    ko: "다른 검색어를 입력해 보십시오."
     pt-BR: "Tente outra palavra-chave."
     ru: "Попробуйте другое ключевое слово."
     uk: "Спробуйте інше ключове слово."
@@ -975,12 +1028,12 @@ Settings:
     it: Prova con un'altra parola chiave.
   Reset All:
     en: Reset All
-    ko: "모두 재설정"
     ar: "إعادة تعيين الكل"
     da: "Nulstil alle"
     es: "Restablecer todo"
     fr: "Tout réinitialiser"
     ja: "すべてリセット"
+    ko: "모두 재설정"
     pt-BR: "Restaurar tudo"
     ru: "Сбросить все"
     uk: "Скинути все"
@@ -991,12 +1044,12 @@ Settings:
 Pagination:
   previous:
     en: Previous
-    ko: "이전"
     ar: "السابق"
     da: "Forrige"
     es: "Anterior"
     fr: "Précédent"
     ja: "前へ"
+    ko: "이전"
     pt-BR: "Anterior"
     ru: "Назад"
     uk: "Попередня"
@@ -1005,12 +1058,12 @@ Pagination:
     zh-TW: 上一頁
   next:
     en: Next
-    ko: "다음"
     ar: "التالي"
     da: "Næste"
     es: "Siguiente"
     fr: "Suivant"
     ja: "次へ"
+    ko: "다음"
     pt-BR: "Próxima"
     ru: "Вперёд"
     uk: "Наступна"
@@ -1019,24 +1072,26 @@ Pagination:
     zh-TW: 下一頁
   more_pages:
     en: More pages
-    ko: "페이지 더 보기"
+    ar: "مزيد من الصفحات"
     es: "Más páginas"
     fr: "Plus de pages"
     ja: "その他のページ"
+    ko: "페이지 더 보기"
     pt-BR: "Mais páginas"
     ru: "Больше страниц"
+    uk: "Інші сторінки"
     zh-CN: 更多页码
     zh-HK: 更多頁碼
     zh-TW: 更多頁碼
 Rating:
   Star:
     en: "Rate %{value} out of %{max}"
-    ko: "%{max}점 중 %{value}점으로 평가"
     ar: "تقييم %{value} من %{max}"
     da: "Giv %{value} ud af %{max}"
     es: "Calificar %{value} de %{max}"
     fr: "Noter %{value} sur %{max}"
     ja: "%{max} 段階中 %{value} を評価"
+    ko: "%{max}점 중 %{value}점으로 평가"
     pt-BR: "Avaliar %{value} de %{max}"
     ru: "Оценить %{value} из %{max}"
     uk: "Оцінити на %{value} з %{max}"
@@ -1046,12 +1101,12 @@ Rating:
 Carousel:
   label:
     en: Carousel
-    ko: "캐러셀"
     ar: "عرض الشرائح"
     da: "Karrusel"
     es: "Carrusel"
     fr: "Carrousel"
     ja: "カルーセル"
+    ko: "캐러셀"
     pt-BR: "Carrossel"
     ru: "Карусель"
     uk: "Карусель"
@@ -1060,12 +1115,12 @@ Carousel:
     zh-TW: 輪播
   previous:
     en: Previous slide
-    ko: "이전 슬라이드"
     ar: "الشريحة السابقة"
     da: "Forrige billede"
     es: "Diapositiva anterior"
     fr: "Diapositive précédente"
     ja: "前のスライド"
+    ko: "이전 슬라이드"
     pt-BR: "Slide anterior"
     ru: "Предыдущий слайд"
     uk: "Попередній слайд"
@@ -1074,12 +1129,12 @@ Carousel:
     zh-TW: 上一張
   next:
     en: Next slide
-    ko: "다음 슬라이드"
     ar: "الشريحة التالية"
     da: "Næste billede"
     es: "Diapositiva siguiente"
     fr: "Diapositive suivante"
     ja: "次のスライド"
+    ko: "다음 슬라이드"
     pt-BR: "Próximo slide"
     ru: "Следующий слайд"
     uk: "Наступний слайд"
@@ -1088,12 +1143,12 @@ Carousel:
     zh-TW: 下一張
   slide:
     en: Slide %{current} of %{total}
-    ko: "슬라이드 %{current}/%{total}"
     ar: "الشريحة %{current} من %{total}"
     da: "Billede %{current} af %{total}"
     es: "Diapositiva %{current} de %{total}"
     fr: "Diapositive %{current} sur %{total}"
     ja: "スライド %{current}/%{total}"
+    ko: "슬라이드 %{current}/%{total}"
     pt-BR: "Slide %{current} de %{total}"
     ru: "Слайд %{current} из %{total}"
     uk: "Слайд %{current} з %{total}"
@@ -1102,12 +1157,12 @@ Carousel:
     zh-TW: 第 %{current} 張，共 %{total} 張
   pagination:
     en: Carousel pagination
-    ko: "캐러셀 페이지 탐색"
     ar: "التنقل بين الشرائح"
     da: "Billeder i karrusellen"
     es: "Paginación del carrusel"
     fr: "Pagination du carrousel"
     ja: "カルーセルのページネーション"
+    ko: "캐러셀 페이지 탐색"
     pt-BR: "Páginas do carrossel"
     ru: "Страницы карусели"
     uk: "Пагінація каруселі"
@@ -1116,12 +1171,12 @@ Carousel:
     zh-TW: 輪播分頁
   go_to_slide:
     en: Go to slide %{current}
-    ko: "%{current}번째 슬라이드로 이동"
     ar: "الانتقال إلى الشريحة %{current}"
     da: "Gå til billede %{current}"
     es: "Ir a la diapositiva %{current}"
     fr: "Aller à la diapositive %{current}"
     ja: "スライド %{current} へ移動"
+    ko: "%{current}번째 슬라이드로 이동"
     pt-BR: "Ir para o slide %{current}"
     ru: "Перейти к слайду %{current}"
     uk: "Перейти до слайда %{current}"
@@ -1131,12 +1186,12 @@ Carousel:
 Table:
   SortBy:
     en: Sort by %{column}
-    ko: "%{column} 기준으로 정렬"
     ar: "الفرز حسب %{column}"
     da: "Sortér efter %{column}"
     es: "Ordenar por %{column}"
     fr: "Trier par %{column}"
     ja: "%{column} で並べ替え"
+    ko: "%{column} 기준으로 정렬"
     pt-BR: "Ordenar por %{column}"
     ru: "Сортировать по: %{column}"
     uk: "Сортувати за: %{column}"
@@ -1145,23 +1200,25 @@ Table:
     zh-TW: 依 %{column} 排序
   SortPriority:
     en: "Sort by %{column}, priority %{priority}"
-    ko: "%{column} 기준으로 정렬, 우선순위 %{priority}"
     ar: "الفرز حسب %{column}، الأولوية %{priority}"
     da: "Sortér efter %{column}, prioritet %{priority}"
     es: "Ordenar por %{column}, prioridad %{priority}"
     fr: "Trier par %{column}, priorité %{priority}"
+    ko: "%{column} 기준으로 정렬, 우선순위 %{priority}"
+    pt-BR: "Ordenar por %{column}, prioridade %{priority}"
     uk: "Сортувати за: %{column}, пріоритет %{priority}"
     zh-CN: "按 %{column} 排序，优先级 %{priority}"
     zh-HK: "按 %{column} 排序，優先級 %{priority}"
+    zh-TW: "依 %{column} 排序，優先順序 %{priority}"
 Chart:
   open:
     en: Open
-    ko: "시가"
     ar: "الافتتاح"
     da: "Åbning"
     es: "Apertura"
     fr: "Ouverture"
     ja: "始値"
+    ko: "시가"
     pt-BR: "Abertura"
     ru: "Открытие"
     uk: "Відкриття"
@@ -1170,12 +1227,12 @@ Chart:
     zh-TW: 開盤
   high:
     en: High
-    ko: "고가"
     ar: "الأعلى"
     da: "Højeste"
     es: "Máximo"
     fr: "Plus haut"
     ja: "高値"
+    ko: "고가"
     pt-BR: "Máxima"
     ru: "Максимум"
     uk: "Максимум"
@@ -1184,12 +1241,12 @@ Chart:
     zh-TW: 最高
   low:
     en: Low
-    ko: "저가"
     ar: "الأدنى"
     da: "Laveste"
     es: "Mínimo"
     fr: "Plus bas"
     ja: "安値"
+    ko: "저가"
     pt-BR: "Mínima"
     ru: "Минимум"
     uk: "Мінімум"
@@ -1198,12 +1255,12 @@ Chart:
     zh-TW: 最低
   close:
     en: Close
-    ko: "종가"
     ar: "الإغلاق"
     da: "Lukning"
     es: "Cierre"
     fr: "Clôture"
     ja: "終値"
+    ko: "종가"
     pt-BR: "Fechamento"
     ru: "Закрытие"
     uk: "Закриття"
@@ -1213,12 +1270,12 @@ Chart:
 Questionnaire:
   progress:
     en: Question %{current} of %{total}
-    ko: "질문 %{current}/%{total}"
     ar: "السؤال %{current} من %{total}"
     da: "Spørgsmål %{current} af %{total}"
     es: "Pregunta %{current} de %{total}"
     fr: "Question %{current} sur %{total}"
     ja: "質問 %{current}/%{total}"
+    ko: "질문 %{current}/%{total}"
     pt-BR: "Pergunta %{current} de %{total}"
     ru: "Вопрос %{current} из %{total}"
     uk: "Питання %{current} з %{total}"
@@ -1227,12 +1284,12 @@ Questionnaire:
     zh-TW: 第 %{current} 題，共 %{total} 題
   previous:
     en: Previous
-    ko: "이전"
     ar: "السابق"
     da: "Forrige"
     es: "Anterior"
     fr: "Précédent"
     ja: "前へ"
+    ko: "이전"
     pt-BR: "Anterior"
     ru: "Назад"
     uk: "Назад"
@@ -1241,12 +1298,12 @@ Questionnaire:
     zh-TW: 上一題
   next:
     en: Next
-    ko: "다음"
     ar: "التالي"
     da: "Næste"
     es: "Siguiente"
     fr: "Suivant"
     ja: "次へ"
+    ko: "다음"
     pt-BR: "Próxima"
     ru: "Далее"
     uk: "Далі"
@@ -1255,12 +1312,12 @@ Questionnaire:
     zh-TW: 下一題
   skip:
     en: Skip
-    ko: "건너뛰기"
     ar: "تخطٍّ"
     da: "Spring over"
     es: "Omitir"
     fr: "Passer"
     ja: "スキップ"
+    ko: "건너뛰기"
     pt-BR: "Pular"
     ru: "Пропустить"
     uk: "Пропустити"
@@ -1269,12 +1326,12 @@ Questionnaire:
     zh-TW: 跳過
   submit:
     en: Submit
-    ko: "제출"
     ar: "إرسال"
     da: "Send"
     es: "Enviar"
     fr: "Envoyer"
     ja: "送信"
+    ko: "제출"
     pt-BR: "Enviar"
     ru: "Отправить"
     uk: "Надіслати"
@@ -1283,12 +1340,12 @@ Questionnaire:
     zh-TW: 提交
   error.required:
     en: Choose an answer to continue.
-    ko: "계속하려면 답변을 선택하십시오."
     ar: "اختر إجابة للمتابعة."
     da: "Vælg et svar for at fortsætte."
     es: "Elige una respuesta para continuar."
     fr: "Choisissez une réponse pour continuer."
     ja: "続行するには回答を選択してください。"
+    ko: "계속하려면 답변을 선택하십시오."
     pt-BR: "Escolha uma resposta para continuar."
     ru: "Выберите ответ, чтобы продолжить."
     uk: "Виберіть відповідь, щоб продовжити."
@@ -1297,12 +1354,12 @@ Questionnaire:
     zh-TW: 請選擇一個答案後繼續。
   error.optional:
     en: Choose an answer or skip this question.
-    ko: "답변을 선택하거나 이 질문을 건너뛸 수 있습니다."
     ar: "اختر إجابة أو تخط هذا السؤال."
     da: "Vælg et svar, eller spring spørgsmålet over."
     es: "Elige una respuesta u omite esta pregunta."
     fr: "Choisissez une réponse ou passez cette question."
     ja: "回答を選択するか、この質問をスキップしてください。"
+    ko: "답변을 선택하거나 이 질문을 건너뛸 수 있습니다."
     pt-BR: "Escolha uma resposta ou pule esta pergunta."
     ru: "Выберите ответ или пропустите этот вопрос."
     uk: "Виберіть відповідь або пропустіть це питання."
@@ -1312,12 +1369,12 @@ Questionnaire:
 Speech:
   Start:
     en: Dictate
-    ko: "받아쓰기"
     ar: "بدء الإملاء"
     da: "Indtal"
     es: "Dictar"
     fr: "Dicter"
     ja: "音声入力"
+    ko: "받아쓰기"
     pt-BR: "Ditar"
     ru: "Диктовать"
     uk: "Диктувати"
@@ -1326,12 +1383,12 @@ Speech:
     zh-TW: 語音輸入
   Stop:
     en: Stop dictation
-    ko: "받아쓰기 중지"
     ar: "إيقاف الإملاء"
     da: "Stop indtaling"
     es: "Detener dictado"
     fr: "Arrêter la dictée"
     ja: "音声入力を停止"
+    ko: "받아쓰기 중지"
     pt-BR: "Parar o ditado"
     ru: "Остановить диктовку"
     uk: "Зупинити диктування"
@@ -1340,12 +1397,12 @@ Speech:
     zh-TW: 停止語音輸入
   Unavailable:
     en: Dictation unavailable
-    ko: "받아쓰기를 사용할 수 없습니다."
     ar: "الإملاء غير متاح"
     da: "Indtaling er ikke tilgængelig"
     es: "Dictado no disponible"
     fr: "Dictée indisponible"
     ja: "音声入力は利用できません"
+    ko: "받아쓰기를 사용할 수 없습니다."
     pt-BR: "Ditado indisponível"
     ru: "Диктовка недоступна"
     uk: "Диктування недоступне"
@@ -1355,481 +1412,517 @@ Speech:
 Diff:
   BinaryChanges:
     en: Binary file changed
-    ko: "바이너리 파일이 변경되었습니다."
     ar: "تم تغيير ملف ثنائي"
     da: "Binær fil ændret"
     es: "Archivo binario modificado"
     fr: "Fichier binaire modifié"
     ja: "バイナリ ファイルが変更されました"
+    ko: "바이너리 파일이 변경되었습니다."
     pt-BR: "Arquivo binário alterado"
     ru: "Двоичный файл изменён"
     uk: "Двійковий файл змінено"
     zh-CN: 二进制文件已变更
     zh-HK: 二進位檔案已變更
+    zh-TW: 二進位檔案已變更
   NoTextChanges:
     en: No text changes in this patch
-    ko: "이 패치에는 텍스트 변경 사항이 없습니다."
     ar: "لا توجد تغييرات نصية في هذا الفرق"
     da: "Ingen tekstændringer i denne patch"
     es: "Este parche no cambia texto"
     fr: "Aucune modification de texte dans ce patch"
     ja: "このパッチにはテキストの変更がありません"
+    ko: "이 패치에는 텍스트 변경 사항이 없습니다."
     pt-BR: "Nenhuma mudança de texto neste patch"
     ru: "В этом патче нет изменений текста"
     uk: "У цьому патчі немає змін тексту"
     zh-CN: 此 patch 没有文本变更
     zh-HK: 此 patch 沒有文字變更
+    zh-TW: 此 patch 沒有文字變更
   NoChanges:
     en: No changes
-    ko: "변경 사항 없음"
     ar: "لا توجد تغييرات"
     da: "Ingen ændringer"
     es: "Sin cambios"
     fr: "Aucune modification"
     ja: "変更なし"
+    ko: "변경 사항 없음"
     pt-BR: "Sem alterações"
     ru: "Изменений нет"
     uk: "Змін немає"
     zh-CN: 没有变更
     zh-HK: 沒有變更
+    zh-TW: 沒有變更
   EmptyFile:
     en: Empty file
-    ko: "빈 파일"
     ar: "ملف فارغ"
     da: "Tom fil"
     es: "Archivo vacío"
     fr: "Fichier vide"
     ja: "空のファイル"
+    ko: "빈 파일"
     pt-BR: "Arquivo vazio"
     ru: "Пустой файл"
     uk: "Порожній файл"
     zh-CN: 空文件
     zh-HK: 空檔案
+    zh-TW: 空白檔案
   AddedFile:
     en: Added file
-    ko: "추가된 파일"
     ar: "ملف مضاف"
     da: "Fil tilføjet"
     es: "Archivo añadido"
     fr: "Fichier ajouté"
     ja: "追加されたファイル"
+    ko: "추가된 파일"
     pt-BR: "Arquivo novo"
     ru: "Файл добавлен"
     uk: "Файл додано"
     zh-CN: 新增文件
     zh-HK: 新增檔案
+    zh-TW: 新增的檔案
   DeletedFile:
     en: Deleted file
-    ko: "삭제된 파일"
     ar: "ملف محذوف"
     da: "Fil slettet"
     es: "Archivo eliminado"
     fr: "Fichier supprimé"
     ja: "削除されたファイル"
+    ko: "삭제된 파일"
     pt-BR: "Arquivo apagado"
     ru: "Файл удалён"
     uk: "Файл видалено"
     zh-CN: 已删除文件
     zh-HK: 已刪除檔案
+    zh-TW: 刪除的檔案
   RenamedFile:
     en: Renamed
-    ko: "이름 변경됨"
     ar: "معاد تسميته"
     da: "Omdøbt"
     es: "Renombrado"
     fr: "Renommé"
     ja: "名前変更済み"
+    ko: "이름 변경됨"
     pt-BR: "Renomeado"
     ru: "Переименован"
     uk: "Перейменовано"
     zh-CN: 已重命名
     zh-HK: 已重新命名
+    zh-TW: 已重新命名
   CopiedFile:
     en: Copied
-    ko: "복사된 파일"
     ar: "منسوخ"
     da: "Kopieret"
     es: "Copiado"
     fr: "Copié"
     ja: "コピー済み"
+    ko: "복사된 파일"
     pt-BR: "Copiado"
     ru: "Скопирован"
     uk: "Скопійовано"
     zh-CN: 已复制
     zh-HK: 已複製
+    zh-TW: 已複製
   HiddenLines:
     en: "%{count} lines not in patch"
-    ko: "패치에 포함되지 않은 줄 %{count}개"
     ar: "أسطر خارج الفرق: %{count}"
     da: "%{count} linjer er ikke med i patchen"
     es: "%{count} líneas fuera del parche"
     fr: "%{count} lignes hors du patch"
     ja: "パッチに含まれない %{count} 行"
+    ko: "패치에 포함되지 않은 줄 %{count}개"
     pt-BR: "%{count} linhas fora do patch"
     ru: "Строк вне патча: %{count}"
     uk: "Рядків поза патчем: %{count}"
     zh-CN: "patch 中未包含 %{count} 行"
     zh-HK: "patch 中未包含 %{count} 行"
+    zh-TW: "patch 中未包含 %{count} 行"
   ExpandAbove:
     en: Show %{count} lines above
-    ko: "위의 줄 %{count}개 보기"
     ar: "إظهار الأسطر أعلاه (%{count})"
     da: "Vis %{count} linjer over"
     es: "Mostrar %{count} líneas encima"
     fr: "Afficher %{count} lignes au-dessus"
     ja: "上の %{count} 行を表示"
+    ko: "위의 줄 %{count}개 보기"
     pt-BR: "Mostrar %{count} linhas acima"
     ru: "Показать строки выше: %{count}"
     uk: "Показати рядки вище: %{count}"
     zh-CN: 显示上方 %{count} 行
     zh-HK: 顯示上方 %{count} 行
+    zh-TW: 顯示上方 %{count} 行
   ExpandBelow:
     en: Show %{count} lines below
-    ko: "아래의 줄 %{count}개 보기"
     ar: "إظهار الأسطر أدناه (%{count})"
     da: "Vis %{count} linjer under"
     es: "Mostrar %{count} líneas debajo"
     fr: "Afficher %{count} lignes en dessous"
     ja: "下の %{count} 行を表示"
+    ko: "아래의 줄 %{count}개 보기"
     pt-BR: "Mostrar %{count} linhas abaixo"
     ru: "Показать строки ниже: %{count}"
     uk: "Показати рядки нижче: %{count}"
     zh-CN: 显示下方 %{count} 行
     zh-HK: 顯示下方 %{count} 行
+    zh-TW: 顯示下方 %{count} 行
   CollapseFile:
     en: Collapse %{name}
-    ko: "%{name} 접기"
     ar: "طي %{name}"
     da: "Fold %{name} sammen"
     es: "Contraer %{name}"
     fr: "Replier %{name}"
     ja: "%{name} を折りたたむ"
+    ko: "%{name} 접기"
     pt-BR: "Recolher %{name}"
     ru: "Свернуть %{name}"
     uk: "Згорнути %{name}"
     zh-CN: 收起 %{name}
     zh-HK: 收起 %{name}
+    zh-TW: 收合 %{name}
   ExpandFile:
     en: Expand %{name}
-    ko: "%{name} 펼치기"
     ar: "توسيع %{name}"
     da: "Fold %{name} ud"
     es: "Expandir %{name}"
     fr: "Déplier %{name}"
     ja: "%{name} を展開"
+    ko: "%{name} 펼치기"
     pt-BR: "Expandir %{name}"
     ru: "Развернуть %{name}"
     uk: "Розгорнути %{name}"
     zh-CN: 展开 %{name}
     zh-HK: 展開 %{name}
+    zh-TW: 展開 %{name}
   AddAnnotation:
     en: Add annotation to line %{line}
-    ko: "%{line}번째 줄에 주석 추가"
     ar: "إضافة ملاحظة إلى السطر %{line}"
     da: "Tilføj kommentar til linje %{line}"
     es: "Añadir una nota a la línea %{line}"
     fr: "Ajouter une annotation à la ligne %{line}"
     ja: "%{line} 行目に注釈を追加"
+    ko: "%{line}번째 줄에 주석 추가"
     pt-BR: "Anotar a linha %{line}"
     ru: "Добавить примечание к строке %{line}"
     uk: "Додати анотацію до рядка %{line}"
     zh-CN: 为第 %{line} 行添加批注
     zh-HK: 為第 %{line} 行新增批註
+    zh-TW: 為第 %{line} 行新增註解
   ConflictedFile:
     en: Conflicts
-    ko: "충돌"
     ar: "تعارضات"
     da: "Konflikter"
     es: "Conflictos"
     fr: "Conflits"
     ja: "競合"
+    ko: "충돌"
     pt-BR: "Conflitos"
     ru: "Конфликты"
     uk: "Конфлікти"
     zh-CN: 有冲突
     zh-HK: 有衝突
+    zh-TW: 有衝突
   CurrentChange:
     en: Current change
-    ko: "현재 변경 사항"
     ar: "التغيير الحالي"
     da: "Nuværende ændring"
     es: "Cambio actual"
     fr: "Modification actuelle"
     ja: "現在の変更"
+    ko: "현재 변경 사항"
     pt-BR: "Alteração atual"
     ru: "Текущее изменение"
     uk: "Поточна зміна"
     zh-CN: 当前更改
     zh-HK: 目前變更
+    zh-TW: 目前的變更
   IncomingChange:
     en: Incoming change
-    ko: "들어오는 변경 사항"
     ar: "التغيير الوارد"
     da: "Indkommende ændring"
     es: "Cambio entrante"
     fr: "Modification entrante"
     ja: "入力側の変更"
+    ko: "들어오는 변경 사항"
     pt-BR: "Alteração que chega"
     ru: "Входящее изменение"
     uk: "Вхідна зміна"
     zh-CN: 传入的更改
     zh-HK: 傳入的變更
+    zh-TW: 傳入的變更
   BaseChange:
     en: Common ancestor
-    ko: "공통 조상"
     ar: "السلف المشترك"
     da: "Fælles udgangspunkt"
     es: "Antecesor común"
     fr: "Ancêtre commun"
     ja: "共通の祖先"
+    ko: "공통 조상"
     pt-BR: "Ancestral comum"
     ru: "Общий предок"
     uk: "Спільний предок"
     zh-CN: 共同祖先
     zh-HK: 共同祖先
+    zh-TW: 共同祖先
   AcceptCurrent:
     en: Accept Current
-    ko: "현재 변경 사항 수락"
     ar: "قبول الحالي"
     da: "Behold nuværende"
     es: "Aceptar el actual"
     fr: "Accepter l’actuelle"
     ja: "現在の変更を取り込む"
+    ko: "현재 변경 사항 수락"
     pt-BR: "Aceitar a atual"
     ru: "Принять текущее"
     uk: "Прийняти поточну"
     zh-CN: 采用当前更改
     zh-HK: 採用目前變更
+    zh-TW: 接受目前變更
   AcceptIncoming:
     en: Accept Incoming
-    ko: "들어오는 변경 사항 수락"
     ar: "قبول الوارد"
     da: "Brug indkommende"
     es: "Aceptar el entrante"
     fr: "Accepter l’entrante"
     ja: "入力側の変更を取り込む"
+    ko: "들어오는 변경 사항 수락"
     pt-BR: "Aceitar a que chega"
     ru: "Принять входящее"
     uk: "Прийняти вхідну"
     zh-CN: 采用传入的更改
     zh-HK: 採用傳入的變更
+    zh-TW: 接受傳入變更
   AcceptBoth:
     en: Accept Both
-    ko: "두 변경 사항 모두 수락"
     ar: "قبول كليهما"
     da: "Behold begge"
     es: "Aceptar ambos"
     fr: "Accepter les deux"
     ja: "両方の変更を取り込む"
+    ko: "두 변경 사항 모두 수락"
     pt-BR: "Aceitar as duas"
     ru: "Принять оба"
     uk: "Прийняти обидві"
     zh-CN: 保留双方更改
     zh-HK: 保留雙方變更
+    zh-TW: 接受兩者變更
   AcceptedCurrent:
     en: Accepted current change
-    ko: "현재 변경 사항을 수락했습니다."
     ar: "تم قبول التغيير الحالي"
     da: "Nuværende ændring beholdt"
     es: "Cambio actual aceptado"
     fr: "Modification actuelle acceptée"
     ja: "現在の変更を取り込みました"
+    ko: "현재 변경 사항을 수락했습니다."
     pt-BR: "Atual aceita"
     ru: "Принято текущее изменение"
     uk: "Прийнято поточну зміну"
     zh-CN: 已采用当前更改
     zh-HK: 已採用目前變更
+    zh-TW: 已接受目前變更
   AcceptedIncoming:
     en: Accepted incoming change
-    ko: "들어오는 변경 사항을 수락했습니다."
     ar: "تم قبول التغيير الوارد"
     da: "Indkommende ændring brugt"
     es: "Cambio entrante aceptado"
     fr: "Modification entrante acceptée"
     ja: "入力側の変更を取り込みました"
+    ko: "들어오는 변경 사항을 수락했습니다."
     pt-BR: "A que chega foi aceita"
     ru: "Принято входящее изменение"
     uk: "Прийнято вхідну зміну"
     zh-CN: 已采用传入的更改
     zh-HK: 已採用傳入的變更
+    zh-TW: 已接受傳入變更
   AcceptedBoth:
     en: Accepted both changes
-    ko: "두 변경 사항을 모두 수락했습니다."
     ar: "تم قبول التغييرين"
     da: "Begge ændringer beholdt"
     es: "Ambos cambios aceptados"
     fr: "Les deux modifications acceptées"
     ja: "両方の変更を取り込みました"
+    ko: "두 변경 사항을 모두 수락했습니다."
     pt-BR: "As duas aceitas"
     ru: "Приняты оба изменения"
     uk: "Прийнято обидві зміни"
     zh-CN: 已保留双方更改
     zh-HK: 已保留雙方變更
+    zh-TW: 已接受兩者變更
   UndoResolution:
     en: Undo
-    ko: "실행 취소"
     ar: "تراجع"
     da: "Fortryd"
     es: "Deshacer"
     fr: "Annuler"
     ja: "元に戻す"
+    ko: "실행 취소"
     pt-BR: "Desfazer"
     ru: "Отменить"
     uk: "Скасувати"
     zh-CN: 撤销
     zh-HK: 復原
+    zh-TW: 復原
   Original:
     en: Original
-    ko: "원본"
     ar: "الأصلي"
     da: "Original"
     es: "Original"
     fr: "Original"
     ja: "オリジナル"
+    ko: "원본"
     pt-BR: "Original"
     ru: "Исходная"
     uk: "Початковий"
     zh-CN: 原版
     zh-HK: 原版
+    zh-TW: 原始版本
   Modified:
     en: Modified
-    ko: "수정됨"
     ar: "المعدل"
     da: "Ændret"
     es: "Modificado"
     fr: "Modifié"
     ja: "変更済み"
+    ko: "수정됨"
     pt-BR: "Alterado"
     ru: "Изменённая"
     uk: "Змінений"
     zh-CN: 新版
     zh-HK: 新版
+    zh-TW: 修改版本
   ExpandLines:
     en: Expand %{count} unchanged lines
-    ko: "변경되지 않은 줄 %{count}개 펼치기"
     ar: "توسيع الأسطر غير المتغيرة (%{count})"
     da: "Vis %{count} uændrede linjer"
     es: "Expandir %{count} líneas sin cambios"
     fr: "Déplier %{count} lignes inchangées"
     ja: "変更されていない %{count} 行を展開"
+    ko: "변경되지 않은 줄 %{count}개 펼치기"
     pt-BR: "Expandir %{count} linhas sem mudança"
     ru: "Развернуть неизменённые строки: %{count}"
     uk: "Розгорнути незмінені рядки: %{count}"
     zh-CN: 展开 %{count} 行未变更内容
     zh-HK: 展開 %{count} 行未變更內容
+    zh-TW: 展開 %{count} 行未變更的內容
   SourceLine:
     en: "%{side} line %{line}"
-    ko: "%{side}의 %{line}번째 줄"
     ar: "السطر %{line} (%{side})"
     da: "%{side} linje %{line}"
     es: "%{side}, línea %{line}"
     fr: "Ligne %{line} (%{side})"
     ja: "%{side} %{line} 行目"
+    ko: "%{side}의 %{line}번째 줄"
     pt-BR: "%{side} linha %{line}"
     ru: "%{side} строка %{line}"
     uk: "%{side} рядок %{line}"
     zh-CN: "%{side}第 %{line} 行"
     zh-HK: "%{side}第 %{line} 行"
+    zh-TW: "%{side}第 %{line} 行"
   AddedLine:
     en: "%{side} line %{line}, added"
-    ko: "%{side}의 %{line}번째 줄, 추가됨"
     ar: "السطر %{line} (%{side})، مضاف"
     da: "%{side} linje %{line}, tilføjet"
     es: "%{side}, línea %{line}, añadida"
     fr: "Ligne %{line} (%{side}), ajoutée"
     ja: "%{side} %{line} 行目、追加"
+    ko: "%{side}의 %{line}번째 줄, 추가됨"
     pt-BR: "%{side} linha %{line}, adicionada"
     ru: "%{side} строка %{line}, добавлена"
     uk: "%{side} рядок %{line}, доданий"
     zh-CN: "%{side}第 %{line} 行，新增"
     zh-HK: "%{side}第 %{line} 行，新增"
+    zh-TW: "%{side}第 %{line} 行，新增"
   RemovedLine:
     en: "%{side} line %{line}, removed"
-    ko: "%{side}의 %{line}번째 줄, 삭제됨"
     ar: "السطر %{line} (%{side})، محذوف"
     da: "%{side} linje %{line}, fjernet"
     es: "%{side}, línea %{line}, eliminada"
     fr: "Ligne %{line} (%{side}), supprimée"
     ja: "%{side} %{line} 行目、削除"
+    ko: "%{side}의 %{line}번째 줄, 삭제됨"
     pt-BR: "%{side} linha %{line}, removida"
     ru: "%{side} строка %{line}, удалена"
     uk: "%{side} рядок %{line}, видалений"
     zh-CN: "%{side}第 %{line} 行，删除"
     zh-HK: "%{side}第 %{line} 行，刪除"
+    zh-TW: "%{side}第 %{line} 行，刪除"
   UnchangedLines:
     en: "%{count} unchanged lines"
-    ko: "변경되지 않은 줄 %{count}개"
     ar: "أسطر غير متغيرة: %{count}"
     da: "%{count} uændrede linjer"
     es: "%{count} líneas sin cambios"
     fr: "%{count} lignes inchangées"
     ja: "変更されていない %{count} 行"
+    ko: "변경되지 않은 줄 %{count}개"
     pt-BR: "%{count} linhas sem mudança"
     ru: "Неизменённых строк: %{count}"
     uk: "Незмінених рядків: %{count}"
     zh-CN: "%{count} 行未变更内容"
     zh-HK: "%{count} 行未變更內容"
+    zh-TW: "%{count} 行未變更的內容"
   SelectLine:
     en: Select %{side} line %{line}
-    ko: "%{side}의 %{line}번째 줄 선택"
     ar: "تحديد السطر %{line} (%{side})"
     da: "Vælg %{side} linje %{line}"
     es: "Seleccionar %{side}, línea %{line}"
     fr: "Sélectionner la ligne %{line} (%{side})"
     ja: "%{side} %{line} 行目を選択"
+    ko: "%{side}의 %{line}번째 줄 선택"
     pt-BR: "Selecionar %{side} linha %{line}"
     ru: "Выбрать: %{side} строка %{line}"
     uk: "Вибрати %{side} рядок %{line}"
     zh-CN: 选择%{side}第 %{line} 行
     zh-HK: 選擇%{side}第 %{line} 行
+    zh-TW: 選取%{side}第 %{line} 行
   NoNewline:
     en: No newline at end of file
-    ko: "파일 끝에 줄 바꿈이 없습니다."
     ar: "لا يوجد سطر جديد في نهاية الملف"
     da: "Intet linjeskift i slutningen af filen"
     es: "Sin salto de línea al final del archivo"
     fr: "Aucun saut de ligne en fin de fichier"
     ja: "ファイル末尾に改行がありません"
+    ko: "파일 끝에 줄 바꿈이 없습니다."
     pt-BR: "Sem quebra de linha no fim do arquivo"
     ru: "Нет перевода строки в конце файла"
     uk: "Немає символу нового рядка в кінці файлу"
     zh-CN: 文件末尾没有换行
     zh-HK: 檔案末尾沒有換行
+    zh-TW: 檔案結尾沒有換行字元
   Viewer:
     en: Diff for %{name}
-    ko: "%{name}의 변경 내역"
     ar: "الفروق في %{name}"
     da: "Ændringer i %{name}"
     es: "Diferencias de %{name}"
     fr: "Différences pour %{name}"
     ja: "%{name} の差分"
+    ko: "%{name}의 변경 내역"
     pt-BR: "Diff de %{name}"
     ru: "Изменения в %{name}"
     uk: "Різниця в %{name}"
     zh-CN: "%{name} 的差异"
     zh-HK: "%{name} 的差異"
+    zh-TW: "%{name} 的差異"
   ViewerFiles:
     en: Diff for %{count} files
-    ko: "파일 %{count}개의 변경 내역"
     ar: "الفروق في الملفات (%{count})"
     da: "Ændringer i %{count} filer"
     es: "Diferencias de %{count} archivos"
     fr: "Différences pour %{count} fichiers"
     ja: "%{count} 個のファイルの差分"
+    ko: "파일 %{count}개의 변경 내역"
     pt-BR: "Diff de %{count} arquivos"
     ru: "Изменения в файлах: %{count}"
     uk: "Різниця у файлах: %{count}"
     zh-CN: "%{count} 个文件的差异"
     zh-HK: "%{count} 個檔案的差異"
+    zh-TW: "%{count} 個檔案的差異"
 TitleBar:
   minimize:
     en: Minimize
-    ko: "최소화"
     ar: "تصغير"
     da: "Minimer"
     es: "Minimizar"
     fr: "Réduire"
     ja: "最小化"
+    ko: "최소화"
     pt-BR: "Minimizar"
     ru: "Свернуть"
     uk: "Згорнути"
@@ -1838,12 +1931,12 @@ TitleBar:
     zh-TW: 最小化
   maximize:
     en: Maximize
-    ko: "최대화"
     ar: "تكبير"
     da: "Maksimer"
     es: "Maximizar"
     fr: "Agrandir"
     ja: "最大化"
+    ko: "최대화"
     pt-BR: "Maximizar"
     ru: "Развернуть"
     uk: "Розгорнути"
@@ -1852,12 +1945,12 @@ TitleBar:
     zh-TW: 最大化
   restore:
     en: Restore
-    ko: "이전 크기로 복원"
     ar: "استعادة"
     da: "Gendan"
     es: "Restaurar"
     fr: "Restaurer"
     ja: "元に戻す"
+    ko: "이전 크기로 복원"
     pt-BR: "Restaurar"
     ru: "Восстановить"
     uk: "Відновити"
@@ -1866,15 +1959,320 @@ TitleBar:
     zh-TW: 還原
   close:
     en: Close
-    ko: "닫기"
     ar: "إغلاق"
     da: "Luk"
     es: "Cerrar"
     fr: "Fermer"
     ja: "閉じる"
+    ko: "닫기"
     pt-BR: "Fechar"
     ru: "Закрыть"
     uk: "Закрити"
     zh-CN: 关闭
     zh-HK: 關閉
     zh-TW: 關閉
+Inspector:
+  styles:
+    en: Styles
+    ko: "스타일"
+    ar: "الأنماط"
+    fr: "Styles"
+    pt-BR: "Estilos"
+    uk: "Стилі"
+    zh-CN: 样式
+    zh-HK: 樣式
+    zh-TW: 樣式
+  accessibility:
+    en: Accessibility
+    ko: "접근성"
+    ar: "إمكانية الوصول"
+    fr: "Accessibilité"
+    pt-BR: "Acessibilidade"
+    uk: "Доступність"
+    zh-CN: 无障碍
+    zh-HK: 無障礙
+    zh-TW: 無障礙
+  role:
+    en: Role
+    ko: "역할"
+    ar: "الدور"
+    fr: "Rôle"
+    pt-BR: "Função"
+    uk: "Роль"
+    zh-CN: 角色
+    zh-HK: 角色
+    zh-TW: 角色
+  name:
+    en: Name
+    ko: "이름"
+    ar: "الاسم"
+    fr: "Nom"
+    pt-BR: "Nome"
+    uk: "Назва"
+    zh-CN: 名称
+    zh-HK: 名稱
+    zh-TW: 名稱
+  unlabeled:
+    en: No explicit label
+    ko: "명시적 레이블 없음"
+    ar: "بلا تسمية صريحة"
+    fr: "Aucun libellé explicite"
+    pt-BR: "Sem rótulo explícito"
+    uk: "Без явної мітки"
+    zh-CN: 未设置标签
+    zh-HK: 未設定標籤
+    zh-TW: 未設定明確的標籤
+  focusable:
+    en: Focusable
+    ko: "포커스 가능"
+    ar: "قابل للتركيز"
+    fr: "Peut recevoir le focus"
+    pt-BR: "Pode receber foco"
+    uk: "Може отримати фокус"
+    zh-CN: 可获取焦点
+    zh-HK: 可取得焦點
+    zh-TW: 可取得焦點
+  focused:
+    en: Focused
+    ko: "포커스됨"
+    ar: "مركّز عليه"
+    fr: "A le focus"
+    pt-BR: "Com foco"
+    uk: "У фокусі"
+    zh-CN: 已聚焦
+    zh-HK: 已聚焦
+    zh-TW: 已取得焦點
+  "yes":
+    en: "Yes"
+    ko: "예"
+    ar: "نعم"
+    fr: "Oui"
+    pt-BR: "Sim"
+    uk: "Так"
+    zh-CN: 是
+    zh-HK: 是
+    zh-TW: 是
+  "no":
+    en: "No"
+    ko: "아니요"
+    ar: "لا"
+    fr: "Non"
+    pt-BR: "Não"
+    uk: "Ні"
+    zh-CN: 否
+    zh-HK: 否
+    zh-TW: 否
+  inactive:
+    en: Connect assistive technology to inspect the accessibility tree.
+    ko: "접근성 트리를 검사하려면 보조 기술을 연결하세요."
+    ar: "وصّل تقنية مساعدة لفحص شجرة إمكانية الوصول."
+    fr: "Activez une technologie d’assistance pour inspecter l’arbre d’accessibilité."
+    pt-BR: "Ative uma tecnologia assistiva para inspecionar a árvore de acessibilidade."
+    uk: "Підключіть допоміжну технологію, щоб переглянути дерево доступності."
+    zh-CN: 请连接辅助技术以检查无障碍树。
+    zh-HK: 請連接輔助技術以檢查無障礙樹。
+    zh-TW: 請連接輔助技術以檢視無障礙樹。
+  unmatched:
+    en: No accessibility node matches this element.
+    ko: "이 요소와 일치하는 접근성 노드가 없습니다."
+    ar: "لا توجد عقدة في شجرة إمكانية الوصول تطابق هذا العنصر."
+    fr: "Aucun nœud de l’arbre d’accessibilité ne correspond à cet élément."
+    pt-BR: "Nenhum nó da árvore de acessibilidade corresponde a este elemento."
+    uk: "Цьому елементу не відповідає жоден вузол доступності."
+    zh-CN: 无法找到与此元素匹配的无障碍节点。
+    zh-HK: 無法找到與此元素相符的無障礙節點。
+    zh-TW: 沒有與此元素相符的無障礙節點。
+  tree:
+    en: Tree
+    ko: "트리"
+    ar: "الشجرة"
+    uk: "Дерево"
+    zh-CN: 节点树
+    zh-HK: 節點樹
+    zh-TW: 節點樹
+  focus_order:
+    en: Focus order
+    ko: "포커스 순서"
+    ar: "ترتيب التركيز"
+    uk: "Порядок фокусування"
+    zh-CN: 焦点顺序
+    zh-HK: 焦點順序
+    zh-TW: 焦點順序
+  active_descendant:
+    en: Active descendant
+    ko: "활성 하위 요소"
+    ar: "سليل نشط"
+    uk: "Активний нащадок"
+    zh-CN: 活动后代
+    zh-HK: 活動後代
+    zh-TW: 作用中後代
+  active:
+    en: Active
+    ko: "활성"
+    ar: "نشط"
+    uk: "Активний"
+    zh-CN: 活动
+    zh-HK: 活動
+    zh-TW: 作用中
+  picked:
+    en: Picked
+    ko: "선택됨"
+    ar: "منتقى"
+    uk: "Вибраний"
+    zh-CN: 已选取
+    zh-HK: 已選取
+    zh-TW: 已選取
+  empty_selection:
+    en: Pick an element or select a node below.
+    ko: "요소를 선택하거나 아래에서 노드를 선택하세요."
+    ar: "انتقِ عنصرًا أو حدد عقدة أدناه."
+    uk: "Виберіть елемент або вузол нижче."
+    zh-CN: 请选取一个元素或在下方选择一个节点。
+    zh-HK: 請選取一個元素或在下方選擇一個節點。
+    zh-TW: 請選取一個元素或在下方選擇一個節點。
+  no_nodes:
+    en: No accessibility nodes in this window.
+    ko: "이 창에 접근성 노드가 없습니다."
+    ar: "لا توجد عُقد في شجرة إمكانية الوصول لهذه النافذة."
+    uk: "У цьому вікні немає вузлів доступності."
+    zh-CN: 此窗口中没有无障碍节点。
+    zh-HK: 此視窗中沒有無障礙節點。
+    zh-TW: 此視窗中沒有無障礙節點。
+  no_focusable_nodes:
+    en: No focusable nodes in this window.
+    ko: "이 창에 포커스할 수 있는 노드가 없습니다."
+    ar: "لا توجد عُقد قابلة للتركيز في هذه النافذة."
+    uk: "У цьому вікні немає вузлів, які можуть отримати фокус."
+    zh-CN: 此窗口中没有可获取焦点的节点。
+    zh-HK: 此視窗中沒有可取得焦點的節點。
+    zh-TW: 此視窗中沒有可取得焦點的節點。
+  nodes_summary:
+    en: "%{count} nodes · %{focusable} focusable"
+    ko: "%{count}개 노드 · 포커스 가능 %{focusable}개"
+    ar: "العُقد: %{count} · القابلة للتركيز: %{focusable}"
+    uk: "Вузлів: %{count} · можуть отримати фокус: %{focusable}"
+    zh-CN: "%{count} 个节点 · %{focusable} 个可聚焦"
+    zh-HK: "%{count} 個節點 · %{focusable} 個可聚焦"
+    zh-TW: "%{count} 個節點 · %{focusable} 個可聚焦"
+  unlabeled_count:
+    en: "%{count} unlabeled"
+    ko: "레이블 없음 %{count}개"
+    ar: "بلا تسمية: %{count}"
+    uk: "Без мітки: %{count}"
+    zh-CN: "%{count} 个未标注"
+    zh-HK: "%{count} 個未標註"
+    zh-TW: "%{count} 個未標註"
+  value:
+    en: Value
+    ko: "값"
+    ar: "القيمة"
+    uk: "Значення"
+    zh-CN: 值
+    zh-HK: 值
+    zh-TW: 值
+  description:
+    en: Description
+    ko: "설명"
+    ar: "الوصف"
+    uk: "Опис"
+    zh-CN: 描述
+    zh-HK: 描述
+    zh-TW: 描述
+  placeholder:
+    en: Placeholder
+    ko: "자리 표시자"
+    ar: "النص الإرشادي"
+    uk: "Заповнювач"
+    zh-CN: 占位符
+    zh-HK: 佔位符
+    zh-TW: 預留位置
+  shortcut:
+    en: Shortcut
+    ko: "단축키"
+    ar: "الاختصار"
+    uk: "Комбінація клавіш"
+    zh-CN: 快捷键
+    zh-HK: 快速鍵
+    zh-TW: 快速鍵
+  expanded:
+    en: Expanded
+    ko: "펼쳐짐"
+    ar: "موسّع"
+    uk: "Розгорнуто"
+    zh-CN: 已展开
+    zh-HK: 已展開
+    zh-TW: 已展開
+  selected:
+    en: Selected
+    ko: "선택됨"
+    ar: "محدد"
+    uk: "Вибрано"
+    zh-CN: 已选中
+    zh-HK: 已選取
+    zh-TW: 已選取
+  toggled:
+    en: Toggled
+    ko: "전환 상태"
+    ar: "حالة التبديل"
+    uk: "Увімкнено"
+    zh-CN: 切换状态
+    zh-HK: 切換狀態
+    zh-TW: 切換狀態
+  actions:
+    en: Actions
+    ko: "동작"
+    ar: "الإجراءات"
+    uk: "Дії"
+    zh-CN: 操作
+    zh-HK: 操作
+    zh-TW: 操作
+  element_id:
+    en: Element ID
+    ko: "요소 ID"
+    ar: "معرّف العنصر"
+    uk: "ID елемента"
+    zh-CN: 元素 ID
+    zh-HK: 元素 ID
+    zh-TW: 元素 ID
+SignatureHelp:
+  Previous:
+    en: Previous signature
+    ko: "이전 시그니처"
+    ar: "التوقيع السابق"
+    uk: "Попередня сигнатура"
+    zh-CN: 上一个签名
+    zh-HK: 上一個簽名
+    zh-TW: 上一個簽名
+  Next:
+    en: Next signature
+    ko: "다음 시그니처"
+    ar: "التوقيع التالي"
+    uk: "Наступна сигнатура"
+    zh-CN: 下一个签名
+    zh-HK: 下一個簽名
+    zh-TW: 下一個簽名
+Rename:
+  New name:
+    en: New name
+    ko: "새 이름"
+    ar: "الاسم الجديد"
+    uk: "Нова назва"
+    zh-CN: 新名称
+    zh-HK: 新名稱
+    zh-TW: 新名稱
+  Refused:
+    en: This can’t be renamed.
+    ko: "이름을 바꿀 수 없습니다."
+    ar: "لا يمكن إعادة تسمية هذا."
+    uk: "Це не можна перейменувати."
+    zh-CN: 此处无法重命名。
+    zh-HK: 此處無法重新命名。
+    zh-TW: 此處無法重新命名。
+  Unchanged:
+    en: Nothing was renamed here.
+    ko: "바뀐 이름이 없습니다."
+    ar: "لم تتم إعادة تسمية أي شيء هنا."
+    uk: "Тут нічого не перейменовано."
+    zh-CN: 此处未重命名任何内容。
+    zh-HK: 此處未重新命名任何內容。
+    zh-TW: 此處未重新命名任何內容。
