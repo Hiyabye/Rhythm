@@ -96,8 +96,18 @@ fn roots() -> RootCertStore {
     RootCertStore::from_iter(webpki_roots::TLS_SERVER_ROOTS.iter().cloned())
 }
 
+/// The ring-backed provider every Rustls client passes explicitly. rustls
+/// 0.23.49 deprecates the ring constructor because ring has no post-quantum
+/// key exchange; Rhythm keeps ring (never aws-lc-rs) and names the provider on
+/// every builder, so this is the one place the deprecated constructor is
+/// called. Revisit when post-quantum key exchange is required.
+#[allow(deprecated)]
+pub(crate) fn ring_provider() -> rustls::crypto::CryptoProvider {
+    rustls::crypto::ring::default_provider()
+}
+
 fn verifier() -> Result<Arc<ChainCompletion>, String> {
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let provider = Arc::new(ring_provider());
     let standard = WebPkiServerVerifier::builder_with_provider(Arc::new(roots()), provider)
         .build()
         .map_err(|_| "HTTPS 인증서 검증을 준비하지 못했습니다.".to_string())?;
@@ -112,7 +122,7 @@ fn verifier() -> Result<Arc<ChainCompletion>, String> {
 }
 
 fn builder() -> Result<ConfigBuilder<ClientConfig, WantsVerifier>, String> {
-    ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+    ClientConfig::builder_with_provider(Arc::new(ring_provider()))
         .with_safe_default_protocol_versions()
         .map_err(|_| "안전한 TLS 프로토콜을 준비하지 못했습니다.".to_string())
 }
@@ -128,7 +138,7 @@ pub fn config() -> Result<ClientConfig, String> {
 }
 
 fn public_verifier() -> Result<Arc<WebPkiServerVerifier>, String> {
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let provider = Arc::new(ring_provider());
     WebPkiServerVerifier::builder_with_provider(Arc::new(roots()), provider)
         .build()
         .map_err(|_| "HTTPS 인증서 검증을 준비하지 못했습니다.".to_string())
@@ -268,7 +278,7 @@ mod tests {
     fn public_config_is_ring_with_mozilla_roots_and_no_chain_completion() {
         use rustls::crypto::CryptoProvider;
         let config = public_config().unwrap();
-        let ring = rustls::crypto::ring::default_provider();
+        let ring = ring_provider();
         let suites = |provider: &CryptoProvider| {
             provider
                 .cipher_suites
