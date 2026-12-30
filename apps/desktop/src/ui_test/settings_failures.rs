@@ -363,38 +363,105 @@ async fn typing_during_an_interest_save_keeps_the_new_draft(cx: &mut TestAppCont
 }
 
 #[gpui_kit::test]
-async fn a_profile_edit_during_its_save_stays_in_the_draft(cx: &mut TestAppContext) {
+async fn profile_pickers_save_on_change_and_come_back_after_reopening(cx: &mut TestAppContext) {
     let harness = personalization(cx, None).await;
     harness.read(cx, |window, cx| {
-        click_in(window, "page", "대학교", cx);
-        window.input("서강대학교", cx);
-        click_in(window, "page", "프로필 저장", cx);
-        // Typed before the save's answer comes back.
+        assert_eq!(window.find_by_label("학과").role(), Some(Role::ComboBox));
+        assert_eq!(window.find_by_label("학과").value(), Some("선택 안 함"));
+        assert_eq!(
+            window.find_by_label("학업 단계").value(),
+            Some("선택 안 함")
+        );
+        assert!(!shown(window, "프로필 저장"));
+        assert!(!has_label_text(window, "대학교"));
         click_in(window, "page", "학과", cx);
-        window.input("컴퓨터공학과", cx);
     });
-    harness.until(cx, |window, _| shown(window, SAVED)).await;
+    harness.press(cx, "down");
+    harness.press(cx, "enter");
     harness
-        .until(cx, |window, _| enabled(window, "프로필 저장"))
-        .await;
-    harness.read(cx, |window, cx| {
-        assert_eq!(window.find_by_label("학과").value(), Some("컴퓨터공학과"));
-        assert_eq!(window.find_by_label("대학교").value(), Some("서강대학교"));
-        click_in(window, "page", "프로필 저장", cx);
-    });
-    harness
-        .until(cx, |_, _| {
-            harness.app.calls_for_test(TestCall::SaveProfile) == 2
+        .until(cx, |window, _| {
+            window.find_by_label("학과").value() == Some("인문대학")
         })
         .await;
+    harness.until(cx, |window, _| shown(window, SAVED)).await;
+    harness.settle_motion(cx);
+    harness.read(cx, |window, cx| {
+        click_in(window, "page", "학업 단계", cx);
+    });
+    harness.press(cx, "up");
+    harness.press(cx, "enter");
     harness
-        .until(cx, |window, _| enabled(window, "프로필 저장"))
+        .until(cx, |window, _| {
+            window.find_by_label("학업 단계").value() == Some("대학원")
+        })
         .await;
     let profile = harness
         .core(async |app| app.personalization().snapshot().await)
         .profile;
-    assert_eq!(profile.university, "서강대학교");
-    assert_eq!(profile.department, "컴퓨터공학과");
+    assert_eq!(profile.department, "인문대학");
+    assert_eq!(profile.study_level, "대학원");
+    assert_eq!(harness.app.calls_for_test(TestCall::SaveProfile), 2);
+    // Leaving and reopening the pane shows the stored choices again.
+    harness.read(cx, |window, cx| click(window, "일반", cx));
+    harness.read(cx, |window, cx| click(window, "관심사", cx));
+    harness
+        .until(cx, |window, _| {
+            shown(window, "학과")
+                && window.find_by_label("학과").value() == Some("인문대학")
+                && window.find_by_label("학업 단계").value() == Some("대학원")
+        })
+        .await;
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
+async fn a_custom_stored_profile_value_shows_as_its_own_choice(cx: &mut TestAppContext) {
+    let seed = |store: &Store, _: &str| {
+        store
+            .personalization_save_profile(
+                &rhythm_core::storage::personalization::PersonalizationProfile {
+                    department: "컴퓨터공학과".into(),
+                    study_level: "학부 5학년".into(),
+                },
+            )
+            .map(drop)
+    };
+    let harness = personalization(cx, Some(&seed)).await;
+    harness
+        .until(cx, |window, _| {
+            window.find_by_label("학과").value() == Some("컴퓨터공학과")
+                && window.find_by_label("학업 단계").value() == Some("학부 5학년")
+        })
+        .await;
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
+async fn a_refused_profile_picker_change_shows_the_error_and_keeps_the_stored_value(
+    cx: &mut TestAppContext,
+) {
+    let harness = personalization(cx, None).await;
+    let refused = "관심사 데이터를 저장하지 못했습니다.";
+    harness
+        .app
+        .fail_for_test(TestCall::SaveProfile, Some(refused));
+    harness.read(cx, |window, cx| {
+        click_in(window, "page", "학과", cx);
+    });
+    harness.press(cx, "down");
+    harness.press(cx, "enter");
+    harness
+        .until(cx, |window, _| {
+            window.find_by_label("학과").value() == Some("선택 안 함")
+                && window.try_find("personalization-error").is_some()
+        })
+        .await;
+    harness.read(cx, |window, _| {
+        let error = window.find("personalization-error");
+        assert_eq!(error.role(), Some(Role::Alert));
+        assert!(error.label().unwrap_or_default().contains(refused));
+    });
+    assert_eq!(harness.app.calls_for_test(TestCall::SaveProfile), 1);
     harness.finish(cx).await;
 }
 
@@ -439,10 +506,14 @@ const REQUEST: &str = "운영체제 알림 권한 요청";
 async fn notification_permission_is_read_without_prompting(cx: &mut TestAppContext) {
     let harness = notifications(cx, Authorization::NotDetermined, &[], None).await;
     harness
-        .until(cx, |window, _| enabled(window, REQUEST))
+        .until(cx, |window, _| {
+            window.try_find("notifications-enabled").is_some()
+                && has_label_text(window, "아직 결정되지 않음")
+        })
         .await;
     harness.read(cx, |window, _| {
-        assert_eq!(window.find_by_label(REQUEST).role(), Some(Role::Button));
+        assert!(!shown(window, REQUEST));
+        assert_ne!(window.find_by_label("알림 활성화").disabled(), Some(true));
     });
     assert!(
         harness
@@ -458,23 +529,36 @@ async fn notification_permission_is_read_without_prompting(cx: &mut TestAppConte
 #[gpui_kit::test]
 async fn unavailable_notification_permission_cannot_be_requested(cx: &mut TestAppContext) {
     let harness = notifications(cx, Authorization::Unavailable, &[], None).await;
-    // Were the button wrongly enabled, the click must not reach the OS
-    // request from a bare test binary: the counter still records it.
+    // Were the switch wrongly asking, the request would fail loudly here.
     harness.app.fail_for_test(
         TestCall::NotificationRequest,
         Some("테스트에서는 알림 권한을 요청하지 않습니다."),
     );
-    harness.until(cx, |window, _| shown(window, REQUEST)).await;
+    harness
+        .until(cx, |window, _| {
+            window.try_find("notifications-enabled").is_some()
+                && has_label_text(window, "이 환경에서 사용할 수 없음")
+        })
+        .await;
     harness.read(cx, |window, cx| {
-        assert!(has_label_text(window, "이 환경에서 사용할 수 없음"));
         assert!(has_label_text(
             window,
             "이 환경에서는 권한을 확인할 수 없습니다."
         ));
-        assert_eq!(window.find_by_label(REQUEST).disabled(), Some(true));
+        assert!(!shown(window, REQUEST));
         // macOS leaves the switch to the person.
         assert_ne!(window.find_by_label("알림 활성화").disabled(), Some(true));
-        click_in(window, "page", REQUEST, cx);
+        let target = window.find("notifications-enabled");
+        click_on(window, &target, cx);
+    });
+    harness
+        .until(cx, |window, _| {
+            window.find("notifications-enabled").checked() == Some(true)
+                && enabled(window, "알림 활성화")
+        })
+        .await;
+    harness.read(cx, |window, _| {
+        assert!(has_label_text(window, "이 환경에서 사용할 수 없음"));
     });
     assert!(
         harness
@@ -486,20 +570,22 @@ async fn unavailable_notification_permission_cannot_be_requested(cx: &mut TestAp
     harness.finish(cx).await;
 }
 
-/// Linux has no permission prompt: the row offers only the refresh, and 알림
-/// turns on only while a notification server answers (#647).
+/// Linux has no permission prompt: the row offers no request, and 알림 turns
+/// on only while a notification server answers (#647).
 #[cfg(target_os = "linux")]
 async fn linux_permission_row(cx: &mut TestAppContext, status: Authorization, available: bool) {
     const UNREACHABLE: &str =
         "알림 서비스에 연결하지 못했습니다. 데스크톱의 알림 설정을 확인해 주세요.";
-    let refresh = "알림 권한 상태 다시 확인";
     let harness = notifications(cx, status, &[], None).await;
     harness
-        .until(cx, |window, _| enabled(window, refresh))
+        .until(cx, |window, _| {
+            window.try_find("notifications-enabled").is_some()
+        })
         .await;
     harness.read(cx, |window, _| {
         assert!(!shown(window, "운영체제 알림 권한 요청"));
         assert!(!shown(window, "권한 요청 설명"));
+        assert!(!shown(window, "알림 권한 상태 다시 확인"));
         assert!(has_label_text(
             window,
             if available {
@@ -530,8 +616,8 @@ async fn linux_without_a_notification_server_keeps_notifications_off(cx: &mut Te
     linux_permission_row(cx, Authorization::Unavailable, false).await;
 }
 
-/// Opens 알림·백그라운드 with the OS authorization `before`, an explicit
-/// request answered by `after` in place of the OS, and 권한 요청 ready.
+/// Opens 알림·백그라운드 with the OS authorization `before` and an explicit
+/// request scripted to be answered by `after`. Nothing is asked yet.
 #[cfg(target_os = "macos")]
 async fn requesting(
     cx: &mut TestAppContext,
@@ -541,60 +627,107 @@ async fn requesting(
     let harness = notifications(cx, before, &[], None).await;
     harness.app.script_permission_request_for_test(after);
     harness
-        .until(cx, |window, _| enabled(window, REQUEST))
+        .until(cx, |window, _| {
+            window.try_find("notifications-enabled").is_some()
+                && enabled(window, "알림 활성화")
+                && window.find("notifications-enabled").checked() != Some(true)
+        })
         .await;
     assert_eq!(harness.app.calls_for_test(TestCall::NotificationRequest), 0);
     harness
 }
 
-/// Clicks 권한 요청 and waits until its answer is in and the button works
-/// again.
+/// Presses 알림 on from the off state: one press saves the switch and, on
+/// macOS while the permission is undecided, asks for the permission.
 #[cfg(target_os = "macos")]
-async fn request(harness: &Harness, cx: &mut TestAppContext) {
-    harness.read(cx, |window, cx| click_in(window, "page", REQUEST, cx));
-    harness
-        .until(cx, |window, _| {
-            harness.app.calls_for_test(TestCall::NotificationRequest) == 1
-                && enabled(window, REQUEST)
-        })
-        .await;
+fn press_notifications_switch(harness: &Harness, cx: &mut TestAppContext) {
+    harness.read(cx, |window, cx| {
+        let target = window.find("notifications-enabled");
+        click_on(window, &target, cx);
+    });
 }
 
 #[cfg(target_os = "macos")]
 #[gpui_kit::test]
-async fn notification_permission_is_granted_only_after_an_explicit_request(
-    cx: &mut TestAppContext,
-) {
+async fn turning_notifications_on_asks_for_permission_once(cx: &mut TestAppContext) {
     let harness = requesting(cx, Authorization::NotDetermined, Authorization::Authorized).await;
     harness.read(cx, |window, _| {
+        assert!(!shown(window, REQUEST));
         assert!(has_label_text(window, "아직 결정되지 않음"));
         assert!(!has_label_text(window, "허용됨"));
     });
-    request(&harness, cx).await;
+    press_notifications_switch(&harness, cx);
+    harness
+        .until(cx, |window, _| {
+            harness.app.calls_for_test(TestCall::NotificationRequest) == 1
+                && has_label_text(window, "허용됨")
+                && enabled(window, "알림 활성화")
+        })
+        .await;
     harness.read(cx, |window, _| {
-        assert!(has_label_text(window, "허용됨"));
         assert!(!has_label_text(window, "아직 결정되지 않음"));
+        assert!(!shown(window, REQUEST));
+        assert!(shown(window, "알림 권한을 허용했습니다."));
     });
+    assert!(
+        harness
+            .core(async |app| app.proactive().snapshot().await)
+            .settings
+            .notifications_enabled
+    );
     assert_eq!(harness.app.calls_for_test(TestCall::NotificationRequest), 1);
     harness.finish(cx).await;
 }
 
 #[cfg(target_os = "macos")]
 #[gpui_kit::test]
-async fn denied_notification_permission_stays_denied_after_a_request(cx: &mut TestAppContext) {
+async fn a_refused_notification_save_asks_for_no_permission(cx: &mut TestAppContext) {
+    let harness = requesting(cx, Authorization::NotDetermined, Authorization::Authorized).await;
+    let refused = "백그라운드 설정을 저장하지 못했습니다.";
+    harness
+        .app
+        .fail_for_test(TestCall::ProactiveSave, Some(refused));
+    press_notifications_switch(&harness, cx);
+    harness
+        .until(cx, |window, _| proactive_error(window).is_some())
+        .await;
+    harness.read(cx, |window, _| {
+        assert_eq!(
+            proactive_error(window),
+            Some((Some(Role::Alert), refused.to_owned()))
+        );
+        assert!(!has_label_text(window, "허용됨"));
+        assert!(has_label_text(window, "아직 결정되지 않음"));
+        assert_ne!(window.find("notifications-enabled").checked(), Some(true));
+    });
+    assert_eq!(harness.app.calls_for_test(TestCall::ProactiveSave), 1);
+    assert_eq!(harness.app.calls_for_test(TestCall::NotificationRequest), 0);
+    harness.finish(cx).await;
+}
+
+#[cfg(target_os = "macos")]
+#[gpui_kit::test]
+async fn turning_notifications_on_while_denied_does_not_ask(cx: &mut TestAppContext) {
     let harness = requesting(cx, Authorization::Denied, Authorization::Denied).await;
     let denied = |window: &mut Window| {
         assert!(has_label_text(window, "거부됨"));
         assert!(has_label_text(
             window,
-            "시스템 설정의 알림에서 Rhythm을 허용한 뒤 다시 확인을 눌러 주세요."
+            "시스템 설정의 알림에서 Rhythm을 허용한 뒤 이 창으로 돌아와 주세요."
         ));
         assert!(!has_label_text(window, "허용됨"));
+        assert!(!shown(window, REQUEST));
     };
     harness.read(cx, |window, _| denied(window));
-    request(&harness, cx).await;
+    press_notifications_switch(&harness, cx);
+    harness
+        .until(cx, |window, _| {
+            window.find("notifications-enabled").checked() == Some(true)
+                && enabled(window, "알림 활성화")
+        })
+        .await;
     harness.read(cx, |window, _| denied(window));
-    assert_eq!(harness.app.calls_for_test(TestCall::NotificationRequest), 1);
+    assert_eq!(harness.app.calls_for_test(TestCall::NotificationRequest), 0);
     harness.finish(cx).await;
 }
 
@@ -602,17 +735,18 @@ async fn denied_notification_permission_stays_denied_after_a_request(cx: &mut Te
 #[gpui_kit::test]
 async fn an_unavailable_request_answer_does_not_claim_permission(cx: &mut TestAppContext) {
     let harness = requesting(cx, Authorization::NotDetermined, Authorization::Unavailable).await;
-    harness.read(cx, |window, cx| click_in(window, "page", REQUEST, cx));
+    press_notifications_switch(&harness, cx);
     harness
         .until(cx, |window, _| {
-            has_label_text(window, "이 환경에서 사용할 수 없음")
+            harness.app.calls_for_test(TestCall::NotificationRequest) == 1
+                && has_label_text(window, "이 환경에서 사용할 수 없음")
+                && enabled(window, "알림 활성화")
         })
         .await;
     harness.read(cx, |window, _| {
         assert!(!has_label_text(window, "허용됨"));
         assert!(!shown(window, "알림 권한을 허용했습니다."));
-        // Nothing more can be requested.
-        assert_eq!(window.find_by_label(REQUEST).disabled(), Some(true));
+        assert!(!shown(window, REQUEST));
     });
     assert_eq!(harness.app.calls_for_test(TestCall::NotificationRequest), 1);
     harness.finish(cx).await;
@@ -641,19 +775,26 @@ async fn an_unanswered_request_waits_and_shows_the_answer_when_the_window_is_act
         ));
         assert!(!has_label_text(window, "이 환경에서 사용할 수 없음"));
         assert!(!has_label_text(window, "아직 결정되지 않음"));
-        // The prompt may be gone: both a new request and a refresh work.
+        // The prompt may be gone: another request works, and no refresh
+        // button is needed because the window rereads on activation.
         assert_eq!(window.find_by_label(REQUEST).role(), Some(Role::Button));
         assert!(enabled(window, REQUEST));
-        assert!(enabled(window, "알림 권한 상태 다시 확인"));
+        assert!(!shown(window, "알림 권한 상태 다시 확인"));
     });
 
     // A read that finds the permission still not determined keeps waiting.
-    harness.read(cx, |window, cx| {
-        click_in(window, "page", "알림 권한 상태 다시 확인", cx)
-    });
+    let reads = harness
+        .app
+        .calls_for_test(TestCall::NotificationAuthorization);
+    refocus(&harness, cx);
     harness
         .until(cx, |window, _| {
-            has_label_text(window, WAITING) && enabled(window, REQUEST)
+            harness
+                .app
+                .calls_for_test(TestCall::NotificationAuthorization)
+                == reads + 1
+                && has_label_text(window, WAITING)
+                && enabled(window, REQUEST)
         })
         .await;
 
@@ -689,10 +830,18 @@ async fn waiting(cx: &mut TestAppContext) -> Harness {
     let harness = notifications(cx, Authorization::NotDetermined, &[], None).await;
     harness.app.script_permission_request_pending_for_test();
     harness
-        .until(cx, |window, _| enabled(window, REQUEST))
+        .until(cx, |window, _| {
+            window.try_find("notifications-enabled").is_some() && enabled(window, "알림 활성화")
+        })
         .await;
-    request(&harness, cx).await;
-    harness.read(cx, |window, _| assert!(has_label_text(window, WAITING)));
+    press_notifications_switch(&harness, cx);
+    harness
+        .until(cx, |window, _| {
+            harness.app.calls_for_test(TestCall::NotificationRequest) == 1
+                && has_label_text(window, WAITING)
+                && enabled(window, "알림 활성화")
+        })
+        .await;
     harness
 }
 
@@ -709,6 +858,7 @@ async fn a_denied_read_ends_the_wait(cx: &mut TestAppContext) {
         .await;
     harness.read(cx, |window, _| {
         assert!(!has_label_text(window, WAITING));
+        assert!(!shown(window, REQUEST));
     });
     harness.finish(cx).await;
 }
@@ -728,6 +878,7 @@ async fn a_failed_request_ends_the_wait(cx: &mut TestAppContext) {
     harness.read(cx, |window, _| {
         assert!(!has_label_text(window, WAITING));
         assert!(has_label_text(window, "이 환경에서 사용할 수 없음"));
+        assert!(!shown(window, REQUEST));
     });
     harness.finish(cx).await;
 }
@@ -744,12 +895,15 @@ async fn activation_during_a_request_reads_nothing(cx: &mut TestAppContext) {
     // The test platform delivers activation later, so the pane is told
     // directly, in the same update as the press.
     harness.read(cx, |window, cx| {
-        click_in(window, "page", REQUEST, cx);
+        let target = window.find("notifications-enabled");
+        click_on(window, &target, cx);
         pane.update(cx, |pane, cx| pane.window_activated(cx));
     });
     harness
         .until(cx, |window, _| {
-            has_label_text(window, "허용됨") && enabled(window, REQUEST)
+            harness.app.calls_for_test(TestCall::NotificationRequest) == 1
+                && has_label_text(window, "허용됨")
+                && enabled(window, "알림 활성화")
         })
         .await;
     assert_eq!(harness.app.calls_for_test(TestCall::NotificationRequest), 1);
@@ -784,9 +938,12 @@ async fn an_activation_read_overtaken_by_a_request_is_dropped(cx: &mut TestAppCo
     let pane = notifications_pane(&harness, cx);
     // A read starts, then the request answers before the read does.
     let read = cx.update(|cx| pane.update(cx, |pane, _| pane.start_activation_read_for_test()));
-    request(&harness, cx).await;
+    press_notifications_switch(&harness, cx);
     harness
-        .until(cx, |window, _| has_label_text(window, "허용됨"))
+        .until(cx, |window, _| {
+            harness.app.calls_for_test(TestCall::NotificationRequest) == 1
+                && has_label_text(window, "허용됨")
+        })
         .await;
     cx.update(|cx| {
         pane.update(cx, |pane, cx| {
@@ -859,6 +1016,75 @@ pub(super) fn seed_history(store: &Store, board: &str) -> Result<(), String> {
     store
         .proactive_mark_delivered(event.id, event.attempt_count)
         .map(drop)
+}
+
+/// A delivered notification for the first notice and a suppressed one for
+/// the second, so 알림 기록 has both kinds of row.
+fn seed_suppressed_history(store: &Store, board: &str) -> Result<(), String> {
+    seed_history(store, board)?;
+    let id = store
+        .document_id(board, "ui-test-1")?
+        .ok_or("the second seeded notice")?;
+    let revision = store.document(id, None)?.revision_id;
+    let ProactiveClaim::Claimed { event_id, .. } =
+        store.proactive_claim_event(&ProactiveEventKey {
+            document_id: id,
+            revision_id: revision,
+            event_type: ProactiveEventKind::New,
+        })?
+    else {
+        return Err("a new notification event".into());
+    };
+    let event = store.proactive_claim_due_event(event_id)?;
+    store
+        .proactive_suppress_event(
+            event.id,
+            Some(event.attempt_count),
+            Some("관심 주제 '장학금' 일치, 최근 공지"),
+        )
+        .map(drop)
+}
+
+#[gpui_kit::test]
+async fn suppressed_history_rows_wait_behind_the_disclosure(cx: &mut TestAppContext) {
+    const SENT: &str = "알림 받은 공지";
+    const SUPPRESSED: &str = "알리지 않은 공지";
+    let harness = notifications(
+        cx,
+        Authorization::Unavailable,
+        &[SENT, SUPPRESSED],
+        Some(&seed_suppressed_history),
+    )
+    .await;
+    let sent_open = format!("{SENT} 공지 열기");
+    let suppressed_open = format!("{SUPPRESSED} 공지 열기");
+    harness
+        .until(cx, |window, _| shown(window, &sent_open))
+        .await;
+    harness.read(cx, |window, _| {
+        assert!(!shown(window, &suppressed_open));
+        assert!(shown(window, "알리지 않은 공지도 보기"));
+        assert!(!window.find_all_by_role(Role::Label).iter().any(|node| node
+            .value()
+            .is_some_and(|value| value.contains("알리지 않음 · 알림 기준보다 낮음"))));
+    });
+    harness.settle_motion(cx);
+    harness.read(cx, |window, cx| {
+        click_in(window, "page", "알리지 않은 공지도 보기", cx);
+    });
+    harness
+        .until(cx, |window, _| shown(window, &suppressed_open))
+        .await;
+    harness.read(cx, |window, _| {
+        assert!(shown(window, &sent_open));
+        assert!(window
+            .find_all_by_role(Role::Label)
+            .iter()
+            .any(|node| node.value().is_some_and(|value| {
+                value.starts_with("새 공지 · 알리지 않음 · 알림 기준보다 낮음 · ")
+            })));
+    });
+    harness.finish(cx).await;
 }
 
 /// The lifecycle switch (창을 닫아도 계속 실행)
@@ -1003,6 +1229,45 @@ async fn the_auto_classification_hint_is_named_after_its_row(cx: &mut TestAppCon
         assert!(!shown(window, "자동 분류 설명"));
         assert_eq!(window.find_by_label(auto).role(), Some(Role::Switch));
         assert!(has_label_text(window, auto));
+    });
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
+async fn the_ai_pane_uses_one_model_row_and_keeps_provenance_in_its_hint(cx: &mut TestAppContext) {
+    let harness = ai_settings(cx).await;
+    harness.read(cx, |window, _| {
+        assert!(has_label_text(window, "분류 모델"));
+        assert!(shown(window, "분류 모델 설명"));
+        assert!(shown(window, "공지 분류 설명"));
+        // The state line carries the download size; the model's name is in
+        // the ⓘ instead of the row title.
+        assert!(window
+            .find_all_by_role(Role::Label)
+            .iter()
+            .any(|node| node
+                .value()
+                .is_some_and(|value| value.starts_with("설치하지 않음 · 내려받기 "))));
+        assert!(!has_label_text(window, "Qwen3-Embedding 0.6B"));
+        assert!(!has_label_text(
+            window,
+            "AI 요약과 원격 AI는 더 이상 제공하지 않습니다. 원격 분류를 쓰던 경우 분류 모델을 설치하세요."
+        ));
+        assert!(!has_label_text(window, "이 기기"));
+    });
+    harness.settle_motion(cx);
+    harness.read(cx, |window, cx| {
+        click_in(window, "page", "분류 모델 설명", cx);
+    });
+    harness
+        .until(cx, |window, _| window.try_find("hint-text").is_some())
+        .await;
+    harness.read(cx, |window, _| {
+        let note = window.find("hint-text");
+        let text = note.label().unwrap_or_default();
+        assert!(text.contains("Qwen/Qwen3-Embedding-0.6B-GGUF"), "{text}");
+        assert!(text.contains("Apache-2.0"), "{text}");
+        assert!(text.contains("메모리 약"), "{text}");
     });
     harness.finish(cx).await;
 }

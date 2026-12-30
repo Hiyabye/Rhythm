@@ -523,6 +523,10 @@ async fn interests_list_the_profile_and_terms() {
         .contains(&json!("scholarship")));
     assert_eq!(items[0]["polarity"], "positive");
     assert!(interests["profile"].is_object());
+    // The retired university field keeps its schema-1 key, always empty.
+    assert_eq!(interests["profile"]["university"], json!(""));
+    assert!(interests["profile"]["department"].is_string());
+    assert!(interests["profile"]["study_level"].is_string());
     let today = fixture.data(Command::Today).await;
     assert_eq!(today["recommendations"]["items"], json!([]));
 }

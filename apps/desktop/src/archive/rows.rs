@@ -2,10 +2,7 @@
 //! dates and badges, its preview link and its own actions.
 
 use super::{
-    format::{
-        collapse_whitespace, deadline_closed, deadline_label, fold_rows, highlight_ranges,
-        read_state,
-    },
+    format::{collapse_whitespace, deadline_of, fold_rows, highlight_ranges, read_state},
     ArchiveList, ListEvent,
 };
 use crate::theme::text::Tabular as _;
@@ -28,7 +25,7 @@ use gpui_kit::{
     prelude::FluentBuilder as _,
     *,
 };
-use jiff::{civil::Date, ToSpan as _};
+use jiff::Timestamp;
 use rhythm_core::archive::model::DocumentItem;
 use std::collections::HashMap;
 
@@ -52,7 +49,7 @@ impl ArchiveList {
             .collect();
         // Read when the list renders, so a page left open past midnight
         // relabels on its next refresh.
-        let today = crate::clock::local_now().date();
+        let now = crate::clock::utc_now();
         fold_rows(&ids, &duplicates, &self.expanded)
             .into_iter()
             .filter_map(|row| {
@@ -68,7 +65,7 @@ impl ArchiveList {
                 Some(
                     a11y::reveal(
                         ("notice-unit", row.id as u64),
-                        self.row(item, &folded, row.member, today, window, cx),
+                        self.row(item, &folded, row.member, now, window, cx),
                     )
                     .flip(("notice-flip", row.id as u64))
                     .into_any_element(),
@@ -82,7 +79,7 @@ impl ArchiveList {
         item: &DocumentItem,
         folded: &[&DocumentItem],
         member: bool,
-        today: Date,
+        now: Timestamp,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
@@ -133,7 +130,7 @@ impl ArchiveList {
                     ),
                 )
             })
-            .child(self.row_body(item, hidden_unread, member, today, cx))
+            .child(self.row_body(item, hidden_unread, member, now, cx))
             .child(self.row_actions(item, &group, focused, cx))
             .when(!folded.is_empty(), |this| {
                 let label = if expanded {
@@ -175,7 +172,7 @@ impl ArchiveList {
         item: &DocumentItem,
         hidden_unread: usize,
         member: bool,
-        today: Date,
+        now: Timestamp,
         cx: &mut Context<Self>,
     ) -> a11y::Node {
         let palette = theme::palette(cx);
@@ -193,11 +190,8 @@ impl ArchiveList {
             .result
             .deadlines
             .iter()
-            .find(|deadline| deadline.document_id == id);
-        let soon = today
-            .checked_add(3.days())
-            .map(|day| day.to_string())
-            .unwrap_or_default();
+            .find(|deadline| deadline.document_id == id)
+            .map(|deadline| deadline_of(deadline, now, self.clock));
         let left = match (self.selecting, member) {
             (true, _) => px(12.),
             (false, true) => px(40.),
@@ -252,7 +246,7 @@ impl ArchiveList {
         // remaining lines form its description.
         let mut about = vec![item.source_name.clone(), published.clone()];
         about.extend(item.category.clone());
-        about.extend(deadline.map(|deadline| deadline_label(deadline, today, self.clock)));
+        about.extend(deadline.as_ref().map(|deadline| deadline.text.clone()));
         about.extend(label.clone());
         about.extend(meaning_only.map(str::to_owned));
         about.extend(copies.clone());
@@ -318,21 +312,22 @@ impl ArchiveList {
                         |this, category| this.child(category),
                     )
                     .when_some(deadline, |this, deadline| {
-                        let label = deadline_label(deadline, today, self.clock);
-                        let closed = deadline_closed(deadline, today);
-                        let near = !closed && deadline.day <= soon;
                         // Not tabular: Interlude's `tnum` widens the hyphen of `D-9` (#642).
                         this.child(
                             div()
-                                .font_weight(crate::fonts::weight(if closed { 400 } else { 600 }))
-                                .text_color(if closed {
+                                .font_weight(crate::fonts::weight(if deadline.closed {
+                                    400
+                                } else {
+                                    600
+                                }))
+                                .text_color(if deadline.closed {
                                     palette.muted
-                                } else if near {
+                                } else if deadline.urgent {
                                     palette.danger
                                 } else {
                                     palette.text_2
                                 })
-                                .child(label),
+                                .child(deadline.text),
                         )
                     }),
             )

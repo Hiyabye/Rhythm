@@ -8,8 +8,8 @@ use super::{
         NOT_RECEIVED, SKIPPED_NOTE, UNSUPPORTED_NOTE,
     },
     tree::{
-        chips, collected, holds_match, is_open, matched, matching, nodes, normalize, open_matches,
-        own, subscribed, ungrouped, Chip, ChipKind, GroupNode,
+        chips, collected, holds_match, is_open, layout, matched, matching, nodes, normalize,
+        open_matches, own, subscribed, ungrouped, Chip, ChipKind, GroupNode, Line,
     },
     BoardsEvent, SourcesPane,
 };
@@ -470,6 +470,7 @@ impl SourcesPane {
                 let button =
                     div()
                         .id(SharedString::from(format!("chip-g-{}", node.group.id)))
+                        .test_support()
                         .tab_index(0)
                         .role(Role::Button)
                         .aria_expanded(expanded)
@@ -631,6 +632,83 @@ impl SourcesPane {
         }
     }
 
+    /// Draws a group card's picker lines: chips in the card's flow, and an
+    /// open category's children on their own indented line under it, with
+    /// the opened category's name and a hairline before the next sibling
+    /// category (#742 SET-15).
+    fn chip_lines(
+        &self,
+        lines: Vec<Line>,
+        card: &str,
+        catalog: &Arc<[SourceInfo]>,
+        look: Look,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        lines
+            .into_iter()
+            .map(|line| match line {
+                Line::Chip(chip) => {
+                    let key = chip.key();
+                    let element = self.chip(&chip, catalog, look, cx);
+                    let item = div()
+                        .id(SharedString::from(format!("chip-item-{key}")))
+                        .role(Role::ListItem)
+                        .flex()
+                        .items_center()
+                        .child(a11y::reveal("chip-unit", element));
+                    let item = if self.entering.animates(card, &key) {
+                        // `pop`: GPUI has no element scale, so it only
+                        // fades.
+                        item.enter(
+                            SharedString::from(format!("chip-pop-{key}")),
+                            Enter::fade(motion::POP),
+                        )
+                        .into_any_element()
+                    } else {
+                        item.into_any_element()
+                    };
+                    item.flip(SharedString::from(format!("chip-flip-{key}")))
+                        .into_any_element()
+                }
+                Line::Children { category, items } => {
+                    let children = self.chip_lines(items, card, catalog, look, cx);
+                    let label_id = SharedString::from(format!("chip-path-{card}-{category}"));
+                    let row_id = SharedString::from(format!("chip-row-{card}-{category}"));
+                    div()
+                        .id(SharedString::from(format!(
+                            "chip-children-{card}-{category}"
+                        )))
+                        .role(Role::ListItem)
+                        .w_full()
+                        .pl(px(16.))
+                        .pb(px(10.))
+                        .border_b_1()
+                        .border_color(look.palette.line)
+                        .v_flex()
+                        .gap(px(8.))
+                        .child(
+                            a11y::label(label_id, category.clone())
+                                .text_size(px(11.5))
+                                .font_weight(fonts::weight(550))
+                                .line_height(relative(1.4))
+                                .text_color(look.palette.secondary),
+                        )
+                        .child(
+                            div()
+                                .id(row_id)
+                                .role(Role::List)
+                                .aria_label(category)
+                                .h_flex()
+                                .flex_wrap()
+                                .gap(px(8.))
+                                .children(children),
+                        )
+                        .into_any_element()
+                }
+            })
+            .collect()
+    }
+
     /// A top-level group's card (`.board-group`): its head with the count
     /// and switch, then, while it is on, its chips.
     fn group_card(
@@ -646,32 +724,8 @@ impl SourcesPane {
         let id = node.group.id.clone();
         let enabled = node.group.enabled;
         let items: Vec<AnyElement> = if enabled {
-            chips(node, &self.shown_open, matches, 1)
-                .iter()
-                .map(|chip| {
-                    let key = chip.key();
-                    let element = self.chip(chip, catalog, look, cx);
-                    let item = div()
-                        .id(SharedString::from(format!("chip-item-{key}")))
-                        .role(Role::ListItem)
-                        .flex()
-                        .items_center()
-                        .child(a11y::reveal("chip-unit", element));
-                    let item = if self.entering.animates(&node.group.id, &key) {
-                        // `pop`: GPUI has no element scale, so it only
-                        // fades.
-                        item.enter(
-                            SharedString::from(format!("chip-pop-{key}")),
-                            Enter::fade(motion::POP),
-                        )
-                        .into_any_element()
-                    } else {
-                        item.into_any_element()
-                    };
-                    item.flip(SharedString::from(format!("chip-flip-{key}")))
-                        .into_any_element()
-                })
-                .collect()
+            let flat = chips(node, &self.shown_open, matches, 1);
+            self.chip_lines(layout(&flat), &node.group.id, catalog, look, cx)
         } else {
             Vec::new()
         };

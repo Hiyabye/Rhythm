@@ -1,8 +1,9 @@
 // Not `super::*`, which brings GPUI's `test` attribute.
 use super::model::{
-    availability_detail, confirm_failed, delivers, history_label, local_timestamp_in, login_detail,
-    merged, notifications_locked, row_activation, status, status_detail, status_label, tray_name,
-    Sender, Status, INTERVALS, SENSITIVITIES, SYNC_HINT,
+    availability_detail, confirm_failed, delivers, history_label, is_suppressed,
+    local_timestamp_in, login_detail, merged, notifications_locked, requests_on_enable,
+    row_activation, status, status_detail, status_label, tray_name, Sender, Status, INTERVALS,
+    SENSITIVITIES, SYNC_HINT,
 };
 use crate::clock::ClockFormat;
 use jiff::tz::{Offset, TimeZone};
@@ -50,11 +51,11 @@ fn authorization_maps_to_its_states_and_labels() {
 fn each_state_says_what_to_do() {
     assert_eq!(
         status_detail(Status::Denied, false),
-        Some("시스템 설정의 알림에서 Rhythm을 허용한 뒤 다시 확인을 눌러 주세요.")
+        Some("시스템 설정의 알림에서 Rhythm을 허용한 뒤 이 창으로 돌아와 주세요.")
     );
     assert_eq!(
         status_detail(Status::Denied, true),
-        Some("Windows 설정 → 시스템 → 알림에서 Rhythm을 허용한 뒤 다시 확인을 눌러 주세요.")
+        Some("Windows 설정 → 시스템 → 알림에서 Rhythm을 허용한 뒤 이 창으로 돌아와 주세요.")
     );
     assert_eq!(
         status_detail(Status::Unavailable, false),
@@ -153,6 +154,29 @@ fn off_macos_notifications_turn_on_only_when_available_and_authorized() {
 }
 
 #[test]
+fn turning_notifications_on_asks_only_on_macos_while_undecided() {
+    assert!(requests_on_enable(
+        Sender::MacOs,
+        true,
+        Status::NotDetermined
+    ));
+    for (sender, enabled, status) in [
+        (Sender::MacOs, false, Status::NotDetermined),
+        (Sender::MacOs, true, Status::Granted),
+        (Sender::MacOs, true, Status::Denied),
+        (Sender::MacOs, true, Status::Waiting),
+        (Sender::MacOs, true, Status::Unavailable),
+        (Sender::Windows, true, Status::NotDetermined),
+        (Sender::Linux, true, Status::NotDetermined),
+    ] {
+        assert!(
+            !requests_on_enable(sender, enabled, status),
+            "{sender:?} {enabled} {status:?}"
+        );
+    }
+}
+
+#[test]
 fn a_failed_confirmation_says_nothing_was_cleared() {
     assert_eq!(
         confirm_failed("channel closed"),
@@ -190,10 +214,10 @@ fn history_rows_name_the_event_and_its_state() {
     let states = [
         (Pending, "대기 중"),
         (Claimed, "처리 중"),
-        (Attempted, "보냄 · 표시 여부 모름"),
+        (Attempted, "보냄"),
         (Deferred, "나중에 보냄"),
         (Delivered, "알림을 열었음"),
-        (Suppressed, "조건에 맞지 않음"),
+        (Suppressed, "알리지 않음 · 알림 기준보다 낮음"),
         (Failed, "실패"),
     ];
     for (state, label) in states {
@@ -206,6 +230,8 @@ fn history_rows_name_the_event_and_its_state() {
         history_label(&item(ProactiveEventKind::Revision, Delivered)),
         "수정된 공지 · 알림을 열었음"
     );
+    assert!(is_suppressed(&item(ProactiveEventKind::New, Suppressed)));
+    assert!(!is_suppressed(&item(ProactiveEventKind::New, Delivered)));
 }
 
 #[test]

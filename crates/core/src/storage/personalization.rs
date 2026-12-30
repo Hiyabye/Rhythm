@@ -31,7 +31,6 @@ const MAX_NOTIFICATION_SCORE_DOCUMENTS: usize = 256;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct PersonalizationProfile {
-    pub university: String,
     pub department: String,
     pub study_level: String,
 }
@@ -183,17 +182,16 @@ impl Store {
         let (profile, learning_enabled) = self
             .connection
             .query_row(
-                "SELECT university,department,study_level,learning_enabled
+                "SELECT department,study_level,learning_enabled
                  FROM personalization_profile WHERE id=1",
                 [],
                 |row| {
                     Ok((
                         PersonalizationProfile {
-                            university: row.get(0)?,
-                            department: row.get(1)?,
-                            study_level: row.get(2)?,
+                            department: row.get(0)?,
+                            study_level: row.get(1)?,
                         },
-                        row.get::<_, bool>(3)?,
+                        row.get::<_, bool>(2)?,
                     ))
                 },
             )
@@ -242,8 +240,8 @@ impl Store {
         };
         self.connection
             .execute(
-                "UPDATE personalization_profile SET university=?1,department=?2,study_level=?3 WHERE id=1",
-                params![clean(&profile.university)?, clean(&profile.department)?, clean(&profile.study_level)?],
+                "UPDATE personalization_profile SET university='',department=?1,study_level=?2 WHERE id=1",
+                params![clean(&profile.department)?, clean(&profile.study_level)?],
             )
             .map_err(|e| e.to_string())?;
         self.personalization_snapshot()

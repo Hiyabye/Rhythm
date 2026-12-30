@@ -1,23 +1,18 @@
 //! AI's texts and the decisions it shows without drawing: model states and
-//! lines, removal wording, the device and folder lines.
+//! lines, removal wording and the folder line.
 
-use crate::{archive::count, reader::archive_size};
+use crate::reader::archive_size;
 use rhythm_core::{
-    intelligence::{
-        classification,
-        models::{CatalogEntry, Hardware},
-    },
+    intelligence::{classification, models::CatalogEntry},
     storage::intelligence::AiModel,
 };
 use std::time::Duration;
 
 pub(super) const LOADING: &str = "모델 정보를 불러오는 중입니다…";
 pub(super) const NO_MODEL: &str = "분류 모델을 제공하지 않는 빌드입니다.";
-pub(super) const CLASSIFICATION_HINT: &str = "사이버캠퍼스 공지처럼 서버가 분류하지 않는 공지를 11개 분류로 나누고, 뜻으로 찾는 검색에 씁니다. 학교 게시판 공지는 서버가 미리 분류하므로 모델이 없어도 됩니다.";
+pub(super) const CLASSIFICATION_HINT: &str = "학교 게시판 공지는 모델 없이도 분류됩니다. 모델을 설치하면 사이버캠퍼스 공지도 분류하고, 검색에서 뜻이 비슷한 공지도 찾습니다.";
 pub(super) const AUTO_HINT: &str = "1분 넘게 할 일이 없으면 모델이 메모리에서 내려갑니다.";
 pub(super) const FOLDER_HINT: &str = "새로 설치하는 모델에만 적용됩니다. 이미 설치한 모델은 옮기지 않고, 중단한 내려받기는 원래 폴더에서 이어받습니다.";
-pub(super) const REMOTE_FOOTNOTE: &str =
-    "AI 요약과 원격 AI는 더 이상 제공하지 않습니다. 원격 분류를 쓰던 경우 분류 모델을 설치하세요.";
 pub(super) const RETIRED_DETAIL: &str = "더 이상 쓰지 않는 모델입니다. 공간을 비우려면 삭제하세요.";
 pub(super) const KEEP_FILES_NOTE: &str =
     "폴더에 접근할 수 없으면 파일은 두고 목록에서만 제거하세요.";
@@ -84,13 +79,13 @@ pub(super) fn retired_models(models: &[AiModel]) -> Vec<&AiModel> {
         .collect()
 }
 
-/// The model row's state line, with this run's count once there is one.
+/// The model row's state line.
 pub(super) fn status_detail(
     model: Option<&AiModel>,
     classification_enabled: bool,
     classification: &classification::Status,
 ) -> String {
-    let state = match model {
+    match model {
         Some(model) if model.status == "installed" => {
             if classification_enabled {
                 classification_label(classification.state)
@@ -100,15 +95,8 @@ pub(super) fn status_detail(
         }
         Some(model) => model_status(&model.status),
         None => "설치하지 않음",
-    };
-    if classification.processed > 0 {
-        format!(
-            "{state} · 이번 실행에서 {}개",
-            count(classification.processed)
-        )
-    } else {
-        state.to_owned()
     }
+    .to_owned()
 }
 
 /// What the model row shows under its state line.
@@ -157,6 +145,31 @@ pub(super) fn offer_line(entry: &CatalogEntry) -> String {
         archive_size(Some(entry.bytes)),
         archive_size(Some(entry.memory_bytes))
     )
+}
+
+/// The download size shown beside the not-installed state.
+pub(super) fn download_size_line(entry: &CatalogEntry) -> String {
+    format!("내려받기 {}", archive_size(Some(entry.bytes)))
+}
+
+/// A model row's ⓘ: the model's name, where it comes from, its license and
+/// its size or download and memory needs.
+pub(super) fn model_hint(model: Option<&AiModel>, entry: Option<&CatalogEntry>) -> String {
+    let name = model
+        .map(|model| model.name.clone())
+        .or_else(|| entry.map(|entry| entry.name.clone()))
+        .unwrap_or_default();
+    let mut parts = vec![name];
+    match (model, entry) {
+        (Some(model), entry) => parts.push(installed_line(model, entry)),
+        (None, Some(entry)) => {
+            parts.push(entry.repository.clone());
+            parts.push(entry.license.clone());
+            parts.push(offer_line(entry));
+        }
+        (None, None) => {}
+    }
+    parts.join(" · ")
 }
 
 pub(super) fn download_line(model: &AiModel) -> String {
@@ -237,21 +250,6 @@ pub(super) fn classification_saved(enabled: bool) -> &'static str {
     } else {
         "새 공지 자동 분류를 껐습니다. 기존 분류는 남습니다."
     }
-}
-
-/// The 이 기기 line; core reports an unread size as 0.
-pub(super) fn device_line(hardware: &Hardware) -> String {
-    let size = |bytes: u64| match bytes {
-        0 => "확인하지 못함".to_owned(),
-        bytes => archive_size(Some(bytes)),
-    };
-    format!(
-        "{} · {} · 물리 메모리 {} · 현재 남은 저장 공간 {}",
-        hardware.os,
-        hardware.arch,
-        size(hardware.ram_bytes),
-        size(hardware.disk_available_bytes)
-    )
 }
 
 pub(super) fn folder_label(custom: bool) -> &'static str {

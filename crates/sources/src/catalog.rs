@@ -156,6 +156,32 @@ pub fn groups() -> Vec<SourceGroup> {
     .collect()
 }
 
+/// The 학과 choices for the personalization profile: every unit below the
+/// 단과대학 and 대학원 category groups (colleges, departments and graduate
+/// schools), in catalog order. The category headings themselves, the
+/// university root, administrative offices and research institutes are not
+/// departments.
+pub fn profile_departments() -> Vec<String> {
+    let groups = groups();
+    groups
+        .iter()
+        .filter(|group| {
+            let mut parent = group.parent.as_deref();
+            while let Some(id) = parent {
+                if matches!(id, "sogang-colleges" | "sogang-grad") {
+                    return true;
+                }
+                parent = groups
+                    .iter()
+                    .find(|candidate| candidate.id == id)
+                    .and_then(|candidate| candidate.parent.as_deref());
+            }
+            false
+        })
+        .map(|group| group.name.clone())
+        .collect()
+}
+
 /// Stable identities follow the owner's public reference catalog. Catalog presence is
 /// not support: each enabled family needs full article and local-resource verification.
 pub fn definitions() -> Vec<SourceDefinition> {
@@ -376,4 +402,41 @@ pub fn definitions() -> Vec<SourceDefinition> {
         group: None,
     });
     sources
+}
+
+#[cfg(test)]
+mod tests {
+    use super::profile_departments;
+
+    #[test]
+    fn profile_departments_are_colleges_and_graduate_schools_in_catalog_order() {
+        let departments = profile_departments();
+        assert_eq!(departments[0], "인문대학");
+        assert_eq!(departments[1], "국어국문학과");
+        assert!(departments.contains(&"전자공학과".to_owned()));
+        assert!(departments.contains(&"소프트웨어융합대학".to_owned()));
+        assert!(departments.contains(&"일반대학원".to_owned()));
+        // Headings, the university, offices and research institutes are not
+        // departments.
+        for not_a_department in [
+            "서강대학교",
+            "단과대학",
+            "대학원",
+            "행정·지원",
+            "연구소",
+            "교목처",
+            "경영연구소",
+        ] {
+            assert!(
+                !departments.contains(&not_a_department.to_owned()),
+                "{not_a_department}"
+            );
+        }
+        let unique: std::collections::HashSet<&String> = departments.iter().collect();
+        assert_eq!(
+            unique.len(),
+            departments.len(),
+            "department names are unique"
+        );
+    }
 }

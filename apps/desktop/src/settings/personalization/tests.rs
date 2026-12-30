@@ -1,10 +1,11 @@
 // Not `super::*`, which brings GPUI's `test` attribute.
 use super::model::{
     aliases_invalid, chip_name, clears_quick_add, closes_editor, confirm_failed, delete_warning,
-    parse_aliases, same_profile, within, DIRECTIONS, POLARITIES, PRIORITIES, PROFILE_FIELDS,
-    RESET_DETAIL, RESET_QUESTION,
+    department_choices, parse_aliases, study_level_choices, within, DIRECTIONS, NONE_CHOICE,
+    POLARITIES, PRIORITIES, RESET_DETAIL, RESET_QUESTION, STUDY_LEVELS,
 };
-use super::{PersonalInterest, PersonalizationProfile};
+use super::PersonalInterest;
+use crate::settings::widgets::Choice;
 
 fn interest(name: &str, origin: &str) -> PersonalInterest {
     PersonalInterest {
@@ -46,8 +47,6 @@ fn field_limits_count_utf16_units_as_maxlength_does() {
     assert!(!within(&"가".repeat(81), 80));
     // An emoji is two units.
     assert!(!within(&"😀".repeat(41), 80));
-    let limits: Vec<_> = PROFILE_FIELDS.iter().map(|field| field.2).collect();
-    assert_eq!(limits, [100, 100, 60]);
 }
 
 #[test]
@@ -107,18 +106,78 @@ fn only_an_untouched_editor_closes_after_its_save() {
     assert!(!closes_editor(4, 5));
 }
 
+fn titles(choices: &[Choice<String>]) -> Vec<(String, String)> {
+    use gpui_kit::component::searchable_list::SearchableListItem as _;
+    choices
+        .iter()
+        .map(|choice| (choice.value().to_string(), choice.title().to_string()))
+        .collect()
+}
+
 #[test]
-fn the_profile_refills_only_when_unchanged_since_the_save() {
-    let profile = |level: &str| PersonalizationProfile {
-        university: "서강대학교".into(),
-        department: "컴퓨터공학과".into(),
-        study_level: level.into(),
-    };
-    assert!(same_profile(&profile("학부 3학년"), &profile("학부 3학년")));
-    assert!(!same_profile(
-        &profile("학부 3학년"),
-        &profile("학부 4학년")
-    ));
+fn the_department_picker_offers_the_catalog_and_keeps_a_stored_custom_value() {
+    let choices = titles(&department_choices(""));
+    assert_eq!(
+        choices[0],
+        ("".to_owned(), NONE_CHOICE.to_owned()),
+        "선택 안 함 comes first"
+    );
+    assert!(choices
+        .iter()
+        .any(|(value, title)| value == "전자공학과" && title == "전자공학과"));
+    assert!(!choices.iter().any(|(value, _)| value == "대학교"));
+    // A stored free-text value that matches no choice is shown as its own.
+    let custom = titles(&department_choices("컴퓨터공학과"));
+    assert_eq!(
+        custom
+            .last()
+            .map(|(value, title)| (value.as_str(), title.as_str())),
+        Some(("컴퓨터공학과", "컴퓨터공학과"))
+    );
+    // A value that matches a choice is offered once.
+    let matching = titles(&department_choices("전자공학과"));
+    assert_eq!(
+        matching
+            .iter()
+            .filter(|(value, _)| value == "전자공학과")
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn the_study_level_picker_offers_the_years_graduate_school_and_none() {
+    let choices = titles(&study_level_choices(""));
+    assert_eq!(
+        choices,
+        [
+            ("학부 1학년".to_owned(), "학부 1학년".to_owned()),
+            ("학부 2학년".to_owned(), "학부 2학년".to_owned()),
+            ("학부 3학년".to_owned(), "학부 3학년".to_owned()),
+            ("학부 4학년".to_owned(), "학부 4학년".to_owned()),
+            ("대학원".to_owned(), "대학원".to_owned()),
+            ("".to_owned(), NONE_CHOICE.to_owned()),
+        ]
+    );
+    assert_eq!(
+        STUDY_LEVELS,
+        [
+            "학부 1학년",
+            "학부 2학년",
+            "학부 3학년",
+            "학부 4학년",
+            "대학원"
+        ]
+    );
+    let custom = titles(&study_level_choices("학부 5학년"));
+    assert_eq!(
+        custom[custom.len() - 2],
+        ("학부 5학년".to_owned(), "학부 5학년".to_owned())
+    );
+    assert_eq!(
+        custom.last(),
+        Some(&("".to_owned(), NONE_CHOICE.to_owned()))
+    );
 }
 
 #[test]

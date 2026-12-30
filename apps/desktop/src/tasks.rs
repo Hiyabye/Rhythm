@@ -6,7 +6,7 @@ use crate::{
     a11y,
     backend::Backend,
     calendar::{format::task_todo, TodoPrefill},
-    clock::{self, wall_time, ClockFormat, KST},
+    clock::{self, wall_time, ClockFormat},
     fonts,
     icon::{icon, Name},
     motion::{self, Enter, EnterExt as _, HoverOpacityExt as _},
@@ -28,7 +28,7 @@ use gpui_kit::{
     prelude::FluentBuilder as _,
     *,
 };
-use jiff::{SignedDuration, Timestamp};
+use jiff::Timestamp;
 use rhythm_core::{
     archive::{
         catalog::CYBERCAMPUS_SOURCE_ID,
@@ -42,7 +42,6 @@ use std::{sync::Arc, time::Duration};
 pub(crate) const HINT: &str = "제출은 사이버캠퍼스에서 해 주세요.";
 const OPEN: &str = "남은 과제";
 const HISTORY: &str = "지난 과제";
-const DAY: SignedDuration = SignedDuration::from_hours(24);
 /// How often the page reads the job it started.
 const POLL: Duration = Duration::from_secs(1);
 /// How long a finished 지금 받기's success stays under the toolbar.
@@ -348,16 +347,8 @@ impl TasksPage {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> a11y::Reveal {
-        let left = task
-            .due_at
-            .as_deref()
-            .and_then(|due| time_left(due, self.now));
-        let remaining_color = if urgent(open, left) {
-            palette.danger
-        } else {
-            palette.text
-        };
         let meta = Meta::of(task, open, self.now, self.clock);
+        let deadline_color = deadline_color(open, &meta.deadline, palette);
         let id = SharedString::from(format!(
             "{}-{}-{}",
             task.course_key, task.category, task.item_id
@@ -478,19 +469,7 @@ impl TasksPage {
                                 .child(task.label.clone()),
                         )
                     })
-                    .child(div().flex_1().min_w_0().child(task.title.clone()))
-                    // The time left sits at the title's baseline, at the
-                    // row's trailing edge.
-                    .when_some(meta.left.clone(), |title, left| {
-                        title.child(
-                            div()
-                                .flex_shrink_0()
-                                .text_size(px(12.))
-                                .text_color(remaining_color)
-                                .font_weight(fonts::weight(650))
-                                .child(left),
-                        )
-                    }),
+                    .child(div().flex_1().min_w_0().child(task.title.clone())),
             )
             .child(
                 div()
@@ -552,7 +531,16 @@ impl TasksPage {
                             .when_some(meta.week.clone(), |line, week| {
                                 line.child(div().tabular().child(week))
                             })
-                            .child(div().tabular().child(meta.due.clone()))
+                            .child(
+                                div()
+                                    .font_weight(fonts::weight(if meta.deadline.closed {
+                                        400
+                                    } else {
+                                        600
+                                    }))
+                                    .text_color(deadline_color)
+                                    .child(meta.deadline.text.clone()),
+                            )
                             .when_some(meta.late.clone(), |line, late| {
                                 line.child(div().tabular().child(late))
                             })
@@ -842,15 +830,13 @@ pub(crate) fn split(
     (open, rest)
 }
 
-/// A row's meta line, shown as separate items. The deadline and time left
-/// are read with the title as the row's name. The remaining items form its
-/// description.
+/// A row's meta line, shown as separate items. The deadline is read with the
+/// title as the row's name. The remaining items form its description.
 struct Meta {
     course: String,
     week: Option<String>,
-    due: String,
-    /// Only on open rows.
-    left: Option<String>,
+    /// The shared deadline wording (`clock::deadline`) and its urgency.
+    deadline: clock::Deadline,
     late: Option<String>,
     /// Only when it says more than "not submitted" on an open row.
     progress: Option<String>,
@@ -858,21 +844,20 @@ struct Meta {
 
 impl Meta {
     fn of(task: &CybercampusTask, open: bool, now: Timestamp, clock: ClockFormat) -> Self {
-        let due = task.due_at.as_deref();
         Self {
             course: task.course_name.clone(),
             week: task
                 .week
                 .filter(|week| *week != 0)
                 .map(|week| format!("{week}주차")),
-            due: due.map_or_else(
-                || "마감 정보 없음".to_owned(),
-                |due| format!("마감 {}", when(due, clock)),
+            deadline: task.due_at.as_deref().map_or_else(
+                || clock::Deadline {
+                    text: "마감 정보 없음".to_owned(),
+                    closed: false,
+                    urgent: false,
+                },
+                |due| task_deadline(due, now, clock),
             ),
-            left: due
-                .and_then(|due| time_left(due, now))
-                .filter(|_| open)
-                .map(|left| remaining(left, now)),
             late: task
                 .late_due_at
                 .as_deref()
@@ -889,10 +874,7 @@ impl Meta {
         } else {
             format!("{} {}", task.label, task.title)
         };
-        name.push_str(&format!(", {}", self.due));
-        if let Some(left) = &self.left {
-            name.push_str(&format!(", {left}"));
-        }
+        name.push_str(&format!(", {}", self.deadline.text));
         name
     }
 
@@ -934,24 +916,27 @@ pub(crate) fn when(value: &str, clock: ClockFormat) -> String {
     }
 }
 
-fn time_left(due: &str, now: Timestamp) -> Option<SignedDuration> {
-    Some(kst_instant(due)? - now)
+fn task_deadline(due: &str, now: Timestamp, clock: ClockFormat) -> clock::Deadline {
+    let Some(day) = due.get(..10).and_then(clock::day) else {
+        return clock::Deadline {
+            text: due.to_owned(),
+            closed: false,
+            urgent: false,
+        };
+    };
+    clock::deadline(day, due.get(11..16), now, clock)
 }
 
-fn remaining(left: SignedDuration, now: Timestamp) -> String {
-    if left < SignedDuration::ZERO {
-        "마감 지남".into()
-    } else if left < DAY {
-        format!("{}시간 남음", left.as_hours())
+/// The shared deadline colour: muted once passed, danger within 24 hours on
+/// an open task, and ordinary meta text otherwise.
+fn deadline_color(open: bool, deadline: &clock::Deadline, palette: &Palette) -> Rgba {
+    if deadline.closed {
+        palette.muted
+    } else if open && deadline.urgent {
+        palette.danger
     } else {
-        let today = KST.to_datetime(now).date();
-        let due = KST.to_datetime(now + left).date();
-        format!("D-{}", (due - today).get_days())
+        palette.secondary
     }
-}
-
-fn urgent(open: bool, left: Option<SignedDuration>) -> bool {
-    open && left.is_some_and(|left| left < DAY)
 }
 
 pub(crate) fn progress(task: &CybercampusTask, clock: ClockFormat) -> String {
@@ -972,8 +957,8 @@ pub(crate) fn progress(task: &CybercampusTask, clock: ClockFormat) -> String {
 #[cfg(test)]
 mod tests {
     use super::{
-        fetched_line, heading, just_unsubmitted, progress, remaining, split, time_left, urgent,
-        when, Meta, HISTORY, OPEN,
+        fetched_line, heading, just_unsubmitted, progress, split, task_deadline, when, Meta,
+        HISTORY, OPEN,
     };
     use crate::clock::ClockFormat::{Twelve, TwentyFour};
     use jiff::{
@@ -1012,10 +997,7 @@ mod tests {
         open.week = Some(13);
         open.pending = true;
         let meta = Meta::of(&open, true, now, Twelve);
-        assert_eq!(
-            meta.name(&open),
-            "과제 보고서 제출, 마감 11월 29일 (일) 오후 8:00, 8시간 남음"
-        );
+        assert_eq!(meta.name(&open), "과제 보고서 제출, 오늘 마감 오후 8:00");
         // An open task's "not submitted" repeats what the list already says.
         assert_eq!(meta.description(), "자료구조 · 13주차");
         let mut done = task("done", None);
@@ -1170,16 +1152,17 @@ mod tests {
         assert_eq!(open.len(), 1);
         assert!(history.is_empty());
         let due = open[0].due_at.as_deref().unwrap();
-        assert_eq!(
-            remaining(time_left(due, last_second).unwrap(), last_second),
-            "0시간 남음"
-        );
+        assert_eq!(task_deadline(due, last_second, Twelve).text, "오늘 마감");
 
         let midnight = utc("2026-11-29T15:00:00Z"); // 00:00:00 KST on 11/30
         let (open, history) = split(&tasks, midnight);
         assert!(open.is_empty());
         assert_eq!(history.len(), 1);
         assert_eq!(history[0].item_id, "date-only");
+        assert_eq!(
+            task_deadline(due, midnight, Twelve).text,
+            "마감 지남 · 11월 29일 (일)"
+        );
     }
 
     #[test]
@@ -1196,24 +1179,39 @@ mod tests {
     }
 
     #[test]
-    fn remaining_time_uses_hours_below_a_day_and_kst_days_above() {
+    fn task_deadlines_use_the_shared_formatter_and_its_24_hour_threshold() {
         let now = utc("2026-11-29T15:00:00Z"); // 11/30 00:00 KST
-        for (due, label, is_urgent) in [
-            ("2026-11-29T23:59", "마감 지남", true),
-            ("2026-11-30T00:00", "0시간 남음", true),
-            ("2026-11-30T23:59", "23시간 남음", true),
-            ("2026-12-01T00:00", "D-1", false),
+        for (due, text, closed, urgent) in [
+            (
+                "2026-11-29T23:59",
+                "마감 지남 · 11월 29일 (일) 오후 11:59",
+                true,
+                false,
+            ),
+            ("2026-11-30T00:00", "오늘 마감 오전 12:00", false, true),
+            ("2026-11-30T23:59", "오늘 마감 오후 11:59", false, true),
+            (
+                "2026-12-01T00:00",
+                "마감 12월 1일 (화) 오전 12:00 · D-1",
+                false,
+                false,
+            ),
         ] {
-            let left = time_left(due, now);
-            assert_eq!(remaining(left.unwrap(), now), label);
-            assert_eq!(urgent(true, left), is_urgent);
-            assert!(!urgent(false, left));
+            let deadline = task_deadline(due, now, Twelve);
+            assert_eq!(deadline.text, text);
+            assert_eq!(deadline.closed, closed);
+            assert_eq!(deadline.urgent, urgent);
         }
-        assert!(!urgent(true, None));
         // The same deadline is D-2 a minute earlier, when KST is still on 11/29.
         let before_midnight = utc("2026-11-29T14:59:00Z");
-        let left = time_left("2026-12-01T00:00", before_midnight).unwrap();
-        assert_eq!(remaining(left, before_midnight), "D-2");
+        assert_eq!(
+            task_deadline("2026-12-01T00:00", before_midnight, Twelve).text,
+            "마감 12월 1일 (화) 오전 12:00 · D-2"
+        );
+        assert_eq!(
+            task_deadline("2026-12-01T00:00", before_midnight, TwentyFour).text,
+            "마감 12월 1일 (화) 00:00 · D-2"
+        );
     }
 
     #[test]

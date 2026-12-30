@@ -3,16 +3,18 @@
 
 use super::{
     model::{
-        aliases_invalid, chip_name, parse_aliases, ALIASES_INVALID, DIRECTIONS, EXPLICIT,
-        INTERESTS_HINT, LEARNED, LEARNING_HINT, LOADING, POLARITIES, PRIORITIES, PROFILE_FIELDS,
-        QUICK_ADD_LABELS, RESETTING,
+        aliases_invalid, chip_name, department_choices, parse_aliases, study_level_choices,
+        ALIASES_INVALID, DIRECTIONS, EXPLICIT, INTERESTS_HINT, LEARNED, LEARNING_HINT, LOADING,
+        POLARITIES, PRIORITIES, QUICK_ADD_LABELS, RESETTING,
     },
     Editor, PersonalizationPane, Write,
 };
 use crate::a11y::RevealExt as _;
 use crate::settings::{
     interest_picker::{self, Picks},
-    widgets::{group_heading_keyed, group_title, segmented, Group, Hint, Row},
+    widgets::{
+        group_heading_keyed, group_title, segmented, sync_select, trailing_select, Group, Hint, Row,
+    },
 };
 use crate::{
     a11y, fonts,
@@ -33,46 +35,42 @@ use gpui_kit::{
 use rhythm_core::storage::personalization::{PersonalInterest, PersonalizationSnapshot};
 
 impl PersonalizationPane {
-    fn profile_group(&self, palette: &Palette, cx: &mut Context<Self>) -> Group {
-        let fields = self.profile.iter().zip(PROFILE_FIELDS).enumerate().map(
-            |(index, (input, (label, _, _)))| {
-                let mut field = div().min_w(px(120.)).child(
-                    Input::new(input)
-                        .small()
-                        .w_full()
-                        .aria_label(label)
-                        .disabled(self.reset_pending),
-                );
-                // `.profile-row input`: flex 1, the study level 1.4.
-                field.style().flex_grow = Some(if index == 2 { 1.4 } else { 1. });
-                field.style().flex_shrink = Some(1.);
-                field.style().flex_basis = Some(px(0.).into());
-                field
-            },
-        );
-        Group::new("personalization-profile").row(
-            div()
-                .h_flex()
-                .flex_wrap()
-                .items_center()
-                .gap(px(10.))
-                .min_h(px(46.))
-                .px(px(14.))
-                .py(px(8.))
-                .text_color(palette.text)
-                .children(fields)
-                .child(
-                    Button::new("profile-save")
-                        .outline()
-                        .small()
-                        .label("저장")
-                        .accessibility_label("프로필 저장")
-                        .disabled(self.busy)
-                        .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                            this.save_profile(window, cx)
-                        })),
-                ),
-        )
+    fn profile_group(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Group {
+        let Some(data) = &self.data else {
+            return Group::new("personalization-profile");
+        };
+        let department = data.profile.department.clone();
+        let study_level = data.profile.study_level.clone();
+        let department_items = department_choices(&department);
+        if self.department_items != department_items {
+            self.department.update(cx, |state, cx| {
+                state.set_items(department_items.clone(), window, cx)
+            });
+            self.department_items = department_items;
+        }
+        let study_level_items = study_level_choices(&study_level);
+        if self.study_level_items != study_level_items {
+            self.study_level.update(cx, |state, cx| {
+                state.set_items(study_level_items.clone(), window, cx)
+            });
+            self.study_level_items = study_level_items;
+        }
+        sync_select(&self.department, &department, self.busy, window, cx);
+        sync_select(&self.study_level, &study_level, self.busy, window, cx);
+        let disabled = self.busy || self.reset_pending;
+        Group::new("personalization-profile")
+            .row(Row::new("학과").control(trailing_select(
+                &self.department,
+                px(240.),
+                "학과",
+                disabled,
+            )))
+            .row(Row::new("학업 단계").control(trailing_select(
+                &self.study_level,
+                px(200.),
+                "학업 단계",
+                disabled,
+            )))
     }
 
     /// One interest chip (`.interest-chip`) and its editor popover.
@@ -335,16 +333,20 @@ impl PersonalizationPane {
         let mut group =
             Group::new("personalization-interests").row(chip_row("추천 관심사", picker, palette));
         for (index, (polarity, row)) in DIRECTIONS.into_iter().enumerate() {
+            let label = if index == 0 { "직접 추가" } else { row };
             let chips: Vec<_> = data
                 .interests
                 .iter()
                 .filter(|interest| interest.origin == EXPLICIT && interest.polarity == polarity)
+                .filter(|interest| {
+                    !(polarity == "positive" && interest_picker::represented(interest))
+                })
                 .map(|interest| self.interest_chip(interest, row, palette, cx))
                 .collect();
-            let list = chip_list(row)
+            let list = chip_list(label)
                 .children(chips)
                 .child(self.quick_add(index, palette, window, cx));
-            group = group.row(chip_row(row, list, palette));
+            group = group.row(chip_row(label, list, palette));
         }
         if !self.compact {
             let learned: Vec<_> = data
@@ -460,7 +462,7 @@ impl Render for PersonalizationPane {
             Some(data) => div()
                 .v_flex()
                 .section("personalization-profile-title", group_title("프로필", None))
-                .section("personalization-profile", self.profile_group(&palette, cx))
+                .section("personalization-profile", self.profile_group(window, cx))
                 .section(
                     "personalization-interests-title",
                     // Keyed on the old title so the IDs stay (#742).

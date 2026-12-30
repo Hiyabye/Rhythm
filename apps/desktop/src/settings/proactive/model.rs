@@ -99,10 +99,10 @@ pub(super) fn status_label(status: Status, windows: bool) -> &'static str {
 pub(super) fn status_detail(status: Status, windows: bool) -> Option<&'static str> {
     match (status, windows) {
         (Status::Denied, true) => {
-            Some("Windows 설정 → 시스템 → 알림에서 Rhythm을 허용한 뒤 다시 확인을 눌러 주세요.")
+            Some("Windows 설정 → 시스템 → 알림에서 Rhythm을 허용한 뒤 이 창으로 돌아와 주세요.")
         }
         (Status::Denied, false) => {
-            Some("시스템 설정의 알림에서 Rhythm을 허용한 뒤 다시 확인을 눌러 주세요.")
+            Some("시스템 설정의 알림에서 Rhythm을 허용한 뒤 이 창으로 돌아와 주세요.")
         }
         (Status::Unavailable, true) => {
             Some("Windows 알림 상태를 확인할 수 없습니다. Windows 알림 설정을 확인해 주세요.")
@@ -170,6 +170,19 @@ pub(super) fn notifications_locked(
     sender != Sender::MacOs && !enabled && !(delivers == Some(true) && status == Status::Granted)
 }
 
+/// Turning 알림 on on macOS asks for the permission in the same press while
+/// it has not been decided yet (#742 SET-9). Other platforms and states
+/// leave the permission row to its own controls.
+pub(super) fn requests_on_enable(sender: Sender, enabled: bool, status: Status) -> bool {
+    enabled && sender == Sender::MacOs && status == Status::NotDetermined
+}
+
+/// Whether a history row was suppressed rather than sent. The pane hides
+/// these rows behind 알리지 않은 공지도 보기 (#742 SET-10).
+pub(super) fn is_suppressed(item: &ProactiveHistoryItem) -> bool {
+    item.event.state == ProactiveEventState::Suppressed
+}
+
 /// A history row's event and state.
 pub(super) fn history_label(item: &ProactiveHistoryItem) -> String {
     let kind = match item.event.event_type {
@@ -179,10 +192,10 @@ pub(super) fn history_label(item: &ProactiveHistoryItem) -> String {
     let state = match item.event.state {
         ProactiveEventState::Pending => "대기 중",
         ProactiveEventState::Claimed => "처리 중",
-        ProactiveEventState::Attempted => "보냄 · 표시 여부 모름",
+        ProactiveEventState::Attempted => "보냄",
         ProactiveEventState::Deferred => "나중에 보냄",
         ProactiveEventState::Delivered => "알림을 열었음",
-        ProactiveEventState::Suppressed => "조건에 맞지 않음",
+        ProactiveEventState::Suppressed => "알리지 않음 · 알림 기준보다 낮음",
         ProactiveEventState::Failed => "실패",
     };
     format!("{kind} · {state}")

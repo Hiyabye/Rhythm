@@ -11,17 +11,20 @@
 use super::{
     enter_guard::{EnterGuard, Step},
     interest_picker::{self, Entering, Picks, Toggle},
+    widgets::Choice,
 };
 use crate::{a11y, backend::Backend, dialog, reader::archive_error};
 use gpui_kit::{
-    component::input::{InputEvent, InputState},
+    component::{
+        input::{InputEvent, InputState},
+        select::{SelectEvent, SelectState},
+    },
     *,
 };
 use model::{
     aliases_invalid, clears_quick_add, closes_editor, confirm_failed, delete_warning,
-    interest_input, parse_aliases, same_profile, within, ALIAS_PLACEHOLDER, DEFAULT_PRIORITY,
-    DIRECTIONS, MAX_ALIAS_FIELD, MAX_TERM, NEGATIVE, POSITIVE, PROFILE_FIELDS, RESET_DETAIL,
-    RESET_QUESTION, SAVED,
+    interest_input, parse_aliases, within, ALIAS_PLACEHOLDER, DEFAULT_PRIORITY, DIRECTIONS,
+    MAX_ALIAS_FIELD, MAX_TERM, NEGATIVE, POSITIVE, RESET_DETAIL, RESET_QUESTION, SAVED,
 };
 use rhythm_core::storage::personalization::{
     PersonalInterest, PersonalInterestInput, PersonalizationProfile, PersonalizationSnapshot,
@@ -72,8 +75,13 @@ pub(crate) struct PersonalizationPane {
     reset_pending: bool,
     error: Option<SharedString>,
     data: Option<PersonalizationSnapshot>,
-    /// 대학교, 학과, 학업 단계.
-    profile: [Entity<InputState>; 3],
+    /// 학과 and 학업 단계: pickers that save on change.
+    department: Entity<SelectState<Vec<Choice<String>>>>,
+    study_level: Entity<SelectState<Vec<Choice<String>>>>,
+    /// The choices last put into each picker, so items change only when a
+    /// different stored value needs its own choice.
+    department_items: Vec<Choice<String>>,
+    study_level_items: Vec<Choice<String>>,
     /// One per [`DIRECTIONS`] row.
     quick: [QuickAdd; 2],
     editor: Option<Editor>,
@@ -96,13 +104,8 @@ pub(crate) struct PersonalizationPane {
 
 impl PersonalizationPane {
     pub(crate) fn new(compact: bool, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let profile = PROFILE_FIELDS.map(|(_, placeholder, max)| {
-            cx.new(|cx| {
-                InputState::new(window, cx)
-                    .placeholder(placeholder)
-                    .validate(move |text, _| within(text, max))
-            })
-        });
+        let department = cx.new(|cx| SelectState::new(Vec::new(), None, window, cx));
+        let study_level = cx.new(|cx| SelectState::new(Vec::new(), None, window, cx));
         let quick = DIRECTIONS.map(|_| {
             cx.new(|cx| {
                 InputState::new(window, cx)
@@ -135,6 +138,41 @@ impl PersonalizationPane {
                 )
             })
             .collect();
+        let mut subscriptions: Vec<Subscription> = subscriptions;
+        subscriptions.push(cx.subscribe_in(
+            &department,
+            window,
+            |this, _, event: &SelectEvent<Vec<Choice<String>>>, window, cx| {
+                let SelectEvent::Confirm(Some(value)) = event else {
+                    return;
+                };
+                let Some(mut profile) = this.data.as_ref().map(|data| data.profile.clone()) else {
+                    return;
+                };
+                if profile.department == *value {
+                    return;
+                }
+                profile.department = value.clone();
+                this.write(Write::Profile(profile), window, cx, |_, _, _, _| {});
+            },
+        ));
+        subscriptions.push(cx.subscribe_in(
+            &study_level,
+            window,
+            |this, _, event: &SelectEvent<Vec<Choice<String>>>, window, cx| {
+                let SelectEvent::Confirm(Some(value)) = event else {
+                    return;
+                };
+                let Some(mut profile) = this.data.as_ref().map(|data| data.profile.clone()) else {
+                    return;
+                };
+                if profile.study_level == *value {
+                    return;
+                }
+                profile.study_level = value.clone();
+                this.write(Write::Profile(profile), window, cx, |_, _, _, _| {});
+            },
+        ));
         let mut this = Self {
             compact,
             loading: true,
@@ -142,7 +180,10 @@ impl PersonalizationPane {
             reset_pending: false,
             error: None,
             data: None,
-            profile,
+            department,
+            study_level,
+            department_items: Vec::new(),
+            study_level_items: Vec::new(),
             quick: quick.map(|input| QuickAdd {
                 input,
                 enter: EnterGuard::default(),
@@ -181,54 +222,16 @@ impl PersonalizationPane {
             .run(|app| async move { app.personalization().snapshot().await });
         cx.spawn_in(window, async move |this, cx| {
             let result = task.await;
-            let _ = this.update_in(cx, |this, window, cx| {
+            let _ = this.update_in(cx, |this, _window, cx| {
                 this.loading = false;
                 match result {
-                    Ok(snapshot) => {
-                        this.set_profile(&snapshot.profile, window, cx);
-                        this.data = Some(snapshot);
-                    }
+                    Ok(snapshot) => this.data = Some(snapshot),
                     Err(error) => this.error = Some(archive_error(&error).into()),
                 }
                 cx.notify();
             });
         })
         .detach();
-    }
-
-    fn set_profile(
-        &mut self,
-        profile: &PersonalizationProfile,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let values = [
-            &profile.university,
-            &profile.department,
-            &profile.study_level,
-        ];
-        for ((input, value), (_, _, max)) in self.profile.iter().zip(values).zip(PROFILE_FIELDS) {
-            // `set_value` checks the validator, which would refuse (and so
-            // later erase) a stored value longer than the typing limit;
-            // core allows more. The limit holds for typing only.
-            input.update(cx, |input, cx| {
-                input.set_validator(|_, _| true, cx);
-                input.set_value(value.clone(), window, cx);
-                input.set_validator(move |text, _| within(text, max), cx);
-            });
-        }
-    }
-
-    fn profile_values(&self, cx: &App) -> PersonalizationProfile {
-        let [university, department, study_level] = self
-            .profile
-            .each_ref()
-            .map(|input| input.read(cx).value().to_string());
-        PersonalizationProfile {
-            university,
-            department,
-            study_level,
-        }
     }
 
     fn interest(&self, id: i64) -> Option<&PersonalInterest> {
@@ -293,23 +296,6 @@ impl PersonalizationPane {
         })
         .detach();
         true
-    }
-
-    fn save_profile(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let sent = self.profile_values(cx);
-        self.write(
-            Write::Profile(sent.clone()),
-            window,
-            cx,
-            move |this, saved, window, cx| {
-                let Some(stored) = this.data.as_ref().map(|data| data.profile.clone()) else {
-                    return;
-                };
-                if saved && same_profile(&this.profile_values(cx), &sent) {
-                    this.set_profile(&stored, window, cx);
-                }
-            },
-        );
     }
 
     /// Enter in a "+ 추가" field.
@@ -537,11 +523,6 @@ impl PersonalizationPane {
                                         .update(cx, |input, cx| input.set_value("", window, cx));
                                 }
                                 this.editor = None;
-                                if let Some(profile) =
-                                    this.data.as_ref().map(|data| data.profile.clone())
-                                {
-                                    this.set_profile(&profile, window, cx);
-                                }
                                 if this.may_refocus(&from, window, cx) {
                                     let reset = this.reset_focus.clone();
                                     a11y::focus(&reset, window, cx);
