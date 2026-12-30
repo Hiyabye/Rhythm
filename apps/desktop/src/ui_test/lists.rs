@@ -1179,6 +1179,49 @@ async fn selected_read_and_undo_leave_other_rows_unread(cx: &mut TestAppContext)
 }
 
 #[gpui_kit::test]
+async fn the_unread_dot_clears_the_selection_checkbox(cx: &mut TestAppContext) {
+    let id = Rc::new(std::cell::Cell::new(None));
+    let remember = Rc::clone(&id);
+    let seed = move |store: &Store, board: &str| {
+        remember.set(store.document_id(board, "ui-test-0")?);
+        Ok(())
+    };
+    let harness = Harness::open(
+        cx,
+        Start {
+            page: Page::Inbox,
+            extensions: &[extensions::NOTICES],
+            notices: &NOTICES,
+            seed: Some(&seed),
+            ..Start::default()
+        },
+    )
+    .await;
+    harness
+        .until(cx, |window, _| row_titles(window) == NOTICES)
+        .await;
+    harness.read(cx, |window, cx| click(window, "선택", cx));
+    harness.settle_motion(cx);
+    let id = id.get().expect("the first notice is stored");
+    harness.read(cx, |window, _| {
+        let title = window.find(("notice-title", id as u64)).bounds();
+        let checkbox = window
+            .find_by_label(&format!("{} 선택", NOTICES[0]))
+            .bounds();
+        // The unread dot sits 14 px left of the title text.
+        let dot = gpui_kit::Bounds {
+            origin: gpui_kit::point(title.left() - px(14.), title.top()),
+            size: gpui_kit::size(px(7.), px(7.)),
+        };
+        assert!(
+            checkbox.right() + px(6.) <= dot.left(),
+            "the unread dot {dot:?} clears the selection checkbox {checkbox:?}"
+        );
+    });
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
 async fn list_filters_survive_navigation(cx: &mut TestAppContext) {
     let harness = Harness::open(
         cx,

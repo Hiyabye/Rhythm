@@ -193,7 +193,9 @@ impl ArchiveList {
             .find(|deadline| deadline.document_id == id)
             .map(|deadline| deadline_of(deadline, now, self.clock));
         let left = match (self.selecting, member) {
-            (true, _) => px(12.),
+            // Clear the selection checkbox before the title's unread dot,
+            // which sits 14 px left of the title text.
+            (true, _) => px(22.),
             (false, true) => px(40.),
             (false, false) => px(22.),
         };
@@ -277,6 +279,8 @@ impl ArchiveList {
             .child(
                 // `.notice-title` with its read dot.
                 div()
+                    .id(("notice-title", id as u64))
+                    .test_support()
                     .relative()
                     .text_size(px(14.))
                     .line_height(relative(1.5))
