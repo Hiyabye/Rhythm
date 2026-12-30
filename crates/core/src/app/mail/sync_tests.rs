@@ -37,6 +37,15 @@ fn raw(subject: &str, from: &str, body: &str) -> Vec<u8> {
     .into_bytes()
 }
 
+fn raw_with_cc(subject: &str, from: &str, cc: &str, body: &str) -> Vec<u8> {
+    format!(
+        "From: {from}\r\nTo: me@naver.com\r\nCc: {cc}\r\nSubject: {subject}\r\n\
+         Date: Mon, 14 Dec 2026 09:00:00 +0900\r\n\
+         Content-Type: text/plain; charset=utf-8\r\n\r\n{body}\r\n"
+    )
+    .into_bytes()
+}
+
 /// Naver's folders: INBOX holds `inbox`, every other synced folder is empty
 /// and the skipped ones (Drafts, Deleted Messages, Spam) are unscripted, so
 /// examining them would fail the sync.
@@ -505,6 +514,7 @@ fn contains(haystack: &[u8], needle: &str) -> bool {
 #[tokio::test]
 async fn backups_strip_stored_mail_and_a_restore_keeps_accounts_and_settings() {
     const AGED: &str = "AGED-OUT-MARKER-77341";
+    const CC: &str = "CC-MARKER-74209 <cc-marker@example.com>";
     const REMOVED: &str = "REMOVED-ACCOUNT-MARKER-90215";
     let directory = tempfile::tempdir().unwrap();
     let file = directory.path().join("profile.rhythm-backup");
@@ -549,7 +559,7 @@ async fn backups_strip_stored_mail_and_a_restore_keeps_accounts_and_settings() {
     let mut marked = Message::new(
         4,
         today(),
-        raw(&format!("{MARKER} subject"), "x@example.com", "plain"),
+        raw_with_cc(&format!("{MARKER} subject"), "x@example.com", CC, "plain"),
     );
     marked.flags = vec!["\\Flagged"];
     mailboxes.change("INBOX", |inbox| {
@@ -566,6 +576,15 @@ async fn backups_strip_stored_mail_and_a_restore_keeps_accounts_and_settings() {
     assert_eq!(app.mail().search(MARKER, 10).await.unwrap().len(), 2);
     assert_eq!(app.mail().search(AGED, 10).await.unwrap().len(), 1);
     assert_eq!(app.mail().search(REMOVED, 10).await.unwrap().len(), 1);
+    let marked = app
+        .mail()
+        .search(MARKER, 10)
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|item| item.subject.contains("subject"))
+        .unwrap();
+    assert_eq!(app.mail().message(marked.id).await.unwrap().cc, CC);
     // One message ages out of the window and one account is removed before
     // the backup: their bytes were zeroed in the live store when deleted.
     let long_ago = today() - jiff::Span::new().days(120);
@@ -588,6 +607,10 @@ async fn backups_strip_stored_mail_and_a_restore_keeps_accounts_and_settings() {
     assert!(
         !contains(&database, REMOVED),
         "a removed account's mail is in the backup"
+    );
+    assert!(
+        !contains(&database, "CC-MARKER-74209"),
+        "a Cc address is in the backup"
     );
     assert!(!contains(&database, "금요일까지 제출"));
     assert!(!contains(&database, "kim@example.com"));

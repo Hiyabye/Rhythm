@@ -63,6 +63,18 @@ fn plain_to(subject: &str, to: &str, body: &str) -> Vec<u8> {
     .into_bytes()
 }
 
+/// A plain-text message with both `To` and `Cc`, for the reader's lines.
+fn plain_to_cc(subject: &str, to: &str, cc: &str, body: &str) -> Vec<u8> {
+    format!(
+        "From: 학생회 <c@sogang.ac.kr>\r\nTo: {to}\r\nCc: {cc}\r\n\
+         Subject: =?UTF-8?B?{}?=\r\n\
+         Date: Mon, 14 Dec 2026 09:00:00 +0900\r\n\
+         Content-Type: text/plain; charset=utf-8\r\n\r\n{body}\r\n",
+        base64(subject)
+    )
+    .into_bytes()
+}
+
 fn base64(text: &str) -> String {
     const TABLE: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let bytes = text.as_bytes();
@@ -1432,6 +1444,124 @@ async fn a_long_recipient_list_expands_in_place_in_the_reader(cx: &mut TestAppCo
         assert!(!to.contains("D <d@example.com>"), "{to}");
         assert!(window
             .try_find_by_label("받는 사람 외 2명 더 보기")
+            .is_some());
+    });
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
+async fn cc_shows_in_the_reader_with_its_own_expansion_and_resets(cx: &mut TestAppContext) {
+    const MANY: &str = "참조가 많은 메일";
+    const OTHER: &str = "참조 없는 메일";
+    const TO: &str = "A <a@example.com>, B <b@example.com>, C <c@example.com>, D <d@example.com>";
+    const CC: &str = "E <e@example.com>, F <f@example.com>, G <g@example.com>, H <h@example.com>, I <i@example.com>";
+    let script = naver(Login::Accept);
+    let day = today();
+    script.mailboxes.set(
+        "INBOX",
+        Mailbox {
+            uid_validity: 1,
+            messages: vec![
+                Message::new(1, day, plain_to_cc(MANY, TO, CC, "본문")),
+                Message::new(
+                    2,
+                    day - jiff::Span::new().days(1),
+                    plain_to(OTHER, ADDRESS, "다른 본문"),
+                ),
+            ],
+        },
+    );
+    let (harness, _) = open(cx, script).await;
+    seed(&harness, true);
+    go(&harness, cx, Page::Mail);
+    harness
+        .until(cx, |window, _| subjects(window).len() == 2)
+        .await;
+    harness.read(cx, |window, cx| {
+        let target = row(window, MANY);
+        click_on(window, &target, cx);
+    });
+    harness
+        .until(cx, |window, _| {
+            label_of(window, "mail-subject").as_deref() == Some(MANY)
+        })
+        .await;
+    harness.read(cx, |window, _| {
+        let to = label_of(window, "mail-to").unwrap();
+        assert!(to.contains("C <c@example.com>"), "{to}");
+        assert!(!to.contains("D <d@example.com>"), "{to}");
+        assert!(window
+            .try_find_by_label("받는 사람 외 1명 더 보기")
+            .is_some());
+        let cc = label_of(window, "mail-cc").unwrap();
+        assert!(cc.starts_with("참조 "), "{cc}");
+        assert!(cc.contains("G <g@example.com>"), "{cc}");
+        assert!(!cc.contains("H <h@example.com>"), "{cc}");
+        assert!(window.try_find_by_label("참조 외 2명 더 보기").is_some());
+    });
+    // Expanding 참조 leaves 받는 사람 collapsed.
+    harness.read(cx, |window, cx| {
+        click(window, "참조 외 2명 더 보기", cx);
+    });
+    harness.settle_motion(cx);
+    harness.read(cx, |window, _| {
+        let to = label_of(window, "mail-to").unwrap();
+        assert!(!to.contains("D <d@example.com>"), "{to}");
+        assert!(window
+            .try_find_by_label("받는 사람 외 1명 더 보기")
+            .is_some());
+        let cc = label_of(window, "mail-cc").unwrap();
+        assert!(cc.contains("H <h@example.com>"), "{cc}");
+        assert!(cc.contains("I <i@example.com>"), "{cc}");
+        assert!(window.try_find_by_label("참조 접기").is_some());
+    });
+    // Expanding 받는 사람 keeps 참조 expanded, then both fold where they began.
+    harness.read(cx, |window, cx| {
+        click(window, "받는 사람 외 1명 더 보기", cx);
+    });
+    harness.settle_motion(cx);
+    harness.read(cx, |window, _| {
+        let to = label_of(window, "mail-to").unwrap();
+        assert!(to.contains("D <d@example.com>"), "{to}");
+        assert!(label_of(window, "mail-cc")
+            .unwrap()
+            .contains("I <i@example.com>"));
+        assert!(window.try_find_by_label("받는 사람 접기").is_some());
+        assert!(window.try_find_by_label("참조 접기").is_some());
+    });
+    // Another message has no 참조 line at all.
+    harness.read(cx, |window, cx| click(window, "다음 메일", cx));
+    harness
+        .until(cx, |window, _| {
+            label_of(window, "mail-subject").as_deref() == Some(OTHER)
+        })
+        .await;
+    harness.read(cx, |window, _| {
+        assert!(label_of(window, "mail-cc").is_none());
+        assert!(window.try_find_by_label("참조 외 2명 더 보기").is_none());
+        assert!(window
+            .try_find_by_label("받는 사람 외 1명 더 보기")
+            .is_none());
+    });
+    // Returning starts this message collapsed again.
+    harness.read(cx, |window, cx| click(window, "이전 메일", cx));
+    harness
+        .until(cx, |window, _| {
+            label_of(window, "mail-subject").as_deref() == Some(MANY)
+        })
+        .await;
+    harness.read(cx, |window, _| {
+        assert!(
+            label_of(window, "mail-cc")
+                .unwrap()
+                .contains("G <g@example.com>")
+                && !label_of(window, "mail-cc")
+                    .unwrap()
+                    .contains("H <h@example.com>")
+        );
+        assert!(window.try_find_by_label("참조 외 2명 더 보기").is_some());
+        assert!(window
+            .try_find_by_label("받는 사람 외 1명 더 보기")
             .is_some());
     });
     harness.finish(cx).await;

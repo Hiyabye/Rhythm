@@ -105,7 +105,7 @@ pub fn temp_store() -> (tempfile::TempDir, Store) {
     (directory, store)
 }
 
-pub const SCHEMA_VERSION: i64 = 52;
+pub const SCHEMA_VERSION: i64 = 53;
 
 /// Whether `settings` has `column`; migration 046 dropped `interests` (#631).
 #[cfg(test)]
@@ -126,6 +126,8 @@ pub(crate) fn settings_has_column(store: &Store, column: &str) -> bool {
 // and keeps its own `PRAGMA user_version`. 036 needs none: it rebuilds
 // `notice_classifications` and can run again; nor does 040, which only clears
 // data. 037 and later add their fragment here.
+#[cfg(any(test, feature = "test-support"))]
+pub const UNDO_MAIL_CC: &str = "ALTER TABLE mail_messages DROP COLUMN cc_addresses; ";
 #[cfg(any(test, feature = "test-support"))]
 pub const UNDO_MAIL_OPENED: &str = "ALTER TABLE mail_messages DROP COLUMN opened; ";
 #[cfg(any(test, feature = "test-support"))]
@@ -184,7 +186,7 @@ pub const UNDO_STUDIUM: &str =
 pub const UNDO_GROUPS: &str = "ALTER TABLE sources DROP COLUMN group_id; ALTER TABLE sources DROP COLUMN selected; DROP TABLE source_groups; ";
 
 /// Ordered schema migrations; index `n` upgrades `user_version` n to n+1.
-pub(super) const MIGRATIONS: [&str; 52] = [
+pub(super) const MIGRATIONS: [&str; 53] = [
     include_str!("../../migrations/001_foundation.sql"),
     include_str!("../../migrations/002_archive.sql"),
     include_str!("../../migrations/003_intelligence.sql"),
@@ -237,6 +239,7 @@ pub(super) const MIGRATIONS: [&str; 52] = [
     include_str!("../../migrations/050_skipped_title.sql"),
     include_str!("../../migrations/051_cybercampus_interval.sql"),
     include_str!("../../migrations/052_clear_profile_university.sql"),
+    include_str!("../../migrations/053_mail_cc.sql"),
 ];
 
 fn migrate(connection: &mut Connection, version: i64) -> Result<(), String> {

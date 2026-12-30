@@ -1,6 +1,6 @@
 //! Migration 047 and the mail account tables.
 use super::{
-    temp_store, Store, SCHEMA_VERSION, UNDO_MAIL, UNDO_MAIL_NOTIFY, UNDO_MAIL_OPENED,
+    temp_store, Store, SCHEMA_VERSION, UNDO_MAIL, UNDO_MAIL_CC, UNDO_MAIL_NOTIFY, UNDO_MAIL_OPENED,
     UNDO_SKIPPED_TITLE,
 };
 
@@ -254,7 +254,7 @@ fn at_schema_46(path: &std::path::Path, extra: &str) {
     store
         .connection
         .execute_batch(&format!(
-            "{UNDO_SKIPPED_TITLE}{UNDO_MAIL_OPENED}{UNDO_MAIL_NOTIFY}{UNDO_MAIL}{extra}PRAGMA user_version=46;"
+            "{UNDO_SKIPPED_TITLE}{UNDO_MAIL_CC}{UNDO_MAIL_OPENED}{UNDO_MAIL_NOTIFY}{UNDO_MAIL}{extra}PRAGMA user_version=46;"
         ))
         .unwrap();
 }
@@ -581,7 +581,7 @@ fn at_schema_47(path: &std::path::Path, extra: &str) {
     store
         .connection
         .execute_batch(&format!(
-            "{UNDO_SKIPPED_TITLE}{UNDO_MAIL_OPENED}{UNDO_MAIL_NOTIFY}{extra}PRAGMA user_version=47;"
+            "{UNDO_SKIPPED_TITLE}{UNDO_MAIL_CC}{UNDO_MAIL_OPENED}{UNDO_MAIL_NOTIFY}{extra}PRAGMA user_version=47;"
         ))
         .unwrap();
 }
@@ -676,7 +676,7 @@ fn at_schema_48(path: &std::path::Path, extra: &str) {
     store
         .connection
         .execute_batch(&format!(
-            "{UNDO_SKIPPED_TITLE}{UNDO_MAIL_OPENED}{extra}PRAGMA user_version=48;"
+            "{UNDO_SKIPPED_TITLE}{UNDO_MAIL_CC}{UNDO_MAIL_OPENED}{extra}PRAGMA user_version=48;"
         ))
         .unwrap();
 }
@@ -736,6 +736,121 @@ fn a_failed_049_leaves_the_schema_48_profile_unchanged() {
         .query_row("SELECT COUNT(*) FROM mail_messages", [], |row| row.get(0))
         .unwrap();
     assert_eq!(messages, 2);
+}
+
+/// A schema-52 profile with an account and one message whose `cc_addresses`
+/// is dropped again so 053 must add it.
+fn at_schema_52(path: &std::path::Path, extra: &str) {
+    let store = Store::open(path).unwrap();
+    store.mail_set_auto_sync(true).unwrap();
+    let account = store
+        .mail_add_account(
+            "naver",
+            "me@naver.com",
+            &[folder("INBOX", Some(Role::Inbox))],
+        )
+        .unwrap();
+    let inbox = account.folders[0].id;
+    add_message(&store, inbox, 1, "받는 사람이 있는 메일");
+    store
+        .connection
+        .execute(
+            "UPDATE mail_messages SET to_addresses='me@naver.com',seen=1,opened=1 WHERE uid=1",
+            [],
+        )
+        .unwrap();
+    store
+        .connection
+        .execute_batch(&format!("{UNDO_MAIL_CC}{extra}PRAGMA user_version=52;"))
+        .unwrap();
+}
+
+#[test]
+fn a_schema_52_profile_keeps_its_mail_and_gains_an_empty_cc() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("rhythm.sqlite3");
+    at_schema_52(&path, "");
+    let store = Store::open(&path).unwrap();
+    assert_eq!(store.info().unwrap().schema_version, SCHEMA_VERSION);
+    assert!(store.mail_auto_sync().unwrap());
+    let account = store.mail_accounts().unwrap().remove(0);
+    let inbox = account.folders[0].id;
+    let item = store.mail_messages(inbox, None, 10).unwrap().remove(0);
+    assert_eq!(item.subject, "받는 사람이 있는 메일");
+    assert!(item.seen && item.opened);
+    let message = store.mail_message(item.id).unwrap().unwrap();
+    assert_eq!(message.to, "me@naver.com");
+    assert_eq!(message.cc, "");
+}
+
+#[test]
+fn a_failed_053_leaves_the_schema_52_profile_unchanged() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("rhythm.sqlite3");
+    // A column of the same name makes 053's ALTER fail.
+    at_schema_52(
+        &path,
+        "ALTER TABLE mail_messages ADD COLUMN cc_addresses TEXT NOT NULL DEFAULT 'kept'; \
+         CREATE TABLE mail_keep(value TEXT); INSERT INTO mail_keep VALUES('keep'); ",
+    );
+    assert!(Store::open(&path).is_err());
+    let connection = Connection::open(&path).unwrap();
+    let version: i64 = connection
+        .query_row("PRAGMA user_version", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(version, 52);
+    let sentinel: String = connection
+        .query_row("SELECT value FROM mail_keep", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(sentinel, "keep");
+    let (cc, opened, seen): (String, i64, i64) = connection
+        .query_row(
+            "SELECT cc_addresses,opened,seen FROM mail_messages WHERE uid=1",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .unwrap();
+    assert_eq!(cc, "kept", "the existing column kept its value");
+    assert_eq!((opened, seen), (1, 1));
+    let messages: i64 = connection
+        .query_row("SELECT COUNT(*) FROM mail_messages", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(messages, 1);
+}
+
+#[test]
+fn cc_is_stored_and_refreshed_with_the_other_headers() {
+    let (_directory, store) = temp_store();
+    let account = store
+        .mail_add_account(
+            "naver",
+            "me@naver.com",
+            &[folder("INBOX", Some(Role::Inbox))],
+        )
+        .unwrap();
+    let inbox = account.folders[0].id;
+    let mut message = new_message(1, false);
+    message.parsed.to = "me@naver.com".into();
+    message.parsed.cc = "Copy <copy@naver.com>, team@naver.com".into();
+    store.mail_insert_messages(inbox, &[message]).unwrap();
+    let id = message_id(&store, inbox, 1);
+    let full = store.mail_message(id).unwrap().unwrap();
+    assert_eq!(full.to, "me@naver.com");
+    assert_eq!(full.cc, "Copy <copy@naver.com>, team@naver.com");
+
+    // The header refresh of a message stored from metadata alone carries Cc.
+    let parsed = crate::mail::parse::Parsed {
+        subject: "제목 갱신".into(),
+        from: "학생회 <c@sogang.ac.kr>".into(),
+        to: "me@naver.com".into(),
+        cc: "참조 <cc@sogang.ac.kr>".into(),
+        sent_at: Some("2026-12-14T00:00:00Z".into()),
+        ..Default::default()
+    };
+    store.mail_set_headers(inbox, 1, &parsed).unwrap();
+    let full = store.mail_message(id).unwrap().unwrap();
+    assert_eq!(full.item.subject, "제목 갱신");
+    assert_eq!(full.cc, "참조 <cc@sogang.ac.kr>");
 }
 
 #[test]

@@ -3,7 +3,7 @@ use super::proactive::{
     ProactiveEventState, ProactiveOutcome, ProactiveSettings, ProactiveTaskInput, QuietHours,
     SchedulerOutcome,
 };
-use super::{Store, SCHEMA_VERSION};
+use super::{Store, SCHEMA_VERSION, UNDO_MAIL_CC};
 use rusqlite::{params, Connection};
 use std::path::Path;
 use tempfile::TempDir;
@@ -427,7 +427,7 @@ fn schema_50_upgrade_maps_the_power_mode_to_interval_and_resumes_the_scheduler()
             .unwrap();
         store
             .connection
-            .execute_batch("PRAGMA user_version=50;")
+            .execute_batch(&format!("{UNDO_MAIL_CC}PRAGMA user_version=50;"))
             .unwrap();
         drop(store);
         let upgraded = Store::open(&directory.path().join("rhythm.db")).unwrap();
@@ -457,7 +457,7 @@ fn schema_50_upgrade_maps_the_power_mode_to_interval_and_resumes_the_scheduler()
         .unwrap();
     store
         .connection
-        .execute_batch("PRAGMA user_version=50;")
+        .execute_batch(&format!("{UNDO_MAIL_CC}PRAGMA user_version=50;"))
         .unwrap();
     drop(store);
     let upgraded = Store::open(&directory.path().join("rhythm.db")).unwrap();

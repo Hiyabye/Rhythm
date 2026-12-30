@@ -407,6 +407,7 @@ impl Cli<'_> {
                 folder.and_then(|f| f.role),
             ),
             "to": message.to,
+            "cc": message.cc,
             "body": body,
             "body_truncated": truncated,
             "attachments": message.attachments.iter().map(|attachment| json!({
