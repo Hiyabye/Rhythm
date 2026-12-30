@@ -370,18 +370,32 @@ fn referenced_resources(
 fn strip_mail(snapshot: &Path) -> Result<(), String> {
     let failed = |_| "백업에서 메일을 지우지 못했습니다.".to_owned();
     let connection = rusqlite::Connection::open(snapshot).map_err(failed)?;
+    let has_messages: bool = connection
+        .query_row("SELECT EXISTS(SELECT 1 FROM mail_messages)", [], |row| {
+            row.get(0)
+        })
+        .map_err(failed)?;
+    // SQLite 3.55's FTS5 delete-all writes the index's statistics row even
+    // when the index is empty, so clear it only when the snapshot has
+    // messages. A profile that never used mail then keeps every byte
+    // after its header.
+    let clear_index = if has_messages {
+        "INSERT INTO mail_messages_fts(mail_messages_fts) VALUES('delete-all');"
+    } else {
+        ""
+    };
     connection
-        .execute_batch(
+        .execute_batch(&format!(
             "PRAGMA secure_delete=ON;
              BEGIN;
              DELETE FROM mail_notification_queue;
              DELETE FROM mail_messages;
-             INSERT INTO mail_messages_fts(mail_messages_fts) VALUES('delete-all');
+             {clear_index}
              UPDATE mail_folders SET uid_validity=NULL,last_uid=0,window_synced=0
                WHERE uid_validity IS NOT NULL OR last_uid<>0 OR window_synced<>0;
              UPDATE mail_accounts SET synced_at=NULL WHERE synced_at IS NOT NULL;
-             COMMIT;",
-        )
+             COMMIT;"
+        ))
         .map_err(failed)
 }
 
