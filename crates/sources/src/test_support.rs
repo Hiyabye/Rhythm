@@ -54,7 +54,7 @@ impl ClientHello {
 /// The cipher suites a rustls client on the ring provider with TLS 1.3 and 1.2
 /// offers, in order: the provider's suites, then the renegotiation SCSV.
 pub fn rustls_ring_suites() -> Vec<u16> {
-    let mut suites: Vec<u16> = rustls::crypto::ring::default_provider()
+    let mut suites: Vec<u16> = crate::tls::ring_provider()
         .cipher_suites
         .iter()
         .map(|suite| u16::from(suite.suite()))
