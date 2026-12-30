@@ -135,6 +135,79 @@ pub fn courses(body: &str) -> Vec<Course> {
     result
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AssistantCourse {
+    pub key: String,
+    pub name: String,
+    pub year: i32,
+    pub term: String,
+}
+/// The TA (조교) rooms eClass's home page lists with `eclassAssistRoom`. The
+/// observed anchor was `onclick="eclassAssistRoom('KEY','0')"` with `title`,
+/// `kj_year` and `kj_term` attributes (rycont/eclass-cli `assistant.go`).
+/// They are entered through a different room route and read with `/pf/`
+/// notice routes.
+pub fn assistant_courses(body: &str) -> Vec<AssistantCourse> {
+    let document = Html::parse_document(body);
+    let mut seen = HashSet::new();
+    let mut result = Vec::new();
+    for anchor in document.select(selector("a[onclick*=\"eclassAssistRoom(\"]")) {
+        let onclick = anchor.value().attr("onclick").unwrap_or("");
+        let Some(arguments) = call_arguments(onclick, "eclassAssistRoom") else {
+            continue;
+        };
+        let Some(course_key) = arguments.first().and_then(|value| key(value)) else {
+            continue;
+        };
+        if arguments.get(1) != Some(&"0") {
+            continue;
+        }
+        let Some(name) = anchor
+            .value()
+            .attr("title")
+            .map(|title| normalize(title.trim_end_matches(" 강의실 들어가기")))
+            .filter(|name| !name.is_empty())
+        else {
+            continue;
+        };
+        let Some(year) = anchor
+            .value()
+            .attr("kj_year")
+            .filter(|year| year.len() == 4 && year.bytes().all(|b| b.is_ascii_digit()))
+            .and_then(|year| year.parse::<i32>().ok())
+        else {
+            continue;
+        };
+        let Some(term) = anchor.value().attr("kj_term").filter(|term| {
+            !term.is_empty() && term.len() <= 2 && term.bytes().all(|b| b.is_ascii_digit())
+        }) else {
+            continue;
+        };
+        if seen.insert(course_key.clone()) {
+            result.push(AssistantCourse {
+                key: course_key,
+                name,
+                year,
+                term: term.to_owned(),
+            });
+        }
+    }
+    result
+}
+
+/// The TA room entry is a script redirect (or a JSON answer) to the PF room;
+/// only an explicit `isError: true` is a failure, as in eclass-cli.
+pub fn assistant_entered(body: &str) -> Result<(), String> {
+    if !body.contains("\"isError\":true") && !body.contains("\"isError\": true") {
+        return Ok(());
+    }
+    Err(script_field(body, "\"message\"")
+        .map(normalize)
+        .filter(|message| !message.is_empty())
+        .map(|message| format!("강의실에 들어가지 못했습니다: {message}"))
+        .unwrap_or_else(|| "강의실에 들어가지 못했습니다.".into()))
+}
+
 /// A course-entry response is JSON with `isError`; the server keeps the
 /// entered course in the session for the following board requests.
 pub fn entered(body: &str) -> Result<(), String> {
@@ -213,9 +286,13 @@ fn file_request(body: &str) -> Option<FileRequest> {
         }
         fields.push((name, value.to_owned()));
     }
-    ["/ilos/cls/st/co/efile_list.acl", "/ilos/co/efile_list.acl"]
-        .contains(&path.as_str())
-        .then_some(FileRequest { path, fields })
+    [
+        "/ilos/cls/st/co/efile_list.acl",
+        "/ilos/cls/pf/co/efile_list.acl",
+        "/ilos/co/efile_list.acl",
+    ]
+    .contains(&path.as_str())
+    .then_some(FileRequest { path, fields })
 }
 
 #[derive(Clone, Debug)]

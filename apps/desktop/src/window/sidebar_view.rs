@@ -116,7 +116,8 @@ enum Lead {
 enum Item {
     Entry(Entry),
     /// An organization sub-label (`.board-organization`), not read: each
-    /// board's name carries it.
+    /// board's name carries it. The TA course heading is likewise visual;
+    /// its course entries carry "조교 강좌" in their accessible name.
     Organization {
         key: SharedString,
         text: SharedString,
@@ -328,12 +329,26 @@ impl MainWindow {
                     let swatch = palette.family_color(&board.definition.family);
                     if sidebar::is_cybercampus(board) && !self.courses.is_empty() {
                         // Cybercampus is one board; each course is its own
-                        // feed (its notices' category).
-                        for course in &self.courses {
+                        // feed (its notices' category). TA courses come after
+                        // the courses being taken, under their own heading.
+                        let (taken, assistant): (Vec<_>, Vec<_>) =
+                            self.courses.iter().partition(|course| !course.assistant);
+                        let mut ta_heading = icon_column;
+                        for course in taken.into_iter().chain(assistant.iter().copied()) {
+                            if course.assistant && !ta_heading {
+                                items.push(Item::Organization {
+                                    key: "assistant-courses".into(),
+                                    text: "조교 강좌".into(),
+                                    indent,
+                                });
+                                ta_heading = true;
+                            }
                             items.push(row(
                                 format!("course-{}", course.course_key),
                                 course.name.clone(),
-                                None,
+                                course
+                                    .assistant
+                                    .then(|| format!("조교 강좌 {}", course.name).into()),
                                 swatch,
                                 course.unread,
                                 scoped.course == Some(course.name.as_str()),

@@ -17,7 +17,7 @@
 use super::cybercampus::{LoginForm, LoginMutation};
 use crate::{a11y, backend::Backend, clock::ClockFormat, dialog, reader::archive_error};
 use gpui_kit::{component::input::InputState, *};
-use labels::{group_feedback, subscribe_feedback, CANCELLED};
+use labels::{group_feedback, subscribe_feedback, CANCELLED, TA_OFF, TA_ON};
 use rhythm_core::{
     archive::model::{SourceGroup, SourceInfo, SyncMode, SyncStatus},
     extensions::CYBERCAMPUS,
@@ -118,6 +118,10 @@ pub(crate) struct SourcesPane {
     /// Whether `login` last read a saved login: the collect bar's jobs need
     /// one, so without it they can only fail.
     login_saved: bool,
+    /// The Cybercampus TA-course setting; `None` until the first read.
+    ta_courses: Option<bool>,
+    /// A TA-course setting write is running.
+    ta_busy: bool,
     _login_mutation: Option<Subscription>,
     _poll: Task<()>,
 }
@@ -156,6 +160,8 @@ impl SourcesPane {
             entering: CardChips::default(),
             login: None,
             login_saved: false,
+            ta_courses: None,
+            ta_busy: false,
             _login_mutation: (extension == CYBERCAMPUS)
                 .then(|| cx.observe_global::<LoginMutation>(|_, cx| cx.notify())),
             // Ends when the pane is dropped, which drops the task.
@@ -203,12 +209,19 @@ impl SourcesPane {
             self.loading = true;
             self.error = None;
         }
-        let task = cx.global::<Backend>().run(|app| async move {
+        let cybercampus = self.extension == CYBERCAMPUS;
+        let task = cx.global::<Backend>().run(move |app| async move {
             let archive = app.archive();
+            let ta_courses = if cybercampus {
+                app.cybercampus().ta_courses().await.ok()
+            } else {
+                None
+            };
             Ok((
                 archive.sources().await?,
                 archive.source_groups().await?,
                 archive.status().await?,
+                ta_courses,
             ))
         });
         cx.spawn(async move |this, cx| {
@@ -218,10 +231,13 @@ impl SourcesPane {
                     return;
                 }
                 match result {
-                    Ok((sources, groups, status)) => {
+                    Ok((sources, groups, status, ta_courses)) => {
                         this.catalog = sources.into();
                         this.groups = groups.into();
                         this.status = Some(status);
+                        if ta_courses.is_some() {
+                            this.ta_courses = ta_courses;
+                        }
                     }
                     Err(error) => this.error = Some(archive_error(&error).into()),
                 }
@@ -438,6 +454,42 @@ impl SourcesPane {
             });
         })
         .detach();
+    }
+
+    /// Stores the TA-course setting, default off. Turning it on or off changes
+    /// the sidebar immediately; core's next sync does the network work only
+    /// while it is on.
+    fn set_ta_courses(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        if self.ta_busy || !self.enabled || self.loading || self.ta_courses.is_none() {
+            return;
+        }
+        self.ta_busy = true;
+        self.error = None;
+        cx.emit(BoardsEvent::Notice(None));
+        let task = cx
+            .global::<Backend>()
+            .run(move |app| async move { app.cybercampus().set_ta_courses(enabled).await });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            let _ = this.update(cx, |this, cx| {
+                this.ta_busy = false;
+                match result {
+                    Ok(()) => {
+                        this.ta_courses = Some(enabled);
+                        cx.emit(BoardsEvent::Notice(Some(if enabled {
+                            TA_ON.into()
+                        } else {
+                            TA_OFF.into()
+                        })));
+                        cx.emit(BoardsEvent::Changed);
+                    }
+                    Err(error) => this.error = Some(archive_error(&error).into()),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
     }
 
     /// 중단: asks the running job to stop.

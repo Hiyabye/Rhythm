@@ -20,6 +20,8 @@ pub struct CourseInput {
     pub name: String,
     pub year: i32,
     pub term: String,
+    /// A course the user is a teaching assistant (조교) for.
+    pub assistant: bool,
 }
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct TaskInput {
@@ -95,6 +97,8 @@ pub struct CybercampusCourse {
     pub name: String,
     pub year: i32,
     pub term: String,
+    /// A course the user is a teaching assistant (조교) for.
+    pub assistant: bool,
     /// Unread notices of the course outside 휴지통, for its sidebar entry.
     /// Course notices carry the course name as their category.
     pub unread: u64,
@@ -115,9 +119,47 @@ fn identifier(value: &str) -> bool {
 }
 
 impl Store {
+    /// Whether Rhythm fetches TA (조교) rooms and lists them in the sidebar.
+    /// Off on every profile until the person turns it on in 설정.
+    pub fn cybercampus_ta(&self) -> Result<bool, String> {
+        self.connection
+            .query_row(
+                "SELECT cybercampus_ta FROM settings WHERE id=1",
+                [],
+                |row| row.get(0),
+            )
+            .map_err(|e| e.to_string())
+    }
+    pub fn set_cybercampus_ta(&self, enabled: bool) -> Result<(), String> {
+        self.connection
+            .execute(
+                "UPDATE settings SET cybercampus_ta=?1 WHERE id=1",
+                [enabled],
+            )
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+    }
+    /// A stored TA course, even while the setting hides it, marks the first TA
+    /// sync so its existing notices are archived as history.
+    pub fn cybercampus_has_assistant_courses(&self) -> Result<bool, String> {
+        self.connection
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM cybercampus_courses WHERE assistant=1)",
+                [],
+                |row| row.get(0),
+            )
+            .map_err(|e| e.to_string())
+    }
     /// Makes `courses` the course list of the synced terms. Courses that are no
-    /// longer listed lose their deadlines; their archived notices stay.
-    pub fn cybercampus_set_courses(&self, courses: &[CourseInput]) -> Result<(), String> {
+    /// longer listed lose their deadlines; their archived notices stay. TA
+    /// courses are replaced only while their setting is on and the caller
+    /// actually read their list (`replace_assistant`), so a student-only sync
+    /// or a failed TA fetch keeps them stored (and hidden while off).
+    pub fn cybercampus_set_courses(
+        &self,
+        courses: &[CourseInput],
+        replace_assistant: bool,
+    ) -> Result<(), String> {
         if courses.len() > 64
             || courses.iter().any(|course| {
                 !identifier(&course.key) || !short(&course.name, 512) || !identifier(&course.term)
@@ -125,6 +167,7 @@ impl Store {
         {
             return Err("사이버캠퍼스 강좌 목록을 확인해 주세요.".into());
         }
+        let replace_assistant = replace_assistant && self.cybercampus_ta()?;
         let transaction = self
             .connection
             .unchecked_transaction()
@@ -132,15 +175,20 @@ impl Store {
         let keys: Vec<&str> = courses.iter().map(|course| course.key.as_str()).collect();
         let stale: Vec<String> = {
             let mut statement = transaction
-                .prepare("SELECT course_key FROM cybercampus_courses")
+                .prepare("SELECT course_key,assistant FROM cybercampus_courses")
                 .map_err(|e| e.to_string())?;
             let rows = statement
-                .query_map([], |row| row.get::<_, String>(0))
+                .query_map([], |row| {
+                    Ok((row.get::<_, String>(0)?, row.get::<_, bool>(1)?))
+                })
                 .map_err(|e| e.to_string())?
                 .collect::<Result<Vec<_>, _>>()
                 .map_err(|e| e.to_string())?;
             rows.into_iter()
-                .filter(|key| !keys.contains(&key.as_str()))
+                .filter(|(key, assistant)| {
+                    !keys.contains(&key.as_str()) && (!*assistant || replace_assistant)
+                })
+                .map(|(key, _)| key)
                 .collect()
         };
         for key in stale {
@@ -155,26 +203,47 @@ impl Store {
                 .map_err(|e| e.to_string())?;
         }
         for course in courses {
+            if course.assistant {
+                // TA rooms are read for their notices only.
+                transaction
+                    .execute(
+                        "DELETE FROM cybercampus_tasks WHERE course_key=?1",
+                        [&course.key],
+                    )
+                    .map_err(|e| e.to_string())?;
+            }
             transaction
                 .execute(
-                    "INSERT INTO cybercampus_courses(course_key,name,year,term) VALUES(?1,?2,?3,?4)
+                    "INSERT INTO cybercampus_courses(course_key,name,year,term,assistant)
+                     VALUES(?1,?2,?3,?4,?5)
                      ON CONFLICT(course_key) DO UPDATE SET name=excluded.name,year=excluded.year,
-                       term=excluded.term,synced_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')",
-                    params![course.key, course.name.trim(), course.year, course.term],
+                       term=excluded.term,assistant=excluded.assistant,
+                       synced_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')",
+                    params![
+                        course.key,
+                        course.name.trim(),
+                        course.year,
+                        course.term,
+                        course.assistant
+                    ],
                 )
                 .map_err(|e| e.to_string())?;
         }
         transaction.commit().map_err(|e| e.to_string())
     }
+    /// The courses the sidebar lists, with unread counts. TA courses are
+    /// included only while the TA setting is on.
     pub fn cybercampus_courses(&self) -> Result<Vec<CybercampusCourse>, String> {
         let mut statement = self
             .connection
             .prepare(&format!(
-                "SELECT c.course_key,c.name,c.year,c.term,(SELECT COUNT(*) FROM documents d
+                "SELECT c.course_key,c.name,c.year,c.term,c.assistant,(SELECT COUNT(*) FROM documents d
                      LEFT JOIN document_state u ON u.document_id=d.id
                      WHERE d.source_id=?1 AND d.category=c.name AND COALESCE(u.is_read,0)=0
                        AND {NOT_TRASHED})
-                 FROM cybercampus_courses c ORDER BY c.name,c.course_key"
+                 FROM cybercampus_courses c
+                 WHERE c.assistant=0 OR (SELECT cybercampus_ta FROM settings WHERE id=1)
+                 ORDER BY c.assistant,c.name,c.course_key"
             ))
             .map_err(|e| e.to_string())?;
         let rows = statement
@@ -184,7 +253,8 @@ impl Store {
                     name: row.get(1)?,
                     year: row.get(2)?,
                     term: row.get(3)?,
-                    unread: row.get::<_, i64>(4)? as u64,
+                    assistant: row.get(4)?,
+                    unread: row.get::<_, i64>(5)? as u64,
                 })
             })
             .map_err(|e| e.to_string())?
@@ -222,16 +292,19 @@ impl Store {
             .connection
             .unchecked_transaction()
             .map_err(|e| e.to_string())?;
-        let known: Option<i64> = transaction
+        let known: Option<bool> = transaction
             .query_row(
-                "SELECT 1 FROM cybercampus_courses WHERE course_key=?1",
+                "SELECT assistant FROM cybercampus_courses WHERE course_key=?1",
                 [course_key],
                 |row| row.get(0),
             )
             .optional()
             .map_err(|e| e.to_string())?;
-        if known.is_none() {
+        let Some(assistant) = known else {
             return Err("등록되지 않은 사이버캠퍼스 강좌입니다.".into());
+        };
+        if assistant {
+            return Err("조교 강좌는 과제와 마감을 가져오지 않습니다.".into());
         }
         transaction
             .execute(
@@ -410,7 +483,7 @@ mod tests {
         UNDO_DDAY, UNDO_FAVORITES, UNDO_FEED, UNDO_FEED_SYNC, UNDO_GROUPS, UNDO_KNOWN_BOARDS,
         UNDO_LEGACY_INTERESTS, UNDO_LOGIN_GUARD, UNDO_MAIL, UNDO_MAIL_CC, UNDO_MAIL_NOTIFY,
         UNDO_MAIL_OPENED, UNDO_MEALS, UNDO_MINI_GEOMETRY, UNDO_PREVIOUS_MANIFEST, UNDO_REMINDERS,
-        UNDO_SKIPPED_TITLE, UNDO_STUDIUM, UNDO_TODOS, UNDO_TRASH,
+        UNDO_SKIPPED_TITLE, UNDO_STUDIUM, UNDO_TA_COURSES, UNDO_TODOS, UNDO_TRASH,
     };
     use rusqlite::Connection;
 
@@ -491,6 +564,7 @@ mod tests {
             name: name.into(),
             year: 2026,
             term: "3".into(),
+            assistant: false,
         }
     }
 
@@ -503,7 +577,7 @@ mod tests {
             super::super::migrate(&mut connection, 0).unwrap();
             connection
                 .execute_batch(
-                    &format!("DROP TABLE cybercampus_tasks; DROP TABLE cybercampus_courses;
+                    &format!("{UNDO_TA_COURSES}DROP TABLE cybercampus_tasks; DROP TABLE cybercampus_courses;
                      ALTER TABLE settings DROP COLUMN onboarding_completed;
                      {UNDO_GROUPS}{UNDO_SKIPPED_TITLE}{UNDO_MAIL_CC}{UNDO_DDAY}{UNDO_MAIL_OPENED}{UNDO_MAIL_NOTIFY}{UNDO_MAIL}{UNDO_LEGACY_INTERESTS}{UNDO_LOGIN_GUARD}{UNDO_MEALS}{UNDO_CALENDAR_EVENTS}{UNDO_KNOWN_BOARDS}{UNDO_PREVIOUS_MANIFEST}{UNDO_BODY_HASH}{UNDO_FEED_SYNC}{UNDO_FEED}{UNDO_REMINDERS}{UNDO_DATES}{UNDO_TODOS}{UNDO_MINI_GEOMETRY}{UNDO_ALERTS}{UNDO_FAVORITES}{UNDO_STUDIUM}{UNDO_CLOCK}{UNDO_TRASH}{UNDO_AUTO_TRASH}
                      PRAGMA user_version=17;"),
@@ -516,7 +590,7 @@ mod tests {
             super::super::SCHEMA_VERSION
         );
         store
-            .cybercampus_set_courses(&[course("K1", "운영체제"), course("K2", "자료구조")])
+            .cybercampus_set_courses(&[course("K1", "운영체제"), course("K2", "자료구조")], true)
             .unwrap();
         store
             .cybercampus_replace_tasks(
@@ -544,7 +618,7 @@ mod tests {
         assert_eq!(ids(&store), ["3", "2"]);
         // A course that left the term list takes its deadlines with it.
         store
-            .cybercampus_set_courses(&[course("K1", "운영체제")])
+            .cybercampus_set_courses(&[course("K1", "운영체제")], true)
             .unwrap();
         assert_eq!(ids(&store), ["2"]);
         assert_eq!(store.cybercampus_courses().unwrap().len(), 1);
@@ -558,7 +632,7 @@ mod tests {
     fn tasks_that_tie_on_deadline_course_and_title_keep_one_order() {
         let (_directory, store) = crate::storage::temp_store();
         store
-            .cybercampus_set_courses(&[course("K1", "운영체제")])
+            .cybercampus_set_courses(&[course("K1", "운영체제")], true)
             .unwrap();
         let same = |item: &str| TaskInput {
             title: "출석".into(),
@@ -581,7 +655,7 @@ mod tests {
     fn a_day_only_deadline_sorts_at_the_end_of_its_day() {
         let (_directory, store) = crate::storage::temp_store();
         store
-            .cybercampus_set_courses(&[course("K1", "운영체제")])
+            .cybercampus_set_courses(&[course("K1", "운영체제")], true)
             .unwrap();
         store
             .cybercampus_replace_tasks(
@@ -615,12 +689,12 @@ mod tests {
         {
             let store = Store::open(&path).unwrap();
             store
-                .cybercampus_set_courses(&[course("K1", "운영체제")])
+                .cybercampus_set_courses(&[course("K1", "운영체제")], true)
                 .unwrap();
             store
                 .connection
                 .execute_batch(&format!(
-                    "{UNDO_SKIPPED_TITLE}{UNDO_MAIL_CC}{UNDO_DDAY}{UNDO_MAIL_OPENED}{UNDO_MAIL_NOTIFY}{UNDO_MAIL}{UNDO_LEGACY_INTERESTS}{UNDO_LOGIN_GUARD}PRAGMA user_version=44;"
+                    "{UNDO_SKIPPED_TITLE}{UNDO_MAIL_CC}{UNDO_DDAY}{UNDO_TA_COURSES}{UNDO_MAIL_OPENED}{UNDO_MAIL_NOTIFY}{UNDO_MAIL}{UNDO_LEGACY_INTERESTS}{UNDO_LOGIN_GUARD}PRAGMA user_version=44;"
                 ))
                 .unwrap();
         }
@@ -648,7 +722,7 @@ mod tests {
         let connection = Connection::open(&path).unwrap();
         connection
             .execute_batch(&format!(
-                "{UNDO_SKIPPED_TITLE}{UNDO_MAIL_CC}{UNDO_DDAY}{UNDO_MAIL_OPENED}{UNDO_MAIL_NOTIFY}{UNDO_MAIL}{UNDO_LEGACY_INTERESTS}{UNDO_LOGIN_GUARD}PRAGMA user_version=44; CREATE TABLE cybercampus_login_guard(sentinel TEXT);"
+                "{UNDO_SKIPPED_TITLE}{UNDO_MAIL_CC}{UNDO_DDAY}{UNDO_TA_COURSES}{UNDO_MAIL_OPENED}{UNDO_MAIL_NOTIFY}{UNDO_MAIL}{UNDO_LEGACY_INTERESTS}{UNDO_LOGIN_GUARD}PRAGMA user_version=44; CREATE TABLE cybercampus_login_guard(sentinel TEXT);"
             ))
             .unwrap();
         drop(connection);
@@ -668,16 +742,100 @@ mod tests {
     }
 
     #[test]
+    fn ta_courses_are_a_default_off_setting_and_never_take_tasks() {
+        let (_directory, store) = crate::storage::temp_store();
+        assert!(!store.cybercampus_ta().unwrap());
+        store.set_cybercampus_ta(true).unwrap();
+        assert!(store.cybercampus_ta().unwrap());
+        let ta = |key: &str, name: &str| CourseInput {
+            assistant: true,
+            ..course(key, name)
+        };
+        store
+            .cybercampus_set_courses(&[course("K1", "운영체제"), ta("T1", "알고리즘")], true)
+            .unwrap();
+        let listed = |store: &Store| {
+            store
+                .cybercampus_courses()
+                .unwrap()
+                .into_iter()
+                .map(|course| (course.name, course.assistant))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            listed(&store),
+            [
+                ("운영체제".to_owned(), false),
+                ("알고리즘".to_owned(), true),
+            ]
+        );
+        assert!(store
+            .cybercampus_replace_tasks("T1", &[task("1", None)])
+            .is_err());
+        assert!(store.cybercampus_tasks().unwrap().is_empty());
+
+        // Off hides TA rows, and a student-only sync keeps them stored.
+        store.set_cybercampus_ta(false).unwrap();
+        assert_eq!(listed(&store), [("운영체제".to_owned(), false)]);
+        store
+            .cybercampus_set_courses(&[course("K1", "운영체제")], true)
+            .unwrap();
+        assert!(store.cybercampus_has_assistant_courses().unwrap());
+        store.set_cybercampus_ta(true).unwrap();
+        assert_eq!(listed(&store).len(), 2);
+
+        // A student-only sync while on preserves TA courses unless the caller
+        // actually read their list; a completed TA list may remove stale ones.
+        store
+            .cybercampus_set_courses(&[course("K1", "운영체제")], false)
+            .unwrap();
+        assert_eq!(listed(&store).len(), 2);
+        store
+            .cybercampus_set_courses(&[course("K1", "운영체제")], true)
+            .unwrap();
+        assert_eq!(listed(&store), [("운영체제".to_owned(), false)]);
+    }
+
+    #[test]
+    fn schema_54_profile_keeps_student_courses_and_starts_ta_off() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("db");
+        {
+            let store = Store::open(&path).unwrap();
+            store
+                .cybercampus_set_courses(&[course("K1", "운영체제")], true)
+                .unwrap();
+            store
+                .cybercampus_replace_tasks("K1", &[task("1", None)])
+                .unwrap();
+            store
+                .connection
+                .execute_batch(&format!("{UNDO_TA_COURSES}PRAGMA user_version=54;"))
+                .unwrap();
+        }
+        let store = Store::open(&path).unwrap();
+        assert_eq!(
+            store.info().unwrap().schema_version,
+            super::super::SCHEMA_VERSION
+        );
+        assert!(!store.cybercampus_ta().unwrap());
+        let courses = store.cybercampus_courses().unwrap();
+        assert_eq!(courses.len(), 1);
+        assert!(!courses[0].assistant);
+        assert_eq!(store.cybercampus_tasks().unwrap().len(), 1);
+    }
+
+    #[test]
     fn invalid_rows_are_rejected_without_partial_writes() {
         let (_directory, store) = crate::storage::temp_store();
         assert!(store
-            .cybercampus_set_courses(&[course("K 1", "이름")])
+            .cybercampus_set_courses(&[course("K 1", "이름")], true)
             .is_err());
         assert!(store
             .cybercampus_replace_tasks("unknown", &[task("1", None)])
             .is_err());
         store
-            .cybercampus_set_courses(&[course("K1", "운영체제")])
+            .cybercampus_set_courses(&[course("K1", "운영체제")], true)
             .unwrap();
         store
             .cybercampus_replace_tasks("K1", &[task("1", None)])
@@ -695,7 +853,10 @@ mod tests {
         let (_directory, store) = crate::storage::temp_store();
         store.catalog(&crate::archive::definitions()).unwrap();
         store
-            .cybercampus_set_courses(&[course("K1", "운영체제"), course("K2", "응용수학II")])
+            .cybercampus_set_courses(
+                &[course("K1", "운영체제"), course("K2", "응용수학II")],
+                true,
+            )
             .unwrap();
         let notice = |id: &str, course: &str| crate::archive::model::ArticleInput {
             external_id: id.into(),

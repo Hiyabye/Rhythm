@@ -3,6 +3,7 @@
 use super::*;
 use crate::nav::Pane;
 use gpui_kit::{px, size};
+use rhythm_core::storage::cybercampus::CourseInput;
 
 async fn settings(cx: &mut TestAppContext, pane: Pane, extensions: &[&str]) -> Harness {
     Harness::open(
@@ -1228,6 +1229,109 @@ async fn cybercampus_automatic_check_lives_in_its_pane_and_persists(cx: &mut Tes
                 && window.find_by_label("확인 간격").value() == Some("1시간")
         })
         .await;
+    harness.finish(cx).await;
+}
+
+/// The TA-course switch lives in the Cybercampus pane, starts off, persists,
+/// hides the stored TA course while off, and puts it under the student courses
+/// in the sidebar once on.
+#[gpui_kit::test]
+async fn cybercampus_ta_course_setting_toggles_and_persists(cx: &mut TestAppContext) {
+    let course = |key: &str, name: &str, assistant: bool| CourseInput {
+        key: key.into(),
+        name: name.into(),
+        year: 2026,
+        term: "2".into(),
+        assistant,
+    };
+    let harness = Harness::open(
+        cx,
+        Start {
+            page: Page::Settings(Pane::Cybercampus),
+            extensions: &[extensions::CYBERCAMPUS],
+            seed: Some(&|store, _| {
+                store.subscribe("cybercampus", true)?;
+                store.cybercampus_set_courses(
+                    &[
+                        course("student1", "자료구조", false),
+                        course("ta1", "알고리즘", true),
+                    ],
+                    true,
+                )
+            }),
+            ..Start::default()
+        },
+    )
+    .await;
+    harness
+        .until(cx, |window, _| {
+            window.try_find("cybercampus-ta").is_some()
+                && window.try_find("course-student1").is_some()
+        })
+        .await;
+    harness.read(cx, |window, cx| {
+        let heading = window.find("group-title-조교 강좌");
+        assert_eq!(heading.role(), Some(Role::Heading));
+        assert_eq!(heading.label(), Some("조교 강좌"));
+        assert!(window.try_find_by_label("조교 강좌 설명").is_some());
+        let switch = window.find("cybercampus-ta");
+        assert_eq!(switch.role(), Some(Role::Switch));
+        assert_eq!(switch.label(), Some("조교 강좌 공지 받기"));
+        assert_eq!(switch.checked(), Some(false));
+        // Off: the stored TA course is not in the sidebar.
+        assert!(window.try_find("course-ta1").is_none());
+        click_on(window, &switch, cx);
+    });
+    harness
+        .until(cx, |window, _| {
+            window.find("cybercampus-ta").checked() == Some(true)
+                && window.try_find("course-ta1").is_some()
+        })
+        .await;
+    harness.read(cx, |window, _| {
+        let student = window.find("course-student1");
+        let ta = window.find("course-ta1");
+        assert!(
+            student.bounds().bottom() <= ta.bounds().top(),
+            "TA courses should sit below the courses being taken"
+        );
+        assert_eq!(ta.label(), Some("조교 강좌 알고리즘"));
+    });
+    assert!(harness.core(async |app| app.cybercampus().ta_courses().await));
+
+    // Reopen the pane: the saved setting comes back from the store.
+    let open_pane = |harness: &Harness, cx: &mut TestAppContext, pane: &str| {
+        harness.read(cx, |window, cx| {
+            let button = window
+                .find_all_by_label(pane)
+                .into_iter()
+                .find(|node| node.role() == Some(Role::Button))
+                .expect("the pane button");
+            click_on(window, &button, cx);
+        });
+        harness.settle_motion(cx);
+    };
+    open_pane(&harness, cx, "일반");
+    open_pane(&harness, cx, "사이버캠퍼스");
+    harness
+        .until(cx, |window, _| {
+            window
+                .try_find("cybercampus-ta")
+                .is_some_and(|switch| switch.checked() == Some(true))
+                && window.try_find("course-ta1").is_some()
+        })
+        .await;
+    harness.read(cx, |window, cx| {
+        let switch = window.find("cybercampus-ta");
+        click_on(window, &switch, cx);
+    });
+    harness
+        .until(cx, |window, _| {
+            window.find("cybercampus-ta").checked() == Some(false)
+                && window.try_find("course-ta1").is_none()
+        })
+        .await;
+    assert!(!harness.core(async |app| app.cybercampus().ta_courses().await));
     harness.finish(cx).await;
 }
 

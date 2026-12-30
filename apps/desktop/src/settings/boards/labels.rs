@@ -17,6 +17,13 @@ pub(super) const SKIPPED_NOTE: &str = "원문을 읽지 못해 건너뛴 공지�
 pub(super) const ARCHIVED_SKIP: &str = "전에 받은 내용은 읽을 수 있습니다.";
 pub(super) const FEED_ALERT: &str = "서버가 계속 가져오지 못하는 게시판";
 pub(super) const COLLECT_ALERT: &str = "최근 받기 오류";
+/// The Cybercampus pane's TA course setting.
+pub(super) const TA_TITLE: &str = "조교 강좌";
+pub(super) const TA_SWITCH: &str = "조교 강좌 공지 받기";
+pub(super) const TA_DETAIL: &str = "내가 조교로 배정된 강좌의 공지를 받아옵니다. 켜면 사이드바의 수강 강좌 아래에 표시하고, 끄면 가져오지 않고 숨깁니다.";
+pub(super) const TA_HINT: &str = "조교 강좌의 공지만 받으며 과제와 마감은 가져오지 않습니다. 이미 받은 공지는 꺼도 보관되고 검색됩니다.";
+pub(super) const TA_ON: &str = "조교 강좌를 함께 받습니다.";
+pub(super) const TA_OFF: &str = "조교 강좌를 숨겼습니다.";
 
 /// A group card's count.
 pub(super) fn group_count(node: &GroupNode) -> String {

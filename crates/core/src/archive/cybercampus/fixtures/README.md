@@ -12,9 +12,13 @@ is committed.
 | File | Route |
 | --- | --- |
 | `terms.html` | `GET /ilos/main/rg/regular_register_list_form.acl` (excerpt of its script) |
+| `main_form.html` | `GET /ilos/main/main_form.acl` (excerpt of the home page's TA course anchors, from eclass-cli `assistant_test.go`'s observed shape) |
 | `courses.html` | `POST /ilos/main/rg/regular_register_list.acl` |
 | `notice_list.html` | `POST /ilos/cls/st/notice/notice_list.acl` |
 | `notice_view.html` | `POST /ilos/cls/st/notice/notice_view_pop.acl` |
+| `assistant_notice_list.html` | `POST /ilos/cls/pf/notice/notice_list.acl` (same shape; 8 per page) |
+| `assistant_notice_view.html` | `POST /ilos/cls/pf/notice/notice_view_pop.acl` (the student view shape with the PF attachment route) |
+| `assistant_efile_list.html` | `POST /ilos/cls/pf/co/efile_list.acl` (the student fragment's shape for the TA notice's file) |
 | `efile_list.html` | `POST /ilos/cls/st/co/efile_list.acl` (shape from rycont/eclass-cli tests) |
 | `activity.html` | `POST /ilos/cls/st/activity/activity_list.acl` with `type=report` |
 | `activity_empty.html` | The same route for a course without assignments (other activities only) |

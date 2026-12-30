@@ -625,12 +625,16 @@ async fn a_board_and_its_courses_can_be_opened_from_the_icon_sidebar(cx: &mut Te
 
     harness.core(async |app| {
         with_store(app.store_for_test(), |store| {
-            store.cybercampus_set_courses(&[CourseInput {
-                key: "course1".into(),
-                name: "자료구조".into(),
-                year: 2026,
-                term: "2".into(),
-            }])
+            store.cybercampus_set_courses(
+                &[CourseInput {
+                    key: "course1".into(),
+                    name: "자료구조".into(),
+                    year: 2026,
+                    term: "2".into(),
+                    assistant: false,
+                }],
+                true,
+            )
         })
     });
     harness.reload(cx);
@@ -649,6 +653,62 @@ async fn a_board_and_its_courses_can_be_opened_from_the_icon_sidebar(cx: &mut Te
         .await;
     harness.read(cx, |window, _| {
         assert_eq!(window.find("course-course1").selected(), Some(true));
+    });
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
+async fn ta_courses_open_from_the_sidebar_below_taken_courses(cx: &mut TestAppContext) {
+    let harness = Harness::open(
+        cx,
+        Start {
+            extensions: &[extensions::CYBERCAMPUS],
+            seed: Some(&|store, _| {
+                store.subscribe("cybercampus", true)?;
+                store.set_cybercampus_ta(true)?;
+                store.cybercampus_set_courses(
+                    &[
+                        CourseInput {
+                            key: "student1".into(),
+                            name: "자료구조".into(),
+                            year: 2026,
+                            term: "2".into(),
+                            assistant: false,
+                        },
+                        CourseInput {
+                            key: "ta1".into(),
+                            name: "알고리즘".into(),
+                            year: 2026,
+                            term: "2".into(),
+                            assistant: true,
+                        },
+                    ],
+                    true,
+                )
+            }),
+            ..Start::default()
+        },
+    )
+    .await;
+    harness
+        .until(cx, |window, _| window.try_find("course-ta1").is_some())
+        .await;
+    harness.read(cx, |window, cx| {
+        let student = window.find("course-student1");
+        let ta = window.find("course-ta1");
+        assert!(
+            student.bounds().bottom() <= ta.bounds().top(),
+            "TA courses should come below the courses being taken"
+        );
+        assert_eq!(ta.label(), Some("조교 강좌 알고리즘"));
+        click_on(window, &ta, cx);
+    });
+    harness
+        .until(cx, |window, _| title(window).as_deref() == Some("알고리즘"))
+        .await;
+    harness.read(cx, |window, _| {
+        assert_eq!(window.find("course-ta1").selected(), Some(true));
+        assert_eq!(window.find("course-student1").selected(), Some(false));
     });
     harness.finish(cx).await;
 }

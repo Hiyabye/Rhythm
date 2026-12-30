@@ -160,6 +160,187 @@ async fn sync_archives_course_notices_files_and_deadlines() {
     assert_eq!(setup.fake.logins.load(Ordering::SeqCst), 1);
 }
 
+#[tokio::test]
+async fn ta_courses_are_off_by_default_and_fetch_nothing() {
+    let setup = setup(Some("right"));
+    assert!(!with_store(&setup.store, |s| s.cybercampus_ta()).unwrap());
+    run(&setup).await.unwrap();
+    let requests = setup.fake.requests();
+    assert!(!requests.iter().any(|request| {
+        request.path == "/ilos/main/main_form.acl"
+            || request.path.starts_with("/ilos/cls/pf/")
+            || request.path == "/ilos/cls/st/co/eclass_assist_room.acl"
+    }));
+    let store = setup.store.lock().unwrap();
+    let courses = store.cybercampus_courses().unwrap();
+    assert_eq!(courses.len(), 2);
+    assert!(courses.iter().all(|course| !course.assistant));
+}
+
+#[tokio::test]
+async fn ta_courses_sync_notices_only_through_pf_routes_and_hide_when_off() {
+    let setup = setup(Some("right"));
+    // First seed the student courses; the source is already historical.
+    run(&setup).await.unwrap();
+    assert!(with_store(&setup.store, |s| s.seed_complete(SOURCE_ID)).unwrap());
+    with_store(&setup.store, |s| s.set_cybercampus_ta(true)).unwrap();
+    setup.fake.clear();
+    run(&setup).await.unwrap();
+
+    let requests = setup.fake.requests();
+    assert_eq!(setup.fake.count("/ilos/main/main_form.acl"), 1);
+    assert!(requests.iter().any(|request| {
+        request.path == "/ilos/cls/st/co/eclass_assist_room.acl"
+            && field(&request.form, "KJKEY") == TA_COURSE
+            && field(&request.form, "returnURI") == "/ilos/cls/pf/submain/submain_form.acl"
+    }));
+    assert!(requests.iter().any(|request| {
+        request.path == "/ilos/cls/pf/notice/notice_view_pop.acl"
+            && field(&request.form, "ARTL_NUM") == TA_NOTICE
+    }));
+    let list = requests
+        .iter()
+        .find(|request| request.path == "/ilos/cls/pf/notice/notice_list.acl")
+        .unwrap();
+    assert_eq!(field(&list.form, "display"), "8");
+    assert_eq!(field(&list.form, "start"), "1");
+    assert_eq!(setup.fake.count("/ilos/cls/pf/co/efile_list.acl"), 1);
+    // The TODO list covers only the courses being taken, not the TA room.
+    let todo = requests
+        .iter()
+        .find(|request| request.path == "/ilos/mp/todo_list.acl")
+        .unwrap();
+    assert!(!field(&todo.form, "todoKjList").contains(TA_COURSE));
+    // No assignment or activity request ran after entering the TA room.
+    let ta_entry = requests
+        .iter()
+        .position(|request| request.path == "/ilos/cls/st/co/eclass_assist_room.acl")
+        .unwrap();
+    assert!(!requests[ta_entry..].iter().any(|request| {
+        request.path == "/ilos/cls/st/activity/activity_list.acl"
+            || request.path == "/ilos/cls/st/report/report_view_form.acl"
+    }));
+
+    {
+        let store = setup.store.lock().unwrap();
+        let courses = store.cybercampus_courses().unwrap();
+        let assistant: Vec<_> = courses.iter().filter(|course| course.assistant).collect();
+        assert_eq!(
+            assistant
+                .iter()
+                .map(|course| course.name.as_str())
+                .collect::<Vec<_>>(),
+            ["알고리즘"]
+        );
+        assert_eq!(
+            courses
+                .iter()
+                .filter(|course| !course.assistant)
+                .map(|course| course.name.as_str())
+                .collect::<Vec<_>>(),
+            ["자료구조실습", "확률과통계"]
+        );
+        // TA notices are ordinary archived notices under the course name, and
+        // the first TA sync archives them as history even after the student seed.
+        let page = store
+            .archive_query(&ArchiveQuery {
+                source_id: Some(SOURCE_ID.into()),
+                ..ArchiveQuery::default()
+            })
+            .unwrap();
+        let notice = page
+            .items
+            .iter()
+            .find(|item| item.title == "[조교 공지] 실습 일정 안내")
+            .unwrap();
+        assert_eq!(notice.category.as_deref(), Some("알고리즘"));
+        assert!(notice.historical);
+        assert_eq!(
+            setup.fake.count("/ilos/cls/pf/notice/notice_view_pop.acl"),
+            1
+        );
+        let detail = store.document(notice.id, None).unwrap();
+        assert!(detail.body_text.contains("10월 27일"));
+        assert!(detail
+            .resources
+            .iter()
+            .any(|resource| resource.url.contains("FILE_SEQ=SYNFILE02")
+                && resource.status == "downloaded"));
+        // No TA-room assignments or deadlines enter 과제·마감.
+        assert!(!store
+            .cybercampus_tasks()
+            .unwrap()
+            .iter()
+            .any(|task| task.course_name == "알고리즘"));
+    }
+
+    // Switching off hides the TA course and stops asking for it on later
+    // syncs; its archived notice stays and remains searchable.
+    with_store(&setup.store, |s| s.set_cybercampus_ta(false)).unwrap();
+    {
+        let store = setup.store.lock().unwrap();
+        assert!(store
+            .cybercampus_courses()
+            .unwrap()
+            .iter()
+            .all(|course| !course.assistant));
+        let page = store
+            .archive_query(&ArchiveQuery {
+                source_id: Some(SOURCE_ID.into()),
+                ..ArchiveQuery::default()
+            })
+            .unwrap();
+        assert!(page
+            .items
+            .iter()
+            .any(|item| item.title == "[조교 공지] 실습 일정 안내"));
+    }
+    setup.fake.clear();
+    run(&setup).await.unwrap();
+    let requests = setup.fake.requests();
+    assert!(!requests.iter().any(|request| {
+        request.path == "/ilos/main/main_form.acl"
+            || request.path.starts_with("/ilos/cls/pf/")
+            || request.path == "/ilos/cls/st/co/eclass_assist_room.acl"
+    }));
+
+    // Switching on again reads the TA room but does not view its unchanged
+    // notice again.
+    with_store(&setup.store, |s| s.set_cybercampus_ta(true)).unwrap();
+    setup.fake.clear();
+    run(&setup).await.unwrap();
+    assert_eq!(setup.fake.count("/ilos/main/main_form.acl"), 1);
+    assert_eq!(
+        setup.fake.count("/ilos/cls/pf/notice/notice_view_pop.acl"),
+        0
+    );
+    assert_eq!(setup.fake.count("/ilos/co/efile_download.acl"), 0);
+}
+
+#[tokio::test]
+async fn a_failed_ta_list_keeps_the_stored_ta_course_and_reports_the_failure() {
+    let setup = setup(Some("right"));
+    with_store(&setup.store, |s| s.set_cybercampus_ta(true)).unwrap();
+    run(&setup).await.unwrap();
+    setup.fake.clear();
+    setup
+        .fake
+        .failing
+        .lock()
+        .unwrap()
+        .push("/ilos/main/main_form.acl");
+    let error = run(&setup).await.unwrap_err();
+    assert!(error.contains("조교 강좌"), "{error}");
+    let store = setup.store.lock().unwrap();
+    assert!(store
+        .cybercampus_courses()
+        .unwrap()
+        .iter()
+        .any(|course| course.assistant && course.name == "알고리즘"));
+    // The other courses still refreshed (a failed TA list is not fatal).
+    assert!(setup.fake.count("/ilos/cls/st/co/eclass_room2.acl") > 0);
+}
+
 /// Winter registration opens while 2학기 still runs: eClass lists 2026^4 first
 /// and it already has a course, but the 2학기 courses must stay.
 #[tokio::test]
@@ -504,6 +685,11 @@ async fn sync_without_a_saved_login_makes_no_request() {
 fn requests_stay_on_approved_eclass_routes() {
     for allowed in [
         "https://eclass.sogang.ac.kr/ilos/mp/todo_list.acl",
+        "https://eclass.sogang.ac.kr/ilos/main/main_form.acl",
+        "https://eclass.sogang.ac.kr/ilos/cls/st/co/eclass_assist_room.acl",
+        "https://eclass.sogang.ac.kr/ilos/cls/pf/notice/notice_list.acl",
+        "https://eclass.sogang.ac.kr/ilos/cls/pf/notice/notice_view_pop.acl",
+        "https://eclass.sogang.ac.kr/ilos/cls/pf/co/efile_list.acl",
         "https://eclass.sogang.ac.kr/ilos/co/efile_download.acl?FILE_SEQ=A&CONTENT_SEQ=1",
         "https://eclass.sogang.ac.kr/ilosfiles/editor-file/0000/2026/A.png",
     ] {
@@ -574,6 +760,46 @@ mod parsing {
             .unwrap_err()
             .contains("권한 없음"));
         assert!(entered("<html>").is_err());
+    }
+
+    #[test]
+    fn assistant_courses_and_pf_notice_pages() {
+        assert_eq!(
+            assistant_courses(&fixture("main_form.html")),
+            [AssistantCourse {
+                key: "A202631077770202".into(),
+                name: "알고리즘".into(),
+                year: 2026,
+                term: "3".into(),
+            },]
+        );
+        // Student anchors and malformed TA anchors are not TA courses.
+        assert!(assistant_courses(
+            r#"<a onclick="eclassRoom('A1');" title="자료구조 강의실 들어가기">강의실</a>
+               <a onclick="eclassAssistRoom('A2','1');" title="잘못된 강좌 강의실 들어가기" kj_year="2026" kj_term="3">강의실</a>
+               <a onclick="eclassAssistRoom('A3','0');" title="연도 없음 강의실 들어가기" kj_term="3">강의실</a>"#
+        )
+        .is_empty());
+        assert!(assistant_entered(
+            "<script>top.location.href='/ilos/cls/pf/submain/submain_form.acl';</script>"
+        )
+        .is_ok());
+        assert!(assistant_entered(r#"{"isError":false}</script>"#).is_ok());
+        assert!(
+            assistant_entered(r#"{"isError":true,"message":"권한 없음"}"#)
+                .unwrap_err()
+                .contains("권한 없음")
+        );
+
+        let list = notice_list(&fixture("assistant_notice_list.html")).unwrap();
+        assert_eq!(list.total, 1);
+        assert_eq!(list.rows[0].seq, "9100001");
+        assert_eq!(list.rows[0].title, "[조교 공지] 실습 일정 안내");
+        let view = notice_view(&fixture("assistant_notice_view.html")).unwrap();
+        assert_eq!(view.title, "[조교 공지] 실습 일정 안내");
+        assert_eq!(view.posted, "10월 25일 (일) 10:00");
+        assert!(view.body_html.contains("10월 27일"));
+        assert_eq!(view.files.unwrap().path, "/ilos/cls/pf/co/efile_list.acl");
     }
 
     #[test]

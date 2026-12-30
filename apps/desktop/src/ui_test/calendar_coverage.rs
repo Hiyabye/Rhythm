@@ -113,12 +113,16 @@ fn task(item_id: &str, title: &str, due: String) -> TaskInput {
 
 fn seed_tasks(store: &Store, tasks: &[TaskInput]) -> Result<(), String> {
     store.subscribe("cybercampus", true)?;
-    store.cybercampus_set_courses(&[CourseInput {
-        key: "A1".into(),
-        name: COURSE.into(),
-        year: 2026,
-        term: "2".into(),
-    }])?;
+    store.cybercampus_set_courses(
+        &[CourseInput {
+            key: "A1".into(),
+            name: COURSE.into(),
+            year: 2026,
+            term: "2".into(),
+            assistant: false,
+        }],
+        true,
+    )?;
     store.cybercampus_replace_tasks("A1", tasks)
 }
 

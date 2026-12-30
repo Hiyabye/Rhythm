@@ -14,6 +14,9 @@ use std::{
 use url::Url;
 
 pub const COURSE: &str = "A202631099990101";
+/// A TA (조교) room from `main_form.html`.
+pub const TA_COURSE: &str = "A202631077770202";
+pub const TA_NOTICE: &str = "9100001";
 pub const PDF: &[u8] = b"%PDF-1.4\nsynthetic course file\n%%EOF\n";
 
 pub fn fixture(name: &str) -> String {
@@ -65,6 +68,8 @@ pub struct Fake {
     /// Course list pages keyed `<year>^<term>`; without one, 2026^3 lists the
     /// two fixture courses and every other term none.
     pub term_courses: Mutex<HashMap<String, String>>,
+    /// Replaces the home page, where TA courses are listed.
+    pub main_form: Mutex<Option<String>>,
 }
 impl Fake {
     pub fn requests(&self) -> Vec<Recorded> {
@@ -176,6 +181,13 @@ impl client::Http for Fake {
             });
         }
         Ok(match url.path() {
+            "/ilos/main/main_form.acl" => page(
+                self.main_form
+                    .lock()
+                    .unwrap()
+                    .clone()
+                    .unwrap_or_else(|| fixture("main_form.html")),
+            ),
             "/ilos/main/rg/regular_register_list_form.acl" => page(
                 self.terms
                     .lock()
@@ -192,6 +204,9 @@ impl client::Http for Fake {
                 }
             }
             "/ilos/cls/st/co/eclass_room2.acl" => page(r#"{"isError":false,"message":"성공"}"#),
+            "/ilos/cls/st/co/eclass_assist_room.acl" => {
+                page("<script>top.location.href='/ilos/cls/pf/submain/submain_form.acl';</script>")
+            }
             "/ilos/cls/st/notice/notice_list.acl" => {
                 if self.last_course() == COURSE {
                     page(
@@ -219,6 +234,20 @@ impl client::Http for Fake {
                 _ => page(""),
             },
             "/ilos/cls/st/co/efile_list.acl" => page(fixture("efile_list.html")),
+            "/ilos/cls/pf/notice/notice_list.acl" => {
+                if self.last_course() == TA_COURSE && self.last_entry_is_assistant() {
+                    page(fixture("assistant_notice_list.html"))
+                } else {
+                    page(
+                        r#"<script>$(".board_count_wrap > .total_num").text('0');</script><div class="empty_content">조회할 자료가 없습니다</div>"#,
+                    )
+                }
+            }
+            "/ilos/cls/pf/notice/notice_view_pop.acl" => match field(&form, "ARTL_NUM") {
+                TA_NOTICE => page(fixture("assistant_notice_view.html")),
+                _ => page(""),
+            },
+            "/ilos/cls/pf/co/efile_list.acl" => page(fixture("assistant_efile_list.html")),
             "/ilos/co/efile_download.acl" => Response {
                 status: 302,
                 location: Some(format!(
@@ -279,8 +308,21 @@ impl Fake {
         self.requests()
             .iter()
             .rev()
-            .find(|r| r.path == "/ilos/cls/st/co/eclass_room2.acl")
+            .find(|r| {
+                r.path == "/ilos/cls/st/co/eclass_room2.acl"
+                    || r.path == "/ilos/cls/st/co/eclass_assist_room.acl"
+            })
             .map(|r| field(&r.form, "KJKEY").to_owned())
             .unwrap_or_default()
+    }
+    pub fn last_entry_is_assistant(&self) -> bool {
+        self.requests()
+            .iter()
+            .rev()
+            .find(|r| {
+                r.path == "/ilos/cls/st/co/eclass_room2.acl"
+                    || r.path == "/ilos/cls/st/co/eclass_assist_room.acl"
+            })
+            .is_some_and(|r| r.path == "/ilos/cls/st/co/eclass_assist_room.acl")
     }
 }

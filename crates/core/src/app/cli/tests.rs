@@ -328,12 +328,16 @@ async fn today_lists_open_tasks_and_todos_of_the_coming_week() {
         ..TaskInput::default()
     };
     with_store(app.store_for_test(), |s| {
-        s.cybercampus_set_courses(&[CourseInput {
-            key: "K1".into(),
-            name: "운영체제".into(),
-            year: 2026,
-            term: "2".into(),
-        }])?;
+        s.cybercampus_set_courses(
+            &[CourseInput {
+                key: "K1".into(),
+                name: "운영체제".into(),
+                year: 2026,
+                term: "2".into(),
+                assistant: false,
+            }],
+            true,
+        )?;
         s.cybercampus_replace_tasks(
             "K1",
             &[
