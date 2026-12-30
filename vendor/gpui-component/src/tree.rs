@@ -116,6 +116,10 @@ impl RenderOnce for Tree {
                         let item = render_item(ix, entry, entry_state.is_selected(), window, cx)
                             .disabled(entry.is_disabled())
                             .selected(entry_state.is_selected())
+                            .selected_neighbors(
+                                entry_state.is_previous_selected(),
+                                entry_state.is_next_selected(),
+                            )
                             .secondary_selected(entry_state.is_right_clicked());
 
                         let row = div().child(item).context_menu(move |menu, window, cx| {
@@ -257,6 +261,39 @@ mod tests {
         cx.run_until_parked();
 
         assert_eq!(ran.borrow().as_slice(), ["b"]);
+    }
+
+    /// A tree whose rows use the view that owns it, as in the docs.
+    struct RowsUseView(Entity<TreeState>);
+
+    impl Render for RowsUseView {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let view = cx.entity();
+            tree(&self.0, move |ix, entry, _, _, cx| {
+                view.update(cx, |_, _| {
+                    ListItem::new(ix).child(entry.item().label.clone())
+                })
+            })
+        }
+    }
+
+    #[gpui::test]
+    fn a_closed_window_releases_the_tree(cx: &mut TestAppContext) {
+        cx.update(crate::init);
+        let (view, tree) = {
+            let (view, cx) = cx.add_window_view(|_, cx| {
+                RowsUseView(cx.new(|cx| TreeState::new(cx).items(vec![TreeItem::new("a", "a")])))
+            });
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            let tree = view.read_with(cx, |view, _| view.0.downgrade());
+            let weak_view = view.downgrade();
+            drop(view);
+            cx.update(|window, _| window.remove_window());
+            cx.run_until_parked();
+            (weak_view, tree)
+        };
+        assert!(view.upgrade().is_none(), "the view outlived its window");
+        assert!(tree.upgrade().is_none(), "the tree outlived its window");
     }
 
     #[test]
