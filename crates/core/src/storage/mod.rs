@@ -38,10 +38,8 @@ macro_rules! sql_text_enum {
             }
         }
         impl rusqlite::types::ToSql for $name {
-            fn to_sql(&self) -> rusqlite::Result<rusqlite::types::ToSqlOutput<'_>> {
-                Ok(rusqlite::types::ToSqlOutput::Borrowed(rusqlite::types::ValueRef::Text(
-                    self.as_str().as_bytes(),
-                )))
+            fn to_sql(&self, a: rusqlite::types::Assign<'_>) -> rusqlite::Result<()> {
+                a.assign_transient_text(self.as_str())
             }
         }
     };
@@ -571,7 +569,7 @@ mod tests {
             .connection
             .query_row("SELECT sqlite_version()", [], |row| row.get(0))
             .unwrap();
-        assert_eq!(version, "3.54.1");
+        assert_eq!(version, "3.55.0");
     }
 
     #[test]
