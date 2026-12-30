@@ -370,7 +370,6 @@ fn profile_interests_feedback_and_learning_preference_persist_after_reopen() {
     let path = directory.path().join("rhythm.sqlite3");
     store
         .personalization_save_profile(&PersonalizationProfile {
-            university: "서강대학교".into(),
             department: "컴퓨터공학과".into(),
             study_level: "학부 3학년".into(),
         })
@@ -409,6 +408,40 @@ fn profile_interests_feedback_and_learning_preference_persist_after_reopen() {
         reopened.personalization_feedback(1).unwrap().as_deref(),
         Some("interested")
     );
+}
+
+#[test]
+fn schema_fifty_two_clears_the_legacy_university_and_keeps_the_other_fields() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("rhythm.sqlite3");
+    let store = Store::open(&path).unwrap();
+    store
+        .connection
+        .execute(
+            "UPDATE personalization_profile SET university='서강대학교',department='컴퓨터공학과',study_level='학부 3학년' WHERE id=1",
+            [],
+        )
+        .unwrap();
+    // A profile saved by schema 51 still carries the retired field.
+    store
+        .connection
+        .execute_batch("PRAGMA user_version=51;")
+        .unwrap();
+    drop(store);
+    let reopened = Store::open(&path).unwrap();
+    assert_eq!(reopened.info().unwrap().schema_version, SCHEMA_VERSION);
+    let snapshot = reopened.personalization_snapshot().unwrap();
+    assert_eq!(snapshot.profile.department, "컴퓨터공학과");
+    assert_eq!(snapshot.profile.study_level, "학부 3학년");
+    let university: String = reopened
+        .connection
+        .query_row(
+            "SELECT university FROM personalization_profile WHERE id=1",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(university, "");
 }
 
 #[test]
@@ -819,7 +852,6 @@ fn a_term_spelled_differently_twice_still_matches_the_indexed_body() {
     save_interest(&store, "AI", 5);
     store
         .personalization_save_profile(&PersonalizationProfile {
-            university: String::new(),
             department: "ai".into(),
             study_level: String::new(),
         })
@@ -1880,8 +1912,7 @@ fn notification_and_list_reasons_match_without_an_interest_match() {
     let (_directory, store) = store();
     store
         .personalization_save_profile(&PersonalizationProfile {
-            university: "다른대학교".into(),
-            department: String::new(),
+            department: "zz-unmatched-department".into(),
             study_level: String::new(),
         })
         .unwrap();

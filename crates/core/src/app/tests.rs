@@ -1434,7 +1434,6 @@ async fn personalization_opens_its_list_and_pane_only_while_recommendations_is_o
     let app = open(directory.path()).unwrap();
     let off = |error: String| assert_eq!(error, "나를 위한 소식 확장 기능이 꺼져 있습니다.");
     let profile = PersonalizationProfile {
-        university: "서강대학교".into(),
         department: "컴퓨터공학과".into(),
         study_level: "undergraduate".into(),
     };

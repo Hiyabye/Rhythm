@@ -91,7 +91,9 @@ impl Cli<'_> {
                     .map_err(Error::unavailable)?;
                 json!({
                     "profile": {
-                        "university": snapshot.profile.university,
+                        // The university field left the profile (#742); schema 1
+                        // keeps its key as an empty string.
+                        "university": "",
                         "department": snapshot.profile.department,
                         "study_level": snapshot.profile.study_level,
                     },

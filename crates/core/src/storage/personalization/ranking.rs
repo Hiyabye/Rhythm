@@ -379,7 +379,6 @@ pub(super) fn score_candidate(context: &ScoringContext, candidate: &Candidate) -
         reasons.push("최근 내용이 갱신된 공지".into());
     }
     for (value, amount) in [
-        (&context.snapshot.profile.university, 4),
         (&context.snapshot.profile.department, 8),
         (&context.snapshot.profile.study_level, 2),
     ] {
@@ -454,7 +453,6 @@ impl Store {
             )
             .map_err(|e| e.to_string())?;
         let has_preferences = interaction_or_subscription
-            || !snapshot.profile.university.is_empty()
             || !snapshot.profile.department.is_empty()
             || !snapshot.profile.study_level.is_empty()
             || !snapshot.interests.is_empty();
@@ -474,11 +472,7 @@ impl Store {
                 break;
             }
         }
-        for term in [
-            &snapshot.profile.department,
-            &snapshot.profile.university,
-            &snapshot.profile.study_level,
-        ] {
+        for term in [&snapshot.profile.department, &snapshot.profile.study_level] {
             if !term.is_empty() && seen_terms.insert(folded(term)) && terms.len() < MAX_MATCH_TERMS
             {
                 terms.push(term.clone());
@@ -624,11 +618,7 @@ impl Store {
                 }
             }
         }
-        for term in [
-            &snapshot.profile.department,
-            &snapshot.profile.university,
-            &snapshot.profile.study_level,
-        ] {
+        for term in [&snapshot.profile.department, &snapshot.profile.study_level] {
             if !term.is_empty() && seen_source_terms.insert(folded(term)) {
                 source_terms.push(term.clone());
             }
@@ -684,7 +674,6 @@ impl Store {
         );
         let category_union = if has_preferences
             && (!snapshot.interests.is_empty()
-                || !snapshot.profile.university.is_empty()
                 || !snapshot.profile.department.is_empty()
                 || !snapshot.profile.study_level.is_empty())
         {
@@ -695,7 +684,6 @@ impl Store {
                 WHERE d.category COLLATE NOCASE IN (
                     SELECT name FROM personalization_interests
                     UNION SELECT j.value FROM personalization_interests p,json_each(p.aliases_json) j
-                    UNION SELECT university FROM personalization_profile WHERE university<>''
                     UNION SELECT department FROM personalization_profile WHERE department<>''
                     UNION SELECT study_level FROM personalization_profile WHERE study_level<>''
                 )

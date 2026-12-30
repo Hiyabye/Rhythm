@@ -5,8 +5,8 @@ use super::{
     },
     polled,
     tree::{
-        chips, collected, find, is_open, matching, nodes, normalize, open_matches, press,
-        subscribed, ungrouped, Chip, Press,
+        chips, collected, find, is_open, layout, matching, nodes, normalize, open_matches, press,
+        subscribed, ungrouped, Chip, Line, Press,
     },
     view::{brighten, category_colors, CardChips},
     Generation, Polled,
@@ -201,6 +201,56 @@ fn chips_insert_an_open_categorys_chips_after_it() {
             ("b-college-1".to_owned(), "college", 1),
         ]
     );
+}
+
+#[test]
+fn an_open_categorys_children_become_an_indented_line_under_it() {
+    let (groups, sources) = catalog();
+    let refs: Vec<&SourceInfo> = sources.iter().collect();
+    let tree = nodes(&groups, &refs, None);
+    let open = HashMap::from([
+        ("engineering".to_owned(), true),
+        ("mechanical".to_owned(), true),
+    ]);
+    let lines = layout(&chips(&tree[0], &open, None, 1));
+    assert_eq!(
+        lines.len(),
+        3,
+        "the children sit between the two top-level lines"
+    );
+    let Line::Chip(first) = &lines[0] else {
+        panic!("a chip opens the flow");
+    };
+    assert_eq!(first.key(), "g-engineering");
+    let Line::Children { category, items } = &lines[1] else {
+        panic!("an open category's children follow it");
+    };
+    assert_eq!(category, "engineering 그룹");
+    assert_eq!(items.len(), 3);
+    let Line::Chip(mechanical) = &items[0] else {
+        panic!("a sub-category chip");
+    };
+    assert_eq!(mechanical.key(), "g-mechanical");
+    let Line::Children {
+        category,
+        items: subitems,
+    } = &items[1]
+    else {
+        panic!("the sub-category's own children");
+    };
+    assert_eq!(category, "mechanical 그룹");
+    let Line::Chip(board) = &subitems[0] else {
+        panic!("a board chip");
+    };
+    assert_eq!(board.key(), "b-mech-1");
+    let Line::Chip(engineering_board) = &items[2] else {
+        panic!("the category's own board stays on its children's line");
+    };
+    assert_eq!(engineering_board.key(), "b-eng-1");
+    let Line::Chip(last) = &lines[2] else {
+        panic!("the next top-level sibling");
+    };
+    assert_eq!(last.key(), "b-college-1");
 }
 
 #[test]

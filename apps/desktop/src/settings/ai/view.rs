@@ -3,12 +3,11 @@
 
 use super::{
     model::{
-        classification_saved, device_line, download_line, embedding_entry, embedding_model,
-        folder_label, installed_line, managed, offer_line, remove_label, remove_message,
-        remove_success, retired_detail, retired_models, retired_remove_label, space_line,
-        status_detail, variant, Variant, AUTO_HINT, CLASSIFICATION_HINT, CLASSIFICATION_RETRIED,
-        FOLDER_HINT, FOLDER_RESET, INSTALL_STARTED, KEEP_FILES_NOTE, LOADING, NO_MODEL,
-        REMOTE_FOOTNOTE, RETIRED_DETAIL,
+        classification_saved, download_line, download_size_line, embedding_entry, embedding_model,
+        folder_label, managed, model_hint, remove_label, remove_message, remove_success,
+        retired_detail, retired_models, retired_remove_label, space_line, status_detail, variant,
+        Variant, AUTO_HINT, CLASSIFICATION_HINT, CLASSIFICATION_RETRIED, FOLDER_HINT, FOLDER_RESET,
+        INSTALL_STARTED, KEEP_FILES_NOTE, LOADING, NO_MODEL, RETIRED_DETAIL,
     },
     Action, AiPane,
 };
@@ -45,36 +44,23 @@ impl AiPane {
         let entry = embedding_entry(&data.catalog);
         let model = embedding_model(&data.models, data.preferences.embedding_model_id.as_deref());
         let busy = self.controls_busy();
-        let Some(name) = model
-            .map(|model| model.name.clone())
-            .or_else(|| entry.map(|entry| entry.name.clone()))
-        else {
+        if model.is_none() && entry.is_none() {
             return Row::new(NO_MODEL).into_any_element();
-        };
+        }
         let enabled = data.preferences.classification_enabled;
-        let mut row = Row::new(name)
-            .hint(Hint::new("공지 분류", CLASSIFICATION_HINT))
-            .detail(status_detail(model, enabled, &data.classification))
+        let kind = variant(model, entry);
+        let mut state = status_detail(model, enabled, &data.classification);
+        if matches!(kind, Variant::Offer { .. }) {
+            if let Some(entry) = entry {
+                state = format!("{state} · {}", download_size_line(entry));
+            }
+        }
+        let mut row = Row::new("분류 모델")
+            .hint(Hint::new("분류 모델", model_hint(model, entry)))
+            .detail(state)
             .stacked();
-        match (variant(model, entry), model) {
+        match (kind, model) {
             (Variant::Installed, Some(model)) => {
-                row = row.detail(installed_line(model, entry)).control(
-                    Row::new("새 공지 자동 분류")
-                        .hint(Hint::new("새 공지 자동 분류", AUTO_HINT))
-                        .control(
-                            Switch::new("ai-classification-enabled")
-                                .checked(enabled)
-                                .disabled(busy)
-                                .accessibility_label("새 공지 자동 분류")
-                                .on_click(cx.listener(|this, checked: &bool, _, cx| {
-                                    this.action(
-                                        Action::Classification(*checked),
-                                        classification_saved(*checked),
-                                        cx,
-                                    )
-                                })),
-                        ),
-                );
                 let confirming = self.removal.as_deref() == Some(model.id.as_str());
                 let slot = if confirming {
                     self.remove_confirm(model, palette, cx).into_any_element()
@@ -150,7 +136,7 @@ impl AiPane {
             (Variant::Offer { reinstall, resume }, _) => {
                 if let Some(entry) = entry {
                     let catalog_id = entry.id.clone();
-                    row = row.detail(offer_line(entry)).control(leading(
+                    row = row.control(leading(
                         Button::new("ai-install")
                             .primary()
                             .small()
@@ -178,10 +164,28 @@ impl AiPane {
         if let Some(error) = model.and_then(|model| model.error.clone()) {
             row = row.control(error_line("ai-model-error", error, None, palette));
         }
-        if model.is_none_or(|model| model.status != "installed") {
-            row = row.control(footnote(REMOTE_FOOTNOTE, crate::theme::palette(cx)));
-        }
         row.into_any_element()
+    }
+
+    /// The installed model's own row: 새 공지 자동 분류's switch and its ⓘ.
+    fn auto_classification_row(&self, data: &AiSnapshot, cx: &mut Context<Self>) -> Row {
+        let enabled = data.preferences.classification_enabled;
+        let busy = self.controls_busy();
+        Row::new("새 공지 자동 분류")
+            .hint(Hint::new("새 공지 자동 분류", AUTO_HINT))
+            .control(
+                Switch::new("ai-classification-enabled")
+                    .checked(enabled)
+                    .disabled(busy)
+                    .accessibility_label("새 공지 자동 분류")
+                    .on_click(cx.listener(|this, checked: &bool, _, cx| {
+                        this.action(
+                            Action::Classification(*checked),
+                            classification_saved(*checked),
+                            cx,
+                        )
+                    })),
+            )
     }
 
     /// The removal confirmation appears inline below the model.
@@ -359,7 +363,6 @@ impl AiPane {
                         })),
                 ),
         );
-        let hardware = &data.hardware;
         // `.advanced`
         div()
             .v_flex()
@@ -384,25 +387,21 @@ impl AiPane {
             .section(
                 "ai-advanced-content",
                 // The 10 px under the summary folds away with the content.
-                div().w_full().children(motion::presence("ai-advanced-presence", open.then_some(()), window, cx).map(|shown| shown.reveal(div().w_full().pt(px(10.)).child(
-                    div()
-                        .v_flex()
-                        .child(
-                            Group::new("ai-device").row(
-                                Row::new("이 기기")
-                                    .hint(Hint::new(
-                                        "이 기기",
-                                        format!(
-                                            "물리 메모리는 지금 쓸 수 있는 메모리와 다릅니다. 추론 백엔드: {}.",
-                                            hardware.backend
-                                        ),
-                                    ))
-                                    .detail(device_line(hardware)),
-                            ),
-                        )
-                        .child(group_title("모델 설치 폴더", None).mt(px(22.)))
-                        .child(Group::new("ai-folder").row(folder)),
-                ), px(0.)))),
+                div().w_full().children(
+                    motion::presence("ai-advanced-presence", open.then_some(()), window, cx).map(
+                        |shown| {
+                            shown.reveal(
+                                div().w_full().pt(px(10.)).child(
+                                    div()
+                                        .v_flex()
+                                        .child(group_title("모델 설치 폴더", None))
+                                        .child(Group::new("ai-folder").row(folder)),
+                                ),
+                                px(0.),
+                            )
+                        },
+                    ),
+                ),
             )
     }
 }
@@ -438,14 +437,26 @@ impl Render for AiPane {
         let loading = self.data.is_none() && self.fetch_error.is_none();
         let body = self.data.as_ref().map(|data| {
             let retired = retired_models(&data.models);
+            let installed =
+                embedding_model(&data.models, data.preferences.embedding_model_id.as_deref())
+                    .is_some_and(|model| model.status == "installed");
+            let classification =
+                Group::new("ai-classification").row(self.classification_row(data, &palette, cx));
+            let classification = if installed {
+                classification.row(self.auto_classification_row(data, cx))
+            } else {
+                classification
+            };
             div()
                 .v_flex()
-                .section("ai-classification-title", group_title("공지 분류", None))
                 .section(
-                    "ai-classification",
-                    Group::new("ai-classification")
-                        .row(self.classification_row(data, &palette, cx)),
+                    "ai-classification-title",
+                    group_title(
+                        "공지 분류",
+                        Some(Hint::new("공지 분류", CLASSIFICATION_HINT)),
+                    ),
                 )
+                .section("ai-classification", classification)
                 .when(!retired.is_empty(), |body| {
                     let rows: Vec<_> = retired
                         .iter()

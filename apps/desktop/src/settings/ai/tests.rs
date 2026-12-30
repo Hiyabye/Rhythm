@@ -1,16 +1,13 @@
 // Not `super::*`, which brings GPUI's `test` attribute.
 use super::model::{
-    classification_label, device_line, download_line, embedding_entry, embedding_model,
-    folder_label, installed_line, managed, model_status, offer_line, remove_label, remove_message,
-    remove_success, retired_detail, retired_models, retired_remove_label, space_line,
-    status_detail, variant, Variant,
+    classification_label, download_line, download_size_line, embedding_entry, embedding_model,
+    folder_label, installed_line, managed, model_hint, model_status, offer_line, remove_label,
+    remove_message, remove_success, retired_detail, retired_models, retired_remove_label,
+    space_line, status_detail, variant, Variant, CLASSIFICATION_HINT,
 };
 use super::Epoch;
 use rhythm_core::{
-    intelligence::{
-        classification,
-        models::{catalog, Hardware},
-    },
+    intelligence::{classification, models::catalog},
     storage::intelligence::AiModel,
 };
 
@@ -249,20 +246,21 @@ fn the_status_line_follows_the_model_and_the_classifier() {
 }
 
 #[test]
-fn the_status_line_counts_this_run() {
+fn the_status_line_does_not_count_this_run() {
     let installed = model("e5", "embedding", "installed", "managed");
     assert_eq!(
         status_detail(Some(&installed), true, &classifier("waiting", 1)),
-        "분류할 공지를 기다리는 중 · 이번 실행에서 1개"
+        "분류할 공지를 기다리는 중"
     );
     assert_eq!(
         status_detail(Some(&installed), true, &classifier("idle", 12_345)),
-        "대기 중 · 이번 실행에서 12,345개"
+        "대기 중"
     );
     assert_eq!(
         status_detail(None, true, &classifier("idle", 3)),
-        "설치하지 않음 · 이번 실행에서 3개"
+        "설치하지 않음"
     );
+    assert!(CLASSIFICATION_HINT.contains("학교 게시판 공지는 모델 없이도 분류됩니다."));
 }
 
 #[test]
@@ -441,6 +439,19 @@ fn model_lines_carry_sizes_and_origin() {
     unknown.expected_bytes = None;
     assert_eq!(download_line(&unknown), "150.0 MB / 0 B");
     assert_eq!(offer_line(&entry), "내려받기 609.5 MB · 메모리 약 2.0 GB");
+    assert_eq!(download_size_line(&entry), "내려받기 609.5 MB");
+    assert_eq!(
+        model_hint(Some(&installed), Some(&entry)),
+        "e5 모델 · 모델 609.5 MB · Qwen/Qwen3-Embedding-0.6B-GGUF · Apache-2.0"
+    );
+    assert_eq!(
+        model_hint(None, Some(&entry)),
+        "Qwen3-Embedding 0.6B · Qwen/Qwen3-Embedding-0.6B-GGUF · Apache-2.0 · 내려받기 609.5 MB · 메모리 약 2.0 GB"
+    );
+    assert_eq!(
+        model_hint(Some(&installed), None),
+        "e5 모델 · 모델 0 B · 목록에서 내려간 모델"
+    );
 }
 
 #[test]
@@ -469,27 +480,6 @@ fn retired_rows_name_owner_size_and_unfinished_state() {
     // Without a final size, the bytes downloaded so far.
     let failed = model("old", "generation", "failed", "external");
     assert_eq!(retired_detail(&failed), "외부 파일 · 150.0 MB · 설치 실패");
-}
-
-#[test]
-fn the_device_line_says_when_a_size_is_unknown() {
-    let mut hardware = Hardware {
-        os: "macos",
-        arch: "aarch64",
-        ram_bytes: 16 * 1024 * 1024 * 1024,
-        disk_available_bytes: 512 * 1024 * 1024,
-        backend: "Metal",
-    };
-    assert_eq!(
-        device_line(&hardware),
-        "macos · aarch64 · 물리 메모리 16.0 GB · 현재 남은 저장 공간 512.0 MB"
-    );
-    hardware.ram_bytes = 0;
-    hardware.disk_available_bytes = 0;
-    assert_eq!(
-        device_line(&hardware),
-        "macos · aarch64 · 물리 메모리 확인하지 못함 · 현재 남은 저장 공간 확인하지 못함"
-    );
 }
 
 #[test]

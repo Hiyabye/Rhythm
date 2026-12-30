@@ -359,10 +359,21 @@ async fn background_switches_are_named_by_their_visible_labels(cx: &mut TestAppC
 #[cfg(target_os = "macos")]
 #[gpui_kit::test]
 async fn notification_permission_controls_stay_together_at_640_px(cx: &mut TestAppContext) {
-    let harness = settings(cx, Pane::Notifications, &[extensions::PROACTIVE]).await;
+    use rhythm_core::notification::permission::Authorization;
+    let harness =
+        super::settings_failures::notifications(cx, Authorization::NotDetermined, &[], None).await;
     cx.simulate_window_resize(harness.window, size(px(640.), px(800.)));
+    harness.app.script_permission_request_pending_for_test();
+    harness
+        .until(cx, |window, _| {
+            window.try_find("notifications-enabled").is_some() && enabled(window, "알림 활성화")
+        })
+        .await;
+    harness.read(cx, |window, cx| {
+        let target = window.find("notifications-enabled");
+        click_on(window, &target, cx);
+    });
     let request = "운영체제 알림 권한 요청";
-    let refresh = "알림 권한 상태 다시 확인";
     harness.until(cx, |window, _| shown(window, request)).await;
     harness.read(cx, |window, _| {
         // Settings rows fill the pane horizontally.
@@ -373,23 +384,22 @@ async fn notification_permission_controls_stay_together_at_640_px(cx: &mut TestA
         assert_eq!(title.role(), Some(Role::Label));
         assert_eq!(title.value(), Some("운영체제 알림 권한"));
         let center = permission.find_by_label(request).bounds().center().y;
-        for control in [request, refresh] {
-            let button = permission.find_by_label(control);
-            assert_eq!(button.role(), Some(Role::Button));
-            let bounds = button.bounds();
-            assert!(
-                (bounds.center().y - center).abs() <= px(1.),
-                "{control} should share a line with the other permission controls at 640 px"
-            );
-            assert!(
-                !title.bounds().intersects(&bounds),
-                "{control} overlaps the title"
-            );
-            assert!(
-                bounds.left() >= row.left() && bounds.right() <= row.right(),
-                "{control} exceeds the notification permission row"
-            );
-        }
+        let button = permission.find_by_label(request);
+        assert_eq!(button.role(), Some(Role::Button));
+        let bounds = button.bounds();
+        assert!(
+            (bounds.center().y - center).abs() <= px(1.),
+            "{request} should sit on the permission row at 640 px"
+        );
+        assert!(
+            !title.bounds().intersects(&bounds),
+            "{request} overlaps the title"
+        );
+        assert!(
+            bounds.left() >= row.left() && bounds.right() <= row.right(),
+            "{request} exceeds the notification permission row"
+        );
+        assert!(!shown(window, "알림 권한 상태 다시 확인"));
     });
     harness.finish(cx).await;
 }
@@ -549,6 +559,71 @@ async fn the_board_filter_narrows_chips_by_name(cx: &mut TestAppContext) {
             window.try_find(other.clone()).is_some() && window.try_find(chip.clone()).is_some()
         })
         .await;
+    harness.finish(cx).await;
+}
+
+/// #742 C11e: an open category's children start on their own indented line
+/// under it, with its name as a path label and a break before the next
+/// sibling category.
+#[gpui_kit::test]
+async fn open_board_categories_indent_their_children_under_a_path_label(cx: &mut TestAppContext) {
+    let harness = Harness::open(
+        cx,
+        Start {
+            page: Page::Settings(Pane::Boards),
+            extensions: &[extensions::NOTICES],
+            seed: Some(&|store, _| store.subscribe("me-general", true)),
+            ..Start::default()
+        },
+    )
+    .await;
+    harness
+        .until(cx, |window, _| {
+            window.try_find("chip-b-me-general").is_some()
+                && window.try_find("chip-g-sogang-eng").is_some()
+                && window.try_find("chip-g-sogang-grad").is_some()
+        })
+        .await;
+    harness.read(cx, |window, _| {
+        let path = |name: &str| {
+            window
+                .find_all_by_role(Role::Label)
+                .into_iter()
+                .find(|node| node.value() == Some(name))
+                .unwrap_or_else(|| panic!("the {name} path label"))
+                .bounds()
+        };
+        let college = path("공과대학");
+        assert!(path("단과대학").top() < college.top());
+        assert!(path("기계공학과").top() > college.top());
+        let root = window.find("chip-g-sogang-colleges").bounds();
+        let first = path("단과대학");
+        assert!(
+            first.left() >= root.left() + px(15.),
+            "the children's line is indented 16 px under the open category"
+        );
+        assert!(
+            college.left() >= first.left() + px(15.),
+            "a deeper open category indents its own children again"
+        );
+        let mechanical = path("기계공학과");
+        assert!(
+            mechanical.left() >= college.left() + px(15.),
+            "each level adds its own indent"
+        );
+        let board = window.find("chip-b-me-general").bounds();
+        assert!(
+            board.top() >= mechanical.bottom(),
+            "the board chip sits on its category's indented line"
+        );
+        // The next sibling category starts after the child block, not beside
+        // its chips.
+        let next = window.find("chip-g-sogang-grad").bounds();
+        assert!(
+            next.top() >= board.bottom(),
+            "the next sibling category is on a line below the children"
+        );
+    });
     harness.finish(cx).await;
 }
 

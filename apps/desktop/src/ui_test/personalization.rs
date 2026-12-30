@@ -175,12 +175,15 @@ async fn an_explicit_interest_survives_reopening_the_settings_pane(cx: &mut Test
         click_in(window, "page", "연구", cx);
     });
     harness
-        .until(cx, |window, _| shown(window, "연구 관심 수정"))
+        .until(cx, |window, _| shown(window, "학부연구생"))
         .await;
+    harness.read(cx, |window, _| {
+        assert!(!shown(window, "연구 관심 수정"));
+    });
     harness.read(cx, |window, cx| click(window, "일반", cx));
     harness.read(cx, |window, cx| click(window, "관심사", cx));
     harness
-        .until(cx, |window, _| shown(window, "연구 관심 수정"))
+        .until(cx, |window, _| shown(window, "학부연구생"))
         .await;
     let data = harness.core(async |app| app.personalization().snapshot().await);
     assert_eq!(data.interests.len(), 1);
@@ -308,16 +311,18 @@ async fn reset_requires_confirmation_and_clears_interests_and_the_draft(cx: &mut
                 window.find("personalization-status").role(),
                 Some(Role::Status)
             );
-            assert_eq!(window.find_by_label("프로필 저장").disabled(), Some(true));
+            assert_eq!(window.find_by_label("학과").disabled(), Some(true));
+            assert_eq!(window.find_by_label("학업 단계").disabled(), Some(true));
             assert_eq!(window.find_by_label(CHIP).disabled(), Some(true));
-            for (label, value) in [("관심사 추가", "미저장 주제"), ("대학교", "")] {
-                click_in(window, "page", label, cx);
-                window.input("입력 시도", cx);
-                assert_eq!(
-                    window.find_by_label(label).value().unwrap_or_default(),
-                    value
-                );
-            }
+            click_in(window, "page", "관심사 추가", cx);
+            window.input("입력 시도", cx);
+            assert_eq!(
+                window
+                    .find_by_label("관심사 추가")
+                    .value()
+                    .unwrap_or_default(),
+                "미저장 주제"
+            );
         });
     }
     harness
@@ -330,11 +335,42 @@ async fn reset_requires_confirmation_and_clears_interests_and_the_draft(cx: &mut
             .find_by_label("관심사 추가")
             .value()
             .is_none_or(str::is_empty));
+        assert_eq!(window.find_by_label("학과").value(), Some("선택 안 함"));
+        assert_eq!(
+            window.find_by_label("학업 단계").value(),
+            Some("선택 안 함")
+        );
     });
     assert!(harness
         .core(async |app| app.personalization().snapshot().await)
         .interests
         .is_empty());
+    harness.finish(cx).await;
+}
+
+#[gpui_kit::test]
+async fn a_picked_topic_is_not_repeated_in_the_direct_row(cx: &mut TestAppContext) {
+    let harness = personalization(cx, Some(&seed_interest)).await;
+    harness.read(cx, |window, _| {
+        assert!(shown(window, CHIP));
+        assert!(window
+            .find_all_by_role(Role::Label)
+            .iter()
+            .any(|node| node.value() == Some("직접 추가")));
+    });
+    harness.read(cx, |window, cx| {
+        click_in(window, "page", "장학금", cx);
+    });
+    harness
+        .until(cx, |window, _| shown(window, "교내 장학금"))
+        .await;
+    harness.read(cx, |window, _| {
+        // The picker's lit chip is the one control for 장학금; the direct
+        // row keeps only interests that no chip represents.
+        assert!(shown(window, "장학금"));
+        assert!(!shown(window, "장학금 관심 수정"));
+        assert!(shown(window, CHIP));
+    });
     harness.finish(cx).await;
 }
 

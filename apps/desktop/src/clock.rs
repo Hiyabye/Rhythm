@@ -6,7 +6,7 @@
 use jiff::{
     civil::{Date, DateTime, Time},
     tz::{Offset, TimeZone},
-    Timestamp, ZonedDateTime,
+    SignedDuration, Timestamp, ZonedDateTime,
 };
 
 /// Korean time, which has no daylight saving time: a fixed offset, never the
@@ -116,6 +116,106 @@ pub(crate) fn wall_time(value: &str, format: ClockFormat) -> String {
 /// and RFC 3339 with its offset; anything else is returned as it is.
 pub(crate) fn archive_date(value: Option<&str>, time: Option<ClockFormat>) -> String {
     archive_date_in(value, time, &TimeZone::system())
+}
+
+/// A deadline's words and urgency, shared by 기회, 과제·마감 and previews.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Deadline {
+    /// `오늘 마감 오후 6:00`, `마감 10월 2일 (금) 오후 11:59 · D-1` or
+    /// `마감 지남 · 10월 2일 (금) 오후 11:59`.
+    pub(crate) text: String,
+    /// Passed at the time the deadline was formatted.
+    pub(crate) closed: bool,
+    /// Open and less than 24 hours away: the one urgency threshold.
+    pub(crate) urgent: bool,
+}
+
+/// Formats a Korean deadline on `day` with its optional `HH:MM` wall time
+/// as of `now`. A date without a time ends with the day; `24:00` is the end
+/// of the day, shown as `밤 12:00` in 12-hour form. D-day counts KST
+/// calendar days and is shown only while the deadline is still open.
+pub(crate) fn deadline(
+    day: Date,
+    time: Option<&str>,
+    now: Timestamp,
+    format: ClockFormat,
+) -> Deadline {
+    deadline_with(day, time, now, format, false)
+}
+
+/// [`deadline`] forced to the passed wording, for a deadline core already
+/// chose as a past one.
+pub(crate) fn passed_deadline(
+    day: Date,
+    time: Option<&str>,
+    now: Timestamp,
+    format: ClockFormat,
+) -> Deadline {
+    deadline_with(day, time, now, format, true)
+}
+
+fn deadline_with(
+    day: Date,
+    time: Option<&str>,
+    now: Timestamp,
+    format: ClockFormat,
+    passed: bool,
+) -> Deadline {
+    let today = KST.to_datetime(now).date();
+    let end = deadline_end(day, time);
+    let closed = passed
+        || match end {
+            Some(end) => KST.to_timestamp(end).is_ok_and(|end| now > end),
+            None => day < today,
+        };
+    let urgent = !closed
+        && end.is_some_and(|end| {
+            KST.to_timestamp(end)
+                .ok()
+                .is_some_and(|end| end - now < SignedDuration::from_hours(24))
+        });
+    let written = if day.year() == today.year() {
+        day.strftime("%-m월 %-d일").to_string()
+    } else {
+        day.strftime("%Y년 %-m월 %-d일").to_string()
+    };
+    let weekday =
+        ["일", "월", "화", "수", "목", "금", "토"][day.weekday().to_sunday_zero_offset() as usize];
+    let written = format!("{written} ({weekday})");
+    let clock = match time {
+        Some("24:00") if format == ClockFormat::Twelve => Some("밤 12:00".to_owned()),
+        Some(value) => Some(wall_time(value, format)),
+        None => None,
+    };
+    let time = clock.map(|time| format!(" {time}")).unwrap_or_default();
+    let text = if closed {
+        format!("마감 지남 · {written}{time}")
+    } else if day == today {
+        format!("오늘 마감{time}")
+    } else {
+        let days = (day - today).get_days();
+        format!("마감 {written}{time} · D-{days}")
+    };
+    Deadline {
+        text,
+        closed,
+        urgent,
+    }
+}
+
+/// The instant a deadline ends on `day`: its wall time, the end of the day
+/// when it has no time, and `24:00` at the day's last instant as well.
+fn deadline_end(day: Date, time: Option<&str>) -> Option<DateTime> {
+    match time {
+        None | Some("24:00") => Some(day.at(23, 59, 59, 0)),
+        Some(value) => {
+            let (hours, minutes) = value.split_once(':')?;
+            let hours: i8 = hours.parse().ok()?;
+            let minutes: i8 = minutes.parse().ok()?;
+            ((0..24).contains(&hours) && (0..60).contains(&minutes))
+                .then(|| day.at(hours, minutes, 0, 0))
+        }
+    }
 }
 
 /// A stored time as wall-clock time in `zone`: `YYYY-MM-DD HH:MM:SS` is UTC
@@ -258,5 +358,78 @@ mod tests {
         ] {
             assert_eq!(archive_date_in(Some(value), Some(TWELVE), &utc), expected);
         }
+    }
+
+    fn at(value: &str) -> Timestamp {
+        value.parse().unwrap()
+    }
+
+    fn day(value: &str) -> Date {
+        value.parse().unwrap()
+    }
+
+    #[test]
+    fn deadlines_share_one_wording_and_one_urgency_threshold() {
+        // 2026-11-29 09:00 KST.
+        let now = at("2026-11-29T00:00:00Z");
+        let today = deadline(day("2026-11-29"), Some("18:00"), now, TWELVE);
+        assert_eq!(today.text, "오늘 마감 오후 6:00");
+        assert!(!today.closed && today.urgent);
+        assert_eq!(
+            deadline(day("2026-11-29"), None, now, TWELVE).text,
+            "오늘 마감"
+        );
+        assert_eq!(
+            deadline(day("2026-11-29"), Some("24:00"), now, TWELVE).text,
+            "오늘 마감 밤 12:00"
+        );
+        assert_eq!(
+            deadline(day("2026-11-29"), Some("24:00"), now, TWENTY_FOUR).text,
+            "오늘 마감 24:00"
+        );
+        let later = deadline(day("2026-12-01"), Some("18:00"), now, TWELVE);
+        assert_eq!(later.text, "마감 12월 1일 (화) 오후 6:00 · D-2");
+        assert!(!later.closed && !later.urgent);
+        assert_eq!(
+            deadline(day("2026-12-01"), Some("18:00"), now, TWENTY_FOUR).text,
+            "마감 12월 1일 (화) 18:00 · D-2"
+        );
+        assert_eq!(
+            deadline(day("2027-01-02"), None, now, TWELVE).text,
+            "마감 2027년 1월 2일 (토) · D-34"
+        );
+        let passed = deadline(day("2026-11-20"), Some("18:00"), now, TWELVE);
+        assert_eq!(passed.text, "마감 지남 · 11월 20일 (금) 오후 6:00");
+        assert!(passed.closed && !passed.urgent);
+    }
+
+    #[test]
+    fn urgency_is_the_last_twenty_four_hours_and_passed_times_are_closed() {
+        // 2026-11-30 00:00 KST.
+        let midnight = at("2026-11-29T15:00:00Z");
+        assert!(deadline(day("2026-11-30"), Some("23:59"), midnight, TWELVE).urgent);
+        // Exactly 24 hours away is not yet urgent.
+        let tomorrow = deadline(day("2026-12-01"), Some("00:00"), midnight, TWELVE);
+        assert!(!tomorrow.urgent && !tomorrow.closed);
+        assert!(
+            deadline(
+                day("2026-12-01"),
+                Some("00:00"),
+                at("2026-11-29T15:01:00Z"),
+                TWELVE
+            )
+            .urgent
+        );
+        // Today's deadline closes at its time, not at the end of the day.
+        let afternoon = deadline(
+            day("2026-11-29"),
+            Some("10:00"),
+            at("2026-11-29T06:00:00Z"),
+            TWELVE,
+        );
+        assert!(afternoon.closed);
+        assert_eq!(afternoon.text, "마감 지남 · 11월 29일 (일) 오전 10:00");
+        // A date without a time stays open through its day.
+        assert!(!deadline(day("2026-11-29"), None, at("2026-11-29T14:59:59Z"), TWELVE).closed);
     }
 }

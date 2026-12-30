@@ -92,6 +92,7 @@ pub(super) fn is_open(node: &GroupNode, open: &HashMap<String, bool>) -> bool {
             .unwrap_or_else(|| node.total.iter().any(|source| source.selected))
 }
 
+#[derive(Clone, Copy)]
 pub(super) enum ChipKind<'n, 'a> {
     Group(&'n GroupNode<'a>),
     Board(&'a SourceInfo),
@@ -99,6 +100,7 @@ pub(super) enum ChipKind<'n, 'a> {
 
 /// One chip of a group card's picker, with the name of the group it sits
 /// in (for its label) and its depth (for an open category's colour).
+#[derive(Clone, Copy)]
 pub(super) struct Chip<'n, 'a> {
     pub(super) kind: ChipKind<'n, 'a>,
     pub(super) parent: &'a str,
@@ -151,6 +153,52 @@ pub(super) fn chips<'n, 'a>(
             }),
     );
     items
+}
+
+/// How a group card's picker lays out its chips: each chip in the flow,
+/// and an open category's children on their own indented line under it,
+/// labelled with the opened category's name (#742 SET-15).
+pub(super) enum Line<'n, 'a> {
+    Chip(Chip<'n, 'a>),
+    Children {
+        /// The opened category whose children these are.
+        category: String,
+        items: Vec<Line<'n, 'a>>,
+    },
+}
+
+/// Nests the flat chip order back into lines: every chip whose depth is
+/// greater than the category just seen belongs to that category's indented
+/// children line.
+pub(super) fn layout<'n, 'a>(chips: &[Chip<'n, 'a>]) -> Vec<Line<'n, 'a>> {
+    fn take<'n, 'a>(
+        chips: &[Chip<'n, 'a>],
+        at: &mut usize,
+        depth: usize,
+        out: &mut Vec<Line<'n, 'a>>,
+    ) {
+        while *at < chips.len() && chips[*at].depth >= depth {
+            let chip = chips[*at];
+            *at += 1;
+            out.push(Line::Chip(chip));
+            if *at < chips.len() && chips[*at].depth > depth {
+                if let ChipKind::Group(node) = chip.kind {
+                    let mut items = Vec::new();
+                    take(chips, at, depth + 1, &mut items);
+                    out.push(Line::Children {
+                        category: node.group.name.clone(),
+                        items,
+                    });
+                }
+            }
+        }
+    }
+    let mut lines = Vec::new();
+    if let Some(first) = chips.first() {
+        let mut at = 0;
+        take(chips, &mut at, first.depth, &mut lines);
+    }
+    lines
 }
 
 /// Text as the board filter compares it: without spaces and in lower case,

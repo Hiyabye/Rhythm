@@ -613,7 +613,6 @@ impl Today {
                     .ok()
                     .is_some_and(|snapshot| {
                         snapshot.interests.is_empty()
-                            && snapshot.profile.university.is_empty()
                             && snapshot.profile.department.is_empty()
                             && snapshot.profile.study_level.is_empty()
                     });

@@ -2,10 +2,8 @@
 //! drawing: alias parsing, warnings, chip names and when an editor closes.
 
 use crate::reader::archive_error;
-use crate::settings::widgets::Segment;
-use rhythm_core::storage::personalization::{
-    PersonalInterest, PersonalInterestInput, PersonalizationProfile,
-};
+use crate::settings::widgets::{Choice, Segment};
+use rhythm_core::storage::personalization::{PersonalInterest, PersonalInterestInput};
 
 /// `action`'s notice.
 pub(super) const SAVED: &str = "관심사 설정을 저장했습니다.";
@@ -38,12 +36,57 @@ pub(super) const DIRECTIONS: [(&str, &str); 2] = [(POSITIVE, "관심"), (NEGATIV
 /// The quick-add fields' accessible names, in [`DIRECTIONS`] order.
 pub(super) const QUICK_ADD_LABELS: [&str; 2] = ["관심사 추가", "보고 싶지 않은 주제 추가"];
 
-/// The profile fields: label, placeholder and `maxlength`.
-pub(super) const PROFILE_FIELDS: [(&str, &str, usize); 3] = [
-    ("대학교", "대학교", 100),
-    ("학과", "학과", 100),
-    ("학업 단계", "학업 단계 (예: 학부 3학년)", 60),
+/// The empty choice of the profile pickers.
+pub(super) const NONE_CHOICE: &str = "선택 안 함";
+
+/// The 학업 단계 choices, in display order (`선택 안 함` comes after them).
+pub(super) const STUDY_LEVELS: [&str; 5] = [
+    "학부 1학년",
+    "학부 2학년",
+    "학부 3학년",
+    "학부 4학년",
+    "대학원",
 ];
+
+fn choice(value: String) -> Choice<String> {
+    let title = if value.is_empty() {
+        NONE_CHOICE.to_owned()
+    } else {
+        value.clone()
+    };
+    Choice::owned(value, title)
+}
+
+fn with_custom(mut values: Vec<String>, saved: &str) -> Vec<String> {
+    if !saved.is_empty() && !values.iter().any(|value| value == saved) {
+        values.push(saved.to_owned());
+    }
+    values
+}
+
+/// The 학과 choices: 선택 안 함, then the catalog's department names, then a
+/// stored free-text value that matches none of them as its own choice.
+pub(super) fn department_choices(saved: &str) -> Vec<Choice<String>> {
+    let mut values = vec![String::new()];
+    for name in rhythm_core::archive::catalog::profile_departments() {
+        if !values.contains(&name) {
+            values.push(name);
+        }
+    }
+    with_custom(values, saved).into_iter().map(choice).collect()
+}
+
+/// The 학업 단계 choices: the undergraduate years and 대학원, then a stored
+/// value that matches none of them, then 선택 안 함.
+pub(super) fn study_level_choices(saved: &str) -> Vec<Choice<String>> {
+    let values = STUDY_LEVELS
+        .iter()
+        .map(|level| (*level).to_owned())
+        .collect();
+    let mut values = with_custom(values, saved);
+    values.push(String::new());
+    values.into_iter().map(choice).collect()
+}
 
 pub(super) const PRIORITIES: [Segment<u8>; 5] = [
     Segment {
@@ -150,12 +193,6 @@ pub(super) fn clears_quick_add(current: &str, submitted: &str) -> bool {
 /// save ran.
 pub(super) fn closes_editor(revision_at_save: u64, revision_now: u64) -> bool {
     revision_at_save == revision_now
-}
-
-/// After a profile save, the fields take the saved (normalized) profile
-/// only if they still hold what was sent.
-pub(super) fn same_profile(a: &PersonalizationProfile, b: &PersonalizationProfile) -> bool {
-    a.university == b.university && a.department == b.department && a.study_level == b.study_level
 }
 
 pub(super) fn interest_input(

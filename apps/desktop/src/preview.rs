@@ -26,7 +26,6 @@ use crate::{
     clock::{self, ClockFormat},
     fonts,
     motion::{self, Enter, EnterExt as _},
-    reader::notice_date_time,
     sidebar::{count_description, UNREAD},
     tasks,
     theme::{self, radius, text, text::Tabular as _, Palette},
@@ -117,10 +116,20 @@ pub(crate) struct Entry {
 impl Card {
     /// A notice's title, board, publication date, its deadline when it has
     /// one, and its stored excerpt. Read and saved state stay off the card.
-    pub(crate) fn notice(item: &DocumentItem, dates: &[NoticeDate], clock: ClockFormat) -> Self {
+    pub(crate) fn notice(
+        item: &DocumentItem,
+        dates: &[NoticeDate],
+        now: Timestamp,
+        clock: ClockFormat,
+    ) -> Self {
         let mut details = vec![clock::archive_date(Some(&item.published_at), None)];
-        let today = clock::local_now().date().to_string();
-        details.extend(deadline(dates, &today).map(|date| deadline_text(date, clock)));
+        let today = clock::KST.to_datetime(now).date().to_string();
+        details.extend(
+            deadline(dates, &today).map(|date| match clock::day(&date.day) {
+                Some(day) => clock::deadline(day, date.time.as_deref(), now, clock).text,
+                None => format!("마감 {}", clock::archive_date(Some(&date.day), Some(clock))),
+            }),
+        );
         let excerpt = item.snippet.trim();
         Self {
             kicker: item.source_name.clone(),
@@ -178,7 +187,7 @@ impl Card {
                     (Some(_), Some(late)) if passed => {
                         format!("지각 제출 {}까지", tasks::when(late, clock))
                     }
-                    (Some(due), _) => format!("마감 {}", tasks::when(due, clock)),
+                    (Some(due), _) => task_deadline(due, now, clock),
                     (None, _) => "마감 정보 없음".to_owned(),
                 };
                 Entry {
@@ -204,11 +213,11 @@ impl Card {
 
     /// A task's course, kind and title, deadline (and late deadline) and
     /// submission state, as the 과제·마감 page words them.
-    pub(crate) fn task(task: &CybercampusTask, clock: ClockFormat) -> Self {
+    pub(crate) fn task(task: &CybercampusTask, now: Timestamp, clock: ClockFormat) -> Self {
         let title = task_title(task);
         let mut details = vec![task.due_at.as_deref().map_or_else(
             || "마감 정보 없음".to_owned(),
-            |due| format!("마감 {}", tasks::when(due, clock)),
+            |due| task_deadline(due, now, clock),
         )];
         if let Some(late) = &task.late_due_at {
             details.push(format!("지각 제출 {}까지", tasks::when(late, clock)));
@@ -373,12 +382,13 @@ fn task_title(task: &CybercampusTask) -> String {
     }
 }
 
-fn deadline_text(date: &NoticeDate, clock: ClockFormat) -> String {
-    let day = clock::archive_date(Some(&date.day), None);
-    match &date.time {
-        Some(time) => format!("마감 {day} {}", notice_date_time(time, clock)),
-        None => format!("마감 {day}"),
-    }
+/// A task deadline in the shared wording (`clock::deadline`); an unreadable
+/// value stays as it came.
+fn task_deadline(due: &str, now: Timestamp, clock: ClockFormat) -> String {
+    let Some(day) = due.get(..10).and_then(clock::day) else {
+        return due.to_owned();
+    };
+    clock::deadline(day, due.get(11..16), now, clock).text
 }
 
 /// A previewed link: wraps `trigger` (which keeps its own click and key
@@ -449,8 +459,9 @@ impl State {
     ) {
         self.timer = Some(cx.spawn_in(window, async move |this, cx| {
             cx.background_executor().timer(OPEN_DELAY).await;
+            let now = clock::utc_now();
             let card = match subject {
-                Subject::Task(task) => Card::task(&task, clock),
+                Subject::Task(task) => Card::task(&task, now, clock),
                 Subject::Notice(id) => {
                     let Ok(read) = cx.update(|_, cx| {
                         cx.global::<Backend>().run(move |app| async move {
@@ -467,7 +478,7 @@ impl State {
                     let Ok((item, dates)) = read.await else {
                         return;
                     };
-                    Card::notice(&item, &dates, clock)
+                    Card::notice(&item, &dates, now, clock)
                 }
                 Subject::Board(id) => {
                     let Ok(read) = cx.update(|_, cx| {
@@ -516,7 +527,6 @@ impl State {
                         .into_iter()
                         .filter(|task| task.course_key == key)
                         .collect();
-                    let now = clock::utc_now();
                     let (open, _) = tasks::split(&own, now);
                     Card::course(&name, course, &open, now, clock)
                 }
@@ -743,10 +753,11 @@ mod tests {
             pending: false,
             updated_at: String::new(),
         };
-        let card = Card::task(&task, TwentyFour);
+        let now = "2026-11-29T03:00:00Z".parse().unwrap();
+        let card = Card::task(&task, now, TwentyFour);
         assert_eq!(
             card.label(),
-            "과제 보고서, 자료구조 · 마감 11월 29일 (일) 20:00 · 지각 제출 12월 1일 (화) 18:00까지 · 제출 기록 없음"
+            "과제 보고서, 자료구조 · 오늘 마감 20:00 · 지각 제출 12월 1일 (화) 18:00까지 · 제출 기록 없음"
         );
         let card = Card::task(
             &CybercampusTask {
@@ -754,6 +765,7 @@ mod tests {
                 due_at: None,
                 ..task
             },
+            now,
             Twelve,
         );
         assert_eq!(card.details, ["마감 정보 없음", "제출 기록 없음"]);

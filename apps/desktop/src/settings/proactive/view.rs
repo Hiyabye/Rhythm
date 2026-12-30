@@ -3,19 +3,20 @@
 
 use super::{
     model::{
-        availability_detail, history_label, local_timestamp, login_detail, notifications_locked,
-        row_activation, status_detail, status_label, tray_name, Sender, Status, HISTORY_HINT,
-        HISTORY_PREVIEW, INTERVALS, INTERVAL_WIDTH, SENSITIVITIES, SENSITIVITY_WIDTH, SYNC_HINT,
+        availability_detail, history_label, is_suppressed, local_timestamp, login_detail,
+        notifications_locked, row_activation, status_detail, status_label, tray_name, Sender,
+        Status, HISTORY_HINT, HISTORY_PREVIEW, INTERVALS, INTERVAL_WIDTH, SENSITIVITIES,
+        SENSITIVITY_WIDTH, SYNC_HINT,
     },
     ChoiceSelect, LifecycleChange, PaneEvent, Part, ProactivePane,
 };
 use crate::{
     a11y::{self, RevealExt as _},
     calendar::time_field::{TimeChanged, TimeField},
-    icon::{icon, Name},
     preview::{Preview, Subject},
     settings::widgets::{
-        group_heading, group_title, sync_select, trailing_select, Choice, Group, Hint, Row,
+        disclosure, group_heading, group_title, sync_select, trailing_select, Choice, Group, Hint,
+        Row,
     },
     theme,
 };
@@ -325,51 +326,45 @@ impl ProactivePane {
         if let Some(detail) = status_detail(status, windows) {
             permission = permission.detail(detail);
         }
-        if status == Status::NotDetermined {
-            if windows {
-                permission = permission
-                    .control(Hint::new(
-                        "시험 알림",
-                        "시험 알림을 한 번 보내 연결을 확인합니다.",
-                    ))
-                    .control(
-                        Button::new("notification-test")
-                            .outline()
-                            .small()
-                            .label("시험 알림")
-                            .accessibility_label("시험 알림으로 연결 확인")
-                            .disabled(busy)
-                            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                                this.test_notification(cx)
-                            })),
-                    );
-            } else if prompt {
-                permission = permission.control(Hint::new(
+        if status == Status::NotDetermined && windows {
+            permission = permission
+                .control(Hint::new(
+                    "시험 알림",
+                    "시험 알림을 한 번 보내 연결을 확인합니다.",
+                ))
+                .control(
+                    Button::new("notification-test")
+                        .outline()
+                        .small()
+                        .label("시험 알림")
+                        .accessibility_label("시험 알림으로 연결 확인")
+                        .disabled(busy)
+                        .on_click(
+                            cx.listener(|this, _: &ClickEvent, _, cx| this.test_notification(cx)),
+                        ),
+                );
+        }
+        if prompt && status == Status::Waiting {
+            // macOS asks only from an explicit press: the 알림 switch asks
+            // while the permission is undecided, and this reopens a request
+            // the system left unanswered.
+            permission = permission
+                .control(Hint::new(
                     "권한 요청",
-                    "누를 때만 운영체제 권한 요청 창이 뜹니다.",
-                ));
-            }
+                    "운영체제 권한 요청 창을 다시 엽니다.",
+                ))
+                .control(
+                    Button::new("notification-permission")
+                        .outline()
+                        .small()
+                        .label("권한 요청")
+                        .accessibility_label("운영체제 알림 권한 요청")
+                        .disabled(busy)
+                        .on_click(
+                            cx.listener(|this, _: &ClickEvent, _, cx| this.request_permission(cx)),
+                        ),
+                );
         }
-        if prompt {
-            permission = permission.control(
-                Button::new("notification-permission")
-                    .outline()
-                    .small()
-                    .label("권한 요청")
-                    .accessibility_label("운영체제 알림 권한 요청")
-                    .disabled(busy || status == Status::Unavailable)
-                    .on_click(
-                        cx.listener(|this, _: &ClickEvent, _, cx| this.request_permission(cx)),
-                    ),
-            );
-        }
-        permission = permission.control(refresh_button(
-            "notification-refresh",
-            "알림 권한 상태 다시 확인",
-            busy,
-            palette.secondary,
-            cx,
-        ));
         let group = Group::new("proactive-notifications")
             .row(
                 notifications.control(
@@ -385,8 +380,7 @@ impl ProactivePane {
                         )
                         .accessibility_label("알림 활성화")
                         .on_click(cx.listener(|this, checked: &bool, _, cx| {
-                            let enabled = *checked;
-                            this.save(move |settings| settings.notifications_enabled = enabled, cx)
+                            this.set_notifications(*checked, cx)
                         })),
                 ),
             )
@@ -449,13 +443,23 @@ impl ProactivePane {
                 ),
             );
         }
+        let suppressed = self
+            .history
+            .iter()
+            .filter(|item| is_suppressed(item))
+            .count();
+        let visible: Vec<_> = self
+            .history
+            .iter()
+            .filter(|item| self.show_suppressed || !is_suppressed(item))
+            .collect();
         let shown = if self.show_all_history {
-            self.history.len()
+            visible.len()
         } else {
-            self.history.len().min(HISTORY_PREVIEW)
+            visible.len().min(HISTORY_PREVIEW)
         };
         let history_busy = self.history_busy;
-        let rows = self.history[..shown].iter().map(|item| {
+        let rows = visible[..shown].iter().map(|item| {
             let activation = row_activation(item);
             let mut row = Row::new(item.title.clone()).detail(format!(
                 "{} · {}",
@@ -486,20 +490,38 @@ impl ProactivePane {
                     })),
             ))
         });
-        part = part.section(
-            "history-list",
-            Group::new("proactive-history").list("알림 기록").rows(rows),
-        );
-        let total = self.history.len();
+        if shown > 0 {
+            part = part.section(
+                "history-list",
+                Group::new("proactive-history").list("알림 기록").rows(rows),
+            );
+        }
+        let total = visible.len();
         let all = self.show_all_history;
         // `.group-footer`
         part.section(
             "history-footer",
             div()
                 .h_flex()
-                .justify_end()
+                .items_center()
                 .gap(px(14.))
                 .mt(px(8.))
+                .when(suppressed > 0, |footer| {
+                    let toggle = disclosure(
+                        "history-suppressed",
+                        "알리지 않은 공지도 보기",
+                        self.show_suppressed,
+                        cx.listener(|this, _: &ClickEvent, _, cx| {
+                            this.show_suppressed = !this.show_suppressed;
+                            cx.notify();
+                        }),
+                        cx,
+                    );
+                    #[cfg(test)]
+                    let toggle = gpui_kit::test::TestSupportExt::test_support(toggle);
+                    footer.child(toggle)
+                })
+                .child(div().flex_1())
                 .when(total > HISTORY_PREVIEW, |footer| {
                     footer.child(
                         Button::new("history-all")
@@ -534,27 +556,6 @@ impl ProactivePane {
                 ),
         )
     }
-}
-
-/// `.row-icon` with the refresh mark, which reads everything again.
-fn refresh_button(
-    id: &'static str,
-    label: &'static str,
-    busy: bool,
-    color: Rgba,
-    cx: &mut Context<ProactivePane>,
-) -> impl IntoElement {
-    Button::new(id)
-        .ghost()
-        .small()
-        .text_color(color)
-        .icon(icon(Name::Refresh).size(px(15.)))
-        .accessibility_label(label)
-        .disabled(busy)
-        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-            this.load(cx);
-            cx.notify();
-        }))
 }
 
 impl Render for ProactivePane {

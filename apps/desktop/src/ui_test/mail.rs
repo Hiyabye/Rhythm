@@ -2429,6 +2429,13 @@ async fn a_failed_account_reenters_its_password_before_it_is_replaced(cx: &mut T
             shown(window, "메일 서버에 연결했습니다.") && !shown(window, &field)
         })
         .await;
+    // The pane rereads the accounts after the save; wait for the refreshed
+    // row before checking that the error controls are gone.
+    harness
+        .until(cx, |window, _| {
+            !shown(window, &reenter) && !shown(window, &check)
+        })
+        .await;
     harness.read(cx, |window, _| {
         assert!(!shown(window, &reenter));
         assert!(!shown(window, &check));

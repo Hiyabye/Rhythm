@@ -138,6 +138,22 @@ fn terms(interest: &PersonalInterest) -> impl Iterator<Item = String> + '_ {
         .map(|term| fold(term))
 }
 
+/// Whether a suggestion chip represents this interest (#742 SET-12): an
+/// explicit positive interest has its name or alias as a chip label. Such an
+/// interest is shown only by the picker's chip, not again in the direct row.
+pub(crate) fn represented(interest: &PersonalInterest) -> bool {
+    if interest.origin != "explicit" || interest.polarity != "positive" {
+        return false;
+    }
+    fn any_chip(nodes: &'static [Suggestion], terms: &[String]) -> bool {
+        nodes.iter().any(|node| {
+            terms.iter().any(|term| *term == fold(node.label)) || any_chip(node.children, terms)
+        })
+    }
+    let keys: Vec<String> = terms(interest).collect();
+    any_chip(SUGGESTIONS, &keys)
+}
+
 /// The explicit interests the picker reads: positive ones choose a chip,
 /// negative ones block it.
 pub(crate) struct Picks<'a> {
@@ -586,5 +602,24 @@ mod tests {
         assert!(!entering.animates("체험형 인턴"));
         entering.update(["장학금", "인턴십", "체험형 인턴"]);
         assert!(entering.animates("체험형 인턴"));
+    }
+
+    #[test]
+    fn a_chip_represents_explicit_positive_interests_by_name_or_alias() {
+        use super::represented;
+        let mut by_name = interest(1, "장학금", "positive", "explicit");
+        assert!(represented(&by_name));
+        let mut by_alias = interest(2, "장학 혜택", "positive", "explicit");
+        by_alias.aliases = vec!["국가장학금".into()];
+        assert!(represented(&by_alias));
+        assert!(!represented(&interest(
+            3,
+            "로봇 설계",
+            "positive",
+            "explicit"
+        )));
+        by_name.polarity = "negative".into();
+        assert!(!represented(&by_name));
+        assert!(!represented(&interest(4, "장학금", "positive", "learned")));
     }
 }

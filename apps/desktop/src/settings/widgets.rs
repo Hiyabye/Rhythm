@@ -613,7 +613,9 @@ impl<T: Copy> Choice<T> {
             })
             .collect()
     }
+}
 
+impl<T> Choice<T> {
     /// One choice with a title built at runtime (an older saved value).
     pub(crate) fn owned(value: T, title: impl Into<SharedString>) -> Self {
         Self {

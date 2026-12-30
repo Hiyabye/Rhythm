@@ -151,10 +151,7 @@ async fn keyboard_focus_previews_a_calendar_notice_without_opening_or_reading_it
     let label = card.label().unwrap();
     assert!(label.starts_with(&format!("{NOTICE}, ")), "{label}");
     assert!(label.contains(&written_day(today())), "{label}");
-    assert!(
-        label.contains(&format!("마감 {} 오후 6:00", written_day(today()))),
-        "{label}"
-    );
+    assert!(label.contains("오늘 마감 오후 6:00"), "{label}");
     assert!(card
         .description()
         .is_some_and(|excerpt| excerpt.contains("신청 마감")));
@@ -222,13 +219,7 @@ fn away() -> gpui_kit::Point<gpui_kit::Pixels> {
 #[gpui_kit::test]
 async fn a_calendar_task_previews_its_course_deadline_and_state(cx: &mut TestAppContext) {
     let (harness, entry) = calendar_task(cx).await;
-    let weekday = ["일", "월", "화", "수", "목", "금", "토"]
-        [today().weekday().to_sunday_zero_offset() as usize];
-    let due = format!(
-        "마감 {}월 {}일 ({weekday}) 오후 11:59",
-        today().month(),
-        today().day()
-    );
+    let due = "오늘 마감 오후 11:59".to_owned();
 
     // The pointer opens it after the delay; the card stays open while the
     // pointer moves into it and closes once the pointer has left both for
@@ -691,6 +682,24 @@ fn at_night(day: jiff::civil::Date) -> String {
     format!("{}월 {}일 ({weekday}) 오후 11:59", day.month(), day.day())
 }
 
+/// The shared deadline wording for a task due at 23:59 on `day`.
+fn deadline_on(day: jiff::civil::Date) -> String {
+    let days = (day - today()).get_days();
+    let date = if day.year() == today().year() {
+        at_night(day)
+    } else {
+        let weekday = ["일", "월", "화", "수", "목", "금", "토"]
+            [day.weekday().to_sunday_zero_offset() as usize];
+        format!(
+            "{}년 {}월 {}일 ({weekday}) 오후 11:59",
+            day.year(),
+            day.month(),
+            day.day()
+        )
+    };
+    format!("마감 {date} · D-{days}")
+}
+
 #[gpui_kit::test]
 async fn a_task_s_course_link_previews_its_unread_notices_and_open_tasks(cx: &mut TestAppContext) {
     let harness = Harness::open(
@@ -723,10 +732,10 @@ async fn a_task_s_course_link_previews_its_unread_notices_and_open_tasks(cx: &mu
         card.label(),
         Some(
             format!(
-                "{COURSE}, 사이버캠퍼스 · 읽지 않은 공지 1개 · 과제 {LATE_TASK} 지각 제출 {}까지 · 과제 {TASK} 마감 {} · 과제 실습 과제 3 마감 {}",
+                "{COURSE}, 사이버캠퍼스 · 읽지 않은 공지 1개 · 과제 {LATE_TASK} 지각 제출 {}까지 · 과제 {TASK} {} · 과제 실습 과제 3 {}",
                 at_night(today() + 1.days()),
-                at_night(today() + 1.days()),
-                at_night(today() + 2.days())
+                deadline_on(today() + 1.days()),
+                deadline_on(today() + 2.days())
             )
             .as_str()
         ),

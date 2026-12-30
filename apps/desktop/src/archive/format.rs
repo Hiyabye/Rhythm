@@ -1,7 +1,7 @@
 //! Formatting, highlighting and group scope helpers for the archive lists.
 
 use crate::{clock, clock::ClockFormat, nav::Page};
-use jiff::civil::Date;
+use jiff::Timestamp;
 use rhythm_core::archive::model::ItemDeadline;
 use std::{
     collections::{HashMap, HashSet},
@@ -135,35 +135,27 @@ pub(crate) fn fold_rows(
     rows
 }
 
-/// Whether the deadline has passed. `closed` is as of the page's read; a
-/// day before today has passed since, on a page left open past midnight.
-pub(crate) fn deadline_closed(deadline: &ItemDeadline, today: Date) -> bool {
-    deadline.closed || clock::day(&deadline.day).is_some_and(|day| day < today)
-}
-
-/// `마감 12월 1일 오후 6:00 · D-9`, `오늘 마감`, `마감 지남 · 11월 20일`.
-pub(crate) fn deadline_label(deadline: &ItemDeadline, today: Date, format: ClockFormat) -> String {
+/// A notice deadline's shared wording and urgency (`clock::deadline`), with
+/// core's choice of a passed deadline kept when the day cannot be read.
+pub(crate) fn deadline_of(
+    deadline: &ItemDeadline,
+    now: Timestamp,
+    format: ClockFormat,
+) -> clock::Deadline {
     let Some(day) = clock::day(&deadline.day) else {
-        return deadline.day.clone();
+        return clock::Deadline {
+            text: deadline.day.clone(),
+            closed: deadline.closed,
+            urgent: false,
+        };
     };
-    let written = if day.year() == today.year() {
-        day.strftime("%-m월 %-d일").to_string()
+    // Core marks a chosen past deadline closed when the page was read; a
+    // day before today has passed since, on a page left open past midnight.
+    if deadline.closed {
+        clock::passed_deadline(day, deadline.time.as_deref(), now, format)
     } else {
-        day.strftime("%Y년 %-m월 %-d일").to_string()
-    };
-    if deadline_closed(deadline, today) {
-        return format!("마감 지남 · {written}");
+        clock::deadline(day, deadline.time.as_deref(), now, format)
     }
-    let time = match deadline.time.as_deref() {
-        Some("24:00") if format == ClockFormat::Twelve => " 밤 12:00".to_owned(),
-        Some(time) => format!(" {}", clock::wall_time(time, format)),
-        None => String::new(),
-    };
-    if day == today {
-        return format!("오늘 마감{time}");
-    }
-    let days = (day - today).get_days();
-    format!("마감 {written}{time} · D-{days}")
 }
 
 /// The list's heading.
@@ -302,72 +294,44 @@ mod tests {
         }
     }
 
-    fn day(value: &str) -> Date {
+    fn now(value: &str) -> Timestamp {
         value.parse().unwrap()
     }
 
     #[test]
-    fn deadline_labels_count_days_and_follow_the_clock_format() {
-        let twelve = ClockFormat::Twelve;
-        let label = |deadline, today| deadline_label(&deadline, day(today), twelve);
+    fn notice_deadlines_use_the_shared_wording_and_core_s_closed_choice() {
+        // 2026-11-22 12:00 KST.
+        let noon = now("2026-11-22T03:00:00Z");
+        let label = |deadline| deadline_of(&deadline, noon, ClockFormat::Twelve);
+        assert_eq!(label(at("2026-11-22", None, false)).text, "오늘 마감");
+        assert!(label(at("2026-11-22", None, false)).urgent);
         assert_eq!(
-            label(at("2026-11-22", None, false), "2026-11-22"),
-            "오늘 마감"
-        );
-        assert_eq!(
-            label(at("2026-11-22", Some("24:00"), false), "2026-11-22"),
+            label(at("2026-11-22", Some("24:00"), false)).text,
             "오늘 마감 밤 12:00"
         );
+        let later = label(at("2026-12-01", Some("18:00"), false));
+        assert_eq!(later.text, "마감 12월 1일 (화) 오후 6:00 · D-9");
+        assert!(!later.closed && !later.urgent);
         assert_eq!(
-            label(at("2026-12-01", Some("18:00"), false), "2026-11-22"),
-            "마감 12월 1일 오후 6:00 · D-9"
-        );
-        assert_eq!(
-            deadline_label(
+            deadline_of(
                 &at("2026-12-01", Some("18:00"), false),
-                day("2026-11-22"),
+                noon,
                 ClockFormat::TwentyFour
-            ),
-            "마감 12월 1일 18:00 · D-9"
+            )
+            .text,
+            "마감 12월 1일 (화) 18:00 · D-9"
         );
-        assert_eq!(
-            label(at("2027-01-02", None, false), "2026-12-30"),
-            "마감 2027년 1월 2일 · D-3"
-        );
-        assert_eq!(
-            label(at("2026-04-01", None, false), "2026-03-01"),
-            "마감 4월 1일 · D-31"
-        );
-        assert_eq!(
-            label(at("2026-11-20", Some("18:00"), true), "2026-11-22"),
-            "마감 지남 · 11월 20일"
-        );
-    }
-
-    #[test]
-    fn a_deadline_closes_with_core_or_once_its_day_is_past() {
-        let today = day("2026-11-22");
-        assert!(deadline_closed(&at("2026-11-21", None, false), today));
-        assert!(deadline_closed(&at("2026-11-25", None, true), today));
-        assert!(!deadline_closed(
-            &at("2026-11-22", Some("18:00"), false),
-            today
-        ));
-        assert!(!deadline_closed(&at("2026-11-23", None, false), today));
-    }
-
-    // Core decides `closed` when it reads the page; a page left open past
-    // midnight then relabels yesterday's deadline with no new read.
-    #[test]
-    fn a_deadline_before_today_reads_as_closed() {
-        assert_eq!(
-            deadline_label(
-                &at("2026-11-21", Some("18:00"), false),
-                day("2026-11-22"),
-                ClockFormat::Twelve
-            ),
-            "마감 지남 · 11월 21일"
-        );
+        // Core can mark a chosen deadline closed even while its day is open.
+        let chosen = label(at("2026-11-25", None, true));
+        assert_eq!(chosen.text, "마감 지남 · 11월 25일 (수)");
+        assert!(chosen.closed && !chosen.urgent);
+        // A page left open past midnight closes yesterday's deadline with
+        // no new read.
+        let stale = label(at("2026-11-21", Some("18:00"), false));
+        assert_eq!(stale.text, "마감 지남 · 11월 21일 (토) 오후 6:00");
+        assert!(stale.closed);
+        // A day that cannot be read stays as core wrote it.
+        assert_eq!(label(at("날짜 없음", None, true)).text, "날짜 없음");
     }
 
     fn marked<'a>(text: &'a str, query: &str) -> Vec<&'a str> {
@@ -470,26 +434,6 @@ mod tests {
         assert_eq!(
             organization_label("서강대학교 사이버캠퍼스"),
             "서강대학교 사이버캠퍼스"
-        );
-    }
-
-    #[test]
-    fn deadlines_a_year_away_count_every_day() {
-        assert_eq!(
-            deadline_label(
-                &at("2027-12-01", None, false),
-                day("2026-11-22"),
-                ClockFormat::Twelve
-            ),
-            "마감 2027년 12월 1일 · D-374"
-        );
-        assert_eq!(
-            deadline_label(
-                &at("0999-03-01", None, false),
-                day("0999-02-28"),
-                ClockFormat::Twelve
-            ),
-            "마감 3월 1일 · D-1"
         );
     }
 }

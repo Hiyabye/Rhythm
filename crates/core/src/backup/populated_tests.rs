@@ -214,7 +214,6 @@ fn populated_profile(root: &Path) -> Store {
 
     store
         .personalization_save_profile(&PersonalizationProfile {
-            university: "서강대학교".into(),
             department: "컴퓨터공학과".into(),
             study_level: "학부".into(),
         })
@@ -1495,7 +1494,6 @@ fn generate_large_profile(root: &Path, documents: u64, resource_mib: u64) {
     }
     store
         .personalization_save_profile(&PersonalizationProfile {
-            university: "서강대학교".into(),
             department: "컴퓨터공학과".into(),
             study_level: "학부".into(),
         })

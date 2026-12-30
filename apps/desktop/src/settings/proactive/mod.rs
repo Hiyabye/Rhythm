@@ -16,11 +16,12 @@ use crate::{
 };
 use gpui_kit::{component::select::SelectState, *};
 use model::{
-    confirm_failed, delivers, merged, status, Status, CLEAR_DETAIL, CLEAR_QUESTION,
-    HISTORY_CLEARED, HISTORY_LIMIT, LIFECYCLE_SAVED, PERMISSION_GRANTED, TEST_NOT_SENT, TEST_SENT,
+    confirm_failed, delivers, merged, requests_on_enable, status, Sender, Status, CLEAR_DETAIL,
+    CLEAR_QUESTION, HISTORY_CLEARED, HISTORY_LIMIT, LIFECYCLE_SAVED, PERMISSION_GRANTED,
+    TEST_NOT_SENT, TEST_SENT,
 };
 use rhythm_core::{
-    notification::permission::Authorization,
+    notification::permission::{Authorization, NotificationConnectionResult},
     proactive::{NotificationActivation, ProactiveSnapshot},
     storage::proactive::{NotificationSensitivity, ProactiveHistoryItem, ProactiveSettings},
 };
@@ -76,6 +77,8 @@ pub(crate) struct ProactivePane {
     busy: bool,
     history_busy: bool,
     show_all_history: bool,
+    /// Whether 알림 기록 also lists the notices it suppressed (#742 SET-10).
+    show_suppressed: bool,
     error: Option<SharedString>,
     data: Option<ProactiveSnapshot>,
     lifecycle: Option<Lifecycle>,
@@ -122,6 +125,7 @@ impl ProactivePane {
             busy: false,
             history_busy: false,
             show_all_history: false,
+            show_suppressed: false,
             error: None,
             data: None,
             lifecycle: None,
@@ -344,6 +348,95 @@ impl ProactivePane {
         .detach();
     }
 
+    /// The 알림 switch. Turning notifications on on macOS while the
+    /// permission has not been decided sends the permission request in the
+    /// same press (#742 SET-9): it is the person's own press, so macOS may
+    /// show its prompt. A refused save asks nothing.
+    fn set_notifications(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        if !requests_on_enable(Sender::CURRENT, enabled, self.permission_status()) {
+            self.save(move |settings| settings.notifications_enabled = enabled, cx);
+            return;
+        }
+        if self.data.is_none() || !self.begin(cx) {
+            return;
+        }
+        let launch_at_login = self
+            .lifecycle
+            .as_ref()
+            .map(|lifecycle| lifecycle.stored.launch_at_login);
+        let task = cx.global::<Backend>().run(move |app| async move {
+            let mut current = app.proactive().snapshot().await?;
+            let pending = current.pending_activation.take();
+            let settings = merged(
+                current.settings,
+                |settings| settings.notifications_enabled = enabled,
+                launch_at_login,
+            );
+            let saved = app.proactive().save(settings).await;
+            let permission = match &saved {
+                Ok(_) => Some(app.proactive().request_permission().await),
+                Err(_) => None,
+            };
+            Ok((pending, saved, permission))
+        });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            let _ = this.update(cx, |this, cx| {
+                this.busy = false;
+                match result {
+                    Ok((pending, saved, permission)) => {
+                        if let Some(activation) = pending {
+                            cx.emit(PaneEvent::Activation(activation));
+                        }
+                        match saved {
+                            Ok(snapshot) => {
+                                this.adopt(snapshot, None, cx);
+                                let notice = permission.and_then(|result| {
+                                    let granted = this.apply_request(result);
+                                    (this.error.is_none())
+                                        .then_some(granted.unwrap_or(super::SAVED))
+                                });
+                                if let Some(notice) = notice {
+                                    cx.emit(PaneEvent::Notice(Some(notice.into())));
+                                }
+                            }
+                            Err(error) => this.fail(&error),
+                        }
+                    }
+                    Err(error) => this.fail(&error),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Takes a permission request's answer: a prompt still open waits for
+    /// its answer, a failed request reads as unavailable and reports its
+    /// error, and a granted permission returns its notice.
+    fn apply_request(
+        &mut self,
+        result: Result<NotificationConnectionResult, String>,
+    ) -> Option<&'static str> {
+        match result {
+            Ok(result) if result.answer_pending() => {
+                self.awaiting_answer = true;
+                None
+            }
+            Ok(result) => {
+                self.awaiting_answer = false;
+                self.authorization = Some(result.status());
+                (status(self.authorization) == Status::Granted).then_some(PERMISSION_GRANTED)
+            }
+            Err(error) => {
+                self.awaiting_answer = false;
+                self.authorization = Some(Authorization::Unavailable);
+                self.fail(&error);
+                None
+            }
+        }
+    }
+
     /// One switch through its own path, then the stored
     /// switches, the OS login item and the scheduler snapshot read again.
     fn set_lifecycle(&mut self, change: LifecycleChange, cx: &mut Context<Self>) {
@@ -397,22 +490,10 @@ impl ProactivePane {
             let result = task.await;
             let _ = this.update(cx, |this, cx| {
                 this.busy = false;
-                match result {
-                    // The prompt may still be open: the status stays as last
-                    // read, and the next read shows the answer.
-                    Ok(result) if result.answer_pending() => this.awaiting_answer = true,
-                    Ok(result) => {
-                        this.awaiting_answer = false;
-                        this.authorization = Some(result.status());
-                        if status(this.authorization) == Status::Granted {
-                            cx.emit(PaneEvent::Notice(Some(PERMISSION_GRANTED.into())));
-                        }
-                    }
-                    Err(error) => {
-                        this.awaiting_answer = false;
-                        this.authorization = Some(Authorization::Unavailable);
-                        this.fail(&error);
-                    }
+                // The prompt may still be open: the status stays as last
+                // read, and the next read shows the answer.
+                if let Some(notice) = this.apply_request(result) {
+                    cx.emit(PaneEvent::Notice(Some(notice.into())));
                 }
                 cx.notify();
             });
