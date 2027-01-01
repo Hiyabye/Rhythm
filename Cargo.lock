@@ -6936,7 +6936,7 @@ dependencies = [
  "tokio-rustls",
  "url",
  "windows 0.62.2",
- "windows-registry 0.6.1",
+ "windows-registry 0.101.0",
  "zbus 6.11.1",
  "zip",
 ]
@@ -6977,7 +6977,7 @@ dependencies = [
  "url",
  "webpki-roots",
  "windows 0.62.2",
- "windows-registry 0.6.1",
+ "windows-registry 0.101.0",
 ]
 
 [[package]]
